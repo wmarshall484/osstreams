@@ -446,7 +446,7 @@ void DataStoreByteBuffer::addUnicodeString(USTRING_BB_TYPE const& ustr)
     uint32_t stlen = ustr.length();
     serializeLength(stlen);
     if (stlen > 0) {
-        const uint16_t* ptr = ustr.getBuffer();
+        const UChar* ptr = ustr.getBuffer();
         addInternal(reinterpret_cast<const char*>(ptr), stlen * sizeof(uint16_t));
     }
 }

@@ -79,6 +79,14 @@ inline HostNetworkTmp<uint16_t> host_to_network(const uint16_t& v)
     dst.data = htons(v);
     return dst;
 }
+// UTF-16 code units (ICU UChar)
+template<>
+inline HostNetworkTmp<char16_t> host_to_network(const char16_t& v)
+{
+    HostNetworkTmp<char16_t> dst;
+    dst.data = htons(v);
+    return dst;
+}
 template<>
 inline HostNetworkTmp<int32_t> host_to_network(const int32_t& v)
 {
