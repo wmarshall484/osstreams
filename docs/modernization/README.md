@@ -93,6 +93,6 @@ around them.
 | Benchmarks | 0 | harness done; reference numbers pending | Throughput/latency benchmarks and regression gate; see [BENCHMARKS.md](BENCHMARKS.md). Reference numbers need an idle machine. |
 | Modern toolchain image | 0 | in progress | Ubuntu 24.04 builder image with pinned, checksummed third-party sources. |
 | C++ port | 0 | planned | Build the C++ runtime and compiler with gcc 13 / C++17 on the modern image. |
-| Java 17 port | 0 | in progress | Build and test the Java modules with OpenJDK 17. |
+| Java 17 port | 0 | done on `mod/java17`; lands with the C++ port | Maven reactor builds and tests on OpenJDK 17 (`--release 17`) with the same totals as the Java 8 baseline. Held off `modernization` until CI moves to the modern image. See `docs/modernization/JAVA17.md` on that branch. |
 | auto_ptr/Boost migration | 0 | planned | Replace `std::auto_ptr` (839 uses) and Boost thread/smart-pointer/bind/function uses with `std`. |
 | Sanitizer CI | 0 | planned | ASan/UBSan/TSan builds and tests in CI. |
