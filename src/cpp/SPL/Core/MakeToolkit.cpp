@@ -115,7 +115,7 @@ void MakeToolkit::mySigIntHandler(int /*signum*/)
         return;
     ostringstream ostr;
     ostr << "\n" << SPL_CORE_INTERRUPTED << "\n";
-    async_safe_printf(1, ostr.str().c_str());
+    async_safe_printf(1, "%s", ostr.str().c_str());
     exit(EXIT_FAILURE);
 }
 
@@ -573,7 +573,7 @@ void MakeToolkit::runJavaIndexer(const bf::path& tkdir)
     vm_args.nOptions = 3;
     vm_args.ignoreUnrecognized = JNI_TRUE;
 
-    auto_ptr<JavaVMOption> options(new JavaVMOption[vm_args.nOptions]);
+    boost::scoped_array<JavaVMOption> options(new JavaVMOption[vm_args.nOptions]);
     JavaVMOption* pOption = options.get();
     std::string classPath = std::string("-Djava.class.path=") + getJavaClassPath(*_config.get());
     pOption->optionString = (char*)classPath.c_str();

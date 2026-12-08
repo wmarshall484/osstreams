@@ -15,6 +15,7 @@
  */
 
 #include <UTILS/SBufferIO.h>
+#include <boost/scoped_array.hpp>
 #include <cstdlib>
 #include <cstring>
 #include <sstream>
@@ -322,7 +323,7 @@ std::string SBufferIO::getSTLString()
     char buffer[2 * 1048];
     if (stlen > sizeof(buffer)) {
         char* x = new char[stlen];
-        std::auto_ptr<char> p(x);
+        boost::scoped_array<char> p(x);
         _stream.read(x, stlen);
         if (!_stream) {
             THROW(Serialization, "get failed in getSTLStr");

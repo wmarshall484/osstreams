@@ -15,6 +15,7 @@
  */
 
 #include <algorithm>
+#include <boost/scoped_array.hpp>
 #include <cassert>
 #include <cctype>
 #include <cstdio>
@@ -398,7 +399,7 @@ char* StrDup(const char* s)
 
 double suffixedStr2double(const char* str)
 {
-    auto_ptr<char> ptr(StrDup(str));
+    boost::scoped_array<char> ptr(StrDup(str)); // StrDup uses new[]
     char* myptr = ptr.get();
     char suffix = static_cast<int>(myptr[strlen(myptr) - 1]);
     double temp;
