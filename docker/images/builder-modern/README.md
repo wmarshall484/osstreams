@@ -73,10 +73,18 @@ make -C docker builder-modern NPROC=2 \
 The image has no Streams-specific entry point. Build the C++ runtime with:
 
 ```sh
-docker run --rm -e DOCKER=1 -v $PWD:$PWD -w $PWD \
+docker run --rm -e DOCKER=1 -e SOURCE_PATH=$PWD -v $PWD:$PWD -w $PWD \
   openstreams/streams-builder-modern:7.x86_64 \
   make -C src BUILD_TYPE=Release NPROC=4 configure all
 ```
+
+`SOURCE_PATH` (set by `doas` when you go through the top-level Makefile) and
+the jars of `make platform` (`build/targets/icu4j-tools`,
+`build/targets/streams.build.messagegenerator`) are needed by the message
+catalog steps. `CMAKE_ARGS` and `NINJA_ARGS` pass extra arguments to CMake and
+Ninja, e.g. `CMAKE_ARGS=-DWARNINGS_AS_ERRORS=OFF NINJA_ARGS="-k 0"`.
+The C++ code does not build in this image yet: see
+`docs/modernization/PORTING-INVENTORY.md`.
 
 `JAVA_HOME` is `/usr/lib/jvm/java-17`, the locale is `en_US.UTF-8`, and
 `doas` is installed for the top-level Makefile's docker wrapper.
