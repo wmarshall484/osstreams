@@ -75,7 +75,7 @@ class ResourceBundleHelper
 
     /// Get the current bundle ptr
     /// @return - ResourceBundle * set to the current resource bundle
-    ResourceBundle* getBundlePtr() const { return _bundlePtr; }
+    icu::ResourceBundle* getBundlePtr() const { return _bundlePtr; }
 
     /// Set the current locale name
     /// @param - std::string with locale name
@@ -97,7 +97,7 @@ class ResourceBundleHelper
     // class variables
 
     std::string _locale;
-    ResourceBundle* _bundlePtr;
+    icu::ResourceBundle* _bundlePtr;
     std::string _cachedResourceBundleName;
 }; // End ResourceBundleHelper class
 
@@ -109,7 +109,7 @@ class ResourceBundleHelper
 /// @prarm - bool - set to true to print the message prefix before the message
 ///          default is true
 /// @return - UnicodeString representing the formatted message
-UnicodeString PrintMessageToString(
+icu::UnicodeString PrintMessageToString(
   ResourceBundleHelper& rscBndHelper,
   const std::string& msgID,
   const std::vector<std::string>& substitutionText = std::vector<std::string>(),
@@ -124,7 +124,7 @@ UnicodeString PrintMessageToString(
 /// @prarm - bool - set to true to print the message prefix before the message
 ///          default is true
 /// @return - UnicodeString representing the formatted message
-UnicodeString PrintMessageToString(ResourceBundleHelper& rscBndHelper,
+icu::UnicodeString PrintMessageToString(ResourceBundleHelper& rscBndHelper,
                                    const std::string& msgid,
                                    const std::vector<SubstitutionObject>& substitutionText,
                                    const std::string& bundleName = "",
@@ -183,10 +183,10 @@ void GetBundle(const std::string& bundleName,
 /// @prarm - bool - set to true to print the message prefix before the message
 ///          default is true
 /// @return - UnicodeString representing the formatted message
-UnicodeString FormatMsgAndPrint(ResourceBundleHelper& rscBndHelper,
+icu::UnicodeString FormatMsgAndPrint(ResourceBundleHelper& rscBndHelper,
                                 const std::string& messageID,
                                 const int32_t numArgs,
-                                Formattable* argPtr,
+                                icu::Formattable* argPtr,
                                 bool printMsgPrefix);
 
 // a few common exceptions

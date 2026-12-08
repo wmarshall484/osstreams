@@ -181,11 +181,11 @@ SPL::rstring formatNumber(const SPL::float64 value)
 SPL::int32 parseNumber(SPL::int64& number, SPL::ustring const& text)
 {
     UErrorCode status = U_ZERO_ERROR;
-    auto_ptr<NumberFormat> fmt(NumberFormat::createInstance(status));
+    auto_ptr<icu::NumberFormat> fmt(icu::NumberFormat::createInstance(status));
     fmt->setParseIntegerOnly(true);
     assert(U_SUCCESS(status));
-    Formattable result;
-    ParsePosition pos(0);
+    icu::Formattable result;
+    icu::ParsePosition pos(0);
     fmt->parse(text.impl(), result, pos);
     if (pos.getIndex() == 0) {
         return -1;
@@ -222,10 +222,10 @@ SPL::int32 parseNumber(SPL::int64& number, SPL::rstring const& text, SPL::int32 
 SPL::int32 parseNumber(SPL::float64& number, SPL::ustring const& text)
 {
     UErrorCode status = U_ZERO_ERROR;
-    auto_ptr<NumberFormat> fmt(NumberFormat::createInstance(status));
+    auto_ptr<icu::NumberFormat> fmt(icu::NumberFormat::createInstance(status));
     assert(U_SUCCESS(status));
-    Formattable result;
-    ParsePosition pos(0);
+    icu::Formattable result;
+    icu::ParsePosition pos(0);
     fmt->parse(text.impl(), result, pos);
     if (pos.getIndex() == 0) {
         return -1;
