@@ -6,6 +6,9 @@ resources like _Jobs_ or _Processing Elements_.
 
 ## Building Streams
 
+See [docs/modernization/BUILDING.md](docs/modernization/BUILDING.md) for the
+full list of targets and variables, non-interactive builds and proxy setup.
+
 This tutorial assumes that you have a docker registry running on
 `localhost:5000` and that your docker namespace is `$USER`. To change either,
 use the `DOCKER_REGISTRY` or `DOCKER_NAMESPACE` variables when calling `make`.

@@ -1,0 +1,160 @@
+#
+# Build and test OSStreams with the legacy toolchain image
+# (openstreams/streams-builder:6, CentOS 7 / gcc 4.8 / Java 8).
+#
+# Every build step goes through the top-level Makefile, which runs the
+# in-container (DOCKER=1) targets in the builder image as the runner user.
+#
+name: legacy-build
+
+on:
+  push:
+    paths-ignore:
+      - "docs/**"
+      - "**.md"
+  pull_request:
+    paths-ignore:
+      - "docs/**"
+      - "**.md"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+defaults:
+  run:
+    # Explicit bash runs with `-eo pipefail`, so `make ... | tee` fails on
+    # make errors.
+    shell: bash
+
+jobs:
+  build-and-test:
+    name: Build and test (streams-builder 6)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 330
+    env:
+      BUILDER_IMAGE: docker.io/openstreams/streams-builder:6.x86_64
+      BUILD_TYPE: Release
+      # Retry transient network errors when Maven downloads dependencies.
+      DOCKER_RUN_ARGS: >-
+        -e "MAVEN_OPTS=-Dmaven.wagon.http.retryHandler.count=3"
+      # Free disk space when less than this is available. The builder image,
+      # the Maven cache and a Release build need roughly 20 GB.
+      MIN_FREE_GB: 40
+      LOG_DIR: build/ci-logs
+    steps:
+      - name: Free disk space
+        run: |
+          df -h /
+          avail_gb=$(df --output=avail -BG / | tail -n 1 | tr -dc '0-9')
+          if [ "$avail_gb" -lt "$MIN_FREE_GB" ]; then
+            echo "Only ${avail_gb} GB free, removing unused preinstalled toolchains"
+            sudo rm -rf \
+              /opt/ghc /usr/local/.ghcup \
+              /opt/hostedtoolcache/CodeQL \
+              /usr/local/lib/android \
+              /usr/local/share/boost \
+              /usr/local/share/chromium \
+              /usr/local/share/powershell \
+              /usr/share/dotnet \
+              /usr/share/swift
+            docker image prune --all --force > /dev/null
+            sudo apt-get clean
+            df -h /
+          fi
+
+      - name: Check out sources
+        uses: actions/checkout@v7
+
+      - name: Cache Maven repository
+        uses: actions/cache@v6
+        with:
+          path: ~/.m2/repository
+          key: m2-${{ runner.os }}-${{ hashFiles('**/pom.xml') }}
+          restore-keys: |
+            m2-${{ runner.os }}-
+
+      - name: Pull builder image
+        run: |
+          for attempt in 1 2 3; do
+            docker pull "$BUILDER_IMAGE" && break
+            echo "docker pull failed (attempt ${attempt}), retrying"
+            sleep 30
+          done
+          docker image inspect "$BUILDER_IMAGE" > /dev/null
+          mkdir -p "$LOG_DIR"
+
+      - name: Build platform
+        id: platform
+        timeout-minutes: 60
+        run: make platform 2>&1 | tee "$LOG_DIR/platform.log"
+
+      - name: Build runtime
+        id: runtime
+        timeout-minutes: 180
+        run: make runtime 2>&1 | tee "$LOG_DIR/runtime.log"
+
+      - name: Report disk usage after build
+        run: |
+          df -h /
+          du -sh build/* 2>/dev/null | sort -h
+
+      - name: Test platform
+        id: platform-test
+        timeout-minutes: 90
+        run: make platform-test 2>&1 | tee "$LOG_DIR/platform-test.log"
+
+      - name: Test runtime
+        id: runtime-test
+        # Run even when the platform tests failed, as long as the runtime built.
+        if: ${{ !cancelled() && steps.runtime.outcome == 'success' }}
+        timeout-minutes: 90
+        run: make runtime-test 2>&1 | tee "$LOG_DIR/runtime-test.log"
+
+      - name: Summarize test results
+        if: ${{ !cancelled() }}
+        run: |
+          {
+            echo "### Platform tests (Maven surefire)"
+            python3 - <<'EOF'
+          import glob
+          import xml.etree.ElementTree as ET
+
+          totals = dict(tests=0, failures=0, errors=0, skipped=0)
+          failed = []
+          for path in sorted(glob.glob("build/targets/*/surefire-reports/TEST-*.xml")):
+              suite = ET.parse(path).getroot()
+              for key in totals:
+                  totals[key] += int(suite.get(key, 0))
+              if int(suite.get("failures", 0)) or int(suite.get("errors", 0)):
+                  failed.append(suite.get("name"))
+          print("{tests} tests, {failures} failures, {errors} errors, "
+                "{skipped} skipped".format(**totals))
+          for name in failed:
+              print("- " + name)
+          EOF
+            echo
+            echo "### Runtime tests (CTest)"
+            grep -h -E 'tests passed|tests failed' "$LOG_DIR/runtime-test.log" 2> /dev/null \
+              || echo "not run"
+          } >> "$GITHUB_STEP_SUMMARY"
+          df -h /
+
+      - name: Upload test reports and logs
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@v7
+        with:
+          name: legacy-build-reports
+          overwrite: true
+          if-no-files-found: warn
+          retention-days: 14
+          path: |
+            build/ci-logs/
+            build/targets/*/surefire-reports/
+            build/objects/Testing/Temporary/
+            build/objects/CMakeFiles/CMakeOutput.log
+            build/objects/CMakeFiles/CMakeError.log
