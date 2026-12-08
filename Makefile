@@ -96,7 +96,7 @@ $(BUILDER_TARGETS): prepare
 
 # Run CMD in the builder, e.g. `make shell CMD='gcc --version && mvn -v'`;
 # without CMD, open a shell (same as `interactive`). CMD reaches the container
-# shell verbatim, so `$$VAR` there refers to the container environment.
+# shell verbatim, so `$VAR` there refers to the container environment.
 shell: prepare
 	@$(call in_builder,$(or $(value CMD),bash))
 
