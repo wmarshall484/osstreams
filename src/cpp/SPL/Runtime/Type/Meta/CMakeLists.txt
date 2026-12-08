@@ -19,7 +19,7 @@ set(CMAKE_POSITION_INDEPENDENT_CODE 1)
 file(GLOB SOURCES RELATIVE ${CMAKE_CURRENT_SOURCE_DIR} *.cpp *.h)
 
 add_format_target(spl_runtime_type_meta_format SOURCES)
-add_lint_target(spl_runtime_type_meta_lint gnu++03 SOURCES)
+add_lint_target(spl_runtime_type_meta_lint gnu++17 SOURCES)
 
 add_library(spl_runtime_type_meta OBJECT ${SOURCES})
 add_dependencies(spl_runtime_type_meta streams_messages)

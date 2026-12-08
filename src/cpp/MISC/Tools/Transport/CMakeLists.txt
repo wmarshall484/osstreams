@@ -23,7 +23,7 @@ include_directories(
 file(GLOB SOURCES RELATIVE ${CMAKE_CURRENT_SOURCE_DIR} *.cpp)
 
 add_format_target(misc_tools_transport_format SOURCES)
-add_lint_target(misc_tools_transport_lint gnu++03 SOURCES)
+add_lint_target(misc_tools_transport_lint gnu++17 SOURCES)
 
 foreach(SOURCE ${SOURCES})
   get_filename_component(LABEL ${SOURCE} NAME_WE)

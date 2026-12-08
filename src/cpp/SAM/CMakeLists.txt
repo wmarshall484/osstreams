@@ -24,7 +24,7 @@ include_directories(
 file(GLOB SOURCES RELATIVE ${CMAKE_CURRENT_SOURCE_DIR} *.cpp *.h)
 
 add_format_target(sam_format SOURCES)
-add_lint_target(sam_lint gnu++03 SOURCES)
+add_lint_target(sam_lint gnu++17 SOURCES)
 
 set(LTOP_SOURCES
   LogicalToPhysical.cpp LogicalToPhysical.h

@@ -26,7 +26,7 @@ add_format_target(spl_runtime_serialization_format SOURCES)
 # I have no idea how that can even compile and clang-tidy chokes on it. If
 # someone solves this, please uncomment the line below:
 #
-# add_lint_target(spl_runtime_serialization_lint gnu++03 SOURCES)
+# add_lint_target(spl_runtime_serialization_lint gnu++17 SOURCES)
 #
 
 add_library(spl_runtime_serialization OBJECT ${SOURCES})

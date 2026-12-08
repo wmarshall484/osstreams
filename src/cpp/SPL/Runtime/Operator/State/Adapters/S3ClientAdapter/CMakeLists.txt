@@ -21,6 +21,6 @@ include_directories(${AWSSDKCPP_INCLUDE_DIRS})
 file(GLOB SOURCES RELATIVE ${CMAKE_CURRENT_SOURCE_DIR} *.cpp *.h)
 
 add_format_target(spl_runtime_operator_state_adapters_s3_format SOURCES)
-add_lint_target(spl_runtime_operator_state_adapters_s3_lint gnu++11 SOURCES)
+add_lint_target(spl_runtime_operator_state_adapters_s3_lint gnu++17 SOURCES)
 
 add_library(spl_runtime_operator_state_adapters_s3 OBJECT ${SOURCES})
