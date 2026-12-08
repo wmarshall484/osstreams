@@ -249,7 +249,8 @@ void SymbolReader::processToggleFile(const string& argv_0, const string& filenam
     */
 
     char argv_0_buffer[4096];
-    strncpy(argv_0_buffer, argv_0.c_str(), 4096);
+    strncpy(argv_0_buffer, argv_0.c_str(), sizeof(argv_0_buffer) - 1);
+    argv_0_buffer[sizeof(argv_0_buffer) - 1] = '\0';
     char* argv_0_ptr = basename(argv_0_buffer);
 
     ifstream f(filename.c_str());

@@ -24,6 +24,7 @@
 #include <sstream>
 #include <string>
 #include <array>
+#include <cstdlib>
 #include <vector>
 
 namespace SPL {
@@ -93,6 +94,13 @@ class DLL_PUBLIC ZeroStreamWatermarkReceiver
     ~ZeroStreamWatermarkReceiver() {}
 
     Watermark receive(Punctuation const& punct, uint32_t iportIndex); // C++11 override
+
+    // Not used, since receive() is overridden; WatermarkReceiverBase refers to
+    // them, and its own versions would call themselves.
+    WmEntryType& storage(size_t i) { std::abort(); } // there is no storage
+    WmEntryType* find(ConnectionId const& sid) { return NULL; }
+    void sortStorage() {}
+    Watermark const& getMinWatermark() const { return wmIn_; }
 };
 
 /// @brief WatermarkReceiver specialization for single input stream.

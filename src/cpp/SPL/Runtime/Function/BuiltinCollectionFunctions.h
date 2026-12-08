@@ -1024,7 +1024,7 @@ inline SPL::int32 findLast(const SPL::list<T>& values, const T& item, const SPL:
     if (last >= values.size()) {
         last = values.size() - 1;
     }
-    for (size_t i = last; i >= 0; --i) {
+    for (size_t i = last;; --i) {
         if (values[i] == item) {
             return static_cast<SPL::int32>(i);
         }
@@ -1050,7 +1050,7 @@ inline SPL::int32 findLast(const SPL::blist<T, N>& values, const T& item, const 
     if (last >= values.size()) {
         last = values.size() - 1;
     }
-    for (size_t i = last; i >= 0; --i) {
+    for (size_t i = last;; --i) {
         if (values[i] == item) {
             return static_cast<SPL::int32>(i);
         }
@@ -1191,7 +1191,7 @@ inline SPL::int32 findLastOf(const SPL::list<T>& values,
     if (last >= values.size()) {
         last = values.size() - 1;
     }
-    for (size_t i = last; i >= 0; --i) {
+    for (size_t i = last;; --i) {
         if (cache.has(static_cast<T>(values[i]))) {
             return static_cast<SPL::int32>(i);
         }
@@ -1220,7 +1220,7 @@ inline SPL::int32 findLastOf(const SPL::blist<T, N>& values,
     if (last >= values.size()) {
         last = values.size() - 1;
     }
-    for (size_t i = last; i >= 0; --i) {
+    for (size_t i = last;; --i) {
         if (cache.has(static_cast<T>(values[i]))) {
             return static_cast<SPL::int32>(i);
         }
@@ -1249,7 +1249,7 @@ inline SPL::int32 findLastOf(const SPL::list<T>& values,
     if (last >= values.size()) {
         last = values.size() - 1;
     }
-    for (size_t i = last; i >= 0; --i) {
+    for (size_t i = last;; --i) {
         if (cache.has(static_cast<T>(values[i]))) {
             return static_cast<SPL::int32>(i);
         }
@@ -1278,7 +1278,7 @@ inline SPL::int32 findLastOf(const SPL::blist<T, N>& values,
     if (last >= values.size()) {
         last = values.size() - 1;
     }
-    for (size_t i = last; i >= 0; --i) {
+    for (size_t i = last;; --i) {
         if (cache.has(static_cast<T>(values[i]))) {
             return static_cast<SPL::int32>(i);
         }
@@ -1419,7 +1419,7 @@ inline SPL::int32 findLastNotOf(const SPL::list<T>& values,
     if (last >= values.size()) {
         last = values.size() - 1;
     }
-    for (size_t i = last; i >= 0; --i) {
+    for (size_t i = last;; --i) {
         if (!cache.has(static_cast<T>(values[i]))) {
             return static_cast<SPL::int32>(i);
         }
@@ -1448,7 +1448,7 @@ inline SPL::int32 findLastNotOf(const SPL::blist<T, N>& values,
     if (last >= values.size()) {
         last = values.size() - 1;
     }
-    for (size_t i = last; i >= 0; --i) {
+    for (size_t i = last;; --i) {
         if (!cache.has(static_cast<T>(values[i]))) {
             return static_cast<SPL::int32>(i);
         }
@@ -1477,7 +1477,7 @@ inline SPL::int32 findLastNotOf(const SPL::list<T>& values,
     if (last >= values.size()) {
         last = values.size() - 1;
     }
-    for (size_t i = last; i >= 0; --i) {
+    for (size_t i = last;; --i) {
         if (!cache.has(static_cast<T>(values[i]))) {
             return static_cast<SPL::int32>(i);
         }
@@ -1506,7 +1506,7 @@ inline SPL::int32 findLastNotOf(const SPL::blist<T, N>& values,
     if (last >= values.size()) {
         last = values.size() - 1;
     }
-    for (size_t i = last; i >= 0; --i) {
+    for (size_t i = last;; --i) {
         if (!cache.has(static_cast<T>(values[i]))) {
             return static_cast<SPL::int32>(i);
         }
@@ -2153,7 +2153,7 @@ inline SPL::list<T> reverse(const SPL::list<T>& values)
 {
     SPL::list<T> res;
     res.reserve(values.size());
-    for (size_t i = values.size() - 1; i >= 0; --i) {
+    for (size_t i = values.size() - 1;; --i) {
         res.push_back(values[i]);
         if (i == 0) {
             break;
@@ -2169,7 +2169,7 @@ template<class T, int32_t N>
 inline SPL::blist<T, N> reverse(const SPL::blist<T, N>& values)
 {
     SPL::blist<T, N> res;
-    for (size_t i = values.size() - 1; i >= 0; --i) {
+    for (size_t i = values.size() - 1;; --i) {
         res.push_back(values[i]);
         if (i == 0) {
             break;

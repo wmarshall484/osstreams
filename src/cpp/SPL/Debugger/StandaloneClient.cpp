@@ -1191,12 +1191,13 @@ bool StandaloneClient::queryUser()
      */
     cout << flush;
     char* inputLine;
+    static char quitCommand[] = "q";
     if ((inputLine = gl_get_line(_gl, "(sdb) ", NULL, -1)) == NULL) {
         GlReturnStatus rc = gl_return_status(_gl);
         if (rc == GLR_SIGNAL) {
             if (_probePointServices.isStandaloneApplication()) {
                 cout << "quitting SDB" << endl << flush;
-                strcpy(inputLine, "q");
+                inputLine = quitCommand; // was strcpy() through the NULL pointer
             } else {
                 return false; // Stop running debugger
             }

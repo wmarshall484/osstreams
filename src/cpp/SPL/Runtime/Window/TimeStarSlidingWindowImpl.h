@@ -169,6 +169,10 @@ class TimeStarSlidingWindowImpl
         return oldest;
     }
 
+    // Keep the insert(Punctuation const&) override visible next to this
+    // helper, which would otherwise hide it.
+    using SlidingWindowImpl<T, G, D, S>::insert;
+
     void insert(DataType& gdata, TupleType const& tuple, PartitionType const& partition)
     {
         // sliding windows with time based eviction policies

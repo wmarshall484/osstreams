@@ -821,8 +821,9 @@ namespace SPL
             ConstMapIterator bit = o->getBeginIterator();
             ConstMapIterator eit = o->getEndIterator();
             for(ConstMapIterator it = bit; it!=eit; ++it) {
-                const key_type & k = (*it).first;
-                const data_type & d = (*it).second;
+                std::pair<ConstValueHandle, ConstValueHandle> const kd = *it;
+                const key_type & k = kd.first;
+                const data_type & d = kd.second;
                 insert(std::make_pair(k,d));
             }
         }

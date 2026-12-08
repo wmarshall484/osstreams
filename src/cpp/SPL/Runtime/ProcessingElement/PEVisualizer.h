@@ -85,7 +85,10 @@ class PEVisualizer : public Thread
     struct Item
     {
         Item()
-          : _tuple(NULL)
+          : _channel(0)
+          , _tupleSeq(0)
+          , _tuple(NULL)
+          , _buffer(NULL)
         {}
         Item(const std::vector<uint64_t>& viewIds,
              int32_t channel,
@@ -97,6 +100,7 @@ class PEVisualizer : public Thread
           , _allChannels(allChannels)
           , _tupleSeq(tupleSeq)
           , _tuple(tuple.clone())
+          , _buffer(NULL)
         {}
 
         Item(const std::vector<uint64_t>& viewIds,

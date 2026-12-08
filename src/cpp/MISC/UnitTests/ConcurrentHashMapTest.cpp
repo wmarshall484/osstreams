@@ -58,7 +58,7 @@ class TestKey
 {
   public:
     TestKey()
-      : key1_(std::numeric_limits<uint64_t>::max())
+      : key1_(std::numeric_limits<unsigned int>::max())
       , key2_("")
     {}
     TestKey(int k1, std::string k2)
