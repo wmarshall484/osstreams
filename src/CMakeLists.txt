@@ -129,6 +129,21 @@ if(CMAKE_CXX_COMPILER_ID STREQUAL "GNU")
   endif()
 endif()
 
+#
+# Ubuntu's GCC hardens code by default (_FORTIFY_SOURCE=3, stack protector,
+# stack clash protection, CET). The GCC of the legacy toolchain did not. Turn
+# these off so that the code is generated as in the legacy build; adopting them
+# is a separate change, to be measured.
+#
+if(CMAKE_CXX_COMPILER_ID STREQUAL "GNU" AND
+   CMAKE_CXX_COMPILER_VERSION VERSION_GREATER_EQUAL "8")
+  set(LEGACY_CODEGEN_FLAGS "-U_FORTIFY_SOURCE -fno-stack-protector")
+  set(LEGACY_CODEGEN_FLAGS "${LEGACY_CODEGEN_FLAGS} -fno-stack-clash-protection")
+  set(LEGACY_CODEGEN_FLAGS "${LEGACY_CODEGEN_FLAGS} -fcf-protection=none")
+  set(CMAKE_C_FLAGS "${CMAKE_C_FLAGS} ${LEGACY_CODEGEN_FLAGS}")
+  set(CMAKE_CXX_FLAGS "${CMAKE_CXX_FLAGS} ${LEGACY_CODEGEN_FLAGS}")
+endif()
+
 set(CMAKE_CXX_FLAGS_DEBUG "-ggdb -g3 -O0")
 set(CMAKE_CXX_FLAGS_RELEASE "-O3")
 set(CMAKE_CXX_FLAGS_RELWITHDEBINFO "-ggdb -g3 -O3")
