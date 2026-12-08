@@ -181,7 +181,7 @@ class Utility
         const std::string* find(const std::string& key) const;
 
       private:
-        std::tr1::unordered_map<std::string, std::string> _map;
+        std::unordered_map<std::string, std::string> _map;
         std::string _shortDescription;
         std::string _longDescription;
     };

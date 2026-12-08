@@ -262,7 +262,7 @@ class DLL_PUBLIC PoolCollection
 
   private:
     std::vector<OnePool> _pools;
-    std::tr1::unordered_map<std::string, uint32_t> _nameToIndex;
+    std::unordered_map<std::string, uint32_t> _nameToIndex;
     friend class PoolPopulator;
 };
 };

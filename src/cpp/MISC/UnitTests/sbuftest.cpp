@@ -29,7 +29,6 @@
 
 using namespace icu;
 using namespace std;
-using namespace std::tr1;
 
 UTILS_NAMESPACE_USE
 

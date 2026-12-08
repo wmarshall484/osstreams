@@ -57,7 +57,7 @@ public:
 private:
    void initializeFileCreationTimes();
 
-   typedef std::tr1::unordered_map<std::string, timespec> FileInfoMapType;
+   typedef std::unordered_map<std::string, timespec> FileInfoMapType;
    FileInfoMapType _fileCreationTimes;
    Metric &_numDirectoryScans;
    Mutex _mutex;

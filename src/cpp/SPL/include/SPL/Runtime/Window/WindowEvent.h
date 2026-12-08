@@ -29,7 +29,7 @@
 #include <deque>
 #include <vector>
 #include <list>
-#include <tr1/unordered_map>
+#include <unordered_map>
 #include <stdint.h>
 #include <stddef.h>
 #endif /*DOXYGEN_SKIP_FOR_USERS*/
@@ -46,7 +46,7 @@ namespace SPL
     /// Inherit from this class and override select methods to handle window
     /// events you are interested in.
     template <class T, class G=int32_t, class D=std::deque<T>,
-              class S=std::tr1::unordered_map<G, D> >
+              class S=std::unordered_map<G, D> >
     class WindowEvent {
     public:
         typedef T TupleType; //!< tuple type

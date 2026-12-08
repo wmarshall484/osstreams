@@ -393,7 +393,7 @@ class DLL_PUBLIC MakeToolkit
         bool nothingToDo() const;
         int uriIndex(const std::string& uri);
         int fileUriIndex(const std::string& fileName);
-        typedef std::tr1::unordered_map<NameLocation, std::string> NameLoc;
+        typedef std::unordered_map<NameLocation, std::string> NameLoc;
         bool checkName(const std::string& namespaceName,
                        const std::string& fileName,
                        NameLoc& map,
@@ -414,7 +414,7 @@ class DLL_PUBLIC MakeToolkit
             NameLoc _allNames;
         };
 
-        typedef std::tr1::unordered_map<std::string, NSInfo> NSMap;
+        typedef std::unordered_map<std::string, NSInfo> NSMap;
         NSMap _map;
         bool _inComposite;
         NameLoc _currentCompositeNames;
@@ -434,7 +434,7 @@ class DLL_PUBLIC MakeToolkit
         boost::filesystem::path _file;
 
         // Map for URIs
-        typedef std::tr1::unordered_map<std::string, int> URITableType;
+        typedef std::unordered_map<std::string, int> URITableType;
         URITableType _uriTable;
     };
 
@@ -512,7 +512,7 @@ class DLL_PUBLIC MakeToolkit
     // All the collected information about each namespace
     NameSpaces _namespaces;
 
-    typedef std::tr1::unordered_map<std::string, std::string> NameSpaceMapType;
+    typedef std::unordered_map<std::string, std::string> NameSpaceMapType;
     NameSpaceMapType _namespacePathMap;
 
     bool checkAndFixupNamespacePath(const boost::filesystem::path& path,

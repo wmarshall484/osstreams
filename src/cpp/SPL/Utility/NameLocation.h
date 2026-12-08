@@ -19,7 +19,7 @@
 
 #include <boost/filesystem/path.hpp>
 #include <string>
-#include <tr1/functional_hash.h>
+#include <functional>
 #include <typeinfo>
 
 namespace SPL {
@@ -44,7 +44,6 @@ class NameLocation
 }
 
 namespace std {
-namespace tr1 {
 template<>
 struct hash<SPL::NameLocation>
 {
@@ -54,6 +53,5 @@ struct hash<SPL::NameLocation>
         return myhash(n.name());
     }
 };
-}
 }
 #endif /*SPL_NAMELOCATION_H*/

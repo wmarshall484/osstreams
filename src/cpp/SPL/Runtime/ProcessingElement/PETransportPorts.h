@@ -230,7 +230,7 @@ class PETransportOPort
         uint64_t _peId, _portId;
     };
 
-    typedef std::tr1::unordered_map<std::string, FilterInfo> FilterMap;
+    typedef std::unordered_map<std::string, FilterInfo> FilterMap;
     typedef std::vector<Distillery::DataSender::ConnectionId> ConnectionIdVector;
 
     FilterMap filters_;

@@ -588,7 +588,7 @@ namespace SPL
             template<typename Archive> void save(Archive & ar) const { ar << _set; }
             template<typename Archive> void load(Archive & ar) { ar >> _set; }
 
-            std::tr1::unordered_set<AttributeType> _set;
+            std::unordered_set<AttributeType> _set;
         };
 
         /// Result: list of all distinct expressions
@@ -606,7 +606,7 @@ namespace SPL
                     list.push_back(*it);
                 return list;
             }
-            typedef std::tr1::unordered_set<AttributeType> SetType;
+            typedef std::unordered_set<AttributeType> SetType;
             const SetType& set() const { return _set; }
 
         private:
@@ -657,7 +657,7 @@ namespace SPL
             template<typename Archive> void save(Archive & ar) const { ar << _map; }
             template<typename Archive> void load(Archive & ar) { ar >> _map; }
 
-            typedef std::tr1::unordered_map<AttributeType, uint64_t> MapType;
+            typedef std::unordered_map<AttributeType, uint64_t> MapType;
             MapType _map;
             D const * _dcol; // not serialized
         };
@@ -761,7 +761,7 @@ namespace SPL
         public:
             CollectArgMinMax() : _first(true) {}
 
-            typedef std::tr1::unordered_set<typename ResultType::value_type> SetType;
+            typedef std::unordered_set<typename ResultType::value_type> SetType;
             const ResultType operator ()() const
             {
                 ResultType list;

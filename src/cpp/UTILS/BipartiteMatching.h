@@ -22,7 +22,7 @@
 #ifndef BIPARTITEMATCHING_H
 #define BIPARTITEMATCHING_H
 
-#include <tr1/unordered_map>
+#include <unordered_map>
 
 #include <UTILS/BipartiteGraph.h>
 #include <UTILS/UTILSTypes.h>
@@ -48,7 +48,7 @@ class BipartiteMatching : public BipartiteGraph
     /// Defaults to lhs
     /// @param Side of matching to return (LHS or RHS)
     /// @return Map of edges representing matching.
-    const std::tr1::unordered_map<int, int>& getMatching(int side) const;
+    const std::unordered_map<int, int>& getMatching(int side) const;
 
     /// getStatus - returns status
     bool getStatus();
@@ -73,10 +73,10 @@ class BipartiteMatching : public BipartiteGraph
     // lhs_match is a map:
     // lhs_match(i,j) is the element in rhs that is in the solution for
     // lhs[i]
-    std::tr1::unordered_map<int, int> lhs_match;
+    std::unordered_map<int, int> lhs_match;
 
     // similarly for rhs_match
-    std::tr1::unordered_map<int, int> rhs_match;
+    std::unordered_map<int, int> rhs_match;
 };
 
 UTILS_NAMESPACE_END

@@ -28,7 +28,6 @@
 #include <ostream>
 
 using namespace std;
-using namespace std::tr1;
 using namespace SPL;
 
 #define BINOP(R, FCN, T)                                                                           \

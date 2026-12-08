@@ -22,12 +22,10 @@
 
 using namespace SPL;
 using namespace std;
-using namespace tr1;
 
 template class Singleton<StreamsUseDef>; // Explicitly instatiate the singleton code here
 
 namespace std {
-namespace tr1 {
 size_t hash<SPL::StreamUseDefLocation>::operator()(const SPL::StreamUseDefLocation& l) const
 {
     hash<uint32_t> h;
@@ -36,7 +34,6 @@ size_t hash<SPL::StreamUseDefLocation>::operator()(const SPL::StreamUseDefLocati
     r = 37 * r + h(l.getPort());
     r = 37 * r + h(l.getPortType());
     return r;
-}
 }
 }
 

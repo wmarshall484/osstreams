@@ -1223,7 +1223,7 @@ void ExpressionTypeFinder::visitOpInvokeOutput(AstNode& ast)
     OpInvokeOutputSym& sym = astSymbol(ast).as<OpInvokeOutputSym>();
     AstNode& labelAst = AST::opInvokeOutput::id(ast);
     RootTyp const& labelTyp = astSymbol(labelAst).type();
-    std::tr1::unordered_set<std::string> attributeNames;
+    std::unordered_set<std::string> attributeNames;
     for (int i = 0, n = AST::opInvokeOutput::exprCount(ast); i < n; i++) {
         AstNode& exprAst = AST::opInvokeOutput::expr(ast, i);
         AstNode& lhsAst = AST::infixExpr::lhs(exprAst);

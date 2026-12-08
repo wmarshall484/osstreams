@@ -407,7 +407,6 @@ typedef std::string RString;   // original/old definition of base class
 #ifndef DOXYGEN_SKIP_FOR_USERS
 // Hashability requirements
 namespace std {
-    namespace tr1 {
         template<>
         struct hash<SPL::rstring> {
             inline size_t operator()(const SPL::rstring& s) const
@@ -418,7 +417,6 @@ namespace std {
             inline size_t operator()(const SPL::ustring& s) const
             { return s.hashCode(); }
         };
-    }
 }
 #endif /* DOXYGEN_SKIP_FOR_USERS */
 

@@ -24,7 +24,6 @@
 
 using namespace SPL;
 using namespace std;
-using namespace std::tr1;
 
 uint32_t PoolCollection::defaultPoolIndex = 0;
 std::string PoolCollection::defaultPoolName = "$default";

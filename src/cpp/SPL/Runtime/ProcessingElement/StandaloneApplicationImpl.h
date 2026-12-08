@@ -163,10 +163,10 @@ class StandaloneApplicationImpl : public Distillery::DistilleryApplication
     Distillery::debug::Tracer* _appLogger;
     Distillery::debug::Logger* _logLogger;
     SPL::list<rstring> _rawArgs; // raw arguments that are specified
-    std::tr1::unordered_set<std::string> _jvmArgs;
+    std::unordered_set<std::string> _jvmArgs;
     std::vector<std::string> _finalVMArgs;
-    std::tr1::unordered_set<std::string> _requiredArgs; // names of required args
-    std::tr1::unordered_map<std::string, std::string>
+    std::unordered_set<std::string> _requiredArgs; // names of required args
+    std::unordered_map<std::string, std::string>
       _optionalArgs; // names/values of optional args
     std::vector<std::pair<std::string, std::string> > _namedArgValues; // values of named args
     std::auto_ptr<xmlns::prod::streams::application::v4200::applicationSetType> _applicationSet;

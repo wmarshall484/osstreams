@@ -451,7 +451,7 @@ void Document::genTypedefs(ofstream& ostr,
                            bool isSkeleton) const
 {
     const TypeList& typeList = SAXHandler::instance().typeList();
-    std::tr1::unordered_set<string> typesFound;
+    std::unordered_set<string> typesFound;
     StringList typedefs;
 
     // For each trigger, scan the set of types and see if they are within the trigger hierarchy
@@ -462,7 +462,7 @@ void Document::genTypedefs(ofstream& ostr,
             const ElementType& type = *typeList[j];
             if (type.triggeredBy(trigger)) {
                 typedefFound = true;
-                std::tr1::unordered_set<string>::const_iterator it =
+                std::unordered_set<string>::const_iterator it =
                   typesFound.find(type.typeName());
                 if (it == typesFound.end()) {
                     typesFound.insert(type.typeName());

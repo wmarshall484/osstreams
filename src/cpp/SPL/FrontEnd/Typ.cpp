@@ -45,7 +45,7 @@ using namespace std;
 
 RootTyp const& RootTyp::fromRuntimeRepresentation(Meta::BaseType const& btype)
 {
-    typedef std::tr1::unordered_map<uintptr_t, boost::shared_ptr<RootTyp const> > Map;
+    typedef std::unordered_map<uintptr_t, boost::shared_ptr<RootTyp const> > Map;
     static Map map;
     uintptr_t ptr = reinterpret_cast<uintptr_t>(&btype);
     Map::iterator it = map.find(ptr);
@@ -176,7 +176,7 @@ bool TypeFormal::equals(RootTyp const& other) const
 
 size_t TypeFormal::hash() const
 {
-    std::tr1::hash<std::string> stringHash;
+    std::hash<std::string> stringHash;
     const size_t hf = (size_t)getFunction();
     const size_t hs = stringHash(getIdentifier());
     return 1901 * hf + 1759 * hs;
@@ -202,7 +202,7 @@ bool BoundsFormal::equals(BoundsFormal const& other) const
 
 size_t BoundsFormal::hash() const
 {
-    std::tr1::hash<std::string> stringHash;
+    std::hash<std::string> stringHash;
     const size_t hf = (size_t)getFunction();
     const size_t hs = stringHash(getIdentifier());
     return hf + 2791 * hs;
@@ -536,7 +536,7 @@ bool EnumTyp::equals(RootTyp const& other) const
 
 size_t EnumTyp::hash() const
 {
-    std::tr1::hash<std::string> stringHash;
+    std::hash<std::string> stringHash;
     size_t result = 4201;
     for (int i = 0, n = _values.size(); i < n; i++) {
         result = 3 * result + stringHash(_values.at(i));
@@ -587,7 +587,7 @@ size_t XMLTyp::hash() const
 {
     size_t sh = 0;
     if (!_schema.empty()) {
-        std::tr1::hash<std::string> stringHash;
+        std::hash<std::string> stringHash;
         sh = stringHash(_schema);
     }
     return 1009 + sh;
@@ -680,7 +680,7 @@ bool TupleTyp::equals(RootTyp const& other) const
 
 size_t TupleTyp::hash() const
 {
-    std::tr1::hash<std::string> stringHash;
+    std::hash<std::string> stringHash;
     size_t result = 2843;
     for (int i = 0, n = getNumberOfAttributes(); i < n; i++) {
         result = 3 * result + 5 * stringHash(getAttributeName(i)) + 7 * getAttributeType(i).hash();

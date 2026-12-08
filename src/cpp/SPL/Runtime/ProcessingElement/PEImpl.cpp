@@ -83,7 +83,6 @@ using namespace Distillery;
 using namespace Streams;
 using namespace AADL;
 using namespace std;
-using namespace std::tr1;
 namespace bf = boost::filesystem;
 
 template class Singleton<SPL::PEImpl>; // explicitly instantiate the singleton here

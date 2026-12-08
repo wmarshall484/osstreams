@@ -47,7 +47,7 @@ namespace SPL {
  * Example: <tt> TimeIntervalWindow<TupleType, PartitionType, DataType, StorageType> </tt>
  *
  * @tparam T  type of the tuples stored in the window.  The %SPL operators
- *            which use event time windows use <tt>std::tr1::shared_ptr<Tuple></tt>,
+ *            which use event time windows use <tt>std::shared_ptr<Tuple></tt>,
  *            so the system does not have to create separate copies for tuples
  *            which are assigned to overlapping window time intervals.
  * @tparam G  type of the window partition specifier - the default value is
@@ -71,7 +71,7 @@ namespace SPL {
  * A tuple may be inserted into one or more %TimeIntervalWindowPane instances.
  *
  * Clients must create windows of shared pointers to tuples (for example
- * <tt> TimeIntervalWindow<std::tr1::shared_ptr<Tuple> ></tt>), in order
+ * <tt> TimeIntervalWindow<std::shared_ptr<Tuple> ></tt>), in order
  * for the system to not create tuple copies for overlapping window panes.</p>
  *
  * Clients can register event handlers for the following
@@ -88,7 +88,7 @@ namespace SPL {
  * @since IBM Streams Version 4.3.0
  */
 template <typename T, typename G=int32_t, typename D=std::deque<T>,
-    typename S=std::tr1::unordered_map<G, D> >
+    typename S=std::unordered_map<G, D> >
 class TimeIntervalWindow : public Window<T,G,D,S>, public WatermarkConsumer {
   typedef Window<T,G,D,S> BaseClass;
 

@@ -29,7 +29,7 @@
 #include <boost/scoped_ptr.hpp>
 #include <stdint.h>
 #include <string>
-#include <tr1/unordered_set>
+#include <unordered_set>
 
 namespace SPL {
 /// Forward declaration
@@ -54,7 +54,7 @@ class DLL_PUBLIC CheckpointCleaner : private boost::noncopyable
     /// @throws DataStoreException if the names cannot be obtained
     void getCkptStoreEntryNames(const std::string& domainID,
                                 const std::string& instanceID,
-                                std::tr1::unordered_set<std::string>& ckptStoreEntryNames);
+                                std::unordered_set<std::string>& ckptStoreEntryNames);
 
     /// Delete the given Checkpoint Data Store Entry
     /// @param ckptStoreEntryName name of the Checkpoint Data Store Entr to be deleted

@@ -41,7 +41,6 @@
 
 using namespace SPL;
 using namespace std;
-using namespace std::tr1;
 
 typedef PEModel::tupleTypes_type::tupleType_type AADLTupleType;
 typedef PEModel::tupleTypes_type::tupleType_sequence AADLTupleTypes;

@@ -65,7 +65,7 @@ std::ostream& StringSourceLocation::printExtra(std::ostream& os) const
 // .................................................................
 size_t SourceLocationHash::operator()(SourceLocation const* x) const
 {
-    assert(NULL != x); // using pointers, because std::tr1::unordered_set doesn't support references
+    assert(NULL != x); // using pointers, because std::unordered_set doesn't support references
     size_t baseHash = x->fileNameIdx() + 983 * x->line() + 631 * x->column();
     StringSourceLocation const* const sx = dynamic_cast<StringSourceLocation const*>(x);
     return baseHash + (NULL == sx ? 0 : 823 * sx->sourceStringIdx());
@@ -74,7 +74,7 @@ size_t SourceLocationHash::operator()(SourceLocation const* x) const
 bool SourceLocationEquals::operator()(SourceLocation const* x, SourceLocation const* y) const
 {
     assert(NULL != x &&
-           NULL != y); // using pointers, because std::tr1::unordered_set doesn't support references
+           NULL != y); // using pointers, because std::unordered_set doesn't support references
     bool baseEquals =
       x->fileNameIdx() == y->fileNameIdx() && x->line() == y->line() && x->column() == y->column();
     StringSourceLocation const* const sx = dynamic_cast<StringSourceLocation const*>(x);

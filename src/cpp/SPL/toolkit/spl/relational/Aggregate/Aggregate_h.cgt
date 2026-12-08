@@ -92,7 +92,7 @@
                            ($isProjOptimized ? "ProjectedTupleType*" : "IPort0Type*");
     if ($window->isTimeInterval()) {
       $windowTupleType =~ s/\*$//; # remove trailing * if present
-      $windowTupleType = "std::tr1::shared_ptr<" . $windowTupleType . "> ";
+      $windowTupleType = "std::shared_ptr<" . $windowTupleType . "> ";
     }
 
     ## END: projection change
@@ -126,7 +126,7 @@
     ## END: projection change
     if ($window->isTimeInterval()) {
       $inputCppType =~ s/\*$//; # remove trailing * if present
-      $inputCppType = "std::tr1::shared_ptr<" . $inputCppType . "> ";
+      $inputCppType = "std::shared_ptr<" . $inputCppType . "> ";
     }
 
     my $windowEventCppFullType = ($partitionByParam)
@@ -227,7 +227,7 @@ private:
     WindowType _window;
     Mutex    _mutex;
 <%if (!$window->isTumbling() && $aggregateIncompleteWindows eq "false"){%>
-    std::tr1::unordered_set<WindowEventType::PartitionType> _windowFull;
+    std::unordered_set<WindowEventType::PartitionType> _windowFull;
 <%}%>
     Metric& _partitionCount;
     <%if ($isInConsistentRegion) {%>ConsistentRegionContext * const _crContext;<%}%>

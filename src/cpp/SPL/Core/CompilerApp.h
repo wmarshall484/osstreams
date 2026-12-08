@@ -64,7 +64,7 @@ class DLL_PUBLIC CompilerApp
     Config::TransportKind getDefaultTransport() { return _defaultTransport; }
 
     // Map from name/version to filename for provtool
-    typedef std::tr1::unordered_map<std::string, std::string> ProvisionMap;
+    typedef std::unordered_map<std::string, std::string> ProvisionMap;
 
     /// Return the toolkit/version to filename mapping
     /// @return name/version mapping to filename
@@ -80,7 +80,7 @@ class DLL_PUBLIC CompilerApp
 
     void compile();
     void collectUsedTypes(const UsedOperatorInvocations& usedOps,
-                          std::tr1::unordered_map<std::string, const RootTyp*>& usedTypes);
+                          std::unordered_map<std::string, const RootTyp*>& usedTypes);
     void loadToolkits();
     bool locateInputFile();
     std::string checkStreamsInstallation();

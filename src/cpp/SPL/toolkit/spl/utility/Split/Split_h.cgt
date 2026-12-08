@@ -32,7 +32,7 @@ public:
     virtual void process(Punctuation const & punct, uint32_t port);
 <%if ($key) {%>
 private:
-    typedef std::tr1::unordered_map<<%=$keyType%>, std::vector<int64_t> > MapType;
+    typedef std::unordered_map<<%=$keyType%>, std::vector<int64_t> > MapType;
     MapType _Map;
     std::vector<int64_t> _Default;
     bool _hasDefault;

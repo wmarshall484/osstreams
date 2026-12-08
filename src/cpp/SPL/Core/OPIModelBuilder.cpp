@@ -49,7 +49,6 @@
 #include <sstream>
 
 using namespace std;
-using namespace std::tr1;
 using namespace SPL;
 using namespace Operator::Instance;
 using namespace Tuple_;

@@ -23,7 +23,7 @@ namespace SPL {
 class CompilerConfiguration;
 class Expression;
 
-typedef std::tr1::unordered_map<std::string, ExpressionValue*> ValueTableType;
+typedef std::unordered_map<std::string, ExpressionValue*> ValueTableType;
 
 std::ostream& operator<<(std::ostream& ostr, const ValueTableType& vt);
 

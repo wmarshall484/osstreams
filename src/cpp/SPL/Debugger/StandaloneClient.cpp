@@ -42,7 +42,6 @@
 
 using namespace SPL;
 using namespace std;
-using namespace std::tr1;
 
 UTILS_NAMESPACE_USE
 DEBUG_NAMESPACE_USE

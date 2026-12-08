@@ -683,7 +683,7 @@ void NameDefFinder::visitEnumType(AstNode& ast)
     }
     EnumTypeSym& typeSym = *new EnumTypeSym(newLoc(ast), NULL, outerScope, EnumTypeSym::type(ast));
 
-    std::tr1::unordered_set<EnumTypeSym*> enumTypes;
+    std::unordered_set<EnumTypeSym*> enumTypes;
 
     // See if we already have an equivalent enum already in existence
     for (int i = 0, iEnd = outerScope->size(); i != iEnd; ++i) {
@@ -695,7 +695,7 @@ void NameDefFinder::visitEnumType(AstNode& ast)
 
     EnumTypeSym* matchingEnum = NULL;
     if (enumTypes.size() > 0) {
-        for (std::tr1::unordered_set<EnumTypeSym*>::const_iterator it = enumTypes.begin(),
+        for (std::unordered_set<EnumTypeSym*>::const_iterator it = enumTypes.begin(),
                                                                    itEnd = enumTypes.end();
              it != itEnd; ++it) {
             EnumTypeSym& es = **it;

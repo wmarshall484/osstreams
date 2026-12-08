@@ -43,11 +43,11 @@ class ApplicationModel
 
     /// Return the names of the operators in this application
     /// @param names output set of operator names
-    void getOperatorNames(std::tr1::unordered_set<std::string>& names) const;
+    void getOperatorNames(std::unordered_set<std::string>& names) const;
 
     /// Return the operators in this application
     /// @param ops map of operator names to Operator ptr
-    void getOperators(std::tr1::unordered_map<std::string, OperatorImpl*>& ops) const;
+    void getOperators(std::unordered_map<std::string, OperatorImpl*>& ops) const;
 
     /// Given an operator name return the operator's properties, or if
     /// the operator with that name is not defined, return NULL.

@@ -90,7 +90,7 @@ class SymbolTable : public Singleton<SymbolTable>
     void initIntrinsicScope();
     void initScope(Scope* scope, const char** names);
     typedef std::vector<AstNode*> AstNodeList;
-    typedef std::tr1::unordered_map<std::string, AstNodeList*> BundleMapper;
+    typedef std::unordered_map<std::string, AstNodeList*> BundleMapper;
     BundleMapper _bundleMapper;
     FunctionHeadSym* _getToolkitDirectorySym;
 

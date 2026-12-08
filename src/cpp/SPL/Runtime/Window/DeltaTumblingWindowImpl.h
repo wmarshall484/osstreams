@@ -24,7 +24,7 @@ class DeltaTumblingWindowImpl : public TumblingWindowImpl<T, G, D, S>
 {
   public:
 #include "TumblingTypedefs.h"
-    typedef typename std::tr1::unordered_map<PartitionType, TupleType>::const_iterator
+    typedef typename std::unordered_map<PartitionType, TupleType>::const_iterator
       PartitionTupleMapConstIterator;
 
     DeltaTumblingWindowImpl(WindowType& window)
@@ -53,7 +53,7 @@ class DeltaTumblingWindowImpl : public TumblingWindowImpl<T, G, D, S>
 
         if (this->isUsingSummarization()) { // not keeping the tuples
             // eviction
-            typename std::tr1::unordered_map<PartitionType, TupleType>::iterator it =
+            typename std::unordered_map<PartitionType, TupleType>::iterator it =
               oldestTuples_.find(partition);
             if (it != oldestTuples_.end()) {
                 TupleType const& oldest = it->second;
@@ -113,7 +113,7 @@ class DeltaTumblingWindowImpl : public TumblingWindowImpl<T, G, D, S>
         for (PartitionTupleMapConstIterator it = oldestTuples_.begin(); it != oldestTuples_.end();
              ++it) {
             PartitionType const partition = it->first;
-            result ^= std::tr1::hash<PartitionType>()(partition);
+            result ^= std::hash<PartitionType>()(partition);
             // XXX We don't hash tuples
         }
         return result;
@@ -181,7 +181,7 @@ class DeltaTumblingWindowImpl : public TumblingWindowImpl<T, G, D, S>
 
   private:
     DeltaWindowPolicyBase<TupleType> const* evictionPolicy_;
-    std::tr1::unordered_map<PartitionType, TupleType> oldestTuples_;
+    std::unordered_map<PartitionType, TupleType> oldestTuples_;
 
     void initialize(WindowType& window)
     {

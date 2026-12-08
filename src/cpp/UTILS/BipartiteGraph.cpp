@@ -15,7 +15,7 @@
  */
 
 #include <ostream>
-#include <tr1/unordered_set>
+#include <unordered_set>
 #include <vector>
 
 #include <UTILS/UTILSTypes.h>
@@ -25,7 +25,6 @@
 
 UTILS_NAMESPACE_USE
 using namespace std;
-using namespace std::tr1;
 
 // Constructor(n1,n2) - constructs an empty bipartite graph.
 // with n1 elements on the lhs, and n2 on the rhs

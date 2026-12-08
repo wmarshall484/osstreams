@@ -30,7 +30,6 @@
 #include <vector>
 
 UTILS_NAMESPACE_USE
-using namespace std::tr1;
 using namespace SPL;
 
 // @return a string value of the field definition as "name : type"

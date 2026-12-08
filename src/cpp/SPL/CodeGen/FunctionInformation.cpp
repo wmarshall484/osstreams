@@ -35,7 +35,6 @@
 
 using namespace SPL;
 using namespace std;
-using namespace std::tr1;
 namespace bf = boost::filesystem;
 
 void SPL::FunctionInformation::addFunction(const FunctionHeadSym& fcnHead, BlockStatement& block)

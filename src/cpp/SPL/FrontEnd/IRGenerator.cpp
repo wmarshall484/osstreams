@@ -1747,7 +1747,7 @@ const SPLAnnotation* IRGenerator::createSPLAnnotation(ParserContext& pCtx,
                                                       AstNode& annot,
                                                       const string& compositeName)
 {
-    static std::tr1::unordered_map<string, const SourceLocation*> viewAnnotationNames;
+    static std::unordered_map<string, const SourceLocation*> viewAnnotationNames;
     string compositeNameForAnnotation = compositeName;
     SymbolTableEntry& sym = astSymbol(annot);
 
@@ -1926,7 +1926,7 @@ const SPLAnnotation* IRGenerator::createSPLAnnotation(ParserContext& pCtx,
                                     SourceLocationFactory::instance().create(pCtx, port));
                 }
             }
-            std::tr1::unordered_set<std::string> attributesSeen;
+            std::unordered_set<std::string> attributesSeen;
             vector<string> attributeNames;
             assert(AST::listLiteral::is(attributes));
             for (int i = 0, n = AST::listLiteral::exprCount(attributes); i < n; i++) {
@@ -1936,7 +1936,7 @@ const SPLAnnotation* IRGenerator::createSPLAnnotation(ParserContext& pCtx,
                     SysOut::errorln(SPL_FRONT_END_PARALLEL_INVALID_ATTRIBUTE_TYPE,
                                     SourceLocationFactory::instance().create(pCtx, attribute));
                 }
-                std::tr1::unordered_set<std::string>::const_iterator seen =
+                std::unordered_set<std::string>::const_iterator seen =
                   attributesSeen.find(attrName);
                 if (seen != attributesSeen.end()) {
                     SysOut::errorln(SPL_FRONT_END_PARALLEL_DUPLICATE_ATTRIBUTE(attrName),

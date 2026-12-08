@@ -23,7 +23,7 @@
 
 #include <sstream>
 #include <string>
-#include <tr1/array>
+#include <array>
 #include <vector>
 
 namespace SPL {
@@ -129,7 +129,7 @@ class DLL_PUBLIC TwoStreamWatermarkReceiver
 
   protected:
     TwoStreamWatermarkReceiver(); // for testing only
-    std::tr1::array<WmEntryType, 2> wmStorage_;
+    std::array<WmEntryType, 2> wmStorage_;
 };
 
 /////////////////////////////////////////////////////////////////////////////
@@ -139,7 +139,7 @@ class DLL_PUBLIC MultiStreamWatermarkReceiver
   : public WatermarkReceiverBase<MultiStreamWatermarkReceiver>
 {
   public:
-    typedef std::tr1::unordered_map<ConnectionId, WmEntryType*> WatermarkMapType;
+    typedef std::unordered_map<ConnectionId, WmEntryType*> WatermarkMapType;
     typedef std::vector<WmEntryType*> WatermarkHeapType;
 
     MultiStreamWatermarkReceiver(OperatorContextImpl const& ctx,

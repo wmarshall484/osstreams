@@ -501,7 +501,7 @@ class ScheduledQueue
     ElasticPortAdapter* _portAdapter;
     bool _adjustingQueueInProgress;
     bool _shouldValidatePerformance;
-    std::tr1::unordered_map<int32_t, std::vector<ProcessSignal*> > operatorSigMap;
+    std::unordered_map<int32_t, std::vector<ProcessSignal*> > operatorSigMap;
     AdjustRec* _lastQueueAdjustment;
     std::map<uint32_t, double> _threadPerfInfo;
     std::map<uint32_t, bool> _threadQueueAdjustInfo;

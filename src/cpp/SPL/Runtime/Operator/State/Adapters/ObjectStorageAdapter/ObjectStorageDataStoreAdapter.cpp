@@ -198,7 +198,7 @@ bool ObjectStorageDataStoreAdapter::isExistingDataStoreEntry(const std::string& 
 
 void ObjectStorageDataStoreAdapter::getDataStoreEntryNames(
   const std::string& prefix,
-  std::tr1::unordered_set<std::string>& names)
+  std::unordered_set<std::string>& names)
 {
     // Assuming, the S3 object store has following keys:
     //

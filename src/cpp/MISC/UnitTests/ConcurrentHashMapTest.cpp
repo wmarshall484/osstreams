@@ -84,7 +84,7 @@ class TestKey
         std::size_t h = static_cast<std::size_t>(2166136261UL);
         h ^= static_cast<std::size_t>(key1_);
         h *= 16777619UL;
-        h ^= std::tr1::hash<std::string>()(key2_);
+        h ^= std::hash<std::string>()(key2_);
         h *= 16777619UL;
         return h;
     }
@@ -97,7 +97,7 @@ class TestKey
         return key1_ == rhs.key1_ && key2_ == rhs.key2_;
     }
 
-    // Equal predicate used by std::tr1::unordered_map
+    // Equal predicate used by std::unordered_map
     struct equal_to : public std::equal_to<TestKey>
     {
         bool operator()(const TestKey& k1, const TestKey& k2) const { return k1 == k2; }
@@ -128,14 +128,12 @@ std::ostream& Distillery::operator<<(std::ostream& s, const TestKey& ref)
 ///////////////////////////////////////////////////////////////////////////
 // 2. Hash functor specialization for TestKey
 namespace std {
-namespace tr1 {
 template<>
 struct hash<Distillery::TestKey> : public std::unary_function<Distillery::TestKey, std::size_t>
 {
     std::size_t operator()(const Distillery::TestKey& key) const { return key.hash(); }
 };
-}
-} // std::tr1
+} // namespace std
 
 ///////////////////////////////////////////////////////////////////////////
 // 3. The map value type

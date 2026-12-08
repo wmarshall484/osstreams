@@ -354,8 +354,8 @@ class CppKeywordClasher
     bool reservedName(const string& id);
 
   private:
-    tr1::unordered_map<string, string> _map;
-    tr1::unordered_set<string> _directories;
+    std::unordered_map<string, string> _map;
+    std::unordered_set<string> _directories;
 };
 
 CppKeywordClasher::CppKeywordClasher()
@@ -445,7 +445,7 @@ CppKeywordClasher::CppKeywordClasher()
 
 bool CppKeywordClasher::reservedName(const string& id)
 {
-    tr1::unordered_map<string, string>::const_iterator it;
+    std::unordered_map<string, string>::const_iterator it;
     it = _map.find(id);
     // If it is not in the map, it is okay.
     // If it is in the map, but the mapped id is the same, then it is okay
@@ -459,7 +459,7 @@ bool CppKeywordClasher::reservedDirectory(const string& id)
 
 const string& CppKeywordClasher::remapId(const string& id)
 {
-    tr1::unordered_map<string, string>::const_iterator it;
+    std::unordered_map<string, string>::const_iterator it;
     it = _map.find(id);
     if (it == _map.end()) {
         return id;
@@ -524,7 +524,7 @@ bool Utility::validSPLType(const string& type)
     return !error;
 }
 
-typedef tr1::unordered_map<string, const RootTyp*> TypeMap;
+typedef std::unordered_map<string, const RootTyp*> TypeMap;
 static TypeMap typeMap;
 
 const RootTyp* Utility::splType(const string& type)
@@ -608,7 +608,7 @@ void Utility::splDoc::parse(const string& comment)
 
 const string* Utility::splDoc::find(const string& key) const
 {
-    tr1::unordered_map<string, string>::const_iterator it = _map.find(key);
+    std::unordered_map<string, string>::const_iterator it = _map.find(key);
     if (it == _map.end()) {
         return NULL;
     }

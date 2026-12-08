@@ -100,10 +100,10 @@ class MakefileGenerator
     class Functions
     {
       public:
-        typedef std::tr1::unordered_set<const RootTyp*> TypeSet;
-        typedef std::tr1::unordered_set<const FunctionHeadSym*> FunctionSet;
-        typedef std::tr1::unordered_map<std::string, TypeSet> FunctionTypes;
-        typedef std::tr1::unordered_map<std::string, FunctionSet> FunctionsCalled;
+        typedef std::unordered_set<const RootTyp*> TypeSet;
+        typedef std::unordered_set<const FunctionHeadSym*> FunctionSet;
+        typedef std::unordered_map<std::string, TypeSet> FunctionTypes;
+        typedef std::unordered_map<std::string, FunctionSet> FunctionsCalled;
 
         Functions(const MakefileGenerator&);
 
@@ -140,7 +140,7 @@ class MakefileGenerator
 
       private:
         void collectOperatorUses(const OperatorGraphNode& node,
-                                 std::tr1::unordered_set<const RootTyp*>& types);
+                                 std::unordered_set<const RootTyp*>& types);
 
         std::string _operatorObjs;
         const MakefileGenerator& _gen;
@@ -164,18 +164,18 @@ class MakefileGenerator
         std::string _peBins;
 
         void addCalledFunctions(const std::string& functionName,
-                                std::tr1::unordered_set<const FunctionHeadSym*>& duplicateFunctions,
-                                std::tr1::unordered_set<std::string>& duplicates,
+                                std::unordered_set<const FunctionHeadSym*>& duplicateFunctions,
+                                std::unordered_set<std::string>& duplicates,
                                 std::string& objectDeps,
                                 std::string& linkCmd);
         void grabLinkInformation(std::vector<boost::shared_ptr<Common::Library> > const& libs,
                                  uint32_t toolkitIndex,
                                  std::string& linkCmd,
-                                 std::tr1::unordered_set<std::string>& dups);
+                                 std::unordered_set<std::string>& dups);
         void grabLinkInformation(Common::Library const& lib,
                                  uint32_t toolkitIndex,
                                  std::string& linkCmd,
-                                 std::tr1::unordered_set<std::string>& dups);
+                                 std::unordered_set<std::string>& dups);
     };
 
     void collect();

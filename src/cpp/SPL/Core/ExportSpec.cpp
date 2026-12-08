@@ -34,11 +34,10 @@
 #include <UTILS/SupportFunctions.h>
 
 #include <iostream>
-#include <tr1/unordered_set>
+#include <unordered_set>
 
 using namespace SPL;
 using namespace std;
-using namespace tr1;
 
 typedef unordered_set<std::string> setOfNames;
 

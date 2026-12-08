@@ -45,7 +45,6 @@
 #include <jni.h>
 
 using namespace std;
-using namespace std::tr1;
 using namespace Distillery;
 using namespace SPL::JNI;
 

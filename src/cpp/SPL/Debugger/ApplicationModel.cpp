@@ -18,7 +18,6 @@
 #include <SPL/Runtime/ProcessingElement/PEImpl.h>
 
 using namespace std;
-using namespace std::tr1;
 using namespace SPL;
 
 ApplicationModel::ApplicationModel(PEImpl& peHandle)

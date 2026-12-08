@@ -80,12 +80,12 @@ void RedisServer::clearConnectionPools()
 {
     APPTRC(L_DEBUG, "Remove connections to Redis server (" << getHost() << ":" << getPort() << ")",
            SPL_CKPT);
-    std::tr1::unordered_set<redisContext*>::iterator it = connPool_.begin();
+    std::unordered_set<redisContext*>::iterator it = connPool_.begin();
     for (; it != connPool_.end(); ++it) {
         redisFree(*it);
     }
     connPool_.clear();
-    std::tr1::unordered_set<redisAsyncContext*>::iterator it2 = asyncConnPool_.begin();
+    std::unordered_set<redisAsyncContext*>::iterator it2 = asyncConnPool_.begin();
     for (; it2 != asyncConnPool_.end(); ++it2) {
         redisContext* c = &((*it2)->c);
         redisFree(c);
@@ -119,7 +119,7 @@ redisContext* RedisServer::getConnection()
     mutex_.lock();
     if (!connPool_.empty()) {
         // get a usable connection from free set
-        std::tr1::unordered_set<redisContext*>::iterator it = connPool_.begin();
+        std::unordered_set<redisContext*>::iterator it = connPool_.begin();
         connection = *it;
         connPool_.erase(it);
     } else {
@@ -175,7 +175,7 @@ redisAsyncContext* RedisServer::getAsyncConnection(bool& requireAuth)
     mutex_.lock();
     if (!asyncConnPool_.empty()) {
         // get a usable connection from free set
-        std::tr1::unordered_set<redisAsyncContext*>::iterator it = asyncConnPool_.begin();
+        std::unordered_set<redisAsyncContext*>::iterator it = asyncConnPool_.begin();
         connection = *it;
         requireAuth = false; // reused connection has been auth-ed already
         asyncConnPool_.erase(it);
@@ -444,7 +444,7 @@ bool RedisServer::isExistingRedisStoreEntry(const std::string& name)
 }
 
 void RedisServer::getRedisStoreEntryNames(const std::string& prefix,
-                                          std::tr1::unordered_set<std::string>& names)
+                                          std::unordered_set<std::string>& names)
 {
     try {
         RedisConnection myConnection(this);

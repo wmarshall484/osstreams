@@ -247,8 +247,8 @@ class Literal
     /// @param types   if non-NULL, named types will be added
     /// @param fcns    if non-NULL, referenced functions will be added
     /// @param inFcns  if true, walk into referenced functions
-    void collectTypeAndFunctions(std::tr1::unordered_set<const RootTyp*>* types,
-                                 std::tr1::unordered_set<const FunctionHeadSym*>* fcns,
+    void collectTypeAndFunctions(std::unordered_set<const RootTyp*>* types,
+                                 std::unordered_set<const FunctionHeadSym*>* fcns,
                                  bool inFcns) const;
 
     /// Replace Literals in an expression literal
@@ -279,7 +279,7 @@ class Literal
         std::vector<TupleLiteral>* _tuple;
     };
     void initialize(const ExpressionValue* v);
-    static std::tr1::unordered_map<const Literal*, std::string> _enumMap;
+    static std::unordered_map<const Literal*, std::string> _enumMap;
     inline void destroy();
     inline void copy(const Literal& rhs);
 };
