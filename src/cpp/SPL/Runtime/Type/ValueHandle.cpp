@@ -306,7 +306,7 @@ IMPL_VALUE_HANDLE_WRITE(Optional)
 template<class T>
 inline size_t stdHash(const ValueHandle& handle)
 {
-    return std::tr1::hash<T>()(static_cast<const T&>(handle));
+    return SPL::hash<T>()(static_cast<const T&>(handle));
 }
 
 template<class T>

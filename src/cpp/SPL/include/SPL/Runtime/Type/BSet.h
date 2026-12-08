@@ -187,7 +187,7 @@ namespace SPL
     public:
         typedef K value_type; //!< value type
         typedef typename TMP::SizeType<msize>::value size_type; //!< size type
-        typedef std::tr1::hash<K> hasher; //!< hasher type
+        typedef SPL::hash<K> hasher; //!< hasher type
         typedef K & reference; //!< element reference type
         typedef K const & const_reference; //!< element constant reference type
         typedef K * pointer; //!< element pointer type
@@ -247,10 +247,10 @@ namespace SPL
         /// Construct from an assignable set
         /// @param o set to construct from
         template <class K2>
-        bset(const std::tr1::unordered_set<K2> & o)
+        bset(const SetTable<K2> & o)
         {
             this->initialize();
-            typename std::tr1::unordered_set<K2>::const_iterator it;
+            typename SetTable<K2>::const_iterator it;
             for (it = o.begin(); it != o.end(); it++) {
                 this->insert(spl_cast<K, K2>::cast(*it));
             }
@@ -284,9 +284,9 @@ namespace SPL
             this->initialize(); this->operator =<osize>(ot);
         }
 
-        /// Construct from an std::tr1::unordered_set
+        /// Construct from the hash table of a set (SPL::SetTable)
         /// @param ot unordered set to construct from
-        bset(const std::tr1::unordered_set<K> & ot)
+        bset(const SetTable<K> & ot)
         {
             this->initialize(); this->operator =(ot);
         }
@@ -340,15 +340,15 @@ namespace SPL
             return *this;
         }
 
-        /// Assignment operator (from an std::tr1 unordered_set)
-        /// @param ot std::tr1 unordered_set to assign from
+        /// Assignment operator (from the hash table of a set)
+        /// @param ot hash table to assign from
         /// @return self
-        const bset & operator =(const std::tr1::unordered_set<K> & ot)
+        const bset & operator =(const SetTable<K> & ot)
         {
             this->clear();
-            typename std::tr1::unordered_set<K>::const_iterator bit = ot.begin();
-            typename std::tr1::unordered_set<K>::const_iterator eit = ot.end();
-            for (typename std::tr1::unordered_set<K>::const_iterator it = bit; it != eit; ++it) {
+            typename SetTable<K>::const_iterator bit = ot.begin();
+            typename SetTable<K>::const_iterator eit = ot.end();
+            for (typename SetTable<K>::const_iterator it = bit; it != eit; ++it) {
                 insert(*it);
             }
             return *this;
@@ -696,7 +696,7 @@ namespace SPL
         size_t hashCode() const
         {
             size_t r = 17;
-            std::tr1::hash<K> hsk;
+            SPL::hash<K> hsk;
             const_iterator bit = this->begin();
             const_iterator eit = this->end();
             for(const_iterator it = bit; it!=eit; ++it) {
@@ -1365,7 +1365,6 @@ namespace std
 
 // Hashability requirements
 namespace std {
-    namespace tr1 {
         template <class K, int32_t size>
         struct hash<SPL::bset<K,size> >
         {
@@ -1374,7 +1373,6 @@ namespace std {
                 return m.hashCode();
             }
         };
-    }
 }
 #endif /* DOXYGEN_SKIP_FOR_USERS */
 

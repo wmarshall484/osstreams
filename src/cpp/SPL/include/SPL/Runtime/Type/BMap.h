@@ -189,7 +189,7 @@ namespace SPL
         typedef V data_type; //!< data type
         typedef std::pair<K,V> value_type; //!< value type
         typedef typename TMP::SizeType<msize>::value size_type; //!< size type
-        typedef std::tr1::hash<K> hasher; //!< hasher type
+        typedef SPL::hash<K> hasher; //!< hasher type
         typedef std::pair<K,V> & reference; //!< element reference type
         typedef std::pair<K,V> const & const_reference; //!< element constant reference type
         typedef std::pair<K,V> * pointer; //!< element pointer type
@@ -249,10 +249,10 @@ namespace SPL
         /// Construct bmap from an assignable map
         /// @param o map to construct from
         template <class K2, class V2>
-        bmap(const std::tr1::unordered_map<K2,V2> & o)
+        bmap(const MapTable<K2,V2> & o)
         {
             this->initialize();
-            typename std::tr1::unordered_map<K2,V2>::const_iterator it;
+            typename MapTable<K2,V2>::const_iterator it;
             for (it = o.begin(); it != o.end(); it++) {
                 this->insert(std::make_pair(spl_cast<K, K2>::cast(it->first),
                                             spl_cast<V, V2>::cast(it->second)));
@@ -287,9 +287,9 @@ namespace SPL
             this->initialize(); this->operator =<osize>(ot);
         }
 
-        /// Construct from an std::tr1::unordered_map
+        /// Construct from the hash table of a map (SPL::MapTable)
         /// @param ot unordered map to construct from
-        bmap(const std::tr1::unordered_map<K,V> & ot)
+        bmap(const MapTable<K,V> & ot)
         {
             this->initialize(); this->operator =(ot);
         }
@@ -344,15 +344,15 @@ namespace SPL
             return *this;
         }
 
-        /// Assignment operator (from an std::tr1 unordered_map)
-        /// @param ot std::tr1 unordered_map to assign from
+        /// Assignment operator (from the hash table of a map)
+        /// @param ot hash table to assign from
         /// @return self
-        const bmap & operator =(const std::tr1::unordered_map<K,V> & ot)
+        const bmap & operator =(const MapTable<K,V> & ot)
         {
             this->clear();
-            typename std::tr1::unordered_map<K,V>::const_iterator bit = ot.begin();
-            typename std::tr1::unordered_map<K,V>::const_iterator eit = ot.end();
-            for (typename std::tr1::unordered_map<K, V>::const_iterator it = bit; it != eit; ++it) {
+            typename MapTable<K,V>::const_iterator bit = ot.begin();
+            typename MapTable<K,V>::const_iterator eit = ot.end();
+            for (typename MapTable<K, V>::const_iterator it = bit; it != eit; ++it) {
                 insert(*it);
             }
             return *this;
@@ -734,8 +734,8 @@ namespace SPL
         size_t hashCode() const
         {
             size_t r = 17;
-            std::tr1::hash<K> hsk;
-            std::tr1::hash<V> hsv;
+            SPL::hash<K> hsk;
+            SPL::hash<V> hsv;
             const_iterator bit = this->begin();
             const_iterator eit = this->end();
             for(const_iterator it = bit; it!=eit; ++it) {
@@ -1494,7 +1494,6 @@ namespace std
 
 // Hashability requirements
 namespace std {
-    namespace tr1 {
         template <class K, class V, int32_t size>
         struct hash<SPL::bmap<K,V,size> >
         {
@@ -1503,7 +1502,6 @@ namespace std {
                 return m.hashCode();
             }
         };
-    }
 }
 #endif /* DOXYGEN_SKIP_FOR_USERS */
 

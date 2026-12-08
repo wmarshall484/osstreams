@@ -324,7 +324,7 @@ namespace SPL
         size_t hashCode() const
         {
             size_t r = 17;
-            std::tr1::hash<int64_t> hs;
+            SPL::hash<int64_t> hs;
             r = 37 * r + hs(secs_);
             r = 37 * r + hs(nanosecs_);
             return r;
@@ -442,13 +442,11 @@ namespace std {
 
 // Hashability requirements
 namespace std {
-    namespace tr1 {
         template<>
         struct hash<SPL::timestamp> {
             inline size_t operator()(const SPL::timestamp& t) const
             { return t.hashCode(); }
         };
-    }
 }
 #endif /* DOXYGEN_SKIP_FOR_USERS */
 #undef TS_NS_IN_SEC

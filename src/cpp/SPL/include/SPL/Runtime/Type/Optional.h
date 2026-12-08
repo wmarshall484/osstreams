@@ -245,7 +245,7 @@ namespace SPL {
 			/// Get hash code
 			/// @return hash code
 			virtual size_t hashCode() const {
-				return (!isPresent()) ? 37 : std::tr1::hash<T>()(_val);
+				return (!isPresent()) ? 37 : SPL::hash<T>()(_val);
 			}
 
 		private:
@@ -465,14 +465,12 @@ template <> inline void optional<type>::clear() {_isPresent = false; _val = (typ
 #ifndef DOXYGEN_SKIP_FOR_USERS
 // Hashability requirements
 namespace std {
-	namespace tr1 {
 		template<class T>
 		struct hash<SPL::optional<T> > {
 				inline size_t operator ()(const SPL::optional<T> & l) const {
 					return l.hashCode();
 				}
 		};
-	}
 }
 #endif /* DOXYGEN_SKIP_FOR_USERS */
 

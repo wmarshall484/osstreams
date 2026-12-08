@@ -251,7 +251,7 @@ namespace SPL
         size_t hashCode() const
         {
             size_t r = 17;
-            std::tr1::hash<std::string> hs;
+            SPL::hash<std::string> hs;
             r = 37 * r + hs(schema_);
             r = 37 * r + hs(value_);
             return r;
@@ -329,13 +329,11 @@ namespace std {
 
 // Hashability requirements
 namespace std {
-    namespace tr1 {
         template<>
         struct hash<SPL::xml> {
             inline size_t operator()(const SPL::xml& t) const
             { return t.hashCode(); }
         };
-    }
 }
 #endif /* DOXYGEN_SKIP_FOR_USERS */
 
