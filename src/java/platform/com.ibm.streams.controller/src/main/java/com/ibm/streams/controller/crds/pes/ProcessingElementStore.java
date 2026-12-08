@@ -28,7 +28,6 @@ import java.util.concurrent.ConcurrentHashMap;
 import java.util.function.Function;
 import java.util.stream.Collectors;
 import java.util.stream.Stream;
-import lombok.var;
 
 public class ProcessingElementStore extends ConcurrentHashMap<Object, ProcessingElement> {
 

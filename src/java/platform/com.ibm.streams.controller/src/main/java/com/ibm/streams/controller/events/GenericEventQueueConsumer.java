@@ -21,7 +21,6 @@ import io.fabric8.kubernetes.api.model.HasMetadata;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
-import lombok.var;
 import org.microbean.kubernetes.controller.AbstractEvent;
 import org.microbean.kubernetes.controller.ResourceTrackingEventQueueConsumer;
 import org.slf4j.Logger;

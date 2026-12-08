@@ -28,7 +28,6 @@ import io.fabric8.kubernetes.api.model.Pod;
 import java.math.BigInteger;
 import java.util.Optional;
 import java.util.concurrent.ConcurrentHashMap;
-import lombok.var;
 
 public class PodStore extends ConcurrentHashMap<Object, Pod> {
 

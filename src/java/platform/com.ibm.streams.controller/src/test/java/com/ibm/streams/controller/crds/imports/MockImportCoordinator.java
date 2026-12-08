@@ -21,7 +21,6 @@ import static com.ibm.streams.controller.crds.ICustomResourceCommons.STREAMS_GEN
 import com.ibm.streams.controller.crds.jobs.Job;
 import com.ibm.streams.controller.instance.broker.ImportExportCommons;
 import com.ibm.streams.platform.services.ImportedStreamsType;
-import lombok.var;
 import org.microbean.kubernetes.controller.AbstractEvent;
 
 public class MockImportCoordinator implements IImportCoordinator {

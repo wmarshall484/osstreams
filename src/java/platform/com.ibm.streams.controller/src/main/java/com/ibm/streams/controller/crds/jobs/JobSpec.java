@@ -29,7 +29,6 @@ import java.util.Properties;
 import java.util.stream.Collectors;
 import lombok.Getter;
 import lombok.Setter;
-import lombok.var;
 
 @JsonDeserialize
 public class JobSpec implements KubernetesResource {

@@ -33,7 +33,6 @@ import io.fabric8.kubernetes.client.KubernetesClient;
 import java.util.Collections;
 import java.util.HashMap;
 import java.util.concurrent.ConcurrentHashMap;
-import lombok.var;
 import org.apache.commons.lang.RandomStringUtils;
 
 public class PodFactory {

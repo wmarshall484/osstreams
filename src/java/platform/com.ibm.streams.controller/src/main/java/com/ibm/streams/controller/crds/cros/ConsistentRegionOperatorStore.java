@@ -21,7 +21,6 @@ import static com.ibm.streams.controller.crds.ICustomResourceCommons.STREAMS_JOB
 
 import com.ibm.streams.controller.crds.jobs.Job;
 import java.util.concurrent.ConcurrentHashMap;
-import lombok.var;
 
 public class ConsistentRegionOperatorStore
     extends ConcurrentHashMap<Object, ConsistentRegionOperator> {
