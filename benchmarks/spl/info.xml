@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+  OSStreams runtime benchmark applications. See docs/modernization/BENCHMARKS.md.
+-->
+<toolkitInfoModel xmlns="http://www.ibm.com/xmlns/prod/streams/spl/toolkitInfo"
+                  xmlns:common="http://www.ibm.com/xmlns/prod/streams/spl/common">
+  <identity>
+    <name>osstreams.benchmarks</name>
+    <description>Self-timing SPL benchmark applications for the OSStreams runtime.</description>
+    <version>1.0.0</version>
+    <requiredProductVersion>4.0.0.0</requiredProductVersion>
+  </identity>
+  <dependencies/>
+</toolkitInfoModel>

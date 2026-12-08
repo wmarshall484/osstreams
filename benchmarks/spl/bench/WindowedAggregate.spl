@@ -1,0 +1,26 @@
+// windowed_aggregate: Aggregate over a partitioned sliding count window
+// (16 tuples per partition, trigger on every tuple) with partitionBy over
+// $keys distinct keys (default 4096). One output per input tuple.
+namespace bench;
+
+public composite WindowedAggregate {
+    param
+        expression<int64> $count  : (int64)getSubmissionTimeValue("count", "2000000");
+        expression<int64> $warmup : (int64)getSubmissionTimeValue("warmup", "200000");
+        expression<int64> $keys   : (int64)getSubmissionTimeValue("keys", "4096");
+    graph
+        stream<SmallT> Src = SmallSource() {
+            param count : $count; keys : $keys;
+        }
+        stream<int64 seq, int64 key, float64 maxVal, float64 sumVal, int32 n> Agg = Aggregate(Src) {
+            window Src : sliding, count(16), count(1), partitioned;
+            param
+                partitionBy : Src.key;
+                aggregateIncompleteWindows : true;
+            output Agg : seq = Max(Src.seq), key = Last(Src.key), maxVal = Max(Src.val),
+                         sumVal = Sum(Src.val), n = Count();
+        }
+        () as Sink = ThroughputSink(Agg) {
+            param bench : "windowed_aggregate"; count : $count; warmup : $warmup;
+        }
+}
