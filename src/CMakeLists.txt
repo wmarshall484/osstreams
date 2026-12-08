@@ -131,14 +131,23 @@ add_definitions(-DSTREAMS_VERSION="${STREAMS_VERSION}")
 # Dependencies checks
 #
 
-find_package(AWSSDKCPP 1.0.133 REQUIRED)
+# The S3/object storage checkpoint adapters are built only when aws-sdk-cpp is
+# available.
+if(${INCLUDE_OBJECTSTORAGE})
+  find_package(AWSSDKCPP)
+  if(NOT AWSSDKCPP_FOUND)
+    message(WARNING "aws-sdk-cpp not found: the object storage adapters are disabled")
+    set(INCLUDE_OBJECTSTORAGE OFF)
+  endif()
+endif()
+
 find_package(Boost 1.55.0 REQUIRED COMPONENTS filesystem iostreams thread)
 find_package(BFD 2.27 REQUIRED)
 find_package(CURL 7.0.0 REQUIRED)
 find_package(Decnumber 1.0.0 REQUIRED)
 find_package(Doxygen REQUIRED)
 find_package(Hiredis 0.12.0 REQUIRED)
-find_package(ICU 56.1 REQUIRED COMPONENTS data i18n io le lx tu uc)
+find_package(ICU 56.1 REQUIRED COMPONENTS data i18n io tu uc)
 find_package(JNI REQUIRED)
 find_package(Ldap 2.4.44 REQUIRED)
 find_package(Lber 2.4 REQUIRED)

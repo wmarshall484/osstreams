@@ -18,7 +18,7 @@
 #   Tidyp_EXECUTABLE     = The path to the tidyp command.
 
 find_program(Tidyp_EXECUTABLE
-  NAMES tidyp
+  NAMES tidyp tidy
   DOC "Tidyp HTML cleaner tool (http://www.tidyp.com)")
 
 include(FindPackageHandleStandardArgs)
