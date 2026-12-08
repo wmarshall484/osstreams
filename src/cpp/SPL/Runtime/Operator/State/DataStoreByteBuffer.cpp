@@ -457,7 +457,7 @@ DataStoreByteBuffer::getUnicodeString()
     ASSERT_READ_MODE(getUnicodeString);
     try {
         uint32_t stlen = deserializeLength();
-        boost::scoped_array<uint16_t> uch(new uint16_t[stlen]);
+        boost::scoped_array<UChar> uch(new UChar[stlen]);
         getInternal(reinterpret_cast<char*>(uch.get()), stlen * sizeof(uint16_t));
         USTRING_BB_TYPE retStr(uch.get(), stlen);
         return retStr;
