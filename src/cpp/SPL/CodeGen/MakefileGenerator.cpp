@@ -1292,11 +1292,9 @@ void MakefileGenerator::createHeader(ofstream& mf)
         cppFlags = "-O3 -DNDEBUG ";
     }
 
-    if (_config.getCxxLangLevel() == CompilerConfiguration::LangLevelCxx98) {
-        cppFlags += " -std=gnu++98 ";
-    } else if (_config.getCxxLangLevel() == CompilerConfiguration::LangLevelCxx11) {
-        cppFlags += " -std=gnu++11 -Wno-deprecated ";
-    }
+    // The runtime headers need C++17. std::auto_ptr is still used in them and
+    // is deprecated since C++11: do not warn about it in every generated file.
+    cppFlags += " -std=gnu++17 -Wno-deprecated-declarations ";
 
     if (_config.isSet(CompilerConfiguration::CxxFlags)) {
         cppFlags += _config.getStringValue(CompilerConfiguration::CxxFlags);

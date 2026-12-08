@@ -36,7 +36,7 @@ SPL::CompilerConfiguration::CompilerConfiguration()
     memset(_isSetStringVector, 0, sizeof _isSetStringVector);
     _fusionMode = FusionDefault;
     _aryMode = ARYAuto;
-    _cxxLangLevel = LangLevelCxx98;
+    _cxxLangLevel = LangLevelCxx17;
 
     const char* modelFile = getenv("STREAMS_SPL_MODEL_FILE");
     if (modelFile) {

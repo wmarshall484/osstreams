@@ -1052,18 +1052,12 @@ void CompilerApp::setDefaultRestartable(const option_t* option, const char* valu
 void CompilerApp::setCxxLangLevel(const option_t* option, const char* value)
 {
     string v(value);
-    if ("c++98" == v) {
-        _config->setCxxLangLevel(CompilerConfiguration::LangLevelCxx98);
-    } else if ("c++11" == v) {
-        bf::path script = _config->getStringValue(CompilerConfiguration::InternalScriptDir);
-        script /= "spl-check-support";
-        vector<string> args;
-        args.push_back("LangLevelCxx11");
-        if (0 == ProcessLauncher::runProcess(script.string(), args)) {
-            SysOut::errorln(SPL_CORE_UNSUPPORTED_OPTION_IGNORED("--c++std=c++11"));
-        } else {
-            _config->setCxxLangLevel(CompilerConfiguration::LangLevelCxx11);
-        }
+    if ("c++17" == v) {
+        _config->setCxxLangLevel(CompilerConfiguration::LangLevelCxx17);
+    } else if ("c++98" == v || "c++11" == v) {
+        // The runtime headers need C++17, so generated code is always compiled
+        // as C++17.
+        SysOut::errorln(SPL_CORE_UNSUPPORTED_OPTION_IGNORED("--c++std=" + v));
     } else {
         optionError(SPL_CORE_UNKNOWN_CXX_LANG_LEVEL(value));
     }
