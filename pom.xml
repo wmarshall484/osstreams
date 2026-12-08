@@ -86,8 +86,8 @@
   <properties>
     <revision>6.0.0.0</revision>
     <!-- Compiler properties -->
-    <maven.compiler.source>1.8</maven.compiler.source>
-    <maven.compiler.target>1.8</maven.compiler.target>
+    <maven.compiler.release>17</maven.compiler.release>
+    <project.build.sourceEncoding>UTF-8</project.build.sourceEncoding>
     <skipTests>true</skipTests>
     <!-- Directory properties -->
     <root.directory>${env.SOURCE_PATH}</root.directory>
@@ -716,7 +716,7 @@
       <dependency>
         <groupId>org.projectlombok</groupId>
         <artifactId>lombok</artifactId>
-        <version>1.18.8</version>
+        <version>1.18.48</version>
       </dependency>
       <dependency>
         <groupId>org.slf4j</groupId>
@@ -743,29 +743,43 @@
         <artifactId>jedis</artifactId>
         <version>3.0.0</version>
       </dependency>
-      <dependency>
-        <groupId>com.sun</groupId>
-        <artifactId>tools</artifactId>
-        <version>1.8.0</version>
-      </dependency>
     </dependencies>
   </dependencyManagement>
 
   <build>
     <directory>${basedir}/gen/targets/${project.artifactId}</directory>
     <pluginManagement>
+      <!--
+       Pin every plugin, including the ones bound by the default lifecycle, so that the build does
+       not depend on the Maven version. All versions below require Maven 3.6.3 or later and Java 17.
+       -->
       <plugins>
         <plugin>
+          <artifactId>maven-clean-plugin</artifactId>
+          <version>3.5.0</version>
+        </plugin>
+        <plugin>
+          <artifactId>maven-resources-plugin</artifactId>
+          <version>3.3.1</version>
+        </plugin>
+        <plugin>
           <artifactId>maven-compiler-plugin</artifactId>
-          <version>3.8.1</version>
+          <version>3.14.1</version>
           <configuration>
-            <source>1.8</source>
-            <target>1.8</target>
+            <release>${maven.compiler.release}</release>
           </configuration>
         </plugin>
         <plugin>
+          <artifactId>maven-install-plugin</artifactId>
+          <version>3.1.4</version>
+        </plugin>
+        <plugin>
+          <artifactId>maven-deploy-plugin</artifactId>
+          <version>3.1.4</version>
+        </plugin>
+        <plugin>
           <artifactId>maven-assembly-plugin</artifactId>
-          <version>3.1.1</version>
+          <version>3.7.1</version>
           <configuration>
             <descriptors>
               <descriptor>assembly/install.xml</descriptor>
@@ -774,7 +788,7 @@
         </plugin>
         <plugin>
           <artifactId>maven-jar-plugin</artifactId>
-          <version>3.1.1</version>
+          <version>3.4.2</version>
           <configuration>
             <archive>
               <addMavenDescriptor>false</addMavenDescriptor>
@@ -785,8 +799,26 @@
           </configuration>
         </plugin>
         <plugin>
+          <artifactId>maven-javadoc-plugin</artifactId>
+          <version>3.11.2</version>
+        </plugin>
+        <plugin>
+          <artifactId>maven-antrun-plugin</artifactId>
+          <version>3.1.0</version>
+        </plugin>
+        <plugin>
           <artifactId>maven-dependency-plugin</artifactId>
-          <version>3.1.1</version>
+          <version>3.8.1</version>
+        </plugin>
+        <plugin>
+          <groupId>org.codehaus.mojo</groupId>
+          <artifactId>build-helper-maven-plugin</artifactId>
+          <version>3.6.0</version>
+        </plugin>
+        <plugin>
+          <groupId>org.codehaus.mojo</groupId>
+          <artifactId>exec-maven-plugin</artifactId>
+          <version>3.5.0</version>
         </plugin>
         <plugin>
           <groupId>org.codehaus.mojo</groupId>
@@ -798,9 +830,27 @@
           </configuration>
         </plugin>
         <plugin>
+          <!-- Must match the version of the org.antlr:antlr4 runtime dependency -->
+          <groupId>org.antlr</groupId>
+          <artifactId>antlr4-maven-plugin</artifactId>
+          <version>4.5.3</version>
+        </plugin>
+        <plugin>
           <groupId>org.apache.maven.plugins</groupId>
           <artifactId>maven-surefire-plugin</artifactId>
-          <version>3.0.0-M3</version>
+          <version>3.5.4</version>
+          <dependencies>
+            <!--
+             All the tests are JUnit 4 tests. Pin the JUnit 4 provider: kubernetes-server-mock
+             brings junit-jupiter-api on the test class path, which would otherwise make surefire
+             pick the JUnit Platform provider and its vintage engine.
+             -->
+            <dependency>
+              <groupId>org.apache.maven.surefire</groupId>
+              <artifactId>surefire-junit4</artifactId>
+              <version>3.5.4</version>
+            </dependency>
+          </dependencies>
           <configuration>
             <!-- TravisCI provides 8C and 30GB of memory to each run -->
             <argLine>-Xms4g -Xmx8g -Dsurefire.fork.number=${surefire.forkNumber}</argLine>
@@ -820,7 +870,7 @@
       <plugin>
         <groupId>org.apache.maven.plugins</groupId>
         <artifactId>maven-enforcer-plugin</artifactId>
-        <version>3.0.0-M2</version>
+        <version>3.5.0</version>
         <executions>
           <execution>
             <id>enforce-property</id>
