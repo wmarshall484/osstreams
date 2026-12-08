@@ -99,6 +99,7 @@
     <target.directory>${targets.directory}/${project.artifactId}</target.directory>
     <!-- Version properties -->
     <jackson.version>2.11.2</jackson.version>
+    <jaxb.version>2.3.9</jaxb.version>
   </properties>
 
   <!--
@@ -322,6 +323,13 @@
         <groupId>io.fabric8</groupId>
         <artifactId>kubernetes-model</artifactId>
         <version>4.11.1</version>
+        <exclusions>
+          <!-- Superseded by jakarta.xml.bind:jakarta.xml.bind-api (same javax.xml.bind classes) -->
+          <exclusion>
+            <groupId>javax.xml.bind</groupId>
+            <artifactId>jaxb-api</artifactId>
+          </exclusion>
+        </exclusions>
       </dependency>
       <dependency>
         <groupId>io.fabric8</groupId>
@@ -398,10 +406,26 @@
         <artifactId>javax.ws.rs-api</artifactId>
         <version>2.1.1</version>
       </dependency>
+      <!--
+       JAXB was removed from the JDK in Java 11. Use the Jakarta EE 8 artifacts, which keep the
+       javax.xml.bind namespace, so that no source migration is needed.
+       -->
       <dependency>
-        <groupId>javax.xml.bind</groupId>
-        <artifactId>jaxb-api</artifactId>
-        <version>2.2.7</version>
+        <groupId>jakarta.xml.bind</groupId>
+        <artifactId>jakarta.xml.bind-api</artifactId>
+        <version>2.3.3</version>
+        <exclusions>
+          <!-- Same classes as com.sun.activation:jakarta.activation, from jaxb-runtime -->
+          <exclusion>
+            <groupId>jakarta.activation</groupId>
+            <artifactId>jakarta.activation-api</artifactId>
+          </exclusion>
+        </exclusions>
+      </dependency>
+      <dependency>
+        <groupId>org.glassfish.jaxb</groupId>
+        <artifactId>jaxb-runtime</artifactId>
+        <version>${jaxb.version}</version>
       </dependency>
       <dependency>
         <groupId>jline</groupId>
@@ -821,9 +845,10 @@
           <version>3.5.0</version>
         </plugin>
         <plugin>
+          <!-- 2.5.0 is the last release that generates javax.xml.bind code (3.x is Jakarta) -->
           <groupId>org.codehaus.mojo</groupId>
           <artifactId>jaxb2-maven-plugin</artifactId>
-          <version>2.4</version>
+          <version>2.5.0</version>
           <configuration>
             <extension>true</extension>
             <generateEpisode>true</generateEpisode>
