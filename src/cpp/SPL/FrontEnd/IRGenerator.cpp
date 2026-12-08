@@ -1867,7 +1867,7 @@ const SPLAnnotation* IRGenerator::createSPLAnnotation(ParserContext& pCtx,
                         if (!defaultWidth.empty()) {
                             string def = defaultWidth.substr(1, defaultWidth.size() - 2);
                             istringstream v(def);
-                            bool done = v >> width;
+                            bool done = static_cast<bool>(v >> width);
                             if (!done) {
                                 vector<Expression*> args = callExpr.getArgs();
                                 const Expression& defaultValueExpr = *args[1];

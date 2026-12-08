@@ -250,7 +250,7 @@ void TracePoint::startLogging()
                       << ' ' << getPortIndex() << " to file " << logFileName.str() << std::endl
                       << std::flush;
         } else {
-            std::cerr << "Failed to properly create output file '" << logFileName << "'"
+            std::cerr << "Failed to properly create output file '" << logFileName.str() << "'"
                       << std::endl
                       << std::flush;
         }

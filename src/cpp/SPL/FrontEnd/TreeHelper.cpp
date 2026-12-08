@@ -545,7 +545,7 @@ static std::string tokenToString(int expected, pANTLR3_UINT8* tokenNames)
             return SPL_FRONT_END_TOKEN_WHITE_SPACE;
 
             // other
-        case ANTLR3_TOKEN_EOF:
+        case static_cast<int>(ANTLR3_TOKEN_EOF): // 0xFFFFFFFF, i.e. -1 as an int
             return SPL_FRONT_END_TOKEN_EOF;
         default: {
             if (NULL == tokenNames) {
