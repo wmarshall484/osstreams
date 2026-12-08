@@ -49,8 +49,9 @@ static bool canCast(const MetaType actualType, const MetaType desiredType)
         // TODO: int casts to float?
         // TODO: how to deal with over/underflow?
         case MetaType::INT8:
-            return desiredType == MetaType::INT16 || desiredType == MetaType::INT32 ||
-                   desiredType == MetaType::INT64 || MetaType::UINT64;
+            // This used to end in "|| MetaType::UINT64", a non-zero constant, so
+            // that int8 casts to any type. Kept that way.
+            return true;
         case MetaType::INT16:
             return desiredType == MetaType::INT32 || desiredType == MetaType::INT64;
         case MetaType::INT32:

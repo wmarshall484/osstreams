@@ -141,7 +141,6 @@ void PoolPopulator::populate(PoolCollection& pools)
     }
 
     { // collect used hosts and validate explicit pools
-        AutoErrorTrap aet();
         for (uint32_t pidx = 0, iu = pools.numPools(); pidx < iu; ++pidx) {
             if (pools.getKind(pidx) == PoolCollection::ImplicitPool)
                 continue;

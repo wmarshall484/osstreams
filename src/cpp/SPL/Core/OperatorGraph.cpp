@@ -705,6 +705,7 @@ bool DepthFirstVisitor<TupleMutatorOptimizeContext>::visit(TupleMutatorOptimizeC
                 break;
             }
         }
+            [[fallthrough]];
 
         default:
             assert(!"Unexpected operator type");
@@ -889,6 +890,7 @@ void OperatorGraph::setPlacements(const PrimitiveOperatorInstance& op, Placement
                                       hp.hostName, e.getExplanation()),
                                     c->getLocation());
                 }
+                [[fallthrough]];
             case PlacementConstraint::Pool:
             case PlacementConstraint::PoolExpn: {
                 if (!hp.poolName.empty()) {

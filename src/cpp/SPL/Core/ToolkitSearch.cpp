@@ -68,7 +68,7 @@ void ToolkitSearch::mySigIntHandler(int /*signum*/)
 {
     ostringstream ostr;
     ostr << "\n" << SPL_CORE_INTERRUPTED << "\n";
-    async_safe_printf(1, ostr.str().c_str());
+    async_safe_printf(1, "%s", ostr.str().c_str());
     exit(EXIT_FAILURE);
 }
 

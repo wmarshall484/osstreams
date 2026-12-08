@@ -191,8 +191,7 @@ class ViewStreamMsgHeader
     /** Get the view Id from the specified location pos (no bounds checking). */
     unsigned long long getViewId(size_t pos = 0) const
     {
-        const uint64_t* viewIds = data_.viewIds;
-        return be64toh(viewIds[pos]);
+        return be64toh(data_.viewIds[pos]); // packed: no pointer to the array
     }
 
     /** Get the message header size after serialization. */

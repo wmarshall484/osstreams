@@ -343,7 +343,7 @@ char* DataStoreByteBuffer::getNTStr()
             delete[] result;
         }
         THROW_NESTED(DataStore, "getNTStr() failed", e);
-    } catch (std::exception const e) {
+    } catch (std::exception const& e) {
         if (result) {
             delete[] result;
         }

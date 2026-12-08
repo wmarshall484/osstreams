@@ -1186,6 +1186,7 @@ void BinaryExpression::generate(ostream& s,
                     // Need to prevent C type promotions
                     s << TypeGenerator::instance().getCppType(_type);
                     parens = true;
+                    [[fallthrough]];
                 case MetaType::RSTRING:
                 case MetaType::USTRING:
                 // FALLTHROUGH
