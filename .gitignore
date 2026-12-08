@@ -13,3 +13,6 @@
 /build
 /site
 /velocity.log*
+
+# Benchmark run outputs (benchmarks/run.sh)
+/benchmarks/results/
