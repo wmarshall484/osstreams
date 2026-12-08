@@ -190,6 +190,58 @@ Exit status: 0 pass; 1 regression, or a benchmark failed or is missing in NEW
 profile or scale; `--force` overrides). Differences in host, CPU, pinning or
 kernel are printed as warnings.
 
+## Reference numbers: legacy baseline
+
+Recorded 2026-12-08 on the legacy toolchain (CentOS 7, gcc 4.8.5, generated code
+`-std=gnu++98`) from the baseline install of `main` at `c6287bd` (plus the two
+build-metadata fixes described in [BASELINE.md](BASELINE.md)). Default profile, 5 runs
+each, pinned to CPUs 1-3 of a 4 vCPU cloud VM (Intel Xeon @ 2.30 GHz), machine otherwise
+idle (load average 0.08 at start). Raw results:
+[benchmark-results/20261208-baseline-legacy.json](benchmark-results/20261208-baseline-legacy.json).
+
+These numbers are for orientation. A regression check must compare a baseline and a
+candidate measured on the same machine in the same boot (see "Noise" below); this JSON is
+not a substitute for re-running the baseline next to the candidate.
+
+| benchmark | metric | median | min | max | CV | runs |
+|---|---|---:|---:|---:|---:|---:|
+| fused_pipeline | throughput * | 7.138 M/s | 5.588 M/s | 7.500 M/s | 11.4% | 5 |
+| fused_pipeline | CPU/tuple | 140.4 ns | 133.8 ns | 180.0 ns | 12.6% | 5 |
+| fused_pipeline_nofacade | throughput * | 9.885 M/s | 9.587 M/s | 10.025 M/s | 1.9% | 5 |
+| fused_pipeline_nofacade | CPU/tuple | 100.6 ns | 100.2 ns | 105.0 ns | 2.0% | 5 |
+| fused_pipeline_strings | throughput * | 2.848 M/s | 2.676 M/s | 2.898 M/s | 3.2% | 5 |
+| fused_pipeline_strings | CPU/tuple | 351.3 ns | 343.4 ns | 373.9 ns | 3.4% | 5 |
+| threaded_port | throughput * | 3.778 M/s | 3.278 M/s | 4.256 M/s | 11.2% | 5 |
+| threaded_port | CPU/tuple | 513.6 ns | 399.5 ns | 593.8 ns | 15.9% | 5 |
+| threaded_dynamic | throughput * | 1.962 M/s | 1.944 M/s | 2.099 M/s | 3.1% | 5 |
+| threaded_dynamic | CPU/tuple | 1325.1 ns | 1220.4 ns | 1342.2 ns | 3.9% | 5 |
+| windowed_aggregate | throughput * | 3.637 M/s | 3.446 M/s | 3.815 M/s | 4.3% | 5 |
+| windowed_aggregate | CPU/tuple | 276.2 ns | 261.8 ns | 286.6 ns | 4.0% | 5 |
+| latency_fused | p50 | 136 ns | 136 ns | 142 ns | 1.9% | 5 |
+| latency_fused | p99 * | 11.2 us | 659 ns | 67.2 us | 141.0% | 5 |
+| latency_fused | p99.9 | 686.2 us | 18.9 us | 1.50 ms | 98.4% | 5 |
+| latency_threaded | p50 | 19.2 us | 16.1 us | 20.1 us | 8.8% | 5 |
+| latency_threaded | p99 * | 117.5 us | 47.7 us | 403.1 us | 89.6% | 5 |
+| latency_threaded | p99.9 | 1.62 ms | 444.1 us | 2.18 ms | 42.7% | 5 |
+| tcp_hop | throughput * | 6.723 M/s | 4.966 M/s | 7.054 M/s | 13.3% | 5 |
+| tcp_hop | CPU/tuple | 133.8 ns | 108.7 ns | 139.6 ns | 10.7% | 5 |
+| latency_tcp | p50 | 19.6 us | 19.0 us | 20.7 us | 3.4% | 5 |
+| latency_tcp | p99 * | 2.56 ms | 1.76 ms | 3.65 ms | 26.6% | 5 |
+| latency_tcp | p99.9 | 3.96 ms | 3.89 ms | 32.01 ms | 129.9% | 5 |
+
+`*` = gated by `compare.py` (median throughput, median p99 latency). CV = stdev/mean over
+the runs.
+
+Observations worth following up:
+
+- **Fixed-layout ("facade") tuples are slower than regular tuples in a fused pipeline**
+  (7.1 M/s vs 9.9 M/s, with the facade run noisier). Facade tuples exist to make
+  serialization a single memcpy; in a fused pipeline nothing is serialized, and attribute
+  access goes through an extra indirection into a heap buffer. Worth profiling before
+  recommending `-k` (prefer facade tuples) for fused-heavy applications.
+- **Tail latency is very noisy on this VM** (p99 CV 27-141%). The p99 gate is therefore
+  weak here; trustworthy tail-latency comparisons need dedicated, isolated hardware.
+
 ## Noise and how to get trustworthy numbers
 
 * **Absolute numbers need dedicated hardware.** On a shared or virtualized machine,
