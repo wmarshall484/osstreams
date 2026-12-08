@@ -48,8 +48,8 @@ import javax.ws.rs.client.Entity;
 import javax.ws.rs.core.MediaType;
 import javax.ws.rs.core.Response;
 import javax.ws.rs.core.UriBuilder;
+import org.glassfish.jersey.apache.connector.ApacheConnectorProvider;
 import org.glassfish.jersey.client.ClientConfig;
-import org.glassfish.jersey.client.HttpUrlConnectorProvider;
 import org.glassfish.jersey.jackson.JacksonFeature;
 import org.glassfish.jersey.jdkhttp.JdkHttpServerFactory;
 import org.glassfish.jersey.logging.LoggingFeature;
@@ -122,7 +122,11 @@ public class SubscriptionsTest {
             .register(StreamPropertyNamesTypeWriter.class)
             .register(StreamPropertiesTypeWriter.class)
             .register(StreamPropertyTypeWriter.class);
-    config.property(HttpUrlConnectorProvider.SET_METHOD_WORKAROUND, true);
+    /*
+     * The default HttpURLConnection connector cannot send PATCH requests: its workaround sets a
+     * private JDK field by reflection, which Java 17 denies. The Apache connector supports PATCH.
+     */
+    config.connectorProvider(new ApacheConnectorProvider());
     return ClientBuilder.newClient(config);
   }
 
