@@ -70,8 +70,8 @@ void SBufferIO::addBool(const bool b)
 
 bool SBufferIO::getBool()
 {
-    bool ch;
-    _stream.read((char*)&ch, sizeof(ch));
+    char ch; // 'T' or 'F', which are not values of a bool
+    _stream.read(&ch, sizeof(ch));
     if (!_stream) {
         THROW(Serialization, "get failed in getBool");
     }

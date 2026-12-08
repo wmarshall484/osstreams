@@ -1242,7 +1242,8 @@ FilterExpression::Literal const& FilterExpression::getModuloDivisor() const
     if (_kind == Predicate) {
 
         if (!_item->_arithmeticOperations.empty()) {
-            ArithmeticOperation operation = _item->_arithmeticOperations.back();
+            // A reference: the operand is returned by reference.
+            ArithmeticOperation const& operation = _item->_arithmeticOperations.back();
             Literal const& operand = operation.getOperand();
 
             if (operation.getOperator() != Mod || operand.equalsZero()) {
