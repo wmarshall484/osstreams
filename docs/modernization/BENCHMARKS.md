@@ -17,7 +17,7 @@ They live in `benchmarks/`:
 
 ```sh
 # Official numbers (idle machine only; takes about 10-15 minutes):
-benchmarks/run.sh --label baseline --require-idle --cpus 2,3
+benchmarks/run.sh --label baseline --require-idle --cpus 1-3
 
 # Check that the harness works (seconds per benchmark, numbers meaningless):
 benchmarks/run.sh --profile smoke --reps 1
@@ -25,7 +25,7 @@ benchmarks/run.sh --profile smoke --reps 1
 # Gate a candidate against a baseline run:
 benchmarks/compare.py benchmarks/results/<baseline-dir> benchmarks/results/<candidate-dir>
 # or in one go:
-benchmarks/run.sh --label candidate --cpus 2,3 --compare benchmarks/results/<baseline-dir>
+benchmarks/run.sh --label candidate --cpus 1-3 --compare benchmarks/results/<baseline-dir>
 ```
 
 `run.sh --help` lists every option. Python 3 (standard library only) is needed on
@@ -77,12 +77,18 @@ report percentiles in nanoseconds.
 * **CPU time.** Throughput results also report process CPU time per tuple
   (`cpu_ns_per_tuple`, all threads). It is informational, not gated, but it shows
   spinning threads and changes in work per tuple that wall-clock throughput hides.
+* **Threading model.** Every application states `@threading(model = manual)`
+  (or `dynamic` for `threaded_dynamic`). The runtime default is `automatic`,
+  which picks manual or dynamic from the number of operators, threads and logical
+  CPUs (`PEImpl::resolveThreadingModel`), so without the annotation the same
+  benchmark could exercise different code on different machines.
 * **Repetitions.** Benchmarks run round-robin (`rep 1: all benchmarks, rep 2: all
   ...`) so slow drifts such as thermal throttling or background load spread over
   all benchmarks. Default R=5. Every run is a fresh process.
 * **Start-up is not measured.** A standalone run starts a JVM (bundle launcher and
-  the PE's Java runtime) and takes about 3 s before the first tuple; this is outside
-  the timed interval.
+  the PE's Java runtime) and takes about 3 s before the first tuple (over 10 s on
+  the first run after a reboot, with cold caches); this is outside the timed
+  interval.
 
 ### Standalone mode and the network hop
 
@@ -113,7 +119,7 @@ both at their host paths.
   ```sh
   benchmarks/run.sh --image openstreams/streams-builder:6.x86_64 \
       --streams-install /path/to/install --install-commit <sha> --label baseline \
-      --require-idle --cpus 2,3
+      --require-idle --cpus 1-3
   ```
 
   The install is mounted read-only at the same path and `STREAMS_INSTALL` is set
@@ -176,6 +182,9 @@ benchmarks and median p99 latency (`p99_ns`) of the latency benchmarks.
 `--gate` adds more (`p50_ns`, `p999_ns`, `cpu_ns_per_tuple`, ...). With the
 defaults and a CV of 2% on both sides the limit is 5% + 2.8% = 7.8%.
 
+A benchmark that NEW did not select (`run.sh --bench`) is reported as skipped;
+one that was selected but crashed, timed out or is missing fails the gate.
+
 Exit status: 0 pass; 1 regression, or a benchmark failed or is missing in NEW
 (`--allow-missing` relaxes that); 2 incomparable inputs (different counts, rate,
 profile or scale; `--force` overrides). Differences in host, CPU, pinning or
@@ -187,22 +196,28 @@ kernel are printed as warnings.
   use only relative comparisons: run BASE and NEW on the same machine, close
   together in time, with the same options, and preferably alternate them
   (base, new, base, new) when the result is borderline.
+* **Same machine, same boot.** On a cloud VM the underlying host can change
+  across a reboot: the development container reported a 2.10 GHz Xeon before one
+  reboot and a 2.30 GHz Xeon after it. `compare.py` warns when the CPU model,
+  host name, kernel, CPU count or pinning differ; treat such a comparison as
+  invalid and re-run the baseline.
 * **Idle machine.** `run.sh` warns loudly when the 1-minute load average is above
   `--max-load` (0.5) and `--require-idle` aborts instead. Official runs should use
   `--require-idle`. The load at the end of the run is recorded too.
-* **Pinning.** `--cpus 2,3` pins all benchmark processes with `taskset`. Use at
-  least two CPUs (the threaded benchmarks use two or three threads, the TCP
-  benchmarks two processes), avoid CPU 0 (interrupts), and avoid SMT siblings of
-  busy cores. Use the same list for BASE and NEW.
+* **Pinning.** `--cpus 1-3` pins all benchmark processes with `taskset`. Give
+  at least three CPUs: `threaded_dynamic` has three busy threads (source and two
+  workers), the threaded-port and latency benchmarks two, the TCP benchmarks two
+  processes. Avoid CPU 0 (interrupts) and SMT siblings of busy cores. Use the
+  same list for BASE and NEW.
 * **Frequency scaling.** Use the `performance` governor where you can; the governor
   is recorded. Turbo boost makes short runs faster than long ones.
 * **Watch the CV.** A CV above a few percent means the machine is noisy; more
   repetitions (`--reps 10`) or longer runs (`--scale 2`) narrow the noise band.
 * **Latency tails are the noisiest metric.** p99.9 and max depend on scheduler
   preemption and are not gated by default; p99 is.
-* **Container overhead.** Docker adds no measurable CPU overhead for this workload
-  (no network namespace with `--network host`, no cgroup limits are set), but keep
-  BASE and NEW in the same mode (container vs `--image none`).
+* **Container overhead.** The container uses the host network (`--network host`)
+  and no CPU or memory limits, so the overhead should be negligible, but it has not
+  been measured: keep BASE and NEW in the same mode (container vs `--image none`).
 
 ## Adding a benchmark
 
