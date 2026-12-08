@@ -47,6 +47,8 @@ namespace SPL {
 					_isPresent(ot._isPresent), _val(ot._val) {
 			}
 
+			optional<T> & operator=(const optional<T> & ot) = default;
+
 			optional(const ConstValueHandle & o) {
 				Optional const & x = o;
 				assignFrom(x);

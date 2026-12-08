@@ -77,6 +77,11 @@ namespace SPL
         bmap_iterator(const bmap_iterator & ot)
             : map_(ot.map_), index_(ot.index_) {}
 
+        /// Assignment operator
+        /// @param ot iterator to assign from
+        /// @return this
+        bmap_iterator & operator=(const bmap_iterator & ot) = default;
+
         /// Constructor
         /// @param map bounded set
         /// @param index index to start from
@@ -132,6 +137,11 @@ namespace SPL
         /// @param ot iterator to construct from
         const_bmap_iterator(const const_bmap_iterator & ot)
             : map_(ot.map_), index_(ot.index_) {}
+
+        /// Assignment operator
+        /// @param ot iterator to assign from
+        /// @return this
+        const_bmap_iterator & operator=(const const_bmap_iterator & ot) = default;
 
         /// Copy constructor
         /// @param ot iterator to construct from

@@ -83,6 +83,11 @@ namespace SPL
               nanosecs_(ot.nanosecs_),
               machineId_(ot.machineId_) {}
 
+        /// Assignment operator
+        /// @param ot other timestamp
+        /// @return this
+        timestamp & operator=(const timestamp& ot) = default;
+
         /// Set seconds since epoch and nanoseconds
         /// @param secs seconds since epoch
         /// @param nanosecs nanoseconds
