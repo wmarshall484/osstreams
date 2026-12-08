@@ -10,6 +10,9 @@
 //    automatically after its last tuple.
 //  * Each sink prints exactly one JSON object on one line to stdout.
 //  * Timing uses CLOCK_MONOTONIC (nowNanos), see impl/include/BenchNative.h.
+//  * Every main composite states its threading model explicitly. The runtime
+//    default is "automatic", which picks manual or dynamic from the operator,
+//    thread and CPU counts, so results would depend on the machine.
 namespace bench;
 
 /// Fixed-size tuple; every attribute is facade-eligible (compile with -k).

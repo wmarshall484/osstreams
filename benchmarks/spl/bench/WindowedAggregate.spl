@@ -3,6 +3,7 @@
 // $keys distinct keys (default 4096). One output per input tuple.
 namespace bench;
 
+@threading(model = manual)
 public composite WindowedAggregate {
     param
         expression<int64> $count  : (int64)getSubmissionTimeValue("count", "2000000");

@@ -4,6 +4,7 @@
 // tuple with its intended send time; the sink records now - ts.
 namespace bench;
 
+@threading(model = manual)
 public composite LatencyFused {
     param
         expression<int64> $count  : (int64)getSubmissionTimeValue("count", "250000");
@@ -24,6 +25,7 @@ public composite LatencyFused {
         }
 }
 
+@threading(model = manual)
 public composite LatencyThreaded {
     param
         expression<int64> $count  : (int64)getSubmissionTimeValue("count", "250000");
