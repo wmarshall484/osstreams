@@ -31,6 +31,14 @@ foreach(SOURCE ${SOURCES})
   target_link_libraries(${LABEL} -Wl,-z,defs streams-runtime)
 endforeach()
 
+# The test builds message headers in local buffers, where GCC 12 and later
+# take the accesses past the zero-length viewIds array for overflows.
+if(CMAKE_CXX_COMPILER_ID STREQUAL "GNU" AND
+   CMAKE_CXX_COMPILER_VERSION VERSION_GREATER_EQUAL "12")
+  set_source_files_properties(ViewStreamMsgHeaderTest.cpp PROPERTIES
+    COMPILE_OPTIONS "-Wno-array-bounds;-Wno-stringop-overflow")
+endif()
+
 set_property(
   TARGET
   #
