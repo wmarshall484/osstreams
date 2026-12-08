@@ -299,6 +299,11 @@ class DistilleryExceptionInstantiator
     friend std::ostream& operator<<(std::ostream& o, const DistilleryExceptionInstantiator& e);
 };
 
+// Namespace-scope declarations of the friend operators defined in the .cpp file
+// with a qualified name.
+std::ostream& operator<<(std::ostream& o, const DistilleryException& e);
+std::ostream& operator<<(std::ostream& o, const DistilleryExceptionInstantiator& e);
+
 /// Convert an additionalExceptionDataType object to its corresponding XML string
 /// @param additionalData the object
 /// @return string XML string

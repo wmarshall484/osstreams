@@ -118,6 +118,8 @@ class TestKey
     unsigned int key1_;
     std::string key2_;
 };
+
+std::ostream& operator<<(std::ostream& s, const TestKey& ref);
 } // namespace Distillery
 
 std::ostream& Distillery::operator<<(std::ostream& s, const TestKey& ref)

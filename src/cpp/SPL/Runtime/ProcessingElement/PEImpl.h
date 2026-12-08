@@ -1546,10 +1546,11 @@ class DLL_PUBLIC PEImpl
 
 #undef PAYLOAD_BIT
 
-inline std::ostream& SPL::operator<<(std::ostream& out,
-                                     const SPL::PEImpl::ViewPropertiesMapKey& key)
+namespace SPL {
+inline std::ostream& operator<<(std::ostream& out, const PEImpl::ViewPropertiesMapKey& key)
 {
     return out << "viewID " << key.first << " opIndex " << key.second;
+}
 }
 
 #endif /* SPL_RUNTIME_PROCESSING_ELEMENT_PE_IMPL_H */
