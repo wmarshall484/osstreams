@@ -174,8 +174,9 @@ version ranges and the dead `maven.averbis.com` repository) come from the
 ## Test totals
 
 `mvn -DskipTests=false -Dassembly.skipAssembly=true package` (the
-`platform-test` target). Java 8: the legacy builder on `main`. Java 17: after
-`mvn clean` and `mvn package`, in the Temurin 17 image described above.
+`platform-test` target). Java 8: the legacy builder on `main` (see
+[BASELINE.md](BASELINE.md)). Java 17: after `mvn clean` and `mvn package`, in
+the Temurin 17 image described above.
 
 | Module | Java 8 | Java 17 |
 |---|---|---|
