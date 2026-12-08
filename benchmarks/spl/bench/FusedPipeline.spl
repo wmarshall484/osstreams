@@ -1,0 +1,25 @@
+// fused_pipeline / fused_pipeline_nofacade: source -> Functor -> Filter -> sink,
+// all fused into one PE and one thread, so every hop is a direct call.
+// Built once with -k (facade tuples) and once without (regular typed tuples).
+namespace bench;
+
+@threading(model = manual)
+public composite FusedPipeline {
+    param
+        expression<int64> $count  : (int64)getSubmissionTimeValue("count", "20000000");
+        expression<int64> $warmup : (int64)getSubmissionTimeValue("warmup", "2000000");
+        expression<rstring> $name : getSubmissionTimeValue("bench", "fused_pipeline");
+    graph
+        stream<SmallT> Src = SmallSource() {
+            param count : $count;
+        }
+        stream<SmallT> Mapped = Functor(Src) {
+            output Mapped : val = Src.val * 1.5 + 1.0, flag = (int32)(Src.key % 7l);
+        }
+        stream<SmallT> Kept = Filter(Mapped) {
+            param filter : flag != 3;
+        }
+        () as Sink = ThroughputSink(Kept) {
+            param bench : $name; count : $count; warmup : $warmup;
+        }
+}

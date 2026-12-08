@@ -1,0 +1,69 @@
+// tcp_hop: two standalone processes on one host connected by TCPSink ->
+// TCPSource (binary format). Standalone mode fuses a whole application into a
+// single PE, so the PE-to-PE transport cannot be exercised here; this
+// approximates the network hop (serialization, socket, deserialization).
+// Start the receiver first; it accepts one connection (NoRetry) and emits the
+// final punctuation when the sender disconnects.
+//
+// latency_tcp uses the same pair with a paced source and a per-tuple flush.
+namespace bench;
+
+@threading(model = manual)
+public composite TcpHopSender {
+    param
+        expression<int64> $count : (int64)getSubmissionTimeValue("count", "10000000");
+        expression<rstring> $port : getSubmissionTimeValue("port", "23145");
+    graph
+        stream<SmallT> Src = SmallSource() {
+            param count : $count;
+        }
+        () as Out = TCPSink(Src) {
+            param role : client; address : "127.0.0.1"; port : $port; format : bin;
+        }
+}
+
+@threading(model = manual)
+public composite TcpHopReceiver {
+    param
+        expression<int64> $count  : (int64)getSubmissionTimeValue("count", "10000000");
+        expression<int64> $warmup : (int64)getSubmissionTimeValue("warmup", "1000000");
+        expression<rstring> $port : getSubmissionTimeValue("port", "23145");
+    graph
+        stream<SmallT> In = TCPSource() {
+            param role : server; port : $port; format : bin; reconnectionPolicy : NoRetry;
+        }
+        () as Sink = ThroughputSink(In) {
+            param bench : "tcp_hop"; count : $count; warmup : $warmup;
+        }
+}
+
+@threading(model = manual)
+public composite TcpLatencySender {
+    param
+        expression<int64> $count : (int64)getSubmissionTimeValue("count", "250000");
+        expression<int64> $rate  : (int64)getSubmissionTimeValue("rate", "50000");
+        expression<rstring> $port : getSubmissionTimeValue("port", "23146");
+    graph
+        stream<LatT> Src = PacedSource() {
+            param count : $count; rate : $rate; startDelayNanos : 200000000l;
+        }
+        () as Out = TCPSink(Src) {
+            param role : client; address : "127.0.0.1"; port : $port; format : bin; flush : 1u;
+        }
+}
+
+@threading(model = manual)
+public composite TcpLatencyReceiver {
+    param
+        expression<int64> $count  : (int64)getSubmissionTimeValue("count", "250000");
+        expression<int64> $warmup : (int64)getSubmissionTimeValue("warmup", "25000");
+        expression<int64> $rate   : (int64)getSubmissionTimeValue("rate", "50000");
+        expression<rstring> $port : getSubmissionTimeValue("port", "23146");
+    graph
+        stream<LatT> In = TCPSource() {
+            param role : server; port : $port; format : bin; reconnectionPolicy : NoRetry;
+        }
+        () as Sink = LatencySink(In) {
+            param bench : "latency_tcp"; count : $count; warmup : $warmup; rate : $rate;
+        }
+}
