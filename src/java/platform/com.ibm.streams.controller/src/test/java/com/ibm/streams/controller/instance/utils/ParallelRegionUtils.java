@@ -25,7 +25,6 @@ import com.ibm.streams.controller.crds.prs.ParallelRegionSpec;
 import io.fabric8.kubernetes.api.model.ObjectMeta;
 import java.math.BigInteger;
 import java.util.HashMap;
-import lombok.var;
 
 public class ParallelRegionUtils {
 

@@ -25,7 +25,6 @@ import com.ibm.streams.controller.state.subscription.ExportSubscriptions;
 import com.ibm.streams.controller.state.subscription.ImportSubscriptionEntry;
 import java.math.BigInteger;
 import java.util.HashMap;
-import lombok.var;
 import org.junit.Test;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;

@@ -20,7 +20,6 @@ import io.fabric8.kubernetes.api.model.*;
 import io.fabric8.kubernetes.client.KubernetesClient;
 import java.time.Instant;
 import java.util.concurrent.ConcurrentHashMap;
-import lombok.var;
 
 public class EventUtils {
 

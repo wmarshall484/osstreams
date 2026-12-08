@@ -31,7 +31,6 @@ import java.util.Optional;
 import java.util.Properties;
 import java.util.stream.Collectors;
 import java.util.stream.IntStream;
-import lombok.var;
 import org.junit.Assert;
 import org.junit.Rule;
 import org.junit.Test;

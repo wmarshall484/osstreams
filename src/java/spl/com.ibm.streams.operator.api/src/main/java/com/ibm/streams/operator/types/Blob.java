@@ -29,9 +29,9 @@ import java.nio.ByteBuffer;
  * <p>Instances of {@code Blob} are immutable and implement {@code java.io.Serializable}.
  *
  * <p>Note: {@code toString()} returns this blob value as a {@code String} using the SPL character
- * encoding. The value returned has pairs of hexadecimal characters, one for each byte of the blob.
- * The format is identical to one returned by {@code
- * javax.xml.bind.DatatypeConverter.printHexBinary(byte[])}.
+ * encoding. The value returned has pairs of upper-case hexadecimal characters, one for each byte of
+ * the blob. The format is identical to the one returned by {@code
+ * java.util.HexFormat.of().withUpperCase().formatHex(byte[])}.
  *
  * @see MetaType#BLOB
  * @see Tuple#getBlob(int)
