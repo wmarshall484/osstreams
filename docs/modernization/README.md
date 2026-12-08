@@ -1,0 +1,98 @@
+# OSStreams modernization
+
+OSStreams is the open-source release of IBM Streams 6: the SPL language and its
+compiler to C++, the C++ runtime, the Java operator API and a Kubernetes
+controller. Development stopped in April 2021. This effort brings the code base
+onto a current toolchain and then evolves it, without giving up what makes it
+fast.
+
+**Guiding principle:** keep the compiler/runtime co-design (operator fusion,
+generated typed tuples, adaptive threading) and modernize everything around it.
+Performance is the project's moat: no change may knowingly slow the runtime hot
+path.
+
+How to build today: [BUILDING.md](BUILDING.md).
+
+## Roadmap
+
+### Phase 0: foundation
+
+Make the code base safe to change.
+
+- **Modern, reproducible build**: a pinned Ubuntu 24.04 toolchain image (gcc 13,
+  C++17, Boost 1.83, ICU 74, OpenJDK 17), checksummed third-party sources, CI on
+  every push and pull request.
+- **Benchmarks as a regression gate**: repeatable throughput and latency
+  benchmarks, with the legacy build as the reference; a change that slows the
+  hot path does not merge.
+- **Sanitizers and fuzzing**: ASan/UBSan/TSan builds in CI, fuzzers for the SPL
+  front end and the tuple serialization code.
+- **Mechanical C++ modernization**: `std::auto_ptr` to `std::unique_ptr`, Boost
+  threads, smart pointers, `bind` and `function` to their `std` equivalents,
+  clang-tidy driven, behavior unchanged.
+
+### Phase 1: Kubernetes-native control plane
+
+- A **Go controller** built on controller-runtime, replacing the Java
+  controller and the fabric8 client.
+- **OCI bundles** for application bundles instead of storing them in Redis.
+- **Helm** charts for installation and upgrades.
+- **Autoscaling of parallel regions** driven by runtime metrics.
+- **OpenTelemetry** metrics, traces and logs.
+
+### Phase 2: compiler and front ends
+
+- **Replace the Perl code generator** (77 `.pm` modules, 111 `.cgt` templates)
+  with a generator inside the compiler.
+- A **stable graph IR** between the front ends and code generation.
+- A first-class **Python API** that builds the same IR as SPL.
+- **Streaming SQL** as another front end.
+- **Faster compiles**: incremental and parallel code generation and C++
+  compilation.
+- A **language server** (LSP) for SPL.
+
+### Phase 3: runtime performance
+
+- **Zero-copy tuples** for variable-length types (strings, lists, maps).
+- **Micro-batching and SIMD** in operators and serialization.
+- **io_uring and shared-memory transport** between processing elements.
+- **NUMA-aware scheduling** of threads and memory.
+- **Incremental, RocksDB-backed state** for checkpointing and consistent
+  regions.
+
+## Decisions
+
+These are settled; raise problems with them explicitly instead of working
+around them.
+
+1. **Modern toolchain base**: Ubuntu 24.04 LTS, distro gcc 13, C++17 first
+   (libstdc++ still provides the deprecated `std::auto_ptr` in C++17, so its
+   removal is a separate later step), Boost 1.83, ICU 74, OpenJDK 17, Maven from
+   the distro or pinned. From apt: Boost, ICU, xerces-c 3.2.4, xsdcxx 4.0.0,
+   RocksDB 8.9, tecla 1.6.3, hiredis, curl, OpenSSL 3, protobuf, PAM, LDAP,
+   libxslt, libcap, libxml-simple-perl, ninja, clang-format/clang-tidy 18. Built
+   from pinned, checksummed sources: XQilla, prometheus-cpp, aws-sdk-cpp (S3
+   only), decNumber. ANTLR stays pinned at 3.1.3 (tool jar and C runtime built
+   from source) unless that proves impossible, because the grammar and the C
+   runtime must match.
+2. **The legacy build of pristine `main` is the reference** for test results,
+   benchmark numbers and the install tree. The `modernization` branch moves to
+   the modern toolchain outright: no compatibility scaffolding to keep
+   modernized code building with gcc 4.8.5, Java 8 or Boost 1.55. Until the
+   modern port lands, CI on the branch runs the legacy image; CI switches over
+   when the port merges.
+3. **Performance is the moat**: no change may knowingly slow the runtime hot
+   path.
+
+## Status
+
+| Workstream | Phase | Status | Scope |
+|---|---|---|---|
+| Baseline | 0 | done | Legacy build of pristine `main`: 128 Java tests (0 failed, 2 skipped), 42/42 ctest. Pristine `main` needed two build-metadata fixes to build and run; see [BASELINE.md](BASELINE.md). |
+| Build tooling & CI | 0 | done | Makefile docker wrapper (non-interactive, root, proxies), legacy-build GitHub Actions workflow, these docs. |
+| Benchmarks | 0 | harness done; reference numbers pending | Throughput/latency benchmarks and regression gate; see [BENCHMARKS.md](BENCHMARKS.md). Reference numbers need an idle machine. |
+| Modern toolchain image | 0 | in progress | Ubuntu 24.04 builder image with pinned, checksummed third-party sources. |
+| C++ port | 0 | planned | Build the C++ runtime and compiler with gcc 13 / C++17 on the modern image. |
+| Java 17 port | 0 | done on `mod/java17`; lands with the C++ port | Maven reactor builds and tests on OpenJDK 17 (`--release 17`) with the same totals as the Java 8 baseline. Held off `modernization` until CI moves to the modern image. See `docs/modernization/JAVA17.md` on that branch. |
+| auto_ptr/Boost migration | 0 | planned | Replace `std::auto_ptr` (839 uses) and Boost thread/smart-pointer/bind/function uses with `std`. |
+| Sanitizer CI | 0 | planned | ASan/UBSan/TSan builds and tests in CI. |

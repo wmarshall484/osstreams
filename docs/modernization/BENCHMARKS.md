@@ -1,0 +1,232 @@
+# Runtime benchmarks
+
+The SPL runtime's speed (operator fusion into direct calls, generated typed and
+facade tuples, threaded ports, the dynamic threading model) is the project's main
+asset. Every modernization change is gated on these benchmarks not regressing.
+They live in `benchmarks/`:
+
+| path | what |
+|---|---|
+| `benchmarks/spl/` | SPL toolkit with the benchmark applications (`bench::*`) and a header-only native helper (`impl/include/BenchNative.h`) |
+| `benchmarks/run.sh` | build + run + summarize, normally inside a container |
+| `benchmarks/lib/inner.sh` | the part of the runner that executes next to the Streams install |
+| `benchmarks/lib/analyze.py` | turns raw run output into `results.json` and a Markdown table |
+| `benchmarks/compare.py` | regression gate: compares two `results.json` files |
+
+## Quick start
+
+```sh
+# Official numbers (idle machine only; takes about 10-15 minutes):
+benchmarks/run.sh --label baseline --require-idle --cpus 1-3
+
+# Check that the harness works (seconds per benchmark, numbers meaningless):
+benchmarks/run.sh --profile smoke --reps 1
+
+# Gate a candidate against a baseline run:
+benchmarks/compare.py benchmarks/results/<baseline-dir> benchmarks/results/<candidate-dir>
+# or in one go:
+benchmarks/run.sh --label candidate --cpus 1-3 --compare benchmarks/results/<baseline-dir>
+```
+
+`run.sh --help` lists every option. Python 3 (standard library only) is needed on
+the host for the analysis; nothing else outside the container.
+
+## The benchmarks
+
+Every application is compiled with `sc -a` (optimized) and runs in standalone
+mode, which fuses the whole graph into one PE. Each one times itself and prints
+exactly one JSON line. Throughput benchmarks count *source* tuples per second
+(a Filter that drops tuples does not distort the number); latency benchmarks
+report percentiles in nanoseconds.
+
+| name | graph | exercises | why it matters |
+|---|---|---|---|
+| `fused_pipeline` | Custom source -> Functor -> Filter -> Custom sink, one thread, `SmallT` (int64, int64, float64, int32), built with `-k` | per-tuple cost of fused submit/process calls with facade tuples | the core fused hot path: port dispatch, operator call overhead, facade tuple construction and copy |
+| `fused_pipeline_nofacade` | same source, built without `-k` | same path with regular generated (typed) tuple classes | the default code generation most applications get |
+| `fused_pipeline_strings` | same shape, `StrT` with a 22-char `rstring` and `list<int32>`; the Functor appends to the string | heap allocation, `std::string`/`std::vector` copies, tuple deep copies | sensitive to the standard library and allocator (e.g. copy-on-write strings in the old libstdc++ ABI vs SSO strings in the new one) |
+| `threaded_port` | `fused_pipeline` with `config threadedPort: queue(Src, Sys.Wait, 1000)` on the Functor | thread hand-off through the threaded port queue (`SPL::ActiveQueue`), tuple clone into the queue | the standard way to add pipeline parallelism |
+| `threaded_dynamic` | `fused_pipeline` under `@threading(model=dynamic, threads=2, elastic=false)` | `SPL::ScheduledQueue` (boost lock-free queues), scheduler threads, per-port locking | the dynamic/adaptive threading model; elastic is off so the thread count is fixed and the result repeatable |
+| `windowed_aggregate` | source -> Aggregate (`sliding, count(16), count(1), partitioned`, `partitionBy` over 4096 keys, `aggregateIncompleteWindows`) -> sink | window library, partition map lookups, per-trigger aggregation over 16 tuples | windowed operators are the most common stateful workload |
+| `latency_fused` | paced source (50k tuples/s) -> Functor -> Filter -> sink, fused | end-to-end latency of the direct-call path, p50/p99/p99.9 | latency must not regress even if throughput is unchanged |
+| `latency_threaded` | same with a threaded port on the Functor | wake-up latency of the queue consumer thread | cross-thread hand-off latency at moderate load |
+| `tcp_hop` | process 1: source -> TCPSink (bin) ; process 2: TCPSource (bin) -> sink, on localhost | serialization, socket I/O, deserialization between two standalone processes | approximates the PE-to-PE network hop, see below |
+| `latency_tcp` | `tcp_hop` with a paced source (50k tuples/s) and `flush: 1u` | per-tuple latency over a TCP connection | |
+
+### Method
+
+* **Fixed work.** Each run processes a fixed number of tuples (the `count`
+  submission-time value), so two builds do exactly the same work. Counts are in the
+  table in `benchmarks/lib/inner.sh`; they target roughly 2-5 s of timed work per
+  run on current server hardware. `--profile smoke` divides them by 50 and
+  `--scale X` multiplies them.
+* **Warm-up.** The sinks ignore the first 10% of the source tuples (by sequence
+  number), which covers operator start-up, page faults, window fill and cache
+  warm-up. The clock starts at the first tuple past the warm-up and stops at the
+  final punctuation, which the runtime sends after the source's last tuple.
+* **Clocks.** `CLOCK_MONOTONIC` via a native function (`bench::nowNanos`),
+  comparable across threads and across the two processes of the TCP benchmarks.
+  The runtime's own `getCPUCounterInNanoSeconds()` was not used: it divides the TSC
+  by the `cpu MHz` from `/proc/cpuinfo`, which is wrong on CPUs with frequency
+  scaling.
+* **Latency.** The paced source busy-waits until each tuple's scheduled send time
+  and stamps the tuple with that *intended* time, not the actual time. If the
+  pipeline falls behind, the queueing delay is charged to the measurement (no
+  coordinated omission). The sink stores every sample in a preallocated list and
+  sorts it at the end; percentiles are exact. The source spins, so the latency
+  benchmarks use one core fully.
+* **CPU time.** Throughput results also report process CPU time per tuple
+  (`cpu_ns_per_tuple`, all threads). It is informational, not gated, but it shows
+  spinning threads and changes in work per tuple that wall-clock throughput hides.
+* **Threading model.** Every application states `@threading(model = manual)`
+  (or `dynamic` for `threaded_dynamic`). The runtime default is `automatic`,
+  which picks manual or dynamic from the number of operators, threads and logical
+  CPUs (`PEImpl::resolveThreadingModel`), so without the annotation the same
+  benchmark could exercise different code on different machines.
+* **Repetitions.** Benchmarks run round-robin (`rep 1: all benchmarks, rep 2: all
+  ...`) so slow drifts such as thermal throttling or background load spread over
+  all benchmarks. Default R=5. Every run is a fresh process.
+* **Start-up is not measured.** A standalone run starts a JVM (bundle launcher and
+  the PE's Java runtime) and takes about 3 s before the first tuple (over 10 s on
+  the first run after a reboot, with cold caches); this is outside the timed
+  interval.
+
+### Standalone mode and the network hop
+
+Standalone mode runs the whole application in one PE
+(`StandaloneApplicationImpl::createPE` creates a single `SplPE`), and distributed
+mode needs the Kubernetes platform, so the PE-to-PE transport (`src/cpp/TRANS`)
+cannot be exercised by a standalone benchmark. `tcp_hop` approximates the hop with
+`TCPSink` -> `TCPSource` (binary format) between two standalone processes on
+localhost; the receiver listens with `reconnectionPolicy: NoRetry`, so it emits
+the final punctuation when the sender disconnects. This covers serialization,
+the kernel socket path and deserialization, but not TRANS's own framing, buffer
+management and threading. **Follow-up:** a TRANS-layer microbenchmark (a small C++
+driver linking the transport library directly, or a two-PE run on a local
+Kubernetes cluster).
+
+## Running against a given install or image
+
+`run.sh` runs everything in a container (`docker run --rm --init --network host`).
+The benchmark sources are mounted read-only and the output directory read-write,
+both at their host paths.
+
+* **Prebuilt release image** (default):
+  `benchmarks/run.sh` uses `openstreams/streams-runtime:6.x86_64.release` and its
+  install at `/usr/local/streams`.
+* **An install built from source**, e.g. the legacy baseline: give the install
+  directory and an image that has its runtime dependencies (the legacy builder):
+
+  ```sh
+  benchmarks/run.sh --image openstreams/streams-builder:6.x86_64 \
+      --streams-install /path/to/install --install-commit <sha> --label baseline \
+      --require-idle --cpus 1-3
+  ```
+
+  The install is mounted read-only at the same path and `STREAMS_INSTALL` is set
+  to it.
+* **The modern toolchain build:** the same, with the modern builder or runtime
+  image and the modern install.
+* **No container:** `--image none --streams-install DIR` runs `lib/inner.sh`
+  directly; the machine needs the install's runtime dependencies, `g++`, `java`
+  (`JAVA_HOME` or on `PATH`) and `taskset` if pinning.
+
+Requirements inside the image: bash, coreutils, grep, sed, awk, `timeout`, and
+`taskset` for `--cpus`. The CentOS 7 legacy images and Ubuntu images both qualify.
+
+The environment is recorded with every run: harness git commit and dirty flag,
+image ID and digest, `STREAMS_INSTALL`, the SHA-256 of
+`libstreams-spl-runtime.so` (identifies the runtime build), the install's
+`build.json` if present, compiler and Java versions, the `-std` used for the
+generated code, OS, kernel, CPU model, CPU count, pinning, frequency governor,
+and the load average at start and end.
+
+### Known issue: standalone PEs fail to start in the Streams 6 build
+
+`streams.operator.internal-*.jar` does not contain
+`com/ibm/streams/operator/internal/schema/tupleTypeModel.xsd` because
+`src/java/spl/com.ibm.streams.operator.impl/pom.xml` points its resource at
+`${project.basedir}/../../schema/SPL`, which does not exist (the file is
+`src/schema/SPL/Core/tupleTypeModel.xsd`). Every standalone PE then exits with
+status 1 and no message right after starting the SPL Java runtime. Until that is
+fixed, `inner.sh` detects the missing resource and puts the install's own copy of
+the XSD on the PE JVM's boot class path (`JAVA_TOOL_OPTIONS=-Xbootclasspath/a:...`).
+This only affects JVM start-up, never the measured path; `xsd_shim=yes` in the
+metadata records it.
+
+## Output
+
+`benchmarks/results/<UTC time>-<label>/` (gitignored) by default:
+
+| file | content |
+|---|---|
+| `raw.jsonl` | one line per run: the app's JSON plus `rep`, `count`, `warmup`, `wall_s` |
+| `results.json` | per benchmark and metric: values, median, min, max, mean, stdev, CV, unit, direction, gated flag; workload; environment |
+| `summary.md` | the Markdown table that is also printed |
+| `env.host.txt`, `env.inner.txt` | raw environment probes |
+| `logs/` | build logs and the full output of every run |
+| `build/` | the compiled applications (`--skip-build` reuses them) |
+
+## Comparing and the regression gate
+
+```sh
+benchmarks/compare.py [--threshold 5] [--noise-k 1] [--gate p50_ns,...] BASE NEW
+```
+
+For each benchmark it compares the medians. A **gated** metric fails when it is
+worse by more than
+
+    limit = threshold + noise_k * sqrt(CV_base^2 + CV_new^2)
+
+Gated by default: median throughput (`tuples_per_sec`) of the throughput
+benchmarks and median p99 latency (`p99_ns`) of the latency benchmarks.
+`--gate` adds more (`p50_ns`, `p999_ns`, `cpu_ns_per_tuple`, ...). With the
+defaults and a CV of 2% on both sides the limit is 5% + 2.8% = 7.8%.
+
+A benchmark that NEW did not select (`run.sh --bench`) is reported as skipped;
+one that was selected but crashed, timed out or is missing fails the gate.
+
+Exit status: 0 pass; 1 regression, or a benchmark failed or is missing in NEW
+(`--allow-missing` relaxes that); 2 incomparable inputs (different counts, rate,
+profile or scale; `--force` overrides). Differences in host, CPU, pinning or
+kernel are printed as warnings.
+
+## Noise and how to get trustworthy numbers
+
+* **Absolute numbers need dedicated hardware.** On a shared or virtualized machine,
+  use only relative comparisons: run BASE and NEW on the same machine, close
+  together in time, with the same options, and preferably alternate them
+  (base, new, base, new) when the result is borderline.
+* **Same machine, same boot.** On a cloud VM the underlying host can change
+  across a reboot: the development container reported a 2.10 GHz Xeon before one
+  reboot and a 2.30 GHz Xeon after it. `compare.py` warns when the CPU model,
+  host name, kernel, CPU count or pinning differ; treat such a comparison as
+  invalid and re-run the baseline.
+* **Idle machine.** `run.sh` warns loudly when the 1-minute load average is above
+  `--max-load` (0.5) and `--require-idle` aborts instead. Official runs should use
+  `--require-idle`. The load at the end of the run is recorded too.
+* **Pinning.** `--cpus 1-3` pins all benchmark processes with `taskset`. Give
+  at least three CPUs: `threaded_dynamic` has three busy threads (source and two
+  workers), the threaded-port and latency benchmarks two, the TCP benchmarks two
+  processes. Avoid CPU 0 (interrupts) and SMT siblings of busy cores. Use the
+  same list for BASE and NEW.
+* **Frequency scaling.** Use the `performance` governor where you can; the governor
+  is recorded. Turbo boost makes short runs faster than long ones.
+* **Watch the CV.** A CV above a few percent means the machine is noisy; more
+  repetitions (`--reps 10`) or longer runs (`--scale 2`) narrow the noise band.
+* **Latency tails are the noisiest metric.** p99.9 and max depend on scheduler
+  preemption and are not gated by default; p99 is.
+* **Container overhead.** The container uses the host network (`--network host`)
+  and no CPU or memory limits, so the overhead should be negligible, but it has not
+  been measured: keep BASE and NEW in the same mode (container vs `--image none`).
+
+## Adding a benchmark
+
+1. Write a main composite in `benchmarks/spl/bench/` that uses the shared sources
+   and sinks in `Common.spl` (`SmallSource`, `PacedSource`, `ThroughputSink`,
+   `LatencySink`), or prints the same JSON fields.
+2. Add a line to `BENCH_TABLE` in `benchmarks/lib/inner.sh`: name, `single` or
+   `pair`, main composite(s), sc flags, count, warm-up, extra submission-time
+   values.
+3. Smoke-test it: `benchmarks/run.sh --profile smoke --reps 1 --bench <name>`.
+
+A new benchmark is reported as "new" by `compare.py` until the baseline is re-run.
