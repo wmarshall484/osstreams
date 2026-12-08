@@ -141,7 +141,11 @@ bool S3ClientAdapter::initialize(char const* endpoint,
 
     credentials_.SetAWSAccessKeyId(accessKey);
     credentials_.SetAWSSecretKey(secretKey);
-    s3Client_ = Aws::MakeUnique<Aws::S3::S3Client>("S3CLIENT", credentials_, clientConfig_);
+    // Payload signing and virtual-host addressing as defaulted by aws-sdk-cpp 1.0
+    // (1.11 has no defaults for them in this constructor).
+    s3Client_ = Aws::MakeUnique<Aws::S3::S3Client>(
+      "S3CLIENT", credentials_, clientConfig_,
+      Aws::Client::AWSAuthV4Signer::PayloadSigningPolicy::Never, true);
 
     bool isFound = false;
     // -----------------------------------------------------
