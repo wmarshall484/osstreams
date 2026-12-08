@@ -1,4 +1,12 @@
 #!/usr/bin/env bash
+#
+# Usage: doas AS_UID AS_GID SOURCE_PATH [COMMAND...]
+#
+# Run COMMAND (a shell command line; an interactive shell when omitted) from
+# SOURCE_PATH as a `builder` user with the given uid and gid, so that files
+# written to a bind-mounted source tree stay owned by the calling user. When
+# AS_UID is 0 the command runs directly as root.
+#
 
 function join { local IFS="$1"; shift; echo "$*"; }
 
@@ -6,9 +14,9 @@ function join { local IFS="$1"; shift; echo "$*"; }
 # Arguments
 #
 
-if [ $# -lt 4 ]
+if [ $# -lt 3 ]
 then
-  echo "Usage: $0 AS_UID AS_GID SOURCE_PATH"
+  echo "Usage: $0 AS_UID AS_GID SOURCE_PATH [COMMAND...]"
   exit 1
 fi
 
@@ -16,13 +24,8 @@ AS_UID=$1
 AS_GID=$2
 SOURCE=$3
 
-#
-# Add the builder user and group
-#
-
-sed -i.tmp "/:${AS_GID}:/d" /etc/group && rm -f /etc/group.tmp
-groupadd -g ${AS_GID} builder >/dev/null 2>&1
-useradd -M -g ${AS_GID} -u ${AS_UID} -s /bin/bash builder >/dev/null 2>&1
+shift 3
+CMDLINE=$(join " " "$@")
 
 #
 # Export SOURCE_PATH
@@ -31,17 +34,38 @@ useradd -M -g ${AS_GID} -u ${AS_UID} -s /bin/bash builder >/dev/null 2>&1
 export DOCKER=1
 export SOURCE_PATH=${SOURCE}
 
+cd "${SOURCE}" || exit 1
+
+#
+# Root: run the command directly
+#
+
+if [ "${AS_UID}" = "0" ]; then
+  if [ -z "${CMDLINE}" ]; then
+    exec bash
+  else
+    exec bash -c "${CMDLINE}"
+  fi
+fi
+
+#
+# Add the builder user and group. The root group (gid 0) already exists and
+# must be kept; any other group with AS_GID is replaced by `builder`. `-o`
+# allows AS_UID to match an existing system user.
+#
+
+if [ "${AS_GID}" != "0" ]; then
+  sed -i.tmp "/:${AS_GID}:/d" /etc/group && rm -f /etc/group.tmp
+  groupadd -g ${AS_GID} builder >/dev/null 2>&1
+fi
+useradd -o -M -g ${AS_GID} -u ${AS_UID} -s /bin/bash builder >/dev/null 2>&1
+
 #
 # Run the command
 #
 
-shift 3
-CMDLINE=$(join " " $@)
-
 if [ -z "${CMDLINE}" ]; then
-  cd ${SOURCE}
   su builder
 else
-  cd ${SOURCE}
   su builder -c "${CMDLINE}"
 fi
