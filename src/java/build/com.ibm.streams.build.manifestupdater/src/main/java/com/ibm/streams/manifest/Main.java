@@ -28,7 +28,6 @@ import java.util.concurrent.*;
 import java.util.jar.*;
 import java.util.stream.Collectors;
 import java.util.stream.IntStream;
-import lombok.var;
 import org.apache.commons.cli.*;
 
 class Main {
@@ -135,9 +134,11 @@ class Main {
       /*
        * Load the manifest.
        */
-      var zipfs = FileSystems.newFileSystem(file, null);
-      var mf = zipfs.getPath("/META-INF/MANIFEST.MF");
-      var manifest = new Manifest(Files.newInputStream(mf));
+      Manifest manifest;
+      try (var zipfs = FileSystems.newFileSystem(file);
+          var mf = Files.newInputStream(zipfs.getPath("/META-INF/MANIFEST.MF"))) {
+        manifest = new Manifest(mf);
+      }
       var attributes = manifest.getMainAttributes();
       var classPath = attributes.getValue("Class-Path");
       if (classPath == null) {

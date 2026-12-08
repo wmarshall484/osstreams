@@ -87,7 +87,7 @@ public class ClassModel extends AbstractModel {
     buffer.append(name);
     buffer.append("\")\n");
     buffer.append(
-        "@javax.annotation.Generated(\"com.ibm.streams.operator.internal.model.processors.ShadowClassGenerator\")\n");
+        "@javax.annotation.processing.Generated(\"com.ibm.streams.operator.internal.model.processors.ShadowClassGenerator\")\n");
     buffer.append("public class ");
     buffer.append(simpleBinaryName);
     buffer.append(Util.GENERATED_CLASS_SUFFIX);
