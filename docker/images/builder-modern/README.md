@@ -86,7 +86,8 @@ Ninja, e.g. `CMAKE_ARGS=-DWARNINGS_AS_ERRORS=OFF NINJA_ARGS="-k 0"`.
 The C++ code does not build in this image yet: see
 `docs/modernization/PORTING-INVENTORY.md`.
 
-`JAVA_HOME` is `/usr/lib/jvm/java-17`, the locale is `en_US.UTF-8`, and
+`JAVA_HOME` is `/usr/lib/jvm/java-17` (its `lib/server`, where JDK 17 keeps
+libjvm.so, is in the loader path), the locale is `en_US.UTF-8`, and
 `doas` is installed for the top-level Makefile's docker wrapper.
 
 Differences from the legacy `streams-builder:6` image that the build may

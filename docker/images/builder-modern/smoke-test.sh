@@ -532,6 +532,8 @@ check javac    bash -c 'javac -version 2>&1'
 check mvn      bash -c 'mvn -v 2>&1 | head -n 1'
 check ant      bash -c 'ant -version'
 check xsdcxx   bash -c 'xsdcxx --version | head -n 1'
+check genrb    bash -c 'genrb --version 2>&1 | head -n 1; command -v pkgdata'
+check libjvm   bash -c 'ldconfig -p | grep -F "$JAVA_HOME/lib/server/libjvm.so"'
 check antlr3   bash -c 'java -cp /usr/local/lib/antlr-3.1.3.jar org.antlr.Tool -version 2>&1 | head -n 1'
 check xsltproc bash -c 'xsltproc --version | head -n 1'
 check protoc   protoc --version
