@@ -75,6 +75,15 @@ option(ENABLE_DEBUG_INSTRUMENTATION "Enable debug instrumentation" OFF)
 option(ENABLE_SPL_SHARED_VARIABLES  "Enable SPL shared variables" OFF)
 option(ENABLE_SPL_VSTRING           "Enable SPL vstring" OFF)
 option(GENERATE_DOCUMENTATION       "Generate the documentation with the build" OFF)
+option(WARNINGS_AS_ERRORS           "Compile with -Werror" ON)
+
+#
+# Language standard
+#
+
+set(CMAKE_CXX_STANDARD 17)
+set(CMAKE_CXX_STANDARD_REQUIRED ON)
+set(CMAKE_CXX_EXTENSIONS ON)
 
 #
 # Flags preferences
@@ -86,7 +95,10 @@ endif()
 
 set(CMAKE_CXX_FLAGS "${CMAKE_CXX_FLAGS} -Wall")
 set(CMAKE_CXX_FLAGS "${CMAKE_CXX_FLAGS} -Wextra")
-set(CMAKE_CXX_FLAGS "${CMAKE_CXX_FLAGS} -Werror")
+
+if(${WARNINGS_AS_ERRORS})
+  set(CMAKE_CXX_FLAGS "${CMAKE_CXX_FLAGS} -Werror")
+endif()
 
 if(NOT ${DISABLE_RDYNAMIC})
   set(RDYNAMIC_FLAG "-rdynamic")
