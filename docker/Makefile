@@ -37,6 +37,8 @@ all:
 	@echo "Streams image build system:"
 	@echo " - builder: streams-builder image to build Streams"
 	@echo " - runtime: streams-runtime image to run Streams"
+	@echo " - builder-modern: streams-builder-modern image (Ubuntu 24.04 toolchain)"
+	@echo " - builder-modern-test: smoke-test the streams-builder-modern image"
 
 base: \
 	antlr3c-pkg \
@@ -64,6 +66,17 @@ builder: \
 runtime: \
 	base \
 	runtime-img
+
+# Modern toolchain builder. Self-contained (no package images); built locally
+# and only pushed on request. See images/builder-modern/README.md.
+#
+builder-modern builder-modern-test builder-modern-push: builder-modern%:
+	@$(MAKE) --no-print-directory -C images/builder-modern \
+		DOCKER_ARCH=$(DOCKER_ARCH) \
+		DOCKER_NAMESPACE=$(DOCKER_NAMESPACE) \
+		DOCKER_REGISTRY=$(DOCKER_REGISTRY) \
+		NPROC=$(NPROC) \
+		$(if $*,$(patsubst -%,%,$*),build)
 
 # Build/push dependencies
 #
