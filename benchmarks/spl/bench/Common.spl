@@ -1,0 +1,178 @@
+// Shared types, sources and self-timing sinks for the OSStreams benchmarks.
+// See docs/modernization/BENCHMARKS.md for what each benchmark measures.
+//
+// Conventions shared by every benchmark application:
+//  * Sources number their tuples with a dense `seq` (0 .. count-1).
+//  * Sinks ignore the first `warmup` source tuples (by seq) and start the clock
+//    at the first tuple with seq >= warmup; throughput is counted in SOURCE
+//    tuples (count - firstTimedSeq), so a Filter upstream does not distort it.
+//  * The clock stops at the final punctuation, which every source emits
+//    automatically after its last tuple.
+//  * Each sink prints exactly one JSON object on one line to stdout.
+//  * Timing uses CLOCK_MONOTONIC (nowNanos), see impl/include/BenchNative.h.
+//  * Every main composite states its threading model explicitly. The runtime
+//    default is "automatic", which picks manual or dynamic from the operator,
+//    thread and CPU counts, so results would depend on the machine.
+namespace bench;
+
+/// Fixed-size tuple; every attribute is facade-eligible (compile with -k).
+type SmallT = int64 seq, int64 key, float64 val, int32 flag;
+
+/// Variable-size tuple; rstring and list force heap allocation and deep copies.
+type StrT = int64 seq, int64 key, rstring name, list<int32> vals, float64 val, int32 flag;
+
+/// Latency probe; ts is the INTENDED send time (CLOCK_MONOTONIC ns), so a
+/// pipeline that falls behind is charged for the delay (no coordinated omission).
+type LatT = int64 seq, int64 ts, int64 key, float64 val, int32 flag;
+
+/// Tight source: submits $count SmallT tuples as fast as possible.
+/// $keys must be a power of two (key = seq & ($keys - 1), no division).
+public composite SmallSource(output Out) {
+    param
+        expression<int64> $count;
+        expression<int64> $keys : 1024l;
+    graph
+        stream<SmallT> Out = Custom() {
+            logic
+                onProcess : {
+                    int64 n = $count;
+                    int64 mask = $keys - 1l;
+                    mutable int64 i = 0l;
+                    while (i < n) {
+                        submit({seq = i, key = i & mask, val = (float64)i, flag = 0}, Out);
+                        i++;
+                    }
+                }
+        }
+}
+
+/// Paced source for latency runs: $count LatT tuples at $rate tuples/s,
+/// paced by busy-waiting on CLOCK_MONOTONIC.
+public composite PacedSource(output Out) {
+    param
+        expression<int64> $count;
+        expression<int64> $rate;
+        expression<int64> $startDelayNanos : 20000000l;
+    graph
+        stream<LatT> Out = Custom() {
+            logic
+                onProcess : {
+                    int64 n = $count;
+                    int64 period = 1000000000l / $rate;
+                    mutable int64 next = nowNanos() + $startDelayNanos;
+                    mutable int64 i = 0l;
+                    while (i < n) {
+                        spinUntil(next);
+                        submit({seq = i, ts = next, key = i & 1023l, val = (float64)i, flag = 0}, Out);
+                        next += period;
+                        i++;
+                    }
+                }
+        }
+}
+
+/// Throughput sink. Prints:
+/// {"bench":..,"kind":"throughput","tuples":N,"elapsed_ns":..,"tuples_per_sec":..,
+///  "sink_tuples":..,"cpu_ns":..}
+/// tuples = source tuples covered by the timed interval; cpu_ns = process CPU
+/// time (all threads) over the same interval.
+public composite ThroughputSink(input In) {
+    param
+        expression<rstring> $bench;
+        expression<int64> $count;
+        expression<int64> $warmup;
+    graph
+        () as Sink = Custom(In) {
+            logic
+                state : {
+                    rstring benchName = $bench;
+                    int64 total = $count;
+                    int64 skip = $warmup;
+                    mutable int64 startSeq = -1l;
+                    mutable int64 t0 = 0l;
+                    mutable int64 c0 = 0l;
+                    mutable int64 received = 0l;
+                    mutable boolean done = false;
+                }
+                onTuple In : {
+                    received++;
+                    if (startSeq < 0l && In.seq >= skip) {
+                        startSeq = In.seq;
+                        t0 = nowNanos();
+                        c0 = cpuNanos();
+                    }
+                }
+                onPunct In : {
+                    if (currentPunct() == Sys.FinalMarker && !done) {
+                        done = true;
+                        int64 t1 = nowNanos();
+                        int64 c1 = cpuNanos();
+                        if (startSeq < 0l || t1 <= t0) {
+                            printStringLn("{\"bench\":\"" + benchName + "\",\"kind\":\"throughput\",\"error\":\"no tuples after warmup\",\"sink_tuples\":" + (rstring)received + "}");
+                        } else {
+                            int64 n = total - startSeq;
+                            int64 dt = t1 - t0;
+                            int64 tps = (int64)((float64)n * 1.0e9 / (float64)dt);
+                            printStringLn("{\"bench\":\"" + benchName + "\",\"kind\":\"throughput\",\"tuples\":" + (rstring)n
+                                + ",\"elapsed_ns\":" + (rstring)dt + ",\"tuples_per_sec\":" + (rstring)tps
+                                + ",\"sink_tuples\":" + (rstring)received + ",\"cpu_ns\":" + (rstring)(c1 - c0) + "}");
+                        }
+                    }
+                }
+        }
+}
+
+/// Latency sink: records nowNanos() - ts for every tuple with seq >= $warmup.
+/// Prints:
+/// {"bench":..,"kind":"latency","samples":N,"rate":..,"p50_ns":..,"p90_ns":..,
+///  "p99_ns":..,"p999_ns":..,"max_ns":..,"mean_ns":..}
+public composite LatencySink(input In) {
+    param
+        expression<rstring> $bench;
+        expression<int64> $count;
+        expression<int64> $warmup;
+        expression<int64> $rate;
+    graph
+        () as Sink = Custom(In) {
+            logic
+                state : {
+                    rstring benchName = $bench;
+                    int64 skip = $warmup;
+                    int64 targetRate = $rate;
+                    // Preallocated so recording never reallocates on the hot path.
+                    mutable list<int64> lat = makeSequence(0l, (int32)($count - $warmup) + 1);
+                    mutable int32 n = 0;
+                    mutable boolean done = false;
+                }
+                onTuple In : {
+                    if (In.seq >= skip && n < size(lat)) {
+                        lat[n] = nowNanos() - In.ts;
+                        n++;
+                    }
+                }
+                onPunct In : {
+                    if (currentPunct() == Sys.FinalMarker && !done) {
+                        done = true;
+                        if (n == 0) {
+                            printStringLn("{\"bench\":\"" + benchName + "\",\"kind\":\"latency\",\"error\":\"no samples\"}");
+                        } else {
+                            mutable list<int64> s = lat[0:n];
+                            sortM(s);
+                            mutable int64 sum = 0l;
+                            for (int64 v in s) {
+                                sum += v;
+                            }
+                            int64 nn = (int64)n;
+                            printStringLn("{\"bench\":\"" + benchName + "\",\"kind\":\"latency\",\"samples\":" + (rstring)n
+                                + ",\"rate\":" + (rstring)targetRate
+                                + ",\"p50_ns\":" + (rstring)s[(int32)((nn * 500l) / 1000l)]
+                                + ",\"p90_ns\":" + (rstring)s[(int32)((nn * 900l) / 1000l)]
+                                + ",\"p99_ns\":" + (rstring)s[(int32)((nn * 990l) / 1000l)]
+                                + ",\"p999_ns\":" + (rstring)s[(int32)((nn * 999l) / 1000l)]
+                                + ",\"max_ns\":" + (rstring)s[n - 1]
+                                + ",\"mean_ns\":" + (rstring)(sum / nn) + "}");
+                        }
+                    }
+                }
+        }
+}

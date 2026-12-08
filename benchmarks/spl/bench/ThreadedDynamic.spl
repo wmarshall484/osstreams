@@ -1,0 +1,25 @@
+// threaded_dynamic: the FusedPipeline graph under the dynamic threading model
+// with a fixed thread count (elastic=false for repeatability). Every operator
+// input port is scheduled through SPL::ScheduledQueue (boost::lockfree queues)
+// and processed by a pool of 2 worker threads.
+namespace bench;
+
+@threading(model = dynamic, threads = 2, elastic = false)
+public composite ThreadedDynamic {
+    param
+        expression<int64> $count  : (int64)getSubmissionTimeValue("count", "10000000");
+        expression<int64> $warmup : (int64)getSubmissionTimeValue("warmup", "1000000");
+    graph
+        stream<SmallT> Src = SmallSource() {
+            param count : $count;
+        }
+        stream<SmallT> Mapped = Functor(Src) {
+            output Mapped : val = Src.val * 1.5 + 1.0, flag = (int32)(Src.key % 7l);
+        }
+        stream<SmallT> Kept = Filter(Mapped) {
+            param filter : flag != 3;
+        }
+        () as Sink = ThroughputSink(Kept) {
+            param bench : "threaded_dynamic"; count : $count; warmup : $warmup;
+        }
+}
