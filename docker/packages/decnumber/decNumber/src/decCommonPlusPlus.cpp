@@ -72,7 +72,7 @@ struct _LongDouble {
 
         bool _IsNAN() const
 #if defined(_DEC_HAS_ISNAN)
-                { return isnan(as_ldbl); }
+                { return std::isnan(as_ldbl); }
 #else
                 {
                 if (_GetBiasedExponent() != exp_mask) { return false; }
@@ -91,7 +91,7 @@ struct _LongDouble {
 
         bool _IsINF() const
 #if defined(_DEC_HAS_ISINF)
-                { return isinf(as_ldbl); }
+                { return std::isinf(as_ldbl); }
 #else
                 {
                 if (_GetBiasedExponent() != exp_mask) { return false; }
