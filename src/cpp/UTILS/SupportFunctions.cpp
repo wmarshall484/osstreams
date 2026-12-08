@@ -944,7 +944,7 @@ string getInstanceSWSConfigurationDirectory(const string& instanceid, bool creat
 
 void computeMD5Digest(const void* in, size_t inLen, SBuffer& out)
 {
-    EVP_MD_CTX mdctx;
+    EVP_MD_CTX* mdctx = EVP_MD_CTX_new(); // opaque since OpenSSL 1.1
     const EVP_MD* md;
     unsigned char md_value[EVP_MAX_MD_SIZE];
     unsigned int md_len;
@@ -952,18 +952,18 @@ void computeMD5Digest(const void* in, size_t inLen, SBuffer& out)
     OpenSSL_add_all_digests();
     md = EVP_get_digestbyname("md5");
     assert(md);
-    EVP_MD_CTX_init(&mdctx);
-    EVP_DigestInit_ex(&mdctx, md, NULL);
-    EVP_DigestUpdate(&mdctx, in, inLen);
-    EVP_DigestFinal_ex(&mdctx, md_value, &md_len);
-    EVP_MD_CTX_cleanup(&mdctx);
+    assert(mdctx);
+    EVP_DigestInit_ex(mdctx, md, NULL);
+    EVP_DigestUpdate(mdctx, in, inLen);
+    EVP_DigestFinal_ex(mdctx, md_value, &md_len);
+    EVP_MD_CTX_free(mdctx);
     out.setICursor(0);
     out.addBlob(md_value, md_len);
 }
 
 string computeMD5Digest(istream& strm)
 {
-    EVP_MD_CTX mdctx;
+    EVP_MD_CTX* mdctx = EVP_MD_CTX_new(); // opaque since OpenSSL 1.1
     const EVP_MD* md;
     unsigned char md_value[EVP_MAX_MD_SIZE];
     unsigned int md_len;
@@ -971,18 +971,18 @@ string computeMD5Digest(istream& strm)
     OpenSSL_add_all_digests();
     md = EVP_get_digestbyname("md5");
     assert(md);
-    EVP_MD_CTX_init(&mdctx);
-    EVP_DigestInit_ex(&mdctx, md, NULL);
+    assert(mdctx);
+    EVP_DigestInit_ex(mdctx, md, NULL);
     while (strm) {
         char c;
         strm.get(c);
         if (!strm) {
             break;
         }
-        EVP_DigestUpdate(&mdctx, &c, 1);
+        EVP_DigestUpdate(mdctx, &c, 1);
     }
-    EVP_DigestFinal_ex(&mdctx, md_value, &md_len);
-    EVP_MD_CTX_cleanup(&mdctx);
+    EVP_DigestFinal_ex(mdctx, md_value, &md_len);
+    EVP_MD_CTX_free(mdctx);
 
     string res;
     for (unsigned int i = 0; i < md_len; i++) {
@@ -1015,7 +1015,7 @@ string computeMD5Digest(istream& strm)
 
 void computeSHA1Digest(const SBuffer& in, SBuffer& out)
 {
-    EVP_MD_CTX mdctx;
+    EVP_MD_CTX* mdctx = EVP_MD_CTX_new(); // opaque since OpenSSL 1.1
     const EVP_MD* md;
     unsigned char md_value[EVP_MAX_MD_SIZE];
     unsigned int md_len;
@@ -1023,18 +1023,18 @@ void computeSHA1Digest(const SBuffer& in, SBuffer& out)
     OpenSSL_add_all_digests();
     md = EVP_get_digestbyname("sha1");
     assert(md);
-    EVP_MD_CTX_init(&mdctx);
-    EVP_DigestInit_ex(&mdctx, md, NULL);
-    EVP_DigestUpdate(&mdctx, in.getCharPtr(), in.getICursor());
-    EVP_DigestFinal_ex(&mdctx, md_value, &md_len);
-    EVP_MD_CTX_cleanup(&mdctx);
+    assert(mdctx);
+    EVP_DigestInit_ex(mdctx, md, NULL);
+    EVP_DigestUpdate(mdctx, in.getCharPtr(), in.getICursor());
+    EVP_DigestFinal_ex(mdctx, md_value, &md_len);
+    EVP_MD_CTX_free(mdctx);
     out.setICursor(0);
     out.addBlob(md_value, md_len);
 }
 
 void computeBase64SHA1Digest(const char* buf, const unsigned bufsize, string& out)
 {
-    EVP_MD_CTX mdctx;
+    EVP_MD_CTX* mdctx = EVP_MD_CTX_new(); // opaque since OpenSSL 1.1
     const EVP_MD* md;
     unsigned char md_value[EVP_MAX_MD_SIZE];
     unsigned int md_len;
@@ -1042,11 +1042,11 @@ void computeBase64SHA1Digest(const char* buf, const unsigned bufsize, string& ou
     OpenSSL_add_all_digests();
     md = EVP_get_digestbyname("sha1");
     assert(md);
-    EVP_MD_CTX_init(&mdctx);
-    EVP_DigestInit_ex(&mdctx, md, NULL);
-    EVP_DigestUpdate(&mdctx, buf, bufsize);
-    EVP_DigestFinal_ex(&mdctx, md_value, &md_len);
-    EVP_MD_CTX_cleanup(&mdctx);
+    assert(mdctx);
+    EVP_DigestInit_ex(mdctx, md, NULL);
+    EVP_DigestUpdate(mdctx, buf, bufsize);
+    EVP_DigestFinal_ex(mdctx, md_value, &md_len);
+    EVP_MD_CTX_free(mdctx);
     Base64::encode(reinterpret_cast<const char*>(md_value), md_len, out);
 }
 
