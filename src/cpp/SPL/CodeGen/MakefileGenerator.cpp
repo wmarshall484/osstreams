@@ -885,7 +885,7 @@ void MakefileGenerator::createStandaloneRules(ofstream& mf)
     mf << "bin/standalone.exe: build/standalone/standalone.o build/" LD_FLAG_FILE "\n";
     mf << "\t@echo ' [LD-standalone] standalone'\n";
     mf << "\t@$(CXX_LN) $(SPL_CXXFLAGS) -o bin/standalone.exe build/standalone/standalone.o "
-          "$(SO_STAND_LIB)\n";
+          "$(SO_STAND_LIB) -Wl,--disable-new-dtags\n";
 
     // Only create a symlink if the main composte name is not standalone
     // because there is already a script named standalone in that directory
@@ -1321,8 +1321,11 @@ void MakefileGenerator::createHeader(ofstream& mf)
 
     mf << "SPL_CXXFLAGS += $(SO_INCLUDE) " << cppFlags;
 
-    // Loader flags
-    string ldFlags;
+    // Loader flags. Write run paths as DT_RPATH, as the legacy toolchain did,
+    // not as the DT_RUNPATH that Ubuntu's linker writes by default: the DT_RPATH
+    // of the executable also applies to the libraries that the operators'
+    // shared objects need (libstreams-stdtk-runtime, ...).
+    string ldFlags = " -Wl,--disable-new-dtags";
     if (_config.isSet(CompilerConfiguration::LdFlags)) {
         ldFlags = " " + _config.getStringValue(CompilerConfiguration::LdFlags);
     }
