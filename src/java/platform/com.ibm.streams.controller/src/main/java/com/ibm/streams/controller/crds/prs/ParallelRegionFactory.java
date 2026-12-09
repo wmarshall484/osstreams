@@ -26,6 +26,7 @@ import static com.ibm.streams.controller.crds.ICustomResourceCommons.STREAMS_CRD
 import static com.ibm.streams.controller.crds.ICustomResourceCommons.STREAMS_GENERATION_LABEL_KEY;
 import static com.ibm.streams.controller.crds.ICustomResourceCommons.STREAMS_JOB_LABEL_KEY;
 
+import com.ibm.streams.controller.crds.CustomResourceContexts;
 import com.ibm.streams.controller.crds.jobs.Job;
 import com.ibm.streams.controller.utils.ObjectUtils;
 import io.fabric8.kubernetes.api.model.DeletionPropagation;
@@ -63,12 +64,7 @@ public class ParallelRegionFactory {
     /*
      * Look for the ParallelRegion CRD.
      */
-    this.context =
-        client.customResourceDefinitions().list().getItems().stream()
-            .filter(e -> e.getMetadata().getName().equals(STREAMS_HOSTPOOL_CRD_NAME))
-            .findFirst()
-            .map(CustomResourceDefinitionContext::fromCrd)
-            .orElseThrow(RuntimeException::new);
+    this.context = CustomResourceContexts.lookup(client, STREAMS_HOSTPOOL_CRD_NAME);
   }
 
   public CustomResourceDefinitionContext getContext() {

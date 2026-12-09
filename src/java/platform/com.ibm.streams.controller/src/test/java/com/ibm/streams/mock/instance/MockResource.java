@@ -19,6 +19,7 @@ package com.ibm.streams.mock.instance;
 import static org.junit.Assert.assertNotNull;
 import static org.junit.Assert.fail;
 
+import com.ibm.streams.controller.crds.CustomResourceContexts;
 import com.ibm.streams.controller.crds.cros.ConsistentRegionOperator;
 import com.ibm.streams.controller.crds.cros.ConsistentRegionOperatorFactory;
 import com.ibm.streams.controller.crds.cros.ConsistentRegionOperatorList;
@@ -178,12 +179,8 @@ public class MockResource extends MockResourceBase {
 
   private CustomResourceDefinitionContext loadAndCreateCustomResourceContext(
       String fn, String name) {
-    client.customResourceDefinitions().load(CRDS_PATH + fn).create();
-    return client.customResourceDefinitions().list().getItems().stream()
-        .filter(e -> e.getMetadata().getName().equals(name))
-        .findAny()
-        .map(CustomResourceDefinitionContext::fromCrd)
-        .orElseThrow(AssertionError::new);
+    client.apiextensions().v1().customResourceDefinitions().load(CRDS_PATH + fn).create();
+    return CustomResourceContexts.lookup(client, name);
   }
 
   @Override
