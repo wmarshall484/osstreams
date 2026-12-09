@@ -61,6 +61,11 @@ public class Standalone {
     URL url = uri.toURL();
     URL[] urls = new URL[] {url};
     ClassLoader loader = new URLClassLoader(urls, ClassLoader.getSystemClassLoader());
+    // The bundle loader reads bundleInfo.xml with JAXB, which finds its
+    // implementation through the thread context class loader. Since Java 11
+    // the implementation is not in the JDK but next to the SPL jar, which only
+    // this loader sees.
+    Thread.currentThread().setContextClassLoader(loader);
     _bundleLoaderClass = loader.loadClass(bundleLoaderClass);
     Constructor c = _bundleLoaderClass.getConstructor(new Class[] {java.lang.Class.class});
     _bundleLoader = c.newInstance(getClass());
