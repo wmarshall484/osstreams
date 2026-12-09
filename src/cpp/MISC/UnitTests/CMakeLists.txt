@@ -36,7 +36,7 @@ endforeach()
 if(CMAKE_CXX_COMPILER_ID STREQUAL "GNU" AND
    CMAKE_CXX_COMPILER_VERSION VERSION_GREATER_EQUAL "12")
   set_source_files_properties(ViewStreamMsgHeaderTest.cpp PROPERTIES
-    COMPILE_OPTIONS "-Wno-array-bounds;-Wno-stringop-overflow")
+    COMPILE_OPTIONS -Wno-array-bounds)
 endif()
 
 set_property(
