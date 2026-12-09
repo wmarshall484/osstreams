@@ -4,7 +4,7 @@
 # streams-runtime-modern: runs OSStreams built with the modern toolchain.
 #
 # The counterpart of images/runtime for the streams-builder-modern build:
-# Ubuntu 24.04 with the shared libraries the runtime needs, a Java 17 runtime,
+# Ubuntu 24.04 with the shared libraries the runtime needs, OpenJDK 17,
 # and g++ with the headers and libraries that sc needs to compile
 # applications. The libraries that Ubuntu does not package come from the
 # builder image the install was built with.
@@ -33,9 +33,10 @@ RUN apt-get update \
 ENV LANG=en_US.UTF-8 \
     LC_ALL=en_US.UTF-8
 
-# Java 17 runtime. libjvm.so is in $JAVA_HOME/lib/server.
+# Java 17. The JDK rather than the JRE: sc runs jar to make the application
+# bundle. libjvm.so is in $JAVA_HOME/lib/server.
 RUN apt-get update \
- && apt-get install -y --no-install-recommends openjdk-17-jre-headless \
+ && apt-get install -y --no-install-recommends openjdk-17-jdk-headless \
  && ln -s "$(dirname "$(dirname "$(readlink -f /usr/bin/java)")")" /usr/lib/jvm/java-17 \
  && rm -rf /var/lib/apt/lists/*
 ENV JAVA_HOME=/usr/lib/jvm/java-17
