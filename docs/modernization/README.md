@@ -89,10 +89,10 @@ around them.
 | Workstream | Phase | Status | Scope |
 |---|---|---|---|
 | Baseline | 0 | done | Legacy build of pristine `main`: 128 Java tests (0 failed, 2 skipped), 42/42 ctest. Pristine `main` needed two build-metadata fixes to build and run; see [BASELINE.md](BASELINE.md). |
-| Build tooling & CI | 0 | done | Makefile docker wrapper (non-interactive, root, proxies), legacy-build GitHub Actions workflow, these docs. |
+| Build tooling & CI | 0 | done | Makefile docker wrapper (non-interactive, root, proxies), GitHub Actions `build` workflow (modern image since the C++ port; the legacy-build workflow is gone), these docs. |
 | Benchmarks | 0 | harness done; reference numbers pending | Throughput/latency benchmarks and regression gate; see [BENCHMARKS.md](BENCHMARKS.md). Reference numbers need an idle machine. |
-| Modern toolchain image | 0 | in progress | Ubuntu 24.04 builder image with pinned, checksummed third-party sources. |
-| C++ port | 0 | planned | Build the C++ runtime and compiler with gcc 13 / C++17 on the modern image. |
-| Java 17 port | 0 | done on `mod/java17`; lands with the C++ port | Maven reactor builds and tests on OpenJDK 17 (`--release 17`) with the same totals as the Java 8 baseline. Held off `modernization` until CI moves to the modern image. See `docs/modernization/JAVA17.md` on that branch. |
+| Modern toolchain image | 0 | done | Ubuntu 24.04 builder image `streams-builder-modern:7` with pinned, checksummed third-party sources (`docker/images/builder-modern`); the default `BUILDER_IMAGE` and the CI image. Runtime image `streams-runtime-modern:7` (`docker/images/runtime-modern`). |
+| C++ port | 0 | done on `mod/toolchain` | The C++ runtime and compiler build with gcc 13 / C++17 and `-Werror` on the modern image; same test results as the baseline (128 Java tests, 0 failed, 2 skipped; 42/42 ctest), hash values and parallel-region partitioning unchanged. See [PORT.md](PORT.md). |
+| Java 17 port | 0 | done; merged into `mod/toolchain`, lands with the C++ port | Maven reactor builds and tests on OpenJDK 17 (`--release 17`) with the same totals as the Java 8 baseline. See [JAVA17.md](JAVA17.md). |
 | auto_ptr/Boost migration | 0 | planned | Replace `std::auto_ptr` (839 uses) and Boost thread/smart-pointer/bind/function uses with `std`. |
 | Sanitizer CI | 0 | planned | ASan/UBSan/TSan builds and tests in CI. |
