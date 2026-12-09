@@ -63,7 +63,9 @@ prints the `hashCode()` of every SPL type (36 lines: primitives, strings,
 blobs, xml, enums, collections, optionals, nested tuples), `map`/`set`
 values with 50 entries with their `hashCode()`, and the channel that each of
 40 tuples takes in five `partitionBy` regions (200 lines) gives
-byte-identical output with the legacy and the modern install.
+byte-identical output with the legacy and the modern install. That
+application is `tools/hashcheck`, with the Streams 6 output in
+`tools/hashcheck/expected`; `tools/hashcheck/run.sh` compares against it.
 
 What may change order: the other unordered containers now use the standard
 library's tables. Partitioned windows (Aggregate, Join, Sort, ...) keep their
@@ -153,7 +155,10 @@ ones (`-Wno-deprecated-declarations`, `-Wno-ignored-qualifiers`,
 `-Wno-unused-parameter`, `-Wno-unused-local-typedefs`) plus
 `-Wno-dangling-reference` (gcc 13+), and the three per-file exceptions above.
 Generated applications are compiled with `-Wall` without `-Werror`, as before;
-the smoke application and the benchmarks compile without warnings.
+the smoke application, the hash check and the benchmarks compile without
+warnings. The code that `TCPSink` generates was re-indented for
+`-Wmisleading-indentation`; other operator templates were not compiled in all
+their variants, so applications may still see a few such warnings.
 
 ## Verification
 
@@ -174,21 +179,48 @@ make runtime-test BUILD_TYPE=Release
 | `make platform-test` (Maven surefire) | 128 run, 0 failed, 2 skipped | 128 run, 0 failed, 2 skipped |
 | `make runtime-test` (CTest) | 42/42 | 42/42 |
 | SPL standard toolkit index and SPLDOC (`spl-make-toolkit`, `spl-make-doc`) | built | built; the same 128 SPLDOC files |
-| `sc` standalone smoke application (Beacon to Custom, 10 tuples) | prints 10 tuples | TBD |
-| Hash check application (values, `map`/`set` order, parallel channels) | reference output | TBD |
-| `benchmarks/run.sh --profile smoke`, 10 benchmarks | all run | TBD |
-| `streams-runtime-modern` image: smoke application inside it | - | TBD |
+| `sc` standalone smoke application (Beacon to Custom, 10 tuples) | prints 10 tuples | prints 10 tuples; `sc` 0 warnings |
+| Hash check application (values, `map`/`set` order, parallel channels) | reference output | `hashCode()`, `map`/`set` and channels byte-identical (36 and 200 lines); partitioned windows: the same 80 lines in another order |
+| `benchmarks/run.sh --profile smoke`, 10 benchmarks | all run | all 10 run; `sc` 0 warnings |
+| `streams-runtime-modern` image: smoke application inside it | - | all 20 ELF files of the install resolve their libraries; the smoke application compiles and prints 10 tuples |
+
+The smoke application, `Smoke.spl` in an empty directory:
+
+```
+composite Smoke {
+  graph
+    stream<int32 seq, rstring msg> Beat = Beacon() {
+      param iterations : 10u;
+      output Beat : seq = (int32) IterationCount(), msg = "hello";
+    }
+    () as Printer = Custom(Beat) {
+      logic onTuple Beat : printStringLn((rstring) seq + " " + msg);
+    }
+}
+```
 
 Commands for the application checks (in the builder, with
 `STREAMS_INSTALL=$PWD/build/install/Streams/6.0.0.0` and its `bin` on `PATH`):
 
 ```bash
 sc -M Smoke -T -j 2 && ./output/bin/standalone      # smoke application
-benchmarks/run.sh --profile smoke \
+tools/hashcheck/run.sh                              # hash check
+```
+
+On the host:
+
+```bash
+benchmarks/run.sh --profile smoke --reps 1 \
   --image openstreams/streams-builder-modern:7.x86_64 \
   --streams-install "$PWD/build/install/Streams/6.0.0.0"
 make runtime-modern-image-build BUILD_TYPE=Release   # runtime image
+docker run --rm -v "$PWD:$PWD" -w "$PWD" \
+  openstreams/streams-runtime-modern:7.x86_64.release tools/hashcheck/run.sh build/hashcheck-img
 ```
+
+In the image, `ldd` finds every library of the 20 ELF files of the install,
+and the smoke application (`sc -M Smoke -T && ./output/bin/standalone` in a
+mounted directory) and the hash check pass.
 
 ## Follow-ups
 

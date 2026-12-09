@@ -171,7 +171,7 @@ make shell CMD='export STREAMS_INSTALL=$PWD/build/install/Streams/6.0.0.0 \
 ## Runtime image
 
 `docker/images/runtime-modern` packages the install tree of a modern build on
-Ubuntu 24.04 with the shared libraries it needs, a Java 17 runtime, and g++
+Ubuntu 24.04 with the shared libraries it needs, OpenJDK 17, and g++
 with the headers and libraries that `sc` needs. The libraries built from
 source (libantlr3c, XQilla, decNumber++, aws-sdk-cpp, ...) are copied from the
 builder image.
@@ -179,8 +179,13 @@ builder image.
 ```bash
 make BUILD_TYPE=Release platform runtime
 make runtime-modern-image-build BUILD_TYPE=Release
-docker run --rm openstreams/streams-runtime-modern:7.x86_64.release sc --version
+# compile and run an application (main composite Main) in /path/to/app
+docker run --rm -v /path/to/app:/app -w /app \
+  openstreams/streams-runtime-modern:7.x86_64.release \
+  bash -c 'sc -M Main -T && ./output/bin/standalone'
 ```
+
+The image runs as root; `/app/output` is then owned by root on the host.
 
 Unlike the legacy runtime image, it does not include `kubectl`.
 
