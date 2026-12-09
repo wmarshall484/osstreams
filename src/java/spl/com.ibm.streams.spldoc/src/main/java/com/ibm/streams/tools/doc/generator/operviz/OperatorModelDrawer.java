@@ -96,8 +96,8 @@ public class OperatorModelDrawer {
     windowPunctuationLabelFont_ = opKindLabelFont_;
 
     ArrayList<Integer> imageDimensions = new ArrayList<Integer>(2);
-    imageDimensions.add(0, new Integer(imageWidth_));
-    imageDimensions.add(1, new Integer(imageHeight_ + opLangLabelFont_.getSize()));
+    imageDimensions.add(0, Integer.valueOf(imageWidth_));
+    imageDimensions.add(1, Integer.valueOf(imageHeight_ + opLangLabelFont_.getSize()));
 
     Rectangle2D.Float frameRectangle =
         new Rectangle2D.Float(imageOriginX_, imageOriginY_, imageWidth_, imageHeight_);
