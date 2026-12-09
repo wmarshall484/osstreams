@@ -112,6 +112,7 @@ public class ConsistentRegionFactory {
      */
     ObjectMeta meta = new ObjectMeta();
     meta.setName(name);
+    meta.setNamespace(job.getMetadata().getNamespace());
     meta.setOwnerReferences(Collections.singletonList(or));
     meta.setLabels(labels);
     /*
@@ -180,6 +181,7 @@ public class ConsistentRegionFactory {
      */
     ObjectMeta meta = new ObjectMeta();
     meta.setName(name);
+    meta.setNamespace(cr.getMetadata().getNamespace());
     meta.setOwnerReferences(Collections.singletonList(or));
     meta.setLabels(labels);
     addConsistentRegion(meta, spec);
