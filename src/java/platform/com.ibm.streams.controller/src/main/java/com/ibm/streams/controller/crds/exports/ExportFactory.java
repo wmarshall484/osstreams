@@ -16,7 +16,6 @@
 
 package com.ibm.streams.controller.crds.exports;
 
-import static com.ibm.streams.controller.crds.ICustomResourceCommons.STREAMS_API_VERSION;
 import static com.ibm.streams.controller.crds.ICustomResourceCommons.STREAMS_APP_LABEL_KEY;
 import static com.ibm.streams.controller.crds.ICustomResourceCommons.STREAMS_APP_LABEL_VALUE;
 import static com.ibm.streams.controller.crds.ICustomResourceCommons.STREAMS_APP_NAME_ANNOTATION_KEY;
@@ -37,7 +36,6 @@ import io.fabric8.kubernetes.api.model.ObjectMeta;
 import io.fabric8.kubernetes.api.model.OwnerReference;
 import io.fabric8.kubernetes.client.KubernetesClient;
 import io.fabric8.kubernetes.client.dsl.base.CustomResourceDefinitionContext;
-import io.fabric8.kubernetes.internal.KubernetesDeserializer;
 import java.math.BigInteger;
 import java.util.Collections;
 import java.util.HashMap;
@@ -58,12 +56,6 @@ public class ExportFactory {
      * Save the client handle.
      */
     this.client = client;
-    /*
-     * Pre-register our CRD signature with the embedded JSON deserializer. This is a required step.
-     *
-     * See: fabric8io/kubernetes-client#1099
-     */
-    KubernetesDeserializer.registerCustomKind(STREAMS_API_VERSION, "Export", Export.class);
     /*
      * Look for the Export CRD.
      */
@@ -106,16 +98,14 @@ public class ExportFactory {
 
   public void deleteExport(Export exp) {
     LOGGER.debug("UPD {}", exp.getMetadata().getName());
-    client
-        .customResources(context, Export.class, ExportList.class, DoneableExport.class)
-        .delete(exp);
+    client.resources(Export.class, ExportList.class).delete(exp);
   }
 
   public void deleteExports(Job job) {
     /* FIXME(regression) https://github.com/fabric8io/kubernetes-client/issues/2745 */
     var list =
         client
-            .customResources(context, Export.class, ExportList.class, DoneableExport.class)
+            .resources(Export.class, ExportList.class)
             .inNamespace(job.getMetadata().getNamespace())
             .withLabel(STREAMS_JOB_LABEL_KEY, job.getMetadata().getName())
             .list();
@@ -174,9 +164,10 @@ public class ExportFactory {
      */
     LOGGER.debug("ADD {}", exp.getMetadata().getName());
     client
-        .customResources(context, Export.class, ExportList.class, DoneableExport.class)
+        .resources(Export.class, ExportList.class)
         .inNamespace(job.getMetadata().getNamespace())
-        .create(exp);
+        .resource(exp)
+        .create();
   }
 
   /*
@@ -199,7 +190,7 @@ public class ExportFactory {
                */
               LOGGER.debug("UPD {}", exp.getMetadata().getName());
               client
-                  .customResources(context, Export.class, ExportList.class, DoneableExport.class)
+                  .resources(Export.class, ExportList.class)
                   .inNamespace(exp.getMetadata().getNamespace())
                   .withName(exp.getMetadata().getName())
                   .patch(target);
@@ -225,7 +216,7 @@ public class ExportFactory {
                */
               LOGGER.debug("UPD {}", exp.getMetadata().getName());
               client
-                  .customResources(context, Export.class, ExportList.class, DoneableExport.class)
+                  .resources(Export.class, ExportList.class)
                   .inNamespace(job.getMetadata().getNamespace())
                   .withName(exp.getMetadata().getName())
                   .patch(target);

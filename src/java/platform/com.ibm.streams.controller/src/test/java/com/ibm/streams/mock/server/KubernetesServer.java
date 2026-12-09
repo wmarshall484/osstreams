@@ -26,8 +26,8 @@ import io.fabric8.kubernetes.api.model.HasMetadata;
 import io.fabric8.kubernetes.api.model.Pod;
 import io.fabric8.kubernetes.api.model.PodStatus;
 import io.fabric8.kubernetes.client.ConfigBuilder;
-import io.fabric8.kubernetes.client.DefaultKubernetesClient;
-import io.fabric8.kubernetes.client.NamespacedKubernetesClient;
+import io.fabric8.kubernetes.client.KubernetesClient;
+import io.fabric8.kubernetes.client.KubernetesClientBuilder;
 import io.fabric8.mockwebserver.crud.AttributeSet;
 import java.io.BufferedReader;
 import java.io.IOException;
@@ -43,6 +43,7 @@ import java.util.UUID;
 import java.util.concurrent.BlockingQueue;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.DelayQueue;
+import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
@@ -54,6 +55,8 @@ import org.slf4j.LoggerFactory;
 public class KubernetesServer implements HttpHandler {
 
   private static final Logger LOGGER = LoggerFactory.getLogger(KubernetesServer.class);
+  private static final long WATCH_HOLD_MS = 5000;
+  private static final long WATCH_POLL_MS = 10;
 
   /*
    * The DeletionBroken class handles resource deletion transition steps.
@@ -149,6 +152,8 @@ public class KubernetesServer implements HttpHandler {
   private final Map<UUID, ResourceLog> resources;
   private final Map<String, AtomicInteger> versions;
   private final DeletionBroker deletionBroker;
+  private final ExecutorService executor;
+  private final AtomicBoolean running = new AtomicBoolean(true);
 
   public KubernetesServer() throws IOException {
     this(new Random().nextInt(5000) + 10000);
@@ -161,7 +166,11 @@ public class KubernetesServer implements HttpHandler {
     this.attributesExtractor = new AttributesExtractor();
     this.httpServer = HttpServer.create(new InetSocketAddress(port), 0);
     this.httpServer.createContext("/", this);
-    this.httpServer.setExecutor(Executors.newFixedThreadPool(2));
+    /*
+     * Watches are held open (see handleWatch), so each needs its own thread.
+     */
+    this.executor = Executors.newCachedThreadPool();
+    this.httpServer.setExecutor(this.executor);
     this.resources = new ConcurrentHashMap<>();
     this.versions = new ConcurrentHashMap<>();
     this.deletionBroker = new DeletionBroker();
@@ -288,7 +297,7 @@ public class KubernetesServer implements HttpHandler {
         .collect(Collectors.toList());
   }
 
-  public NamespacedKubernetesClient createClient() {
+  public KubernetesClient createClient() {
     /*
      * NOTE(xrg) the withWatchReconnectInterval(8) is EXTREMELY important. It is used to
      * reduce the exponential connection back-off mechanism in WatchHTTPManager to 128 millisecond.
@@ -298,8 +307,13 @@ public class KubernetesServer implements HttpHandler {
             .withMasterUrl("http://localhost:" + port)
             .withNamespace("test")
             .withWatchReconnectInterval(4)
+            /*
+             * This server has no WebSocket support: watch with HTTP requests directly instead of
+             * having each watch first try a WebSocket upgrade.
+             */
+            .withOnlyHttpWatches(true)
             .build();
-    return new DefaultKubernetesClient(config);
+    return new KubernetesClientBuilder().withConfig(config).build();
   }
 
   public void start() {
@@ -308,7 +322,9 @@ public class KubernetesServer implements HttpHandler {
   }
 
   public void stop() {
+    this.running.set(false);
     this.httpServer.stop(0);
+    this.executor.shutdownNow();
     this.deletionBroker.stop();
     this.resources.clear();
     this.versions.clear();
@@ -541,6 +557,21 @@ public class KubernetesServer implements HttpHandler {
     var version =
         fields.containsKey("resourceVersion") ? Integer.parseInt(fields.get("resourceVersion")) : 0;
     var items = doWatch(query, version);
+    /*
+     * Hold the watch until there is something to report, as an API server does, or until
+     * WATCH_HOLD_MS. kubernetes-client 7 takes a watch that ends within 2 seconds without any event
+     * for a rejected (too old) resource version, and gives the watch up.
+     */
+    var deadline = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(WATCH_HOLD_MS);
+    while (items.isEmpty() && running.get() && System.nanoTime() < deadline) {
+      try {
+        TimeUnit.MILLISECONDS.sleep(WATCH_POLL_MS);
+      } catch (InterruptedException e) {
+        Thread.currentThread().interrupt();
+        break;
+      }
+      items = doWatch(query, version);
+    }
     LOGGER.trace("WATCH {} - {}", path, items.size());
     /*
      * If there is no history, return an empty payload.

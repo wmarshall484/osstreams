@@ -23,6 +23,8 @@ import com.ibm.streams.controller.instance.utils.JobUtils;
 import com.ibm.streams.mock.instance.MockResource;
 import io.fabric8.kubernetes.api.model.Quantity;
 import io.fabric8.kubernetes.api.model.ResourceRequirements;
+import io.fabric8.kubernetes.client.dsl.NonDeletingOperation;
+import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.Map;
 import java.util.Properties;
@@ -40,7 +42,7 @@ public class JobControllerTest {
 
   private void invokeBasicParallel(String name, int timeout) {
     Job job = JobUtils.makeJob("basicParallel_" + name, JobUtils.parallelSab, 1);
-    mock.getJobClient().createOrReplace(job);
+    mock.getJobClient().resource(job).createOr(NonDeletingOperation::update);
     mock.assertJobSubmitted("basicParallel_" + name, timeout);
   }
 
@@ -67,7 +69,7 @@ public class JobControllerTest {
   @Test
   public void severalPEParallel() {
     Job job = JobUtils.makeJob("severalPEParallel", JobUtils.parallelSab, 3);
-    mock.getJobClient().createOrReplace(job);
+    mock.getJobClient().resource(job).createOr(NonDeletingOperation::update);
     mock.assertJobSubmitted("severalPEParallel", DELAY_IN_SEC);
     mock.assertPeSize(3);
     mock.assertPodSize(3);
@@ -84,7 +86,7 @@ public class JobControllerTest {
           }
         };
     Job job = JobUtils.makeJob("manyPEParallel", JobUtils.parallelSab, 20, props);
-    mock.getJobClient().createOrReplace(job);
+    mock.getJobClient().resource(job).createOr(NonDeletingOperation::update);
     mock.assertJobSubmitted("manyPEParallel", DELAY_IN_SEC);
     mock.assertPeSize(20);
     mock.assertPodSize(20);
@@ -95,7 +97,7 @@ public class JobControllerTest {
     // Note that we are requesting 1 PE, but we expect more based on the host constraints
     // as represented in the sab.
     Job job = JobUtils.makeJob("hostPlacement", JobUtils.hostPlacementNodeSab, 1);
-    mock.getJobClient().createOrReplace(job);
+    mock.getJobClient().resource(job).createOr(NonDeletingOperation::update);
     mock.assertJobSubmitted("hostPlacement", DELAY_IN_SEC);
     mock.assertPeSize(2);
     mock.assertPodSize(2);
@@ -125,9 +127,9 @@ public class JobControllerTest {
             put("memory", new Quantity("100Mi"));
           }
         };
-    var resources = new ResourceRequirements(limits, requests);
+    var resources = new ResourceRequirements(new ArrayList<>(), limits, requests);
     job.getSpec().setResources(resources);
-    mock.getJobClient().createOrReplace(job);
+    mock.getJobClient().resource(job).createOr(NonDeletingOperation::update);
     mock.assertJobSubmitted(jobName, DELAY_IN_SEC);
     mock.assertPeSize(4);
     mock.assertPodSize(4);

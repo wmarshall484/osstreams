@@ -61,6 +61,7 @@ import java.security.KeyPairGenerator;
 import java.security.NoSuchAlgorithmException;
 import java.security.cert.X509Certificate;
 import java.util.AbstractMap;
+import java.util.ArrayList;
 import java.util.Collection;
 import java.util.Comparator;
 import java.util.HashMap;
@@ -387,7 +388,7 @@ public class JobLauncher {
   private ResourceRequirements allocatePeResources(ResourceRequirements resources, long totalPes) {
     var limits = ResourceRequirementsUtils.divideQuantities(resources.getLimits(), totalPes);
     var requests = new HashMap<>(resources.getRequests());
-    return new ResourceRequirements(limits, requests);
+    return new ResourceRequirements(new ArrayList<>(), limits, requests);
   }
 
   private ProcessingElementSpec createProcessingElementSpec(
