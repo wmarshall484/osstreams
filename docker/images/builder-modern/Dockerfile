@@ -15,6 +15,8 @@
 #   prometheus-cpp     1.3.0, static + PIC, core/pull/push
 #   decNumber++        the in-tree copy under docker/packages/decnumber
 #   aws-sdk-cpp        1.11.x, BUILD_ONLY=s3 (skip with WITH_AWS_SDK=0)
+#   DITA-OT 1.5.4      the full easy-install package (bundles Ant and Saxon),
+#                      which spl-make-doc runs -> /usr/local/DITA-OT1.5.4
 #
 # Everything from source installs under /usr/local, where the CMake build and
 # the generated pkg-config files look for it.
@@ -39,6 +41,8 @@ ARG PROMETHEUS_CPP_SHA256=62bc2cc9772db2314dbaae506ae2a75c8ee897dab053d8729e86a6
 ARG WITH_AWS_SDK=1
 ARG AWS_SDK_CPP_VERSION=1.11.946
 ARG AWS_SDK_CPP_COMMIT=266f4641566a3429a331f03144f342d0c70ba823
+ARG DITA_OT_VERSION=1.5.4
+ARG DITA_OT_SHA256=e043c72c939dd03575e77bd2467e36364e1d80aa19479dd38de9d17072e220d6
 
 ################################################################################
 # Common build environment for the from-source stages
@@ -213,6 +217,20 @@ RUN --mount=type=secret,id=build_ca \
  && DESTDIR=/stage cmake --install build
 
 ################################################################################
+# DITA Open Toolkit 1.5.4, which spl-make-doc runs from /usr/local/DITA-OT1.5.4
+################################################################################
+
+FROM buildenv AS dita-ot
+ARG DITA_OT_VERSION
+ARG DITA_OT_SHA256
+RUN --mount=type=secret,id=build_ca \
+    with-build-ca fetch ${DITA_OT_SHA256} dita-ot.tar.gz \
+      "https://downloads.sourceforge.net/project/dita-ot/DITA-OT%20Stable%20Release/DITA%20Open%20Toolkit%20${DITA_OT_VERSION}/DITA-OT${DITA_OT_VERSION}_full_easy_install_bin.tar.gz" \
+ && mkdir -p /stage/usr/local \
+ && tar -C /stage/usr/local --no-same-owner -xzf dita-ot.tar.gz \
+ && test -f /stage/usr/local/DITA-OT${DITA_OT_VERSION}/lib/dost.jar
+
+################################################################################
 # The builder image
 ################################################################################
 
@@ -328,6 +346,7 @@ COPY --from=xqilla         /stage/ /
 COPY --from=prometheus-cpp /stage/ /
 COPY --from=decnumber      /stage/ /
 COPY --from=aws-sdk-cpp    /stage/ /
+COPY --from=dita-ot        /stage/ /
 RUN echo /usr/local/lib > /etc/ld.so.conf.d/usr-local.conf \
  && ldconfig
 
@@ -336,6 +355,7 @@ ARG XQILLA_VERSION
 ARG PROMETHEUS_CPP_VERSION
 ARG WITH_AWS_SDK
 ARG AWS_SDK_CPP_VERSION
+ARG DITA_OT_VERSION
 RUN mkdir -p /usr/local/share/streams-builder \
  && { echo "antlr3=${ANTLR3_VERSION}"; \
       echo "libantlr3c=${ANTLR3_VERSION}"; \
@@ -343,6 +363,7 @@ RUN mkdir -p /usr/local/share/streams-builder \
       echo "prometheus-cpp=${PROMETHEUS_CPP_VERSION}"; \
       echo "decnumber=1.0.0"; \
       if [ "${WITH_AWS_SDK}" = "1" ]; then echo "aws-sdk-cpp=${AWS_SDK_CPP_VERSION}"; else echo "aws-sdk-cpp=none"; fi; \
+      echo "dita-ot=${DITA_OT_VERSION}"; \
     } > /usr/local/share/streams-builder/versions
 
 LABEL org.opencontainers.image.title="streams-builder-modern" \

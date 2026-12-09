@@ -44,6 +44,7 @@ throw-away stages from pinned, checksummed sources and installed under
 | prometheus-cpp | 1.3.0    | release tarball with submodules, sha256; static, PIC         |
 | decNumber++    | 1.0.0    | `docker/packages/decnumber/decNumber` (in this repository)   |
 | aws-sdk-cpp    | 1.11.946 | git tag, commit verified; `BUILD_ONLY=s3`, shared            |
+| DITA-OT        | 1.5.4    | full easy-install tarball (SourceForge), sha256; run by `spl-make-doc` from `/usr/local/DITA-OT1.5.4` |
 
 The versions are recorded in `/usr/local/share/streams-builder/versions`.
 To bump one, change its `ARG` (version and checksum or commit) at the top of
@@ -83,14 +84,15 @@ the jars of `make platform` (`build/targets/icu4j-tools`,
 `build/targets/streams.build.messagegenerator`) are needed by the message
 catalog steps. `CMAKE_ARGS` and `NINJA_ARGS` pass extra arguments to CMake and
 Ninja, e.g. `CMAKE_ARGS=-DWARNINGS_AS_ERRORS=OFF NINJA_ARGS="-k 0"`.
-The C++ code does not build in this image yet: see
-`docs/modernization/PORTING-INVENTORY.md`.
+This is the default build image (`BUILDER_IMAGE` of the top-level Makefile);
+see `docs/modernization/BUILDING.md` and, for the C++ port to this toolchain,
+`docs/modernization/PORT.md`.
 
 `JAVA_HOME` is `/usr/lib/jvm/java-17` (its `lib/server`, where JDK 17 keeps
 libjvm.so, is in the loader path), the locale is `en_US.UTF-8`, and
 `doas` is installed for the top-level Makefile's docker wrapper.
 
 Differences from the legacy `streams-builder:6` image that the build may
-notice: no DITA-OT and no mkdocs (documentation only); `tidy` (HTML Tidy 5)
+notice: no mkdocs (documentation only); `tidy` (HTML Tidy 5)
 instead of `tidyp`; the xsd compiler is called `xsdcxx`; ICU 74 has no layout
 engine libraries (`icule`, `iculx`).
