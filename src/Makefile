@@ -33,6 +33,11 @@ BUILD_TYPE ?= Debug
 CMAKE_ARGS ?=
 NINJA_ARGS ?=
 
+# Sanitizers to build with, e.g. SANITIZE=address,undefined. Always passed, so
+# that leaving it out resets a previously configured build directory.
+SANITIZE ?=
+override CMAKE_ARGS += -DSANITIZE=$(SANITIZE)
+
 # CentOS names the ninja binary ninja-build; most other systems call it ninja.
 NINJA ?= $(shell command -v ninja-build 2>/dev/null || echo ninja)
 

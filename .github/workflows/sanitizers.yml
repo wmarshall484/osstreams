@@ -1,0 +1,153 @@
+#
+# Build the C++ runtime with GCC sanitizers and run its unit tests (ctest).
+# Every test binary is instrumented. The toolkit/install steps are skipped: they
+# run a JVM inside sanitized binaries, which needs a separate setup.
+# See docs/modernization/SANITIZERS.md.
+#
+name: sanitizers
+
+on:
+  push:
+    branches: [modernization, "mod/**"]
+    paths-ignore:
+      - "docs/**"
+      - "**.md"
+  workflow_dispatch:
+  schedule:
+    - cron: "17 4 * * 1"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  sanitize:
+    name: Runtime tests (${{ matrix.name }})
+    runs-on: ubuntu-24.04
+    timeout-minutes: 240
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: ASan+UBSan
+            sanitize: address,undefined
+            experimental: false
+          - name: TSan
+            sanitize: thread
+            experimental: true
+    # TSan reports in the lock-free queues and fences are still being triaged.
+    continue-on-error: ${{ matrix.experimental }}
+    env:
+      BUILDER_IMAGE: docker.io/openstreams/streams-builder-modern:7.x86_64
+      BUILD_TYPE: Release
+      MIN_FREE_GB: 40
+      LOG_DIR: build/ci-logs
+      # Leaks are reported separately (see SANITIZERS.md); every other report
+      # fails the test that triggered it.
+      DOCKER_RUN_ARGS: >-
+        -e "ASAN_OPTIONS=detect_leaks=0:halt_on_error=1:abort_on_error=0:print_summary=1"
+        -e "UBSAN_OPTIONS=print_stacktrace=1:halt_on_error=1"
+        -e "TSAN_OPTIONS=halt_on_error=1:second_deadlock_stack=1"
+        -e CTEST_OUTPUT_ON_FAILURE=1
+    steps:
+      - name: Free disk space
+        run: |
+          df -h /
+          avail_gb=$(df --output=avail -BG / | tail -n 1 | tr -dc '0-9')
+          if [ "$avail_gb" -lt "$MIN_FREE_GB" ]; then
+            echo "Only ${avail_gb} GB free, removing unused preinstalled toolchains"
+            sudo rm -rf \
+              /opt/ghc /usr/local/.ghcup \
+              /opt/hostedtoolcache/CodeQL \
+              /usr/local/lib/android \
+              /usr/local/share/boost \
+              /usr/local/share/chromium \
+              /usr/local/share/powershell \
+              /usr/share/dotnet \
+              /usr/share/swift
+            docker image prune --all --force > /dev/null
+            sudo apt-get clean
+            df -h /
+          fi
+
+      - name: Check out sources
+        uses: actions/checkout@v7
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@v3
+
+      # All cache hits, and quick, when docker/images/builder-modern and what
+      # it copies did not change.
+      # Ubuntu mirrors briefly serve inconsistent indexes while they sync
+      # ("File has unexpected size ... Mirror sync in progress?"). Retry the
+      # image build once; layers that succeeded come back from the cache.
+      - name: Build builder image
+        id: builder
+        continue-on-error: true
+        timeout-minutes: 150
+        uses: docker/build-push-action@v6
+        with:
+          context: docker
+          file: docker/images/builder-modern/Dockerfile
+          build-args: |
+            NPROC=4
+          tags: ${{ env.BUILDER_IMAGE }}
+          load: true
+          push: false
+          cache-from: type=gha,scope=builder-modern
+          cache-to: type=gha,scope=builder-modern,mode=max
+
+      - name: Build builder image (retry)
+        if: steps.builder.outcome == 'failure'
+        timeout-minutes: 150
+        uses: docker/build-push-action@v6
+        with:
+          context: docker
+          file: docker/images/builder-modern/Dockerfile
+          build-args: |
+            NPROC=4
+          tags: ${{ env.BUILDER_IMAGE }}
+          load: true
+          push: false
+          cache-from: type=gha,scope=builder-modern
+          cache-to: type=gha,scope=builder-modern,mode=max
+
+      - name: Check builder image
+        run: |
+          docker image inspect "$BUILDER_IMAGE" > /dev/null
+          docker run --rm "$BUILDER_IMAGE" cat /usr/local/share/streams-builder/versions
+          mkdir -p "$LOG_DIR"
+
+      # The runner kernel randomizes mmap with 32 bits, which the sanitizer
+      # runtimes of GCC 13 cannot map their shadow memory around.
+      - name: Lower mmap randomization for the sanitizers
+        run: sudo sysctl -w vm.mmap_rnd_bits=28
+
+      - name: Build runtime with ${{ matrix.sanitize }}
+        timeout-minutes: 150
+        run: |
+          make shell CMD="make -C src -f Makefile dstconfig configure all NPROC=4 BUILD_TYPE=$BUILD_TYPE SANITIZE=${{ matrix.sanitize }}" \
+            2>&1 | tee "$LOG_DIR/runtime.log"
+
+      - name: Run runtime tests
+        timeout-minutes: 60
+        run: |
+          make shell CMD="make -C src -f Makefile test BUILD_TYPE=$BUILD_TYPE" \
+            2>&1 | tee "$LOG_DIR/runtime-test.log"
+
+      - name: Upload logs
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: sanitizer-logs-${{ matrix.name }}
+          path: |
+            ${{ env.LOG_DIR }}
+            build/objects/Testing/Temporary/LastTest*.log
+          if-no-files-found: ignore

@@ -76,6 +76,8 @@ option(ENABLE_SPL_SHARED_VARIABLES  "Enable SPL shared variables" OFF)
 option(ENABLE_SPL_VSTRING           "Enable SPL vstring" OFF)
 option(GENERATE_DOCUMENTATION       "Generate the documentation with the build" OFF)
 option(WARNINGS_AS_ERRORS           "Compile with -Werror" ON)
+set(SANITIZE "" CACHE STRING
+    "Comma-separated GCC sanitizers to build with, e.g. address,undefined or thread")
 
 #
 # Language standard
@@ -95,6 +97,21 @@ endif()
 
 set(CMAKE_CXX_FLAGS "${CMAKE_CXX_FLAGS} -Wall")
 set(CMAKE_CXX_FLAGS "${CMAKE_CXX_FLAGS} -Wextra")
+
+#
+# Sanitizers (see docs/modernization/SANITIZERS.md). GCC's instrumentation makes
+# some of its own warnings report false positives, so -Werror is off with them.
+#
+if(SANITIZE)
+  message(STATUS "Sanitizers: ${SANITIZE} (WARNINGS_AS_ERRORS off)")
+  set(WARNINGS_AS_ERRORS OFF)
+  set(SANITIZE_FLAGS "-fsanitize=${SANITIZE} -fno-omit-frame-pointer -g")
+  set(CMAKE_C_FLAGS "${CMAKE_C_FLAGS} ${SANITIZE_FLAGS}")
+  set(CMAKE_CXX_FLAGS "${CMAKE_CXX_FLAGS} ${SANITIZE_FLAGS}")
+  set(CMAKE_EXE_LINKER_FLAGS "${CMAKE_EXE_LINKER_FLAGS} -fsanitize=${SANITIZE}")
+  set(CMAKE_SHARED_LINKER_FLAGS "${CMAKE_SHARED_LINKER_FLAGS} -fsanitize=${SANITIZE}")
+  set(CMAKE_MODULE_LINKER_FLAGS "${CMAKE_MODULE_LINKER_FLAGS} -fsanitize=${SANITIZE}")
+endif()
 
 if(${WARNINGS_AS_ERRORS})
   set(CMAKE_CXX_FLAGS "${CMAKE_CXX_FLAGS} -Werror")
