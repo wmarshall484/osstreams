@@ -78,6 +78,10 @@ Code that names these typedefs compiles unchanged. Code that converts one of
 these objects to a `std::binary_function` or `std::unary_function` (nothing
 should) no longer compiles.
 
+The SSL code that `TCPSource` and `TCPSink` generate no longer falls back to
+`RAND_pseudo_bytes()` (deprecated since OpenSSL 1.1) when `RAND_bytes()`
+fails: since OpenSSL 1.1 both use the same generator.
+
 Your own toolkit code may now get deprecation warnings (not errors) from gcc
 13, typically for `std::binary_function`, `std::bind1st`/`bind2nd`,
 `std::random_shuffle`, Boost.Filesystem v2 names (`leaf()`, `branch_path()`,
