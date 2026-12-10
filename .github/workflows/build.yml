@@ -126,6 +126,13 @@ jobs:
           docker run --rm "$BUILDER_IMAGE" cat /usr/local/share/streams-builder/versions
           mkdir -p "$LOG_DIR"
 
+      # Maven Central answers shared CI runners with HTTP 429 at times; read it
+      # through Google's mirror (the container sees ~/.m2 through M2_DIR).
+      - name: Configure Maven mirror
+        run: |
+          mkdir -p ~/.m2
+          cp .github/maven-settings.xml ~/.m2/settings.xml
+
       - name: Build platform
         id: platform
         timeout-minutes: 60
