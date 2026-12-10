@@ -228,8 +228,9 @@ is ready.
   Java.
 - `-Djava.class.path` stays the bootstrap JAR only; JAXB reaches the system
   class path through that JAR's manifest (see [JAXB](#jaxb)).
-- `MakeToolkit.cpp` keeps its `JavaVMOption` array in a `std::auto_ptr`,
-  which deletes it with `delete` instead of `delete[]` (existing bug).
+- `MakeToolkit.cpp` kept its `JavaVMOption` array in a `std::auto_ptr`,
+  which deleted it with `delete` instead of `delete[]`; it is a
+  `std::unique_ptr<JavaVMOption[]>` now.
 - `docker/images/builder/Dockerfile` and `docker/images/runtime/Dockerfile`
   add `${JAVA_HOME}/jre/lib/amd64{,/compressedrefs,/j9vm}` to `ld.so.conf`;
   for Java 17 that is `${JAVA_HOME}/lib` and `${JAVA_HOME}/lib/server`.

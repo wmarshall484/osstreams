@@ -84,7 +84,44 @@ Your own toolkit code may now get deprecation warnings (not errors) from gcc
 ...) or OpenSSL 1.x functions. To hide them, as before, pass
 `--cxx-flags=-Wno-deprecated-declarations` to `sc`.
 
-## Migration recipe
+## Boost smart pointers and atomics are replaced by `std`
+
+The runtime, the compiler and the standard toolkit use `std::shared_ptr`,
+`std::make_shared`, `std::unique_ptr` (for `boost::scoped_ptr` and, as
+`std::unique_ptr<T[]>`, for `boost::scoped_array`), `std::atomic` with the
+same memory orders, and lambdas instead of `boost::bind`. Where Boost
+initialized an atomic that the code did not initialize, the `std::atomic`
+is initialized to zero explicitly. The size and alignment of the objects are
+unchanged.
+
+What toolkit code can see:
+
+| Header | Change | Effect on your code |
+|---|---|---|
+| `SPL/Runtime/Operator/State/CheckpointContext.h` | The private implementation pointer is a `std::unique_ptr`; the header includes `<memory>` instead of `<boost/scoped_ptr.hpp>`. | None, unless your code used `boost::scoped_ptr` without including `<boost/scoped_ptr.hpp>` itself. |
+| `SPL/Runtime/Window/DeltaWindowPolicy.h` | New `WTDereferencer<std::shared_ptr<P> >` next to the `boost::shared_ptr` one. | Delta windows can hold `std::shared_ptr` tuples, as the other windows already could. |
+| `SPL/Runtime/Window/WindowImpl.h`, `SPL/Runtime/Utility/JNIUtils.h` (`system/impl/include`) | Private `boost::atomic<bool>` members are `std::atomic<bool>`; the headers include `<atomic>` instead of `<boost/atomic/atomic.hpp>`. | None, unless your code used `boost::atomic` without including it itself. |
+| Generated code of `Sort`, `Join` and `ThreadedSplit` | `Sort` with a time-interval window keeps its tuples in `std::shared_ptr` (like `Aggregate`), and includes `<memory>` instead of `<boost/shared_ptr.hpp>`; `ThreadedSplit` includes `<atomic>` instead of `<boost/atomic/atomic.hpp>`; `Join` no longer contains a disabled `std::hash<boost::shared_ptr<T> >`. | None for the operators. Code that used these Boost headers through the generated code must include them itself. |
+
+The windows (`WindowImpl.h`) and the checkpoint operators
+(`CheckpointHelpers.h`) keep their `boost::shared_ptr` support next to the
+`std::shared_ptr` one, so toolkits that use `boost::shared_ptr` tuples in
+windows or checkpoints compile unchanged.
+
+These stay on Boost, because `std` has no equivalent in C++17 or the Boost
+version has semantics that `std` lacks:
+
+- `SPL/Runtime/Common/BlockingQueue.h` (`system/impl/include`): its
+  `boost::mutex` and `boost::condition_variable` make `get()` a
+  Boost.Thread interruption point that throws `boost::thread_interrupted`.
+- `boost::thread_specific_ptr` in the scheduled-port queue: thread-local
+  storage per object, deleted at thread exit (`thread_local` is per variable).
+- `boost::barrier` in the tests (`std::barrier` is C++20).
+- Boost libraries outside this migration: Asio, Filesystem, IOStreams,
+  Lockfree, Spirit, Property Tree, Regex, Program Options, Multiprecision,
+  Format, Tuple/MPL (`TMPTuple.h`), `lexical_cast`, `noncopyable`.
+
+## Migration recipe (`std::auto_ptr`)
 
 1. Replace the name: `std::auto_ptr` to `std::unique_ptr` (and a bare
    `auto_ptr` after `using namespace std;`):

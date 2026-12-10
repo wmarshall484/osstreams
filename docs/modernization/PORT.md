@@ -26,7 +26,7 @@ and Boost in place (separate migrations).
 | aws-sdk-cpp 1.11 | Pass the `S3Client` arguments that 1.0 defaulted. | 1 file |
 | C++17 / gcc 13 errors | Dynamic exception specification, `make_pair` with explicit arguments (2), stream-to-bool and stream-to-pointer conversions (2), a narrowing case label, ICU's `FALSE`, checkpointing of `const` shared pointers. | 8 files |
 | JNI, Java 17 | Find `libjvm.so` in `$JAVA_HOME/lib/server` (or `lib/j9vm`); decide J9-only options from the VM instead of the path; also pass HotSpot's `-XX:+DisableAttachMechanism`. | 3 files |
-| Generated applications | `sc` compiles generated code as `-std=gnu++17` (`--c++std` 98/11 still accepted and ignored, as before); `-O3 -DNDEBUG` unchanged; `-Wno-deprecated-declarations` for `auto_ptr`. | 5 files |
+| Generated applications | `sc` compiles generated code as `-std=gnu++17` (`--c++std` 98/11 still accepted and ignored, as before); `-O3 -DNDEBUG` unchanged; `-Wno-deprecated-declarations` for `auto_ptr` (dropped since, see [API-CHANGES.md](API-CHANGES.md)). | 5 files |
 | Perl 5.38 | Escape literal braces in two code-generator regexes. | 1 file |
 | CMake 3.28 | xsd's `.ixx` files are headers, not C++ module units. | 1 file |
 | Lint | clang-tidy runs as C++17 (37 targets asked for C++03). | 37 files |
