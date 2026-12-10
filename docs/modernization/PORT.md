@@ -234,8 +234,7 @@ mounted directory) and the hash check pass.
 - **Possible bugs kept as they behaved**: the `ExpressionTypeFinder`
   fall-through, `canCast()` for `int8`, the `Directory::rmdir()` argument, and
   what `AutoErrorTrap` was meant to do. (`reverse()` of an empty `list` or
-  `blist`, which read before the start of the list, is fixed on
-  `mod/sanitizers`.)
+  `blist`, which read before the start of the list, has since been fixed.)
 - **`-Wdangling-reference`**: turn it back on with gcc 14, which has fewer
   false positives.
 - **Runtime image**: `streams-runtime-modern` has no `kubectl`, unlike the

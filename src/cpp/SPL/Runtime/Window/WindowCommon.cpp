@@ -23,9 +23,9 @@
 #include <UTILS/DistilleryException.h>
 
 namespace {
-// Window tests pass a reference to a NULL operator. A reference cannot be
-// NULL in C++, so the compiler drops a plain `&ref != NULL` test. Hide where
-// the address comes from to keep the test.
+// Older window tests pass a reference to a NULL operator. A reference cannot
+// be NULL in C++, so the compiler drops a plain `&ref != NULL` test. Hide
+// where the address comes from to keep the test.
 template<class T>
 inline bool isNullRef(T& ref)
 {
@@ -33,36 +33,54 @@ inline bool isNullRef(T& ref)
     asm("" : "+r"(p));
     return p == NULL;
 }
+
+// Storage that stands for "no operator". Windows only compare its address;
+// no object is ever constructed or used there.
+template<class T>
+T& placeholder()
+{
+    alignas(T) static unsigned char storage[sizeof(T)];
+    return *reinterpret_cast<T*>(storage);
+}
+
+bool hasOperator(SPL::Operator& oper)
+{
+    return &oper != &SPL::BaseWindow::noOperator() && !isNullRef(oper);
+}
 }
 
 using namespace SPL;
 
-BaseWindow::BaseWindow(Operator& oper, uint32_t port)
-  // NULL operator in testing only
-  : oper_(!isNullRef(oper) ? (PEImpl::instance().getOperatorImpl(oper)) : (*(OperatorImpl*)NULL))
-  , port_(!isNullRef(oper) ? port : std::numeric_limits<uint32_t>::max())
+Operator& BaseWindow::noOperator()
 {
-    if (!isNullRef(oper_))
+    return placeholder<Operator>();
+}
+
+BaseWindow::BaseWindow(Operator& oper, uint32_t port)
+  : oper_(hasOperator(oper) ? PEImpl::instance().getOperatorImpl(oper)
+                            : placeholder<OperatorImpl>())
+  , port_(hasOperator(oper) ? port : std::numeric_limits<uint32_t>::max())
+{
+    if (&oper_ != &placeholder<OperatorImpl>())
         oper_.registerWindow(*this, port);
 }
 
 BaseWindow::BaseWindow()
-  : oper_(*(OperatorImpl*)NULL)
+  : oper_(placeholder<OperatorImpl>())
   , port_(std::numeric_limits<uint32_t>::max())
 {}
 
 BaseWindow::~BaseWindow()
 {
-    if (!isNullRef(oper_))
+    if (&oper_ != &placeholder<OperatorImpl>())
         oper_.unregisterWindow(*this, port_);
 }
 
 Operator& BaseWindow::getOperator() const
 {
-    // NULL operator in testing only
-    if (!isNullRef(oper_))
+    if (&oper_ != &placeholder<OperatorImpl>())
         return oper_.getOperator();
-    return *(Operator*)NULL;
+    return noOperator();
 }
 
 /////////////////////////////////////////////////////////////////////////////

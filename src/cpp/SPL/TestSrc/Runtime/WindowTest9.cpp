@@ -16,7 +16,6 @@
 
 #include "WindowTestCommon.h"
 #include <SPL/Runtime/Operator/Operator.h>
-#include <SPL/TestSrc/Runtime/UnusedOperator.h>
 
 using namespace std;
 using namespace Distillery;
@@ -43,7 +42,7 @@ class WindowTest9 : public WindowTestBase
     void runTests()
     {
         // window policies: count based
-        Operator& oper = unusedOperator();
+        Operator& oper = BaseWindow::noOperator();
         CountWindowPolicy policy_C5(winSize);
         PartitionAgePartitionEvictionPolicy ageEviction(age);
 
