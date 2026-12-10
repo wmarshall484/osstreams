@@ -99,6 +99,6 @@ public class CalculateCRC32 {
   }
 
   public byte[] toBytes() {
-    return new BigInteger(new Integer(cachedCRC).toString()).toByteArray();
+    return BigInteger.valueOf(cachedCRC).toByteArray();
   }
 }

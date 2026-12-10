@@ -26,8 +26,8 @@ import io.fabric8.kubernetes.api.model.HasMetadata;
 import io.fabric8.kubernetes.api.model.Pod;
 import io.fabric8.kubernetes.api.model.PodStatus;
 import io.fabric8.kubernetes.client.ConfigBuilder;
-import io.fabric8.kubernetes.client.DefaultKubernetesClient;
-import io.fabric8.kubernetes.client.NamespacedKubernetesClient;
+import io.fabric8.kubernetes.client.KubernetesClient;
+import io.fabric8.kubernetes.client.KubernetesClientBuilder;
 import io.fabric8.mockwebserver.crud.AttributeSet;
 import java.io.BufferedReader;
 import java.io.IOException;
@@ -43,6 +43,7 @@ import java.util.UUID;
 import java.util.concurrent.BlockingQueue;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.DelayQueue;
+import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
@@ -54,6 +55,8 @@ import org.slf4j.LoggerFactory;
 public class KubernetesServer implements HttpHandler {
 
   private static final Logger LOGGER = LoggerFactory.getLogger(KubernetesServer.class);
+  private static final long WATCH_HOLD_MS = 5000;
+  private static final long WATCH_POLL_MS = 10;
 
   /*
    * The DeletionBroken class handles resource deletion transition steps.
@@ -74,15 +77,17 @@ public class KubernetesServer implements HttpHandler {
             /*
              * Delete the resource.
              */
-            LOGGER.debug("Delete {} with UUID {}", log.getKind(), log.getUuid().toString());
-            var version = getNextResourceVersion(log.getKind());
-            log.delete(version);
-            deletionQueue.add(log);
-            /*
-             * Propagate deletion to dependents.
-             */
-            for (var dep : getDependents(log.getUuid())) {
-              prepareForDeletion(dep, dep.getPropagationPolicy());
+            synchronized (lock) {
+              LOGGER.debug("Delete {} with UUID {}", log.getKind(), log.getUuid().toString());
+              var version = getNextResourceVersion(log.getKind());
+              log.delete(version);
+              deletionQueue.add(log);
+              /*
+               * Propagate deletion to dependents.
+               */
+              for (var dep : getDependents(log.getUuid())) {
+                prepareForDeletion(dep, dep.getPropagationPolicy());
+              }
             }
           } catch (InterruptedException | IOException ignored) {
           }
@@ -100,7 +105,9 @@ public class KubernetesServer implements HttpHandler {
             var log = deletionQueue.poll(250, TimeUnit.MILLISECONDS);
             if (log != null) {
               LOGGER.debug("Removing resource {}", log.getUuid());
-              resources.remove(log.getUuid());
+              synchronized (lock) {
+                resources.remove(log.getUuid());
+              }
             }
           } catch (InterruptedException ignored) {
           }
@@ -149,6 +156,14 @@ public class KubernetesServer implements HttpHandler {
   private final Map<UUID, ResourceLog> resources;
   private final Map<String, AtomicInteger> versions;
   private final DeletionBroker deletionBroker;
+  private final ExecutorService executor;
+  private final AtomicBoolean running = new AtomicBoolean(true);
+  /*
+   * Requests are handled concurrently. Changes to the resources, and the reads of them, hold this
+   * lock, so that taking the next resource version and storing the change are one step: otherwise a
+   * watch could see version N + 1 of a kind before version N, resume after N + 1 and miss N.
+   */
+  private final Object lock = new Object();
 
   public KubernetesServer() throws IOException {
     this(new Random().nextInt(5000) + 10000);
@@ -161,7 +176,11 @@ public class KubernetesServer implements HttpHandler {
     this.attributesExtractor = new AttributesExtractor();
     this.httpServer = HttpServer.create(new InetSocketAddress(port), 0);
     this.httpServer.createContext("/", this);
-    this.httpServer.setExecutor(Executors.newFixedThreadPool(2));
+    /*
+     * Watches are held open (see handleWatch), so each needs its own thread.
+     */
+    this.executor = Executors.newCachedThreadPool();
+    this.httpServer.setExecutor(this.executor);
     this.resources = new ConcurrentHashMap<>();
     this.versions = new ConcurrentHashMap<>();
     this.deletionBroker = new DeletionBroker();
@@ -274,21 +293,25 @@ public class KubernetesServer implements HttpHandler {
   }
 
   private List<ResourceLog> doGet(AttributeSet query) {
-    return resources.values().stream()
-        .filter(log -> log.getFeatures().matches(query))
-        .filter(log -> log.getAction() != EResourceAction.DELETION)
-        .collect(Collectors.toList());
+    synchronized (lock) {
+      return resources.values().stream()
+          .filter(log -> log.getFeatures().matches(query))
+          .filter(log -> log.getAction() != EResourceAction.DELETION)
+          .collect(Collectors.toList());
+    }
   }
 
   private List<ResourceEntry> doWatch(AttributeSet query, Integer resourceVersion) {
-    return resources.values().stream()
-        .filter(log -> log.getFeatures().matches(query))
-        .flatMap(log -> log.getLog(resourceVersion).stream())
-        .sorted(Comparator.comparing(ResourceEntry::getVersion))
-        .collect(Collectors.toList());
+    synchronized (lock) {
+      return resources.values().stream()
+          .filter(log -> log.getFeatures().matches(query))
+          .flatMap(log -> log.getLog(resourceVersion).stream())
+          .sorted(Comparator.comparing(ResourceEntry::getVersion))
+          .collect(Collectors.toList());
+    }
   }
 
-  public NamespacedKubernetesClient createClient() {
+  public KubernetesClient createClient() {
     /*
      * NOTE(xrg) the withWatchReconnectInterval(8) is EXTREMELY important. It is used to
      * reduce the exponential connection back-off mechanism in WatchHTTPManager to 128 millisecond.
@@ -298,8 +321,13 @@ public class KubernetesServer implements HttpHandler {
             .withMasterUrl("http://localhost:" + port)
             .withNamespace("test")
             .withWatchReconnectInterval(4)
+            /*
+             * This server has no WebSocket support: watch with HTTP requests directly instead of
+             * having each watch first try a WebSocket upgrade.
+             */
+            .withOnlyHttpWatches(true)
             .build();
-    return new DefaultKubernetesClient(config);
+    return new KubernetesClientBuilder().withConfig(config).build();
   }
 
   public void start() {
@@ -308,7 +336,9 @@ public class KubernetesServer implements HttpHandler {
   }
 
   public void stop() {
+    this.running.set(false);
     this.httpServer.stop(0);
+    this.executor.shutdownNow();
     this.deletionBroker.stop();
     this.resources.clear();
     this.versions.clear();
@@ -316,26 +346,33 @@ public class KubernetesServer implements HttpHandler {
 
   public void handle(HttpExchange ex) throws IOException {
     var path = ex.getRequestURI().toString();
-    switch (ex.getRequestMethod().toUpperCase()) {
-      case "DELETE":
-        handleDelete(ex);
-        break;
-      case "GET":
-        var fields = parseQuery(ex);
-        if (isWatch(fields)) {
-          handleWatch(ex, fields);
-        } else {
-          handleGet(ex);
+    var method = ex.getRequestMethod().toUpperCase();
+    var fields = method.equals("GET") ? parseQuery(ex) : Map.<String, String>of();
+    if (isWatch(fields)) {
+      /*
+       * A watch waits for changes: it takes the lock only to read them.
+       */
+      handleWatch(ex, fields);
+    } else {
+      synchronized (lock) {
+        switch (method) {
+          case "DELETE":
+            handleDelete(ex);
+            break;
+          case "GET":
+            handleGet(ex);
+            break;
+          case "PATCH":
+            handlePatch(ex);
+            break;
+          case "PUT":
+            handleUpdate(ex);
+            break;
+          case "POST":
+            handleCreate(ex);
+            break;
         }
-        break;
-      case "PATCH":
-        handlePatch(ex);
-      case "PUT":
-        handleUpdate(ex);
-        break;
-      case "POST":
-        handleCreate(ex);
-        break;
+      }
     }
     LOGGER.trace("RESP {} - {}", path, ex.getResponseCode());
   }
@@ -541,6 +578,21 @@ public class KubernetesServer implements HttpHandler {
     var version =
         fields.containsKey("resourceVersion") ? Integer.parseInt(fields.get("resourceVersion")) : 0;
     var items = doWatch(query, version);
+    /*
+     * Hold the watch until there is something to report, as an API server does, or until
+     * WATCH_HOLD_MS. kubernetes-client 7 takes a watch that ends within 2 seconds without any event
+     * for a rejected (too old) resource version, and gives the watch up.
+     */
+    var deadline = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(WATCH_HOLD_MS);
+    while (items.isEmpty() && running.get() && System.nanoTime() < deadline) {
+      try {
+        TimeUnit.MILLISECONDS.sleep(WATCH_POLL_MS);
+      } catch (InterruptedException e) {
+        Thread.currentThread().interrupt();
+        break;
+      }
+      items = doWatch(query, version);
+    }
     LOGGER.trace("WATCH {} - {}", path, items.size());
     /*
      * If there is no history, return an empty payload.

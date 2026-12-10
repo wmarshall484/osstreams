@@ -19,7 +19,13 @@
 
 #include <SPL/Runtime/Type/Xml.h>
 #include <SPL/Runtime/Utility/Mutex.h>
+// In NDEBUG builds, BuiltinUtilFunctions.h defines SPL's assert builtin as the
+// function-like macro Assert(...), which would rewrite Xerces-C's own
+// XSerializeEngine::Assert member. Hide the macro while Xerces is included.
+#pragma push_macro("Assert")
+#undef Assert
 #include <xercesc/dom/DOM.hpp>
+#pragma pop_macro("Assert")
 
 namespace SPL {
 class XMLInternal

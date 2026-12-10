@@ -776,7 +776,7 @@ public class ConsistentRegionStateMachine implements Runnable {
     ConsistentRegionTimerTask task =
         new ConsistentRegionTimerTask(crController, event, regionIndex, timerSeqId);
     logger.info("create timeout notification " + event + " for region " + regionIndex);
-    timers[regionIndex].schedule(task, (new Double(delay * 1000)).longValue());
+    timers[regionIndex].schedule(task, (long) (delay * 1000));
   }
 
   public void clearTimerNotifications(Integer regionIndex) {

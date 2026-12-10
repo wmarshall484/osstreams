@@ -43,6 +43,7 @@ import io.fabric8.kubernetes.api.model.HasMetadata;
 import io.fabric8.kubernetes.client.KubernetesClient;
 import java.text.MessageFormat;
 import java.util.Map;
+import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.LinkedBlockingQueue;
 import java.util.concurrent.TimeUnit;
@@ -88,23 +89,32 @@ public class PodStateMachine implements Runnable, IEventConsumerDelegate<HasMeta
     private final String name;
     @Getter private final String generationId;
     @Getter @Setter private long hostPoolCount;
-    @Getter private int hostPoolAdded;
+    private final Set<String> hostPools;
     @Getter private Map<String, PodDependencies> podDependencies;
 
     JobDependencies(String name, String generationId) {
       this.name = name;
       this.generationId = generationId;
       this.hostPoolCount = -1;
-      this.hostPoolAdded = 0;
+      this.hostPools = ConcurrentHashMap.newKeySet();
       this.podDependencies = new ConcurrentHashMap<>();
     }
 
-    void incrementHostPool() {
-      hostPoolAdded++;
+    /*
+     * A HostPool can be reported more than once: modifications, and the synchronization events
+     * of a re-list after a watch restart, are reported like additions. Count HostPools by name,
+     * not events.
+     */
+    void addHostPool(String hpName) {
+      hostPools.add(hpName);
     }
 
-    void decrementHostPool() {
-      hostPoolAdded--;
+    void removeHostPool(String hpName) {
+      hostPools.remove(hpName);
+    }
+
+    boolean hasAllHostPools() {
+      return hostPools.size() == hostPoolCount;
     }
 
     PodDependencies getPodDependenciesForPeWithId(String peId) {
@@ -198,10 +208,10 @@ public class PodStateMachine implements Runnable, IEventConsumerDelegate<HasMeta
     var jobName = hp.getMetadata().getLabels().get(STREAMS_JOB_LABEL_KEY);
     var jobGenerationId = hp.getMetadata().getLabels().get(STREAMS_GENERATION_LABEL_KEY);
     /*
-     * Handle a HostPool, which bumps a counter. This counter must eventually equal the
-     * hostPoolCount set in the Job case.
+     * Handle a HostPool, which adds it to the job's set of HostPools. The size of this set
+     * must eventually equal the hostPoolCount set in the Job case.
      */
-    states.get(jobName).incrementHostPool();
+    states.get(jobName).addHostPool(hp.getMetadata().getName());
     process(jobName, jobGenerationId);
   }
 
@@ -242,9 +252,15 @@ public class PodStateMachine implements Runnable, IEventConsumerDelegate<HasMeta
     LOGGER.debug("{} - Done, switching to {}", header, next.name());
   }
 
-  private void process(String jobName, String jobGenerationId) throws OperationInProgressException {
+  private void process(String jobName, String jobGenerationId) {
+    /*
+     * Evaluate every pod: one that still waits must not keep the others from progressing.
+     */
     for (String peId : states.get(jobName).getPodDependencies().keySet()) {
-      process(jobName, jobGenerationId, peId);
+      try {
+        process(jobName, jobGenerationId, peId);
+      } catch (OperationInProgressException ignored) {
+      }
     }
   }
 
@@ -260,8 +276,7 @@ public class PodStateMachine implements Runnable, IEventConsumerDelegate<HasMeta
      */
     switch (state) {
       case WAITING_FOR_HOSTPOOLS:
-        waitForCondition(
-            podState, header, () -> jobState.getHostPoolAdded() == jobState.getHostPoolCount());
+        waitForCondition(podState, header, jobState::hasAllHostPools);
         /*
          * NOTE(xrg) the fall-through is intended.
          */
@@ -507,7 +522,7 @@ public class PodStateMachine implements Runnable, IEventConsumerDelegate<HasMeta
      */
     LOGGER.debug(
         "Reset progress for {} Job because of HostPool {} has been deleted", jobName, name);
-    states.get(jobName).decrementHostPool();
+    states.get(jobName).removeHostPool(name);
     states.get(jobName).getPodDependencies().values().forEach(v -> v.getProgress().reset());
   }
 

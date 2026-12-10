@@ -86,7 +86,27 @@ jobs:
 
       # All cache hits, and quick, when docker/images/builder-modern and what
       # it copies did not change.
+      # Ubuntu mirrors briefly serve inconsistent indexes while they sync
+      # ("File has unexpected size ... Mirror sync in progress?"). Retry the
+      # image build once; layers that succeeded come back from the cache.
       - name: Build builder image
+        id: builder
+        continue-on-error: true
+        timeout-minutes: 150
+        uses: docker/build-push-action@v6
+        with:
+          context: docker
+          file: docker/images/builder-modern/Dockerfile
+          build-args: |
+            NPROC=4
+          tags: ${{ env.BUILDER_IMAGE }}
+          load: true
+          push: false
+          cache-from: type=gha,scope=builder-modern
+          cache-to: type=gha,scope=builder-modern,mode=max
+
+      - name: Build builder image (retry)
+        if: steps.builder.outcome == 'failure'
         timeout-minutes: 150
         uses: docker/build-push-action@v6
         with:
@@ -105,6 +125,13 @@ jobs:
           docker image inspect "$BUILDER_IMAGE" > /dev/null
           docker run --rm "$BUILDER_IMAGE" cat /usr/local/share/streams-builder/versions
           mkdir -p "$LOG_DIR"
+
+      # Maven Central answers shared CI runners with HTTP 429 at times; read it
+      # through Google's mirror (the container sees ~/.m2 through M2_DIR).
+      - name: Configure Maven mirror
+        run: |
+          mkdir -p ~/.m2
+          cp .github/maven-settings.xml ~/.m2/settings.xml
 
       - name: Build platform
         id: platform

@@ -23,8 +23,6 @@ import java.io.FilenameFilter;
 import java.net.MalformedURLException;
 import java.net.URL;
 import java.net.URLClassLoader;
-import java.security.AccessController;
-import java.security.PrivilegedAction;
 import java.util.List;
 
 /**
@@ -69,16 +67,14 @@ public class OperatorClassLoader extends URLClassLoader {
       final List<String> classLibraries, final File relativeRoot, final boolean internalOp)
       throws MalformedURLException {
 
+    /*
+     * No security manager is installed, so the class loader is created directly instead of in a
+     * privileged action (AccessController is deprecated for removal).
+     */
+    final ClassLoader rtcl = runtimeClassLoader();
     OperatorClassLoader loader =
-        AccessController.doPrivileged(
-            new PrivilegedAction<OperatorClassLoader>() {
-              @Override
-              public OperatorClassLoader run() {
-                final ClassLoader rtcl = runtimeClassLoader();
-                return new OperatorClassLoader(
-                    internalOp && rtcl != null ? rtcl : OperatorClassLoader.class.getClassLoader());
-              }
-            });
+        new OperatorClassLoader(
+            internalOp && rtcl != null ? rtcl : OperatorClassLoader.class.getClassLoader());
 
     loader.addLibraries(classLibraries, relativeRoot);
     return loader;

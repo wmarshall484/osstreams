@@ -29,7 +29,7 @@ public class SVGToJPEGConverter {
 
   public void convert(File svgFile, File jpegFile, int width) throws IOException {
     JPEGTranscoder t = new JPEGTranscoder();
-    t.addTranscodingHint(JPEGTranscoder.KEY_WIDTH, new Float(width));
+    t.addTranscodingHint(JPEGTranscoder.KEY_WIDTH, Float.valueOf(width));
     TranscoderInput input = new TranscoderInput(svgFile.toURI().toURL().toString());
 
     FileOutputStream fileOstrm = null;
@@ -52,9 +52,9 @@ public class SVGToJPEGConverter {
 
   public void convert(File svgFile, File jpegFile, int width, int height) throws IOException {
     JPEGTranscoder t = new JPEGTranscoder();
-    t.addTranscodingHint(JPEGTranscoder.KEY_WIDTH, new Float(width));
-    t.addTranscodingHint(JPEGTranscoder.KEY_HEIGHT, new Float(height));
-    t.addTranscodingHint(JPEGTranscoder.KEY_QUALITY, new Float(1.0));
+    t.addTranscodingHint(JPEGTranscoder.KEY_WIDTH, Float.valueOf(width));
+    t.addTranscodingHint(JPEGTranscoder.KEY_HEIGHT, Float.valueOf(height));
+    t.addTranscodingHint(JPEGTranscoder.KEY_QUALITY, Float.valueOf(1.0f));
     TranscoderInput input = new TranscoderInput(svgFile.toURI().toURL().toString());
 
     FileOutputStream fileOstrm = null;
