@@ -178,7 +178,12 @@ worse by more than
     limit = threshold + noise_k * sqrt(CV_base^2 + CV_new^2)
 
 Gated by default: median throughput (`tuples_per_sec`) of the throughput
-benchmarks and median p99 latency (`p99_ns`) of the latency benchmarks.
+benchmarks and median p99 latency (`p99_ns`) of the latency benchmarks, except
+`latency_fused`, which gates p90 (`p90_ns`). Its direct-call path takes about
+120 ns, so its p99 measures OS scheduling noise rather than the runtime: across
+runs of one install it ranged from 659 ns to 67 us (CV 141%), and two same-boot
+runs of the same install differed by +348%. Its p90 stays within a few percent.
+The override is `GATE_OVERRIDES` in `lib/analyze.py`.
 `--gate` adds more (`p50_ns`, `p999_ns`, `cpu_ns_per_tuple`, ...). With the
 defaults and a CV of 2% on both sides the limit is 5% + 2.8% = 7.8%.
 

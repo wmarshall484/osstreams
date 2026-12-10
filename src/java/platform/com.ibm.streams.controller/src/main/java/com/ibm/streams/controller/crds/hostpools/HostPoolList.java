@@ -16,6 +16,6 @@
 
 package com.ibm.streams.controller.crds.hostpools;
 
-import io.fabric8.kubernetes.client.CustomResourceList;
+import io.fabric8.kubernetes.api.model.DefaultKubernetesResourceList;
 
-public class HostPoolList extends CustomResourceList<HostPool> {}
+public class HostPoolList extends DefaultKubernetesResourceList<HostPool> {}

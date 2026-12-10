@@ -23,8 +23,8 @@ import com.ibm.streams.instance.sam.applicationModel.ApplicationModelFactory;
 import com.ibm.streams.instance.sam.model.logical.spl.SPLLogicalModel;
 import com.ibm.streams.instance.sam.model.logical.spl.v4000.V4000SPLLogicalModel;
 import com.ibm.streams.instance.sam.model.logical.spl.v4200.V4200SPLLogicalModel;
-import java.io.IOException;
 import java.io.InputStream;
+import java.nio.charset.StandardCharsets;
 import java.util.Properties;
 import javax.xml.bind.JAXBException;
 import org.apache.commons.io.IOUtils;
@@ -81,13 +81,7 @@ public class LogicalModelFactory {
     return lm;
   }
 
-  private static InputStream getInputStream(String adlString) throws StreamsException {
-    InputStream iStream = null;
-    try {
-      iStream = IOUtils.toInputStream(adlString, "UTF-8");
-      return iStream;
-    } catch (IOException e) {
-      throw new StreamsException(e);
-    }
+  private static InputStream getInputStream(String adlString) {
+    return IOUtils.toInputStream(adlString, StandardCharsets.UTF_8);
   }
 }

@@ -110,7 +110,7 @@ public class FileOutput {
   /** Return the source model file for the specified toolkit. */
   public static File getSourceModelFile(Toolkit toolkit) {
     File file = new File(spldocDirectory, TempSubDirectory);
-    file = new File(file, new Integer(toolkit.getToolkitNumber()).toString());
+    file = new File(file, Integer.toString(toolkit.getToolkitNumber()));
     file = new File(file, SourceModelFileName);
     return file;
   }
@@ -250,7 +250,7 @@ public class FileOutput {
     Integer count = newPageCountMap.get(artifact);
     if (count == null) {
       // This is the first child page.
-      count = new Integer(1);
+      count = Integer.valueOf(1);
     } else {
       count++;
     }
@@ -315,7 +315,7 @@ public class FileOutput {
         Integer count = imageFileNameMap.get(fileName);
         if (count == null) {
           // This is the first use of this file name.
-          count = new Integer(1);
+          count = Integer.valueOf(1);
         } else {
           count++;
         }

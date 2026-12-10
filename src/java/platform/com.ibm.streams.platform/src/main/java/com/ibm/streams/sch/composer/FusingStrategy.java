@@ -224,7 +224,7 @@ public class FusingStrategy {
           {
             int j = _fusionScript.indexOf('#', i + 1);
             String numOfCcStr = _fusionScript.substring(i + 1, j);
-            currFuCycle._numOfContainers = new Integer(numOfCcStr);
+            currFuCycle._numOfContainers = Integer.valueOf(numOfCcStr);
             i = j;
             break;
           }

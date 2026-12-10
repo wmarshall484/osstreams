@@ -394,7 +394,7 @@ public class DistilleryException extends Exception {
       jc = JAXBContext.newInstance(com.ibm.streams.platform.services.ObjectFactory.class);
       unmarshaller = jc.createUnmarshaller();
       marshaller = jc.createMarshaller();
-      marshaller.setProperty(Marshaller.JAXB_FORMATTED_OUTPUT, new Boolean(true));
+      marshaller.setProperty(Marshaller.JAXB_FORMATTED_OUTPUT, Boolean.TRUE);
     }
     return jc;
   }
