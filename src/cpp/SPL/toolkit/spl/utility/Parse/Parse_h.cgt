@@ -77,17 +77,17 @@ private:
     void waitForFlush();
 
     uint64_t _tupleNumber;
-    std::auto_ptr<boost::iostreams::filtering_streambuf<boost::iostreams::input_seekable> > _filt_str;
-    std::auto_ptr<boost::iostreams::filtering_streambuf<boost::iostreams::input_seekable> > _filt_str_pending;
+    std::unique_ptr<boost::iostreams::filtering_streambuf<boost::iostreams::input_seekable> > _filt_str;
+    std::unique_ptr<boost::iostreams::filtering_streambuf<boost::iostreams::input_seekable> > _filt_str_pending;
 
     <%if ($binary) {%>
-        std::auto_ptr<SPL::StreamByteBuffer> _sbfs;
-        std::auto_ptr<SPL::StreamByteBuffer> _sbfs_pending;
-        std::auto_ptr<std::iostream> _fs;
-        std::auto_ptr<std::iostream> _fs_pending;
+        std::unique_ptr<SPL::StreamByteBuffer> _sbfs;
+        std::unique_ptr<SPL::StreamByteBuffer> _sbfs_pending;
+        std::unique_ptr<std::iostream> _fs;
+        std::unique_ptr<std::iostream> _fs_pending;
     <%} else {%>
-        std::auto_ptr<std::istream> _fs;
-        std::auto_ptr<std::istream> _fs_pending;
+        std::unique_ptr<std::istream> _fs;
+        std::unique_ptr<std::istream> _fs_pending;
     <%}%>
     <%if($defaultTuple) {%>
         <%=$defaultTupleType%> _defaultTuple;

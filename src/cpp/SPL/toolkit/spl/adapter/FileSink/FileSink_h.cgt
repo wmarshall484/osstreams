@@ -114,7 +114,7 @@ class MY_OPERATOR : public MY_BASE_OPERATOR<%if ($isInConsistentRegion or $ckptK
             boost::iostreams::filtering_streambuf<boost::iostreams::output>& filt_str()
                 { return _filt_str; }
         private:
-            std::auto_ptr<boost::iostreams::file_descriptor_sink> _fd_sink;
+            std::unique_ptr<boost::iostreams::file_descriptor_sink> _fd_sink;
             std::<%($binary) ? print "iostream" : print "ostream";%> _fs;
             boost::iostreams::filtering_streambuf<boost::iostreams::output> _filt_str;
             <%print "SPL::StreamByteBuffer _sbfs;" if $binary;%>
@@ -142,7 +142,7 @@ class MY_OPERATOR : public MY_BASE_OPERATOR<%if ($isInConsistentRegion or $ckptK
     std::string _pattern;
     Metric& _numFilesOpenedMetric;
     Metric& _numTupleWriteErrorsMetric;
-    std::auto_ptr<Helper> _f;
+    std::unique_ptr<Helper> _f;
     uint32_t _fileGeneration;
     <%print "std::string _encoding;" if $encoding;%>
     <%print "double _lastTimeStamp;" if $hasDelayField;%>

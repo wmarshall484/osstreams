@@ -134,7 +134,7 @@ class datablast : public DistilleryApplication
             exit(1);
         }
 
-        auto_ptr<DataSender> data_sender;
+        unique_ptr<DataSender> data_sender;
 
         if (args.size() == 2) {
             TCPInstance::instance()->setSecureMethod(_secure ? "TLSv1.2" : "none");

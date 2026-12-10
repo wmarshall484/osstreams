@@ -1144,7 +1144,7 @@ int SchemaFromXML::run(const vector<string>& remains)
     if (!parent.empty()) {
         Utility::createDirectory(parent, true);
     }
-    std::auto_ptr<ofstream> fh(new ofstream(_outfile.c_str()));
+    std::unique_ptr<ofstream> fh(new ofstream(_outfile.c_str()));
     if (!*fh) {
         if (bf::exists(outfile)) {
             Utility::removeFile(outfile, false);

@@ -693,7 +693,7 @@ struct $tumblingStructName : public $BaseType {
         MY\$OP::GroupByType key($keyArgs);
         MapType::iterator it = _map.find(key);
         if (it == _map.end()) {
-            std::auto_ptr<$fqGroupTypeName> p(new $fqGroupTypeName(_oper));
+            std::unique_ptr<$fqGroupTypeName> p(new $fqGroupTypeName(_oper));
             p->onTupleInsertionEvent(tuple);
             _map.insert(std::make_pair(key, p.release())); // nothrow
         }
@@ -721,7 +721,7 @@ struct $tumblingStructName : public $BaseType {
         for (uint64_t partitionCount = ckpt.getUInt64(); partitionCount > 0; --partitionCount) {
             MY\$OP::GroupByType key; ckpt >> key;
             // Allocate and load the partition
-            std::auto_ptr<$fqGroupTypeName> p(new $fqGroupTypeName(_oper));
+            std::unique_ptr<$fqGroupTypeName> p(new $fqGroupTypeName(_oper));
             p->onResetEvent(ckpt);
             _map.insert(std::make_pair(key, p.release())).second; // nothrow
         }

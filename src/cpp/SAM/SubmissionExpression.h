@@ -174,8 +174,8 @@ class Value
   private:
     inline void literalCheck(const char* msg) const;
 
-    std::auto_ptr<Literal> _literal;
-    std::auto_ptr<Intrinsic> _intrinsic;
+    std::unique_ptr<Literal> _literal;
+    std::unique_ptr<Intrinsic> _intrinsic;
 };
 
 class Symbol : public Printable
@@ -233,9 +233,9 @@ class PrimaryExpression
 
   private:
     inline void emptyCheck(const char* kind) const;
-    std::auto_ptr<Symbol> _symbol;
-    std::auto_ptr<Value> _value;
-    std::auto_ptr<OrExpression> _or;
+    std::unique_ptr<Symbol> _symbol;
+    std::unique_ptr<Value> _value;
+    std::unique_ptr<OrExpression> _or;
 };
 
 class CastExpression
@@ -266,9 +266,9 @@ class CastExpression
   private:
     inline void evaluatedCheck(const char* kind) const;
 
-    std::auto_ptr<PrimaryExpression> _primary;
+    std::unique_ptr<PrimaryExpression> _primary;
     Type _type;
-    std::auto_ptr<CastExpression> _cast;
+    std::unique_ptr<CastExpression> _cast;
 };
 
 struct MakeIndent
@@ -380,9 +380,9 @@ class BinaryExpression
         }
     }
 
-    std::auto_ptr<Exp> _left;
+    std::unique_ptr<Exp> _left;
     Op _op;
-    std::auto_ptr<Exp> _right;
+    std::unique_ptr<Exp> _right;
 };
 
 class MulExpression : public BinaryExpression<CastExpression, MulOp>
@@ -479,7 +479,7 @@ class OrExpression : public BinaryExpression<AndExpression, OrOp>
     std::ostream& tree(std::ostream& s) const { return Base::printTree(s, 0); }
 
     std::string toString() const;
-    static std::auto_ptr<OrExpression> fromString(const std::string& str);
+    static std::unique_ptr<OrExpression> fromString(const std::string& str);
 };
 } // namespace SubmissionExpressionEval
 } // namespace LogicalToPhysical

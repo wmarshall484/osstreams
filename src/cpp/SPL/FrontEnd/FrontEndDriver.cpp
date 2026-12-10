@@ -178,7 +178,7 @@ class DriverCompilationUnit
 {
     bool _isMain;
     boost::filesystem::path _path;
-    auto_ptr<SPLAst> _splAst;
+    unique_ptr<SPLAst> _splAst;
     uint32_t _toolkitIndex;
 
   public:

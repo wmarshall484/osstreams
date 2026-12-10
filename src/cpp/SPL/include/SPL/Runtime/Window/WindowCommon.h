@@ -326,7 +326,7 @@ namespace SPL
         WindowEventType * onWindowPartitionEvictionSelection_;
         WindowEventType * onWindowPartitionEviction_;
         WindowEventType * onSerialization_;
-        std::auto_ptr<PartitionEvictionPolicy const> partitionEvictionPolicy_;
+        std::unique_ptr<PartitionEvictionPolicy const> partitionEvictionPolicy_;
 
 #endif /* DOXYGEN_SKIP_FOR_USERS */
     };

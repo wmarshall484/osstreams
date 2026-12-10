@@ -57,7 +57,7 @@ namespace SPL
 
         /// Create a tuple from this port
         /// @return tuple that is created, memory is owned by the caller
-        virtual std::auto_ptr<Tuple> createTuple() const = 0;
+        virtual std::unique_ptr<Tuple> createTuple() const = 0;
 
         /// Get the tuple type for the port
         /// @return tuple type for the port

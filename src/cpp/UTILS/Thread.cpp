@@ -68,7 +68,7 @@ struct ThreadInfo_t
 void* threadStart(void* p_in)
 {
 
-    auto_ptr<ThreadInfo_t> p((ThreadInfo_t*)p_in);
+    unique_ptr<ThreadInfo_t> p((ThreadInfo_t*)p_in);
 
     if (p->ssp != 0) {
         AutoMutex(p->ssp->m);
@@ -137,8 +137,8 @@ int Thread::create(pthread_attr_t* myAttrs,
     }
 
     // build arg to pass to the new thread
-    auto_ptr<ThreadInfo_t> p(new ThreadInfo_t(this, threadArgs)); // new thread will own stg
-    auto_ptr<SignalStartedInfo> ssp;                              // we always own this stg
+    unique_ptr<ThreadInfo_t> p(new ThreadInfo_t(this, threadArgs)); // new thread will own stg
+    unique_ptr<SignalStartedInfo> ssp;                              // we always own this stg
     if (signalStart) {
         ssp.reset(new SignalStartedInfo);
         p->ssp = ssp.get();

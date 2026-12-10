@@ -373,7 +373,7 @@ private:
     SSL_CTX* _ctx;
     SSL* _ssl;
     bool _shutdown;
-    std::auto_ptr<PUData> _pudata;
+    std::unique_ptr<PUData> _pudata;
 
     void createContext(Security::Type type, const std::string & cipherSuites);
 
@@ -806,7 +806,7 @@ class MY_OPERATOR::SSLServer : public SecureTCPServer {
     SSL_CTX* _ctx;
     SSL* _ssl;
     bool _shutdown;
-    std::auto_ptr<PUData> _pudata;
+    std::unique_ptr<PUData> _pudata;
     ClientVerify _clientVerify;
 
     void createContext(Security::Type type, const std::string & clientAuth,

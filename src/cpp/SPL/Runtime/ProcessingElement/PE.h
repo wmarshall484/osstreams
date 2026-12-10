@@ -60,7 +60,7 @@ class DLL_PUBLIC PE
     std::vector<std::string>* getJavaVMArgs() { return javaVMArgs_; }
 
   private:
-    //        std::auto_ptr<PEImpl> impl_;
+    //        std::unique_ptr<PEImpl> impl_;
     std::vector<std::string>* javaVMArgs_;
 };
 
@@ -92,7 +92,7 @@ class DLL_PUBLIC SplPE
     //        std::vector<std::string> * getJavaVMArgs() { return javaVMArgs_; }
 
   private:
-    std::auto_ptr<PEImpl> impl_;
+    std::unique_ptr<PEImpl> impl_;
     //        std::vector<std::string> * javaVMArgs_;
 };
 };

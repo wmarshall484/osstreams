@@ -208,8 +208,8 @@ namespace SPL
         void print(std::ostream& ostream) const;
 
     protected:
-        std::auto_ptr<WindowImpl<T,G,D,S> > impl_;
-        std::auto_ptr<WindowPolicy> evict_;
+        std::unique_ptr<WindowImpl<T,G,D,S> > impl_;
+        std::unique_ptr<WindowPolicy> evict_;
         WindowEventType * afterWindowFlush_;
         WindowEventType * beforeWindowFlush_;
         WindowEventType * onEmptyWindowPunct_;

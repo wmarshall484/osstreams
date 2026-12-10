@@ -38,7 +38,7 @@ class DLL_PUBLIC StandaloneApplication
     static int main(int argc, char** argv, char** envp);
 
   private:
-    std::auto_ptr<StandaloneApplicationImpl> impl_;
+    std::unique_ptr<StandaloneApplicationImpl> impl_;
 };
 }
 

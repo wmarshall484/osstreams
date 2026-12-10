@@ -54,7 +54,7 @@ class OperatorModelTest : public UTILS_NAMESPACE::DistilleryApplication
     void setFilename(const option_t* /*option*/, const char* value) { fileName_ = value; }
     virtual int run(const std::vector<std::string>& /*remains*/)
     {
-        auto_ptr<operatorModelType> rawModel;
+        unique_ptr<operatorModelType> rawModel;
         ifstream istr(fileName_.c_str(), fstream::in);
         if (!istr) {
             cerr << "ERROR: Cannot open file '" << fileName_ << "'" << endl;
@@ -77,7 +77,7 @@ class OperatorModelTest : public UTILS_NAMESPACE::DistilleryApplication
             cerr << "ERROR: " << e.what() << endl;
             exit(EXIT_FAILURE);
         }
-        auto_ptr<OperatorModel> model;
+        unique_ptr<OperatorModel> model;
         try {
             char cwd[1024];
             getcwd(cwd, sizeof cwd);

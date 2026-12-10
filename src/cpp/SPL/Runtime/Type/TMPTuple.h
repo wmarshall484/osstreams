@@ -479,7 +479,7 @@ class tuple
     static TupleMappings* initMappings()
     {
         tuple_type tp;
-        // assigned to a auto_ptr after return of this call
+        // assigned to a unique_ptr after return of this call
         // see static member initialization for mappings_
         TupleMappings* tm = new TupleMappings();
         addMapping<0>(tp, &tp, tm);
@@ -492,11 +492,11 @@ class tuple
     {}
 
   private:
-    static std::auto_ptr<TupleMappings> mappings_;
+    static std::unique_ptr<TupleMappings> mappings_;
 };
 
 template<SPL_TUPLE_TEMPLATE_DEFS>
-std::auto_ptr<TupleMappings> tuple<SPL_TUPLE_TEMPLATES>::mappings_(
+std::unique_ptr<TupleMappings> tuple<SPL_TUPLE_TEMPLATES>::mappings_(
   tuple<SPL_TUPLE_TEMPLATES>::initMappings());
 
 template<SPL_TUPLE_TEMPLATE_DEFS>

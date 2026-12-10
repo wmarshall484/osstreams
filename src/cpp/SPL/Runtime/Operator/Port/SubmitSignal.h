@@ -164,7 +164,7 @@ class SubmitSignal : public DirectPortSignal
                     }
                     port->submit(*tuple_);
                 } else {
-                    std::auto_ptr<Tuple> ctuple(tuple.clone());
+                    std::unique_ptr<Tuple> ctuple(tuple.clone());
                     port->submit(*ctuple);
                 }
             }
@@ -175,10 +175,10 @@ class SubmitSignal : public DirectPortSignal
 
   protected:
     // create a tuple from the buffer supplied
-    auto_ptr<Tuple> initTuple(NativeByteBuffer& buffer)
+    unique_ptr<Tuple> initTuple(NativeByteBuffer& buffer)
     {
         buffer.setOCursor(0);
-        auto_ptr<Tuple> tuple = createTuple();
+        unique_ptr<Tuple> tuple = createTuple();
         tuple->deserialize(buffer);
         tuple->normalizeBoundedSetsAndMaps();
         return tuple;
@@ -188,7 +188,7 @@ class SubmitSignal : public DirectPortSignal
     inline uint32_t submitInternalNoProfile(NativeByteBuffer& buffer) ALWAYS_INLINE
     {
         // submit on all connections that go to the pe
-        auto_ptr<Tuple> tuple;
+        unique_ptr<Tuple> tuple;
         uint32_t numPESubscribers = 0;
         for (size_t i = 0; i < nPEBufferCalls_; ++i) {
             // check whether the PE has filter expressions because
@@ -292,7 +292,7 @@ class SubmitSignal : public DirectPortSignal
     volatile bool finalMarkerSent_;
     uint64_t seqNum_;
     bool singleThreaded_;
-    std::auto_ptr<Tuple> tuple_;
+    std::unique_ptr<Tuple> tuple_;
     // for connecting to other operators
     std::vector<PortSignal*> opCalls_;
     std::vector<char> splitterDropWindow_;
@@ -330,7 +330,7 @@ class TypedSubmitSignal : public SubmitSignal
       : SubmitSignal(oper, index, mutating)
       , typeName_(name)
     {
-        std::auto_ptr<Tuple> tuple(createTuple());
+        std::unique_ptr<Tuple> tuple(createTuple());
         facade_ = tuple->isFacade();
         tupleType_ = &Meta::BaseType::makeType(*tuple);
     }
@@ -340,9 +340,9 @@ class TypedSubmitSignal : public SubmitSignal
 
     /// Create a tuple from this port
     /// @return tuple that is created, memory is owned by the caller
-    std::auto_ptr<Tuple> createTuple() const
+    std::unique_ptr<Tuple> createTuple() const
     {
-        std::auto_ptr<Tuple> tuple(Tuple::instanceOf(typeName_));
+        std::unique_ptr<Tuple> tuple(Tuple::instanceOf(typeName_));
         tuple->clear();
         return tuple;
     }
@@ -351,7 +351,7 @@ class TypedSubmitSignal : public SubmitSignal
     /// @return type id for the tuple type
     std::type_info const& getTypeId() const
     {
-        std::auto_ptr<Tuple> tuple(createTuple());
+        std::unique_ptr<Tuple> tuple(createTuple());
         return typeid(*tuple);
     }
 

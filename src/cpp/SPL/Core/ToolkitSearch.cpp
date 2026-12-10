@@ -205,7 +205,7 @@ int ToolkitSearch::run(const vector<string>& remains)
     _pathSearch->resolveToolkitList();
 
     toolkitListFile = bf::current_path() / ".toolkitList";
-    auto_ptr<ofstream> lfile(new ofstream(toolkitListFile.string().c_str()));
+    unique_ptr<ofstream> lfile(new ofstream(toolkitListFile.string().c_str()));
     if (!*lfile) {
         if (bf::exists(toolkitListFile)) {
             Utility::removeFile(toolkitListFile, false);

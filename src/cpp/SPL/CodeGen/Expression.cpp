@@ -2733,7 +2733,7 @@ static Expression* recreateLiteral(MetaType t,
                                    const SourceLocation& loc)
 {
     // Recopy the lit with a new type
-    auto_ptr<Literal> l(new Literal(type, NULL));
+    unique_ptr<Literal> l(new Literal(type, NULL));
     uint32_t numLits = computeNumLits(lit.numElements(), t, type);
     for (uint32_t i = 0; i < numLits; i++) {
         switch (t) {

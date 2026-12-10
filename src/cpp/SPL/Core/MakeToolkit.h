@@ -239,7 +239,7 @@ class DLL_PUBLIC MakeToolkit
               , _splFileIndex(splFileIndex)
               , _ast(&a)
             {}
-            std::auto_ptr<xmlns::prod::streams::spl::toolkit::toolkitTypeType> populate() const;
+            std::unique_ptr<xmlns::prod::streams::spl::toolkit::toolkitTypeType> populate() const;
             AstNode& ast() const { return *_ast; }
 
           private:
@@ -303,7 +303,7 @@ class DLL_PUBLIC MakeToolkit
               , _ast(&ast)
               , _typeDef(typeDef)
             {}
-            std::auto_ptr<xmlns::prod::streams::spl::toolkit::enumLiteralsType> populate() const;
+            std::unique_ptr<xmlns::prod::streams::spl::toolkit::enumLiteralsType> populate() const;
 
           private:
             NameLocation _enumLit;
@@ -520,10 +520,10 @@ class DLL_PUBLIC MakeToolkit
                                     const std::string& item);
 
     // Interfaces to other parts of the compiler
-    std::auto_ptr<CompilerConfiguration> _config;
-    std::auto_ptr<ModelDumper> _modelDumper;
-    std::auto_ptr<FrontEndDriver> _frontEnd;
-    std::auto_ptr<PathSearch> _pathSearch;
+    std::unique_ptr<CompilerConfiguration> _config;
+    std::unique_ptr<ModelDumper> _modelDumper;
+    std::unique_ptr<FrontEndDriver> _frontEnd;
+    std::unique_ptr<PathSearch> _pathSearch;
 
     // Ctrl-C handling (not needed?)
     volatile bool _interruptable;
@@ -540,7 +540,7 @@ class DLL_PUBLIC MakeToolkit
     std::vector<std::string> _preprocessorArgs;
 
     // Info model for dependencies
-    std::auto_ptr<xmlns::prod::streams::spl::toolkitInfo::toolkitInfoModelType> _info;
+    std::unique_ptr<xmlns::prod::streams::spl::toolkitInfo::toolkitInfoModelType> _info;
 
     // Number of components in rootDir
     uint32_t _rootDirCount;

@@ -265,7 +265,7 @@ private:
   EventTimeContext(::xmlns::prod::streams::application::annotationType const & annot, OperatorContextImpl const & ctx, OperatorImpl & op);
 
   // Forward definition and pointer to the implementation
-  std::auto_ptr<impl> impl_;
+  std::unique_ptr<impl> impl_;
 };
 
 /// @ingroup EventTime

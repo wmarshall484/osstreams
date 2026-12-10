@@ -130,6 +130,14 @@ FormattableMessage::FormattableMessage(const FormattableMessage& ot)
   : impl_(new MessageImpl(ot.impl()))
 {}
 
+FormattableMessage& FormattableMessage::operator=(const FormattableMessage& ot)
+{
+    if (this != &ot) {
+        impl_.reset(new MessageImpl(ot.impl()));
+    }
+    return *this;
+}
+
 FormattableMessage::~FormattableMessage() {}
 
 FormattableMessage& FormattableMessage::operator%(const char* val)

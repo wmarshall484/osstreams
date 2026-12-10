@@ -1313,7 +1313,7 @@ icu::UnicodeString time2str_global(time_t t)
 
     UDate timeToConvert = (tempTime * tempOneMillisecond);
 
-    auto_ptr<icu::DateFormat> dfmt(
+    unique_ptr<icu::DateFormat> dfmt(
       icu::DateFormat::createDateTimeInstance(icu::DateFormat::FULL, icu::DateFormat::MEDIUM));
 
     if (dfmt.get() == NULL) {
@@ -1330,7 +1330,7 @@ icu::SimpleDateFormat* iso8601DateTimeFormatter()
 {
     const icu::UnicodeString& pattern("yyyy-MM-dd'T'HH:mm:ssZ"); // e.g., "2010-03-16T13:41:53-05:00"
     UErrorCode status(U_ZERO_ERROR);
-    auto_ptr<icu::SimpleDateFormat> sdf(new icu::SimpleDateFormat(pattern, status));
+    unique_ptr<icu::SimpleDateFormat> sdf(new icu::SimpleDateFormat(pattern, status));
     if (U_FAILURE(status)) {
         THROW(DateTimeFormatError, "Unable to create date/time formatter - error: " << status,
               UTILSCantCreateDateTimeFormatter, toString(pattern).c_str(),

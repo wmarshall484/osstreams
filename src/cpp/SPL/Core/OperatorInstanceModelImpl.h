@@ -55,7 +55,7 @@ class OperatorInstanceModel
     std::vector<InputPortPtr>& getInputPorts() { return iports_; }
     const std::vector<OutputPortPtr>& getOutputPorts() const { return oports_; }
     std::vector<OutputPortPtr>& getOutputPorts() { return oports_; }
-    std::auto_ptr<opimodel::operatorInstanceModelType> toXsdInstance() const;
+    std::unique_ptr<opimodel::operatorInstanceModelType> toXsdInstance() const;
 
     void getCodeGenSignature(std::ostream& ostr) const;
 
@@ -102,7 +102,7 @@ class Context
     std::vector<StateVariablePtr>& getStateVariables() { return svars_; }
     const std::vector<RuntimeConstantPtr>& getRuntimeConstants() const { return runtimeConsts_; }
     std::vector<RuntimeConstantPtr>& getRuntimeConstants() { return runtimeConsts_; }
-    std::auto_ptr<opimodel::contextType> toXsdInstance() const;
+    std::unique_ptr<opimodel::contextType> toXsdInstance() const;
 
     const std::string& getProductVersion() const { return productVersion_; }
     std::string& getProductVersion() { return productVersion_; }
@@ -166,7 +166,7 @@ class Toolkit
     const bool& getIsCurrentToolkit() const { return isCurrentToolkit_; }
     bool& getIsCurrentToolkit() { return isCurrentToolkit_; }
 
-    std::auto_ptr<opimodel::toolkitType> toXsdInstance() const;
+    std::unique_ptr<opimodel::toolkitType> toXsdInstance() const;
 
   private:
     std::string name_;
@@ -201,7 +201,7 @@ class AnnotationAttribute
     const std::string& value() const { return value_; }
     std::string& value() { return value_; }
 
-    std::auto_ptr<annotationmodel::attributeType> toXsdInstance() const;
+    std::unique_ptr<annotationmodel::attributeType> toXsdInstance() const;
     void getCodeGenSignature(std::ostream& ostr) const;
 
   private:
@@ -223,7 +223,7 @@ class AnnotationTuple
     const std::string& type() const { return type_; }
     std::string& type() { return type_; }
 
-    std::auto_ptr<annotationmodel::tupleType> toXsdInstance() const;
+    std::unique_ptr<annotationmodel::tupleType> toXsdInstance() const;
     void getCodeGenSignature(std::ostream& ostr) const;
 
   private:
@@ -245,7 +245,7 @@ class Annotation
     const AnnotationTuple& tuple() const { return *tuple_; }
     AnnotationTuple& tuple() { return *tuple_; }
 
-    std::auto_ptr<annotationmodel::annotationType> toXsdInstance() const;
+    std::unique_ptr<annotationmodel::annotationType> toXsdInstance() const;
     void getCodeGenSignature(std::ostream& ostr) const;
 
   private:
@@ -265,7 +265,7 @@ class Parameter
     std::vector<ExpressionPtr>& getValues() { return values_; }
     SourceLocation const& getSourceLocation() const { return sourceLocation_; }
     SourceLocation& getSourceLocation() { return sourceLocation_; }
-    std::auto_ptr<opimodel::parameterType> toXsdInstance() const;
+    std::unique_ptr<opimodel::parameterType> toXsdInstance() const;
 
     void getCodeGenSignature(std::ostream& ostr) const;
 
@@ -348,7 +348,7 @@ class InputPort : public Port
 #endif
     const std::vector<InputAttributePtr>& getAttributes() const { return attributes_; }
     std::vector<InputAttributePtr>& getAttributes() { return attributes_; }
-    std::auto_ptr<opimodel::inputPortType> toXsdInstance() const;
+    std::unique_ptr<opimodel::inputPortType> toXsdInstance() const;
 
     void getCodeGenSignature(std::ostream& ostr) const;
 
@@ -380,7 +380,7 @@ class OutputPort : public Port
     }
     std::vector<unsigned>& getFinalPunctuationPortScope() { return finalPunctuationPortScope_; }
 
-    std::auto_ptr<opimodel::outputPortType> toXsdInstance() const;
+    std::unique_ptr<opimodel::outputPortType> toXsdInstance() const;
 
     void getCodeGenSignature(std::ostream& ostr) const;
 
@@ -398,7 +398,7 @@ class InputAttribute
     std::string& getCppType() { return cppType_; }
     const std::string& getSPLType() const { return splType_; }
     std::string& getSPLType() { return splType_; }
-    std::auto_ptr<opimodel::inputAttributeType> toXsdInstance() const;
+    std::unique_ptr<opimodel::inputAttributeType> toXsdInstance() const;
 
     void getCodeGenSignature(std::ostream& ostr) const;
 
@@ -418,7 +418,7 @@ class OutputAttribute : public InputAttribute
     Assignment& getAssignment() { return *assignment_; }
     bool hasAssignment() const { return assignment_.get() != NULL; }
     void setAssignment(AssignmentPtr assignment);
-    std::auto_ptr<opimodel::outputAttributeType> toXsdInstance() const;
+    std::unique_ptr<opimodel::outputAttributeType> toXsdInstance() const;
 
     void getCodeGenSignature(std::ostream& ostr) const;
 
@@ -444,7 +444,7 @@ class StateVariable
     void setValue(ExpressionPtr value);
     SourceLocation const& getSourceLocation() const { return sourceLocation_; }
     SourceLocation& getSourceLocation() { return sourceLocation_; }
-    std::auto_ptr<opimodel::stateVariableType> toXsdInstance() const;
+    std::unique_ptr<opimodel::stateVariableType> toXsdInstance() const;
 
     void getCodeGenSignature(std::ostream& ostr) const;
 
@@ -484,7 +484,7 @@ class RuntimeConstant
     std::string& getSubmissionTimeKind() { return submissionTimeKind_; }
     const std::string& getCompositeName() const { return compositeName_; }
     std::string& getCompositeName() { return compositeName_; }
-    std::auto_ptr<opimodel::runtimeConstantType> toXsdInstance() const;
+    std::unique_ptr<opimodel::runtimeConstantType> toXsdInstance() const;
 
     const SourceLocation& getSourceLocation() const { return *sourceLocation_; }
 
@@ -519,7 +519,7 @@ class PartitionEvictionPolicy
     ExpressionPtr const& getCount() const { return value_; }
     ExpressionPtr& getAge() { return value_; }
     ExpressionPtr const& getAge() const { return value_; }
-    std::auto_ptr<opimodel::partitionEvictionType> toXsdInstance() const;
+    std::unique_ptr<opimodel::partitionEvictionType> toXsdInstance() const;
 
   private:
     PartitionEvictionKind kind_;
@@ -578,7 +578,7 @@ class Window
         return *eventTimePolicy_;
     }
     void setEventTimePolicy(EventTimePolicyPtr eventTimePolicy);
-    std::auto_ptr<opimodel::windowType> toXsdInstance() const;
+    std::unique_ptr<opimodel::windowType> toXsdInstance() const;
 
     void getCodeGenSignature(std::ostream& ostr) const;
 
@@ -604,7 +604,7 @@ class Assignment
     bool hasOutputFunction() const { return !outputFunction_.empty(); }
     const std::vector<ExpressionPtr>& getValues() const { return values_; }
     std::vector<ExpressionPtr>& getValues() { return values_; }
-    std::auto_ptr<opimodel::assignmentType> toXsdInstance() const;
+    std::unique_ptr<opimodel::assignmentType> toXsdInstance() const;
 
     void getCodeGenSignature(std::ostream& ostr) const;
 
@@ -632,7 +632,7 @@ class WindowPolicy
     Operator::Instance::Expression& getAttribute() { return *attribute_; }
     bool hasAttribute() const { return attribute_.get() != NULL; }
     void setAttribute(ExpressionPtr attribute);
-    std::auto_ptr<opimodel::windowPolicyType> toXsdInstance() const;
+    std::unique_ptr<opimodel::windowPolicyType> toXsdInstance() const;
 
     void getCodeGenSignature(std::ostream& ostr) const;
 
@@ -666,7 +666,7 @@ class EventTimePolicy
     bool hasIntervalOffset() const { return intervalOffset_.get() != NULL; }
     void setIntervalOffset(ExpressionPtr intervalOffset);
 
-    std::auto_ptr<opimodel::eventTimePolicyType> toXsdInstance() const;
+    std::unique_ptr<opimodel::eventTimePolicyType> toXsdInstance() const;
     void getCodeGenSignature(std::ostream& ostr) const;
 
   private:
@@ -712,7 +712,7 @@ class Expression
         parameterExpressionMode_ = mode;
         parameterExpressionModeSet_ = true;
     }
-    std::auto_ptr<opimodel::expressionType> toXsdInstance() const;
+    std::unique_ptr<opimodel::expressionType> toXsdInstance() const;
 
     void getCodeGenSignature(std::ostream& ostr) const;
     void populateSPLExpressionTree(const SPL::Expression& expr,
@@ -735,7 +735,7 @@ class Expression
     std::string cppExpression_;
     std::string splExpression_;
     std::string parameterExpressionMode_;
-    std::auto_ptr<opimodel::expressionTreeType> splExpressionTree_;
+    std::unique_ptr<opimodel::expressionTreeType> splExpressionTree_;
     std::string compileTimeEvaluatedExpression_;
     bool expressionTreePopulated_;
 

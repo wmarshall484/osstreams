@@ -43,12 +43,18 @@ FIND_PACKAGE_HANDLE_STANDARD_ARGS(XSD REQUIRED_VARS XSD_EXECUTABLE)
 
 MARK_AS_ADVANCED(XSD_EXECUTABLE)
 
+#
+# FLAGS names a list that starts with the xsd command (cxx-tree) and its
+# options. The code is always generated for C++11 (--std c++11), so that the
+# generated API passes ownership in std::unique_ptr; xsd 4.0 defaults to C++98,
+# whose smart pointer C++17 removed.
+#
 MACRO(XSD FILE VAR FLAGS)
   ADD_CUSTOM_COMMAND(
     WORKING_DIRECTORY ${CMAKE_CURRENT_BINARY_DIR}
     OUTPUT ${FILE}.cpp ${FILE}.h ${FILE}.ixx
     COMMAND
-    ${XSD_EXECUTABLE} ${${FLAGS}} ${CMAKE_CURRENT_SOURCE_DIR}/${FILE}.xsd
+    ${XSD_EXECUTABLE} ${${FLAGS}} --std c++11 ${CMAKE_CURRENT_SOURCE_DIR}/${FILE}.xsd
       > ${CMAKE_CURRENT_BINARY_DIR}/${FILE}.xsd.log
       2>&1
     BYPRODUCTS

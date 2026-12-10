@@ -151,7 +151,7 @@ class StarTimeSlidingWindowImpl
   protected:
     // TODO const
     double tsize_;
-    std::auto_ptr<WindowTriggerThread> triggerThread_;
+    std::unique_ptr<WindowTriggerThread> triggerThread_;
 };
 
 };

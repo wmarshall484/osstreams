@@ -175,7 +175,7 @@ while(!getPE().getShutdownRequested()<%=$readPunctuations ? " && !_sawFinal" : "
         <%} elsif ($format eq "block") {%>
             SPL::blob& b = tuple$.get_<%=$firstAttrName%>();
             unsigned rSize;
-            std::auto_ptr<char> data(new char[<%=$dataSize%>]);
+            std::unique_ptr<char[]> data(new char[<%=$dataSize%>]);
             <%=$readFrom%>.getFixedCharSequence(data.get(), <%=$dataSize%>, rSize);
             <%if (!$oneTuplePerFile) {%>
                 b.adoptData(reinterpret_cast<unsigned char*>(data.release()), rSize);

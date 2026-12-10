@@ -54,7 +54,7 @@ class ProbePointExpression : public BaseProbePointExpression
     Expression* createProbeExpression(std::string const& exprAsString,
                                       Meta::TupleType const& tupleType,
                                       ContextDefinition const& context);
-    std::auto_ptr<Expression> probeExpn_;
+    std::unique_ptr<Expression> probeExpn_;
 
     bool isEvaluatable_;
 };

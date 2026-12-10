@@ -41,7 +41,7 @@ class FunctionModel
     const std::vector<FunctionSetPtr>& getFunctionSets() const { return functionSets_; }
     std::vector<FunctionSetPtr>& getFunctionSets() { return functionSets_; }
     const FunctionModel& operator=(const FunctionModel& ot);
-    std::auto_ptr<functionModelType> toXsdInstance() const DLL_PUBLIC;
+    std::unique_ptr<functionModelType> toXsdInstance() const DLL_PUBLIC;
 
   private:
     std::vector<FunctionSetPtr> functionSets_;
@@ -87,7 +87,7 @@ class FunctionSet
     std::vector<LibraryPtr>& getDependencies() { return dependencies_; }
     bool hasDependencies() const { return !dependencies_.empty(); }
     const FunctionSet& operator=(const FunctionSet& ot);
-    std::auto_ptr<functionSetType> toXsdInstance() const;
+    std::unique_ptr<functionSetType> toXsdInstance() const;
 
   private:
     std::string cppNamespaceName_;

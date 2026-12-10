@@ -282,7 +282,7 @@ private:
   WindowEventType * onWindowInitialFull_;
   WindowEventType * beforeWindowClose_;
   ParentWindowType const & parent_;
-  std::auto_ptr<TimeIntervalWindowPaneImpl<T,G,D,S> > impl_;
+  std::unique_ptr<TimeIntervalWindowPaneImpl<T,G,D,S> > impl_;
 
   friend class TimeIntervalWindowPaneImpl<T,G,D,S>;
 #endif  // DOXYGEN_SKIP_FOR_USERS
@@ -321,7 +321,7 @@ template <typename T, typename G, typename D, typename S>
 TimeIntervalWindowPane<T,G,D,S>* TimeIntervalWindowPane<T,G,D,S>::
 newInstance(TimeIntervalWindow<T,G,D,S> const & parent, time_point left, time_point right)
 {
-  std::auto_ptr<TimeIntervalWindowPane<T,G,D,S> > win(new TimeIntervalWindowPane<T,G,D,S>(parent, left, right));
+  std::unique_ptr<TimeIntervalWindowPane<T,G,D,S> > win(new TimeIntervalWindowPane<T,G,D,S>(parent, left, right));
   win->registerBeforeTupleInsertionHandler(parent.getBeforeTupleInsertionHandler());
   win->registerAfterTupleInsertionHandler(parent.getAfterTupleInsertionHandler());
   win->registerOnWindowTriggerHandler(parent.getOnWindowTriggerHandler());

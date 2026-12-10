@@ -39,16 +39,16 @@ const EnumerationModel& EnumerationModel::operator=(const EnumerationModel& othe
     return *this;
 }
 
-auto_ptr<enumerationModelType> EnumerationModel::toXsdInstance() const
+unique_ptr<enumerationModelType> EnumerationModel::toXsdInstance() const
 {
-    auto_ptr<enumerationModelType> model(new enumerationModelType());
+    unique_ptr<enumerationModelType> model(new enumerationModelType());
     model->class_(class_);
-    auto_ptr<enumeratorsType> enums(new enumeratorsType());
+    unique_ptr<enumeratorsType> enums(new enumeratorsType());
     for (size_t i = 0, iu = enumerators_.size(); i < iu; ++i) {
-        auto_ptr<enumeratorType> e = enumerators_[i]->toXsdInstance();
-        enums->enumerator().push_back(e);
+        unique_ptr<enumeratorType> e = enumerators_[i]->toXsdInstance();
+        enums->enumerator().push_back(std::move(e));
     }
-    model->enumerators(enums);
+    model->enumerators(std::move(enums));
     return model;
 }
 
@@ -64,9 +64,9 @@ const Enumerator& Enumerator::operator=(const Enumerator& other)
     return *this;
 }
 
-auto_ptr<enumeratorType> Enumerator::toXsdInstance() const
+unique_ptr<enumeratorType> Enumerator::toXsdInstance() const
 {
-    auto_ptr<enumeratorType> e(new enumeratorType());
+    unique_ptr<enumeratorType> e(new enumeratorType());
     e->name(name_);
     return e;
 }

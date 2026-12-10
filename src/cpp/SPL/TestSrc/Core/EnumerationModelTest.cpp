@@ -35,7 +35,7 @@ class EnumerationModelTest : public UTILS_NAMESPACE::DistilleryApplication
     {
         EnumerationModel model;
         populateModel(model);
-        auto_ptr<enumerationModelType> modelXml = model.toXsdInstance();
+        unique_ptr<enumerationModelType> modelXml = model.toXsdInstance();
         xml_schema::namespace_infomap map;
         map[""].name = "http://www.ibm.com/xmlns/prod/streams/spl/enumeration";
         map["xsi"].name = "http://www.w3.org/2001/XMLSchema-instance";

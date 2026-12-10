@@ -67,7 +67,7 @@ class FilterEvaluationTest : public DistilleryApplication
         FASSERT(p.get());
 
         cout << *p << ": ";
-        std::auto_ptr<FilterClause> evaluator(&FilterClause::create(*p));
+        std::unique_ptr<FilterClause> evaluator(&FilterClause::create(*p));
         assert(evaluator.get());
 
         bool value = evaluator->evaluate(theTuple);

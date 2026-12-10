@@ -244,7 +244,7 @@ string XML_utils::XMLCh2string(const XMLCh* chars)
     boost::scoped_array<XMLByte> result(new XMLByte[length + 1]);
     XMLTransService::Codes failReason;
     XMLCh* fOutEncoding = XMLString::transcode(outEncoding);
-    auto_ptr<XMLTranscoder> xml_iso_8859_1_transcoder(
+    unique_ptr<XMLTranscoder> xml_iso_8859_1_transcoder(
       XMLPlatformUtils::fgTransService->makeNewTranscoderFor(fOutEncoding, failReason, 1024));
     if (xml_iso_8859_1_transcoder.get() == NULL) {
         cerr << "ERROR: XMLCh2char: failed to switch encoding " << endl;

@@ -48,8 +48,8 @@ class MY_OPERATOR : public MY_BASE_OPERATOR<%if ($isInConsistentRegion or $ckptK
         void resetCommon();
     <%}%>
   private:
-    std::auto_ptr<boost::iostreams::filtering_streambuf<boost::iostreams::output> > _filt_str;
-    std::auto_ptr<std::ostream> _fs;
+    std::unique_ptr<boost::iostreams::filtering_streambuf<boost::iostreams::output> > _filt_str;
+    std::unique_ptr<std::ostream> _fs;
     SPL::Mutex _mutex;
     <%if ($isInConsistentRegion) {%>
        ConsistentRegionContext *_crContext;

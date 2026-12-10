@@ -57,7 +57,7 @@ class DLL_PUBLIC MessageFormatter
   private:
     MessageFormatterImpl& impl() { return *_impl.get(); }
     const MessageFormatterImpl& impl() const { return *_impl.get(); }
-    std::auto_ptr<MessageFormatterImpl> _impl;
+    std::unique_ptr<MessageFormatterImpl> _impl;
 };
 
 class DLL_PUBLIC RuntimeMessageFormatter

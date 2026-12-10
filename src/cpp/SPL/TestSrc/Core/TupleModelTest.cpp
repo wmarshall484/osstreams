@@ -35,7 +35,7 @@ class TupleModelTest : public UTILS_NAMESPACE::DistilleryApplication
     {
         TupleModel model;
         populateModel(model);
-        auto_ptr<tupleModelType> modelXml = model.toXsdInstance();
+        unique_ptr<tupleModelType> modelXml = model.toXsdInstance();
         xml_schema::namespace_infomap map;
         map[""].name = "http://www.ibm.com/xmlns/prod/streams/spl/tuple";
         map["xsi"].name = "http://www.w3.org/2001/XMLSchema-instance";

@@ -320,7 +320,7 @@ bool CodeGenHelper::verify(OperatorInstanceModel const& model,
     verifier /= om.getContext().getVerificationModule();
 
     // render the model in XML
-    auto_ptr<xmlns::prod::streams::spl::operator_::instance::operatorInstanceModelType> modelXml =
+    unique_ptr<xmlns::prod::streams::spl::operator_::instance::operatorInstanceModelType> modelXml =
       model.toXsdInstance();
 
     xml_schema::namespace_infomap map;
@@ -1047,7 +1047,7 @@ void CodeGenHelper::genCodeIfNeeded(M const& model,
     }
 
     // render the model in XML
-    auto_ptr<ModelType> modelXml = model.toXsdInstance();
+    unique_ptr<ModelType> modelXml = model.toXsdInstance();
 
     xml_schema::namespace_infomap map;
     map[""].name = uri;

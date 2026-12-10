@@ -34,8 +34,8 @@ class streamPropertiesType;
 namespace SPL {
 /// Convert a StreamProperty to the corresponding XML
 /// @param prop  Input StreamProperty
-/// @return auto_ptr to converted XML
-std::auto_ptr<xmlns::prod::streams::application::streamPropertyType> toXML(
+/// @return unique_ptr to converted XML
+std::unique_ptr<xmlns::prod::streams::application::streamPropertyType> toXML(
   const StreamProperty& prop);
 /// Convert a streamPropertyType XML to a StreamProperty
 /// @param xml  Input xml for StreamProperty
@@ -44,8 +44,8 @@ StreamProperty fromXML(xmlns::prod::streams::application::streamPropertyType con
 
 /// Convert a StreamPropertyCollection to the corresponding XML
 /// @param prop  Input StreamPropertyCollection
-/// @return auto_ptr to converted XML
-std::auto_ptr<xmlns::prod::streams::application::streamPropertiesType> toXML(
+/// @return unique_ptr to converted XML
+std::unique_ptr<xmlns::prod::streams::application::streamPropertiesType> toXML(
   const StreamPropertyCollection& prop);
 /// Convert a streamPropertyType XML to a StreamPropertyCollection
 /// @param xml  Input xml for StreamPropertyCollection

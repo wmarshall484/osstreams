@@ -142,8 +142,8 @@ class PEVisualizer : public Thread
     uint32_t _currentSize;
     uint32_t _maxSize;
     bool _shutdown;
-    std::auto_ptr<Distillery::ViewStreamSender> _visPort;
-    std::auto_ptr<NativeByteBuffer> _buffer;
+    std::unique_ptr<Distillery::ViewStreamSender> _visPort;
+    std::unique_ptr<NativeByteBuffer> _buffer;
 };
 };
 #endif // SPL_RUNTIME_PROCESSING_ELEMENT_PE_VISUALIZER_H

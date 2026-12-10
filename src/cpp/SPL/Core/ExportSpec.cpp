@@ -218,7 +218,7 @@ const ExportSpec* ExportSpec::createFromExportOper(const PrimitiveOperatorInstan
 
     // We are expecting a tuple literal that we have to take apart
     const vector<const Expression*>& paramExpns = exportProperties->getExpressionList();
-    auto_ptr<vector<Property> > pList(new vector<Property>);
+    unique_ptr<vector<Property> > pList(new vector<Property>);
 
     AutoErrorTrap aet(false); // count errors in current scope, never die
     ExpressionEvaluator ee(CompilerConfiguration::instance());
@@ -226,7 +226,7 @@ const ExportSpec* ExportSpec::createFromExportOper(const PrimitiveOperatorInstan
 
     for (uint32_t i1 = 0; i1 < paramExpns.size(); i1++) {
         const Expression& paramExpn = *paramExpns[i1];
-        auto_ptr<Expression> simplifiedParam(Expression::simplify(&paramExpn.clone(), ee));
+        unique_ptr<Expression> simplifiedParam(Expression::simplify(&paramExpn.clone(), ee));
         const Literal* lit = simplifiedParam->getLiteral();
         if (!lit || lit->getKind() != Literal::Tuple || lit->numElements() == 0) {
             SysOut::errorln(SPL_CORE_EXPORT_PROPERTY_EXPECTING_EXPRESSION(paramExpn.toString()),

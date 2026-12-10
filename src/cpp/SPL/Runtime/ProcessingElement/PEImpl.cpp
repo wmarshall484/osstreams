@@ -231,7 +231,7 @@ PEImpl::PEImpl(SplPE& pex)
   , connStateListener_(NULL)
   , handback_(NULL)
   , visualizer_(new PEVisualizer(*this))
-  , javaVMArgs_(NULL)
+  , javaVMArgs_()
   , javaVMFactory_(new SPL::JNI::JVMFactory(getStreamsInstallDirectory(), javaVMArgs_.get()))
   , javaSPLRuntime_(new JavaSPLRuntime(*this, *(javaVMFactory_.get())))
   , oldSigPipeHandler_(NULL)
@@ -251,7 +251,7 @@ PEImpl::PEImpl(SplPE& pex, bool standalone)
   , connStateListener_(NULL)
   , handback_(NULL)
   , visualizer_(standalone ? NULL : new PEVisualizer(*this))
-  , javaVMArgs_(NULL)
+  , javaVMArgs_()
   , javaVMFactory_(new SPL::JNI::JVMFactory(getStreamsInstallDirectory(), javaVMArgs_.get()))
   , javaSPLRuntime_(new JavaSPLRuntime(*this, *(javaVMFactory_.get())))
   , oldSigPipeHandler_(NULL)
@@ -2140,7 +2140,7 @@ void PEImpl::routingInfoNotificationHandler(const RoutingNotificationType ntype,
                     // Remember even the ones with no filters, in case we get one later
                     top->addConnectionWithFilter(NULL, id, nslabel, filterExpression);
                 } else {
-                    std::auto_ptr<Tuple> tp = outputPortToOperPort_[opidx]->createTuple();
+                    std::unique_ptr<Tuple> tp = outputPortToOperPort_[opidx]->createTuple();
                     assert(tp.get());
                     top->addConnectionWithFilter(tp.get(), id, nslabel, filterExpression);
                 }
@@ -2176,7 +2176,7 @@ void PEImpl::routingInfoNotificationHandler(const RoutingNotificationType ntype,
                          << opidx << " has updated a consumer whose TCP endpoint is '" << nslabel
                          << " -- updating filter to " << filterExpression,
                        SPL_PE_DBG);
-                std::auto_ptr<Tuple> tp = outputPortToOperPort_[opidx]->createTuple();
+                std::unique_ptr<Tuple> tp = outputPortToOperPort_[opidx]->createTuple();
                 assert(tp.get());
                 top->updateFilter(tp.get(), nslabel, filterExpression);
             }

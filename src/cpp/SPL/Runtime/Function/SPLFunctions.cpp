@@ -181,7 +181,7 @@ SPL::rstring formatNumber(const SPL::float64 value)
 SPL::int32 parseNumber(SPL::int64& number, SPL::ustring const& text)
 {
     UErrorCode status = U_ZERO_ERROR;
-    auto_ptr<icu::NumberFormat> fmt(icu::NumberFormat::createInstance(status));
+    unique_ptr<icu::NumberFormat> fmt(icu::NumberFormat::createInstance(status));
     fmt->setParseIntegerOnly(true);
     assert(U_SUCCESS(status));
     icu::Formattable result;
@@ -222,7 +222,7 @@ SPL::int32 parseNumber(SPL::int64& number, SPL::rstring const& text, SPL::int32 
 SPL::int32 parseNumber(SPL::float64& number, SPL::ustring const& text)
 {
     UErrorCode status = U_ZERO_ERROR;
-    auto_ptr<icu::NumberFormat> fmt(icu::NumberFormat::createInstance(status));
+    unique_ptr<icu::NumberFormat> fmt(icu::NumberFormat::createInstance(status));
     assert(U_SUCCESS(status));
     icu::Formattable result;
     icu::ParsePosition pos(0);
@@ -1162,7 +1162,7 @@ SPL::int32 setInputPortImportFilterExpression(const SPL::rstring& filter, uint32
     }
 
     // Need the tuple for the filter expression
-    auto_ptr<Tuple> tuple = ip.createTuple();
+    unique_ptr<Tuple> tuple = ip.createTuple();
     FilterExpressionPtr fe = FilterExpression::fromString(*tuple, filter);
     if (fe.get() == NULL) {
         return 2; // invalid filter
@@ -3027,7 +3027,7 @@ static list<rstring> executeQuery(const string& q,
                                   int32* error)
 {
     // Create a context object
-    auto_ptr<DynamicContext> context(query.createDynamicContext());
+    unique_ptr<DynamicContext> context(query.createDynamicContext());
     context->setContextItem(XMLHelper::instance().xconfig().createNode(&doc, context.get()));
 
     if (xqueryVars) {
@@ -3072,7 +3072,7 @@ static list<ustring> executeUstringQuery(const ustring& q,
                                          int32* error)
 {
     // Create a context object
-    auto_ptr<DynamicContext> context(query.createDynamicContext());
+    unique_ptr<DynamicContext> context(query.createDynamicContext());
     context->setContextItem(XMLHelper::instance().xconfig().createNode(&doc, context.get()));
 
     if (xqueryVars) {

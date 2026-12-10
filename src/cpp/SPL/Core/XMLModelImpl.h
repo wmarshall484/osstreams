@@ -54,7 +54,7 @@ class XMLModel
     uint32_t getToolkitIndex() { return toolkitIndex_; }
 
     // Serialize the model
-    std::auto_ptr<xmlModelType> toXsdInstance() const;
+    std::unique_ptr<xmlModelType> toXsdInstance() const;
 
   private:
     // The class of the model

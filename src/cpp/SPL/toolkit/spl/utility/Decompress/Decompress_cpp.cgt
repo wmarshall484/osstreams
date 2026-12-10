@@ -61,7 +61,7 @@ using namespace std;
 using namespace boost::iostreams;
 
 MY_OPERATOR::MY_OPERATOR() :
-    _filt_str(NULL), _fs(NULL), _blobSource(NULL), _final(false),
+    _filt_str(), _fs(), _blobSource(NULL), _final(false),
     _flushInProgress(false), _flushDone(false)
     <%if ($isInConsistentRegion) {%>
         ,_crContext()

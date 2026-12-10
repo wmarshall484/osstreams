@@ -23,9 +23,9 @@ using namespace std;
 using namespace SPL;
 using namespace xmlns::prod::streams::application;
 
-auto_ptr<streamPropertyType> SPL::toXML(const StreamProperty& prop)
+unique_ptr<streamPropertyType> SPL::toXML(const StreamProperty& prop)
 {
-    auto_ptr<streamPropertyType> xml(new streamPropertyType());
+    unique_ptr<streamPropertyType> xml(new streamPropertyType());
     xml->name(prop.getName());
     xml->type(prop.getType().getName());
     ConstValueHandle vh = prop.getConstValueHandle();

@@ -451,7 +451,7 @@ using namespace xmlns::prod::streams::spl::tupleType;
 static wireFormatType* convert(const string& value)
 {
     istringstream is(value);
-    auto_ptr<wireFormatType> wf;
+    unique_ptr<wireFormatType> wf;
     try {
         wf = wireformat(is, xsd::cxx::tree::flags::dont_validate);
     } catch (::xsd::cxx::exception& e) {
@@ -623,7 +623,7 @@ static bool equalTuples(const tupleType& l, const tupleType& r)
 
 bool TCPClientExtended::formatMatches(const string& rhs, string& msg)
 {
-    auto_ptr<wireFormatType> rhsFormat(convert(rhs));
+    unique_ptr<wireFormatType> rhsFormat(convert(rhs));
     if (!rhsFormat.get()) {
         return false; // bad format
     }

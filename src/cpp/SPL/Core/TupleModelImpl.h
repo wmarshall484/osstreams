@@ -67,7 +67,7 @@ class TupleModel
     std::vector<AttributePtr>& getAttributes() { return attributes_; }
 
     // Serialize the model
-    std::auto_ptr<tupleModelType> toXsdInstance() const;
+    std::unique_ptr<tupleModelType> toXsdInstance() const;
 
   private:
     // The class of the model
@@ -120,7 +120,7 @@ class Attribute
     bool hasFixedSize() const { return sizeSet_; }
 
     // Serialize the attribute
-    std::auto_ptr<xmlns::prod::streams::spl::tuple::attributeType> toXsdInstance() const;
+    std::unique_ptr<xmlns::prod::streams::spl::tuple::attributeType> toXsdInstance() const;
 
   private:
     // Attribute name

@@ -191,7 +191,7 @@ class PartitionEvictionImpl
 
   private:
     Type const type_;
-    std::auto_ptr<WindowEventType> selector_;
+    std::unique_ptr<WindowEventType> selector_;
 };
 }
 

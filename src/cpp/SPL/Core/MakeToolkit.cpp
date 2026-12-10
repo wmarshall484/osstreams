@@ -245,7 +245,7 @@ int MakeToolkit::run(const vector<string>& remains)
             bf::path toolkitInfo = tkdir / "info.xml";
             ifstream toolkitInfoStr(toolkitInfo.string().c_str(), fstream::in);
             if (toolkitInfoStr) {
-                auto_ptr<ToolkitInfoModel> infoModel;
+                unique_ptr<ToolkitInfoModel> infoModel;
                 XMLDiag::XMLDiagPrinter errorPrinter(toolkitInfo.string());
                 string xsddir = _config->getStringValue(CompilerConfiguration::XsdDir);
                 string toolkitInfoSchemaName((bf::path(xsddir) / "toolkitInfoModel.xsd").string());
@@ -419,9 +419,9 @@ void MakeToolkit::createSourceModelFile(const bf::path& tkdir)
         bf::remove(modelFile);
     } catch (...) {
     } // remove the existing one
-    std::auto_ptr<ofstream> postr(&openStreamOrDieTrying(modelFile));
+    std::unique_ptr<ofstream> postr(&openStreamOrDieTrying(modelFile));
     ofstream& ostr = *postr;
-    auto_ptr<sourceModelType> srcModel;
+    unique_ptr<sourceModelType> srcModel;
     try {
         srcModel.reset(new sourceModelType());
         xmlns::prod::streams::spl::sourceCode::sourceModelType::sourceFile_sequence& seq =
@@ -470,11 +470,11 @@ void MakeToolkit::createToolkitXMLFiles(
     const bf::path tempName = ostr.str();
 
     try {
-        std::auto_ptr<ofstream> tks(&openStreamOrDieTrying(tempName));
+        std::unique_ptr<ofstream> tks(&openStreamOrDieTrying(tempName));
 
         ofstream& tkstream = *tks;
         toolkitFile = tkFile;
-        auto_ptr<toolkitModelType> tkmodel;
+        unique_ptr<toolkitModelType> tkmodel;
         try {
             tkmodel.reset(new toolkitModelType());
             populateToolkit(tkdir, *tkmodel.get(), includes, excludes);
@@ -1364,15 +1364,15 @@ int MakeToolkit::NameSpaces::uriIndex(const string& uri)
 
 void addExclude(sabFilesType& sabFiles, const string& path)
 {
-    auto_ptr<excludeType> exclude(new excludeType(path));
-    sabFiles.exclude().push_back(exclude);
+    unique_ptr<excludeType> exclude(new excludeType(path));
+    sabFiles.exclude().push_back(std::move(exclude));
 }
 
 void addInclude(sabFilesType& sabFiles, const string& path, const string& root)
 {
-    auto_ptr<includeType> include(new includeType(path));
+    unique_ptr<includeType> include(new includeType(path));
     include->root(root);
-    sabFiles.include().push_back(include);
+    sabFiles.include().push_back(std::move(include));
 }
 
 void MakeToolkit::populateToolkit(
@@ -1382,7 +1382,7 @@ void MakeToolkit::populateToolkit(
   const vector<string>& excludes)
 {
     // Since we only support one toolkit per XML from spl-make-toolkit, do that here
-    auto_ptr<toolkitType> tk(new toolkitType());
+    unique_ptr<toolkitType> tk(new toolkitType());
 
     // Information about the toolkit itself
     const string& tkName = _config->getStringValue(CompilerConfiguration::ToolkitName);
@@ -1402,7 +1402,7 @@ void MakeToolkit::populateToolkit(
 
     static const char* roots[] = { "toolkitDir", "applicationDir", "outputDir" };
 
-    auto_ptr<sabFilesType> sabFiles(new sabFilesType);
+    unique_ptr<sabFilesType> sabFiles(new sabFilesType);
     sabFilesType& sf = *sabFiles.get();
     addInclude(sf, "toolkit.xml", "toolkitDir");
     bf::path impl("impl");
@@ -1445,9 +1445,9 @@ void MakeToolkit::populateToolkit(
         addExclude(sf, *it1);
     }
 
-    tk->sabFiles(sabFiles);
+    tk->sabFiles(std::move(sabFiles));
 
-    tkm.toolkit().push_back(tk);
+    tkm.toolkit().push_back(std::move(tk));
 }
 
 MakeToolkit::NameSpaces::NameSpaces()
@@ -1461,7 +1461,7 @@ void MakeToolkit::NameSpaces::populate(const bf::path& tkdir,
 {
     // For each namespace in the toolkit, add the names in that namespace
     for (NSMap::const_iterator it = _map.begin(); it != _map.end(); it++) {
-        auto_ptr<toolkitNamespaceType> ns(new toolkitNamespaceType());
+        unique_ptr<toolkitNamespaceType> ns(new toolkitNamespaceType());
         ns->name(it->first);
 
         // Add all the native functions to the toolkit
@@ -1482,17 +1482,17 @@ void MakeToolkit::NameSpaces::populate(const bf::path& tkdir,
         // Enum Literals
         it->second._splEnumLits.populate(*ns.get());
 
-        tk.namespace_().push_back(ns);
+        tk.namespace_().push_back(std::move(ns));
     }
 
     // Fill in the URI Table, if present
     if (!_uriTable.empty()) {
-        auto_ptr<uriTableType> uritable(new uriTableType());
+        unique_ptr<uriTableType> uritable(new uriTableType());
         URITableType::const_iterator it = _uriTable.begin();
         for (; it != _uriTable.end(); it++) {
             uritable->uri().push_back(uriType(it->second, it->first));
         }
-        tk.uriTable(uritable);
+        tk.uriTable(std::move(uritable));
     }
 }
 
@@ -1502,7 +1502,7 @@ static void populateBaseFunctionType(baseFunctionType& fcn, AstNode& ast)
         return; // error case
     fcn.name(astText(AST::functionHead::id(ast)));
     for (int i = 0, n = AST::functionHead::functionFormalCount(ast); i < n; i++) {
-        auto_ptr<parameterType> param(new parameterType());
+        unique_ptr<parameterType> param(new parameterType());
         AstNode& formal = AST::functionHead::functionFormal(ast, i);
         ostringstream os;
         prettyPrint(os, AST::functionFormal::type(formal));
@@ -1512,7 +1512,7 @@ static void populateBaseFunctionType(baseFunctionType& fcn, AstNode& ast)
         for (int j = 0, nj = AST::modifiers::modifierCount(modifiersAst); j < nj; j++)
             if (AST::mutableT::is(AST::modifiers::modifier(modifiersAst, j)))
                 param->mutable_(true);
-        fcn.parameter().push_back(param);
+        fcn.parameter().push_back(std::move(param));
     }
 
     ostringstream os;
@@ -1527,7 +1527,7 @@ static void populateBaseFunctionTypeProtoType(baseFunctionType& fcn, AstNode& as
     if (!AST::protoFormals::is(protoFormals))
         return; // error case
     for (int i = 0, n = AST::protoFormals::protoFormalCount(protoFormals); i < n; i++) {
-        auto_ptr<parameterType> param(new parameterType());
+        unique_ptr<parameterType> param(new parameterType());
         AstNode& formal = AST::protoFormals::protoFormal(protoFormals, i);
         ostringstream os;
         prettyPrint(os, AST::protoFormal::type(formal));
@@ -1546,7 +1546,7 @@ static void populateBaseFunctionTypeProtoType(baseFunctionType& fcn, AstNode& as
                 param->mutable_(true);
                 break;
             }
-        fcn.parameter().push_back(param);
+        fcn.parameter().push_back(std::move(param));
     }
 
     ostringstream os;
@@ -1680,16 +1680,16 @@ void MakeToolkit::PrimitiveOperators::populate(
         const enumerationsType::enumeration_sequence& enums = lits.enumeration();
         enumerationsType::enumeration_const_iterator it;
         for (it = enums.begin(); it != enums.end(); it++) {
-            auto_ptr<customLiteralsType> cLit(new customLiteralsType());
+            unique_ptr<customLiteralsType> cLit(new customLiteralsType());
             cLit->name(it->name());
             const enumerationType::value_sequence& values = it->value();
             for (enumerationType::value_const_iterator it2 = values.begin(); it2 != values.end();
                  it2++) {
-                auto_ptr<customLiteralValueType> v(new customLiteralValueType());
+                unique_ptr<customLiteralValueType> v(new customLiteralValueType());
                 v->name(*it2);
-                cLit->value().push_back(v);
+                cLit->value().push_back(std::move(v));
             }
-            prim.customLiterals().push_back(cLit);
+            prim.customLiterals().push_back(std::move(cLit));
         }
     }
 
@@ -1700,20 +1700,20 @@ void MakeToolkit::PrimitiveOperators::populate(
         customOutputFunctionsType::customOutputFunction_const_iterator it;
         typedef xmlns::prod::streams::spl::toolkit::outputFunctionsType outputFunctionsType;
         for (it = ofs.begin(); it != ofs.end(); it++) {
-            auto_ptr<outputFunctionsType> cFunc(new outputFunctionsType());
+            unique_ptr<outputFunctionsType> cFunc(new outputFunctionsType());
             cFunc->name(it->name());
             const customOutputFunctionSetType::function_sequence& values = it->function();
             for (customOutputFunctionSetType::function_const_iterator it2 = values.begin();
                  it2 != values.end(); it2++) {
-                auto_ptr<baseFunctionType> v(new baseFunctionType());
+                unique_ptr<baseFunctionType> v(new baseFunctionType());
                 v->prototype(it2->prototype());
                 if (it2->description().present())
                     v->description(it2->description().get());
                 // Extract the information from the prototype
                 getNativeFunctionInformation(*v, it2->prototype(), path, false);
-                cFunc->function().push_back(v);
+                cFunc->function().push_back(std::move(v));
             }
-            prim.outputFunctions().push_back(cFunc);
+            prim.outputFunctions().push_back(std::move(cFunc));
         }
     }
 
@@ -1724,12 +1724,12 @@ void MakeToolkit::PrimitiveOperators::populate(
         codeTemplatesType::codeTemplate_const_iterator it;
         typedef xmlns::prod::streams::spl::toolkit::codeTemplateType codeTemplateType;
         for (it = tmplts.begin(); it != tmplts.end(); it++) {
-            auto_ptr<codeTemplateType> codeTemplate(new codeTemplateType());
+            unique_ptr<codeTemplateType> codeTemplate(new codeTemplateType());
             codeTemplate->name(it->name());
             if (it->description().present())
                 codeTemplate->description(it->description().get());
             codeTemplate->template_(it->template_());
-            prim.codeTemplate().push_back(codeTemplate);
+            prim.codeTemplate().push_back(std::move(codeTemplate));
         }
     }
 
@@ -1751,21 +1751,21 @@ void MakeToolkit::PrimitiveOperators::populate(
     }
 
     if (!icons.empty()) {
-        auto_ptr<imagesType> images(new imagesType);
+        unique_ptr<imagesType> images(new imagesType);
         contextType::iconUri_const_iterator it;
         for (it = icons.begin(); it != icons.end(); it++) {
-            auto_ptr<imageType> image(new imageType);
+            unique_ptr<imageType> image(new imageType);
             image->size(it->size());
             image->uriIndex(n.uriIndex(makeUri(relPath, *it)));
-            images->image().push_back(image);
+            images->image().push_back(std::move(image));
         }
-        prim.images(images);
+        prim.images(std::move(images));
     }
 
     const parametersType& parameters = model.parameters();
     if (parameters.description().present()) {
-        auto_ptr<descriptionType> desc(new descriptionType(parameters.description().get()));
-        prim.parametersDescription().push_back(desc);
+        unique_ptr<descriptionType> desc(new descriptionType(parameters.description().get()));
+        prim.parametersDescription().push_back(std::move(desc));
     }
     const parametersType::parameter_sequence& params = parameters.parameter();
     parametersType::parameter_const_iterator it;
@@ -1774,7 +1774,7 @@ void MakeToolkit::PrimitiveOperators::populate(
             if (it->name() == "className" || it->name() == "classLibrary")
                 continue; // skip these - they are artifacts
         }
-        auto_ptr<primitiveOpParameterType> param(new primitiveOpParameterType());
+        unique_ptr<primitiveOpParameterType> param(new primitiveOpParameterType());
         param->name(it->name());
         if (it->description().present())
             param->description(it->description().get());
@@ -1791,7 +1791,7 @@ void MakeToolkit::PrimitiveOperators::populate(
                 param->portScope().push_back(*it2);
             }
         }
-        prim.parameter().push_back(param);
+        prim.parameter().push_back(std::move(param));
     }
 
     // Now work on the ports
@@ -1800,7 +1800,7 @@ void MakeToolkit::PrimitiveOperators::populate(
         const inputPortsType::inputPortSet_sequence& iPorts = inputPorts.inputPortSet();
         inputPortsType::inputPortSet_const_iterator it2;
         for (it2 = iPorts.begin(); it2 != iPorts.end(); it2++) {
-            auto_ptr<primitiveOpInputPortType> i(new primitiveOpInputPortType());
+            unique_ptr<primitiveOpInputPortType> i(new primitiveOpInputPortType());
             i->optional(it2->optional());
             i->minNumPorts(it2->cardinality());
             i->maxNumPorts(it2->cardinality());
@@ -1808,19 +1808,19 @@ void MakeToolkit::PrimitiveOperators::populate(
             i->windowPolicy(getWindowMode(it2->windowingMode()));
             if (it2->description().present())
                 i->description(it2->description());
-            prim.inputPort().push_back(i);
+            prim.inputPort().push_back(std::move(i));
         }
         // Now open ports
         if (inputPorts.inputPortOpenSet().present()) {
             const inputPortOpenSetType& openInput = inputPorts.inputPortOpenSet().get();
-            auto_ptr<primitiveOpInputPortType> i(new primitiveOpInputPortType());
+            unique_ptr<primitiveOpInputPortType> i(new primitiveOpInputPortType());
             i->minNumPorts(0);
             i->windowPunctInputMode(getPunctMode(openInput.windowPunctuationInputMode()));
             i->windowPolicy(getWindowMode(openInput.windowingMode()));
             i->optional(true);
             if (openInput.description().present())
                 i->description(openInput.description());
-            prim.inputPort().push_back(i);
+            prim.inputPort().push_back(std::move(i));
         }
     }
     {
@@ -1828,7 +1828,7 @@ void MakeToolkit::PrimitiveOperators::populate(
         const outputPortsType::outputPortSet_sequence& iPorts = outputPorts.outputPortSet();
         outputPortsType::outputPortSet_const_iterator it2;
         for (it2 = iPorts.begin(); it2 != iPorts.end(); it2++) {
-            auto_ptr<primitiveOpOutputPortType> i(new primitiveOpOutputPortType());
+            unique_ptr<primitiveOpOutputPortType> i(new primitiveOpOutputPortType());
             i->optional(it2->optional());
             i->minNumPorts(it2->cardinality());
             i->maxNumPorts(it2->cardinality());
@@ -1836,19 +1836,19 @@ void MakeToolkit::PrimitiveOperators::populate(
             i->expressionMode(getExpressionMode(it2->expressionMode()));
             if (it2->description().present())
                 i->description(it2->description());
-            prim.outputPort().push_back(i);
+            prim.outputPort().push_back(std::move(i));
         }
         // Now open ports
         if (outputPorts.outputPortOpenSet().present()) {
             const outputPortOpenSetType& openOutput = outputPorts.outputPortOpenSet().get();
-            auto_ptr<primitiveOpOutputPortType> i(new primitiveOpOutputPortType());
+            unique_ptr<primitiveOpOutputPortType> i(new primitiveOpOutputPortType());
             i->minNumPorts(0);
             i->windowPunctOutputMode(getPunctMode(openOutput.windowPunctuationOutputMode()));
             i->expressionMode(getExpressionMode(openOutput.expressionMode()));
             i->optional(true);
             if (openOutput.description().present())
                 i->description(openOutput.description());
-            prim.outputPort().push_back(i);
+            prim.outputPort().push_back(std::move(i));
         }
     }
 }
@@ -1877,7 +1877,7 @@ void MakeToolkit::PrimitiveOperators::populate(const bf::path& tkdir,
     OperatorInformation::const_iterator it;
     Distillery::RegEx lastComponent(".*\\.([A-Za-z0-9_]*$)");
     for (it = _ops.begin(); it != _ops.end(); it++) {
-        auto_ptr<primitiveToolkitOperatorType> prim(new primitiveToolkitOperatorType());
+        unique_ptr<primitiveToolkitOperatorType> prim(new primitiveToolkitOperatorType());
         prim->name(it->first);
         prim->modelUriIndex(n.fileUriIndex(it->second));
 
@@ -1911,7 +1911,7 @@ void MakeToolkit::PrimitiveOperators::populate(const bf::path& tkdir,
         // Load the operator model from the file
         using namespace xmlns::prod::streams::spl::operator_;
 
-        auto_ptr<operatorModelType> model;
+        unique_ptr<operatorModelType> model;
         if (!invalidOp) {
             string xsddir =
               CompilerConfiguration::instance().getStringValue(CompilerConfiguration::XsdDir);
@@ -1939,7 +1939,7 @@ void MakeToolkit::PrimitiveOperators::populate(const bf::path& tkdir,
 
         // Now use ObjectModelImpl to check for errors now
         if (!invalidOp) {
-            auto_ptr<Operator::OperatorModel> objModel;
+            unique_ptr<Operator::OperatorModel> objModel;
             try {
                 objModel.reset(
                   new Operator::OperatorModel(*model, path.parent_path().string(), true));
@@ -1963,12 +1963,12 @@ void MakeToolkit::PrimitiveOperators::populate(const bf::path& tkdir,
                 populate(tkdir, path, *prim, model->cppOperatorModel().get(), false, n);
             } else {
                 prim->language(languageType::Java);
-                auto_ptr<opModelType> jmodel(
+                unique_ptr<opModelType> jmodel(
                   Operator::OperatorModel::convert(model->javaOperatorModel().get(), true));
                 populate(tkdir, path, *prim, *jmodel, true, n);
             }
         }
-        ns.primitiveOp().push_back(prim);
+        ns.primitiveOp().push_back(std::move(prim));
     }
 }
 
@@ -1982,7 +1982,7 @@ void MakeToolkit::CompositeOperators::OperatorInformation::populate(toolkitNames
         info.parse(astText(commentAst));
     }
 
-    auto_ptr<compositeToolkitOperatorType> comp(new compositeToolkitOperatorType());
+    unique_ptr<compositeToolkitOperatorType> comp(new compositeToolkitOperatorType());
     if (!info.shortDescription().empty())
         comp->description(info.shortDescription());
     comp->name(_op.name());
@@ -2021,7 +2021,7 @@ void MakeToolkit::CompositeOperators::OperatorInformation::populate(toolkitNames
     if (!AST::noneT::is(inputPorts)) {
         for (uint32_t i = 0, n = AST::compositeIn::compositePortCount(inputPorts); i < n; i++) {
             AstNode& port = AST::compositeIn::compositePort(inputPorts, i);
-            auto_ptr<compositeOpPortType> p(new compositeOpPortType());
+            unique_ptr<compositeOpPortType> p(new compositeOpPortType());
             p->portIndex(i);
             p->name(astText(AST::compositePort::id(port)));
             desc = info.find("input " + p->name());
@@ -2032,14 +2032,14 @@ void MakeToolkit::CompositeOperators::OperatorInformation::populate(toolkitNames
                 prettyPrint(os, AST::compositePort::type(port));
                 p->type(os.str());
             }
-            comp->inputPort().push_back(p);
+            comp->inputPort().push_back(std::move(p));
         }
     }
     AstNode& outputPorts = AST::compositeHead::compositeOut(hdr);
     if (!AST::noneT::is(outputPorts)) {
         for (uint32_t i = 0, n = AST::compositeOut::compositePortCount(outputPorts); i < n; i++) {
             AstNode& port = AST::compositeOut::compositePort(outputPorts, i);
-            auto_ptr<compositeOpPortType> p(new compositeOpPortType());
+            unique_ptr<compositeOpPortType> p(new compositeOpPortType());
             p->portIndex(i);
             p->name(astText(AST::compositePort::id(port)));
             desc = info.find("output " + p->name());
@@ -2050,7 +2050,7 @@ void MakeToolkit::CompositeOperators::OperatorInformation::populate(toolkitNames
                 prettyPrint(os, AST::compositePort::type(port));
                 p->type(os.str());
             }
-            comp->outputPort().push_back(p);
+            comp->outputPort().push_back(std::move(p));
         }
     }
     // and parameters
@@ -2058,7 +2058,7 @@ void MakeToolkit::CompositeOperators::OperatorInformation::populate(toolkitNames
         AstNode& formals = AST::compositeBody::formal(body);
         for (uint32_t i = 0, n = AST::formalClause::compositeFormalCount(formals); i < n; i++) {
             AstNode& f = AST::formalClause::compositeFormal(formals, i);
-            auto_ptr<compositeOpParameterType> p(new compositeOpParameterType());
+            unique_ptr<compositeOpParameterType> p(new compositeOpParameterType());
             // skip '$'
             p->name(astText(AST::compositeFormal::id(f)).substr(1));
             desc = info.find("param " + p->name());
@@ -2094,7 +2094,7 @@ void MakeToolkit::CompositeOperators::OperatorInformation::populate(toolkitNames
                 p->defaultValue(s);
             } else
                 p->optional(false);
-            comp->parameter().push_back(p);
+            comp->parameter().push_back(std::move(p));
         }
     }
 
@@ -2104,7 +2104,7 @@ void MakeToolkit::CompositeOperators::OperatorInformation::populate(toolkitNames
     // Finally, the enums
     _enums.populate(*comp);
 
-    ns.compositeOp().push_back(comp);
+    ns.compositeOp().push_back(std::move(comp));
 }
 
 void MakeToolkit::CompositeOperators::populate(const bf::path& tkdir,
@@ -2132,7 +2132,7 @@ void MakeToolkit::NativeFunctions::populate(const bf::path& tkdir,
         int fileIndex = n.fileUriIndex(_nativeFunctions[i]);
         using namespace Function;
         using namespace Common;
-        auto_ptr<functionModelType> rawModel;
+        unique_ptr<functionModelType> rawModel;
         string xsddir =
           CompilerConfiguration::instance().getStringValue(CompilerConfiguration::XsdDir);
         string schemaName((bf::path(xsddir) / "functionModel.xsd").string());
@@ -2154,7 +2154,7 @@ void MakeToolkit::NativeFunctions::populate(const bf::path& tkdir,
             }
             continue;
         }
-        auto_ptr<FunctionModel> model;
+        unique_ptr<FunctionModel> model;
         try {
             model.reset(new FunctionModel(*rawModel, bf::path(fileName).parent_path().string()));
         } catch (SPLCompilerException& e) {
@@ -2177,7 +2177,7 @@ void MakeToolkit::NativeFunctions::populate(const bf::path& tkdir,
                 NameLocation nameLoc(nl.name(), nl.line(), nl.col());
                 if (!n.checkNameInNamespace(nsName, fileName, nameLoc))
                     continue;
-                auto_ptr<toolkitFunctionType> fcn(new toolkitFunctionType());
+                unique_ptr<toolkitFunctionType> fcn(new toolkitFunctionType());
                 fcn->uriIndex(0);
                 if (nl.line())
                     fcn->line(nl.line());
@@ -2197,7 +2197,7 @@ void MakeToolkit::NativeFunctions::populate(const bf::path& tkdir,
                 fcn->prototype(nl.name());
                 if (nl.hasDescription())
                     fcn->description(nl.getDescription());
-                ns.function().push_back(fcn);
+                ns.function().push_back(std::move(fcn));
             }
         }
     }
@@ -2219,7 +2219,7 @@ void MakeToolkit::SPLFunctions::FunctionInformation::populate(const bf::path& tk
         AstNode& commentAst = AST::splDoc::comment(docAst);
         info.parse(astText(commentAst));
     }
-    auto_ptr<toolkitFunctionType> fcn(new toolkitFunctionType());
+    unique_ptr<toolkitFunctionType> fcn(new toolkitFunctionType());
     if (!info.shortDescription().empty())
         fcn->description(info.shortDescription());
     fcn->line(_fcn.line());
@@ -2243,21 +2243,21 @@ void MakeToolkit::SPLFunctions::FunctionInformation::populate(const bf::path& tk
 
     // Fill in rest of information
 
-    ns.function().push_back(fcn);
+    ns.function().push_back(std::move(fcn));
 }
 
 void MakeToolkit::SPLTypes::populate(toolkitNamespaceType& ns) const
 {
     toolkitNamespaceType::type_sequence& t = ns.type();
     for (vector<TypeInformation>::const_iterator it = _types.begin(); it != _types.end(); it++) {
-        auto_ptr<toolkitTypeType> type = it->populate();
+        unique_ptr<toolkitTypeType> type = it->populate();
         // Types in a namespace are static
         type->static_(true);
-        t.push_back(type);
+        t.push_back(std::move(type));
     }
 }
 
-auto_ptr<toolkitTypeType> MakeToolkit::SPLTypes::TypeInformation::populate() const
+unique_ptr<toolkitTypeType> MakeToolkit::SPLTypes::TypeInformation::populate() const
 {
     Utility::splDoc info;
     AstNode& docAst = AST::typeDef::splDoc(*_ast);
@@ -2265,7 +2265,7 @@ auto_ptr<toolkitTypeType> MakeToolkit::SPLTypes::TypeInformation::populate() con
         AstNode& commentAst = AST::splDoc::comment(docAst);
         info.parse(astText(commentAst));
     }
-    auto_ptr<toolkitTypeType> type(new toolkitTypeType());
+    unique_ptr<toolkitTypeType> type(new toolkitTypeType());
     if (!info.shortDescription().empty())
         type->description(info.shortDescription());
     type->name(_type.name());
@@ -2285,7 +2285,7 @@ void MakeToolkit::SPLTypes::populate(compositeToolkitOperatorType& c) const
 {
     compositeToolkitOperatorType::type_sequence& t = c.type();
     for (vector<TypeInformation>::const_iterator it = _types.begin(); it != _types.end(); it++) {
-        auto_ptr<toolkitTypeType> type = it->populate();
+        unique_ptr<toolkitTypeType> type = it->populate();
         // Types in a composite might be static
         AstNode& modsAst = AST::typeDef::modifiers(it->ast());
         for (int i = 0, n = AST::modifiers::modifierCount(modsAst); i < n; i++)
@@ -2293,7 +2293,7 @@ void MakeToolkit::SPLTypes::populate(compositeToolkitOperatorType& c) const
                 type->static_(true);
                 break;
             }
-        t.push_back(type);
+        t.push_back(std::move(type));
     }
 }
 
@@ -2305,9 +2305,9 @@ void MakeToolkit::SPLEnumLiterals::populate(toolkitNamespaceType& ns) const
         e.push_back(it->populate());
 }
 
-auto_ptr<enumLiteralsType> MakeToolkit::SPLEnumLiterals::EnumInformation::populate() const
+unique_ptr<enumLiteralsType> MakeToolkit::SPLEnumLiterals::EnumInformation::populate() const
 {
-    auto_ptr<enumLiteralsType> e(new enumLiteralsType());
+    unique_ptr<enumLiteralsType> e(new enumLiteralsType());
     e->line(_enumLit.line());
     e->column(_enumLit.col());
     e->uriIndex(_splFileIndex);

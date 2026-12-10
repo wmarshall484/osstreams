@@ -52,7 +52,7 @@ extern "C" BaseProbePointExpression* createProbePoint(
   Meta::TupleType const& tupleType,
   BaseProbePointExpression::ContextDefinition const& context)
 {
-    static std::auto_ptr<CompilerApp> compApp(new CompilerApp);
+    static std::unique_ptr<CompilerApp> compApp(new CompilerApp);
     return new ProbePointExpression(exprAsString, tupleType, context);
 }
 

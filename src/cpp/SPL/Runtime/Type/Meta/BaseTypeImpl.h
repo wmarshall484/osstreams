@@ -377,7 +377,7 @@ class EnumTypeImpl
     static std::string makeName(Values*);
 
   private:
-    std::auto_ptr<Values> values_;
+    std::unique_ptr<Values> values_;
     friend class BaseTypeImpl;
 };
 
@@ -581,8 +581,8 @@ class TupleTypeImpl
     static std::string makeName(Attributes*);
 
   private:
-    std::auto_ptr<Name2Index> name2index_;
-    std::auto_ptr<Attributes> attrs_;
+    std::unique_ptr<Name2Index> name2index_;
+    std::unique_ptr<Attributes> attrs_;
     friend class BaseTypeImpl;
 };
 };

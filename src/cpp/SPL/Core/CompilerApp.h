@@ -164,12 +164,12 @@ class DLL_PUBLIC CompilerApp
     void installFaultSignalHandlers(void);
     void iceHandler(int sig);
 
-    std::auto_ptr<CompilerConfiguration> _config;
-    std::auto_ptr<ModelDumper> _modelDumper;
-    std::auto_ptr<FrontEndDriver> _frontEnd;
-    std::auto_ptr<PathSearch> _pathSearch;
-    std::auto_ptr<TransportStats> _transportStats;
-    std::auto_ptr<StreamsUseDef> _streamsUseDef;
+    std::unique_ptr<CompilerConfiguration> _config;
+    std::unique_ptr<ModelDumper> _modelDumper;
+    std::unique_ptr<FrontEndDriver> _frontEnd;
+    std::unique_ptr<PathSearch> _pathSearch;
+    std::unique_ptr<TransportStats> _transportStats;
+    std::unique_ptr<StreamsUseDef> _streamsUseDef;
     volatile bool _interruptable;
     Config::TransportKind _defaultTransport;
     std::vector<std::string> _preprocessorArgs;

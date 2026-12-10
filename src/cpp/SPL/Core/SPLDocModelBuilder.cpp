@@ -271,9 +271,9 @@ uint32_t parseDescription(splDocType& splDoc,
     }
 
     if (0 < description.size()) {
-        auto_ptr<splDocDescriptionType> bd(new splDocDescriptionType());
+        unique_ptr<splDocDescriptionType> bd(new splDocDescriptionType());
         bd->description(description);
-        splDoc.description().set(bd);
+        splDoc.description().set(std::move(bd));
     }
 
     return pos;
@@ -284,7 +284,7 @@ void createAnnotation(splDocType& splDoc,
                       const string& target,
                       const string& description)
 {
-    auto_ptr<splDocAnnotationType> an(new splDocAnnotationType());
+    unique_ptr<splDocAnnotationType> an(new splDocAnnotationType());
     an->name(name);
     if (target.size() > 0) {
         an->target(target);
@@ -292,7 +292,7 @@ void createAnnotation(splDocType& splDoc,
     if (description.size() > 0) {
         an->description(description);
     }
-    splDoc.annotation().push_back(an);
+    splDoc.annotation().push_back(std::move(an));
 }
 
 void parseAnnotations(splDocType& splDoc,

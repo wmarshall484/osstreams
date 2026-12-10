@@ -33,9 +33,9 @@ const StandaloneModel& StandaloneModel::operator=(const StandaloneModel& ot)
     return *this;
 }
 
-auto_ptr<standaloneModelType> StandaloneModel::toXsdInstance() const
+unique_ptr<standaloneModelType> StandaloneModel::toXsdInstance() const
 {
-    auto_ptr<standaloneModelType> model(new standaloneModelType());
+    unique_ptr<standaloneModelType> model(new standaloneModelType());
     return model;
 }
 

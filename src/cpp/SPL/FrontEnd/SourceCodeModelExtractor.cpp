@@ -47,28 +47,28 @@ static bool isXmlType(::xml_schema::type& ptr)
 }
 
 template<typename T>
-static void addLoc(auto_ptr<T>& xmlType, AstNode& ast)
+static void addLoc(unique_ptr<T>& xmlType, AstNode& ast)
 {
     xmlType->line(astLine(ast));
     xmlType->column(astColumn(ast));
 }
 
 template<typename T>
-static void addStartLoc(auto_ptr<T>& xmlType, AstNode& ast)
+static void addStartLoc(unique_ptr<T>& xmlType, AstNode& ast)
 {
     xmlType->startLine(astLine(ast));
     xmlType->startColumn(astColumn(ast));
 }
 
 template<typename T>
-static void addEndLoc(auto_ptr<T>& xmlType, AstNode& ast)
+static void addEndLoc(unique_ptr<T>& xmlType, AstNode& ast)
 {
     xmlType->endLine(astLine(ast));
     xmlType->endColumn(astColumn(ast));
 }
 
 template<typename T>
-static void addLocExtended(auto_ptr<T>& xmlType, AstNode& ast)
+static void addLocExtended(unique_ptr<T>& xmlType, AstNode& ast)
 {
     AstNode* lAst = astNodeWithLeftmostLocation(ast);
     if (lAst == NULL) {
@@ -93,7 +93,7 @@ static void addSplDoc(T& xmlType, AstNode& ast, ParserContext const& pCtx)
         SourceLocation const loc(pCtx.fileName(), astLine(commentAst), astColumn(commentAst));
         splDocType* splDoc = SPLDocModelBuilder::parse(comment, loc);
         if (splDoc) {
-            xmlType->splDoc().set(auto_ptr<splDocType>(splDoc));
+            xmlType->splDoc().set(unique_ptr<splDocType>(splDoc));
         }
     }
 }
@@ -126,15 +126,15 @@ void SourceCodeModelExtractor::visitCompilationUnit(AstNode& ast)
     AstNode& splNamespaceAst = AST::compilationUnit::splNamespace(ast);
     if (AST::splNamespace::has_name(splNamespaceAst)) {
         AstNode& nameAst = AST::splNamespace::name(splNamespaceAst);
-        auto_ptr<splNamespaceType> ns(new splNamespaceType());
+        unique_ptr<splNamespaceType> ns(new splNamespaceType());
         ns->name(astCode(nameAst));
         addLoc(ns, nameAst);
         AstNode& splDocAst = AST::splNamespace::splDoc(splNamespaceAst);
         addSplDoc(ns, splDocAst, pCtx_);
-        compUnit_->splNamespace(ns);
+        compUnit_->splNamespace(std::move(ns));
     }
     if (AST::compilationUnit::definitionCount(ast) > 0) {
-        compUnit_->definitions(auto_ptr<definitionsType>(new definitionsType()));
+        compUnit_->definitions(unique_ptr<definitionsType>(new definitionsType()));
     }
     {
         AutoStack as(*this, *compUnit_);
@@ -145,31 +145,31 @@ void SourceCodeModelExtractor::visitCompilationUnit(AstNode& ast)
 void SourceCodeModelExtractor::visitUseDirectives(AstNode& ast)
 {
     if (AST::useDirectives::useDirectiveCount(ast) > 0) {
-        auto_ptr<useDirectivesType> uses(new useDirectivesType());
+        unique_ptr<useDirectivesType> uses(new useDirectivesType());
         {
             AutoStack as(*this, *uses.get());
             AstVisitor::visitUseDirectives(ast);
         }
         compilationUnitType& compUnit = asXmlType<compilationUnitType>(top());
-        compUnit.useDirectives().set(uses);
+        compUnit.useDirectives().set(std::move(uses));
     }
 }
 
 void SourceCodeModelExtractor::visitUseDirective(AstNode& ast)
 {
-    auto_ptr<useDirectiveType> use(new useDirectiveType());
+    unique_ptr<useDirectiveType> use(new useDirectiveType());
     AstNode& nsNameAst = AST::useDirective::namespaceName(ast);
     use->namespaceName(astCode(nsNameAst));
     addLoc(use, nsNameAst);
     AstNode& nsTailAst = AST::useDirective::useDirectiveTail(ast);
     use->tail(astCode(nsTailAst));
     useDirectivesType& uses = asXmlType<useDirectivesType>(top());
-    uses.useDirective().push_back(use);
+    uses.useDirective().push_back(std::move(use));
 }
 
 void SourceCodeModelExtractor::visitDefType(AstNode& ast)
 {
-    auto_ptr<typeDefinitionType> type(new typeDefinitionType());
+    unique_ptr<typeDefinitionType> type(new typeDefinitionType());
     AstNode& nameAst = AST::typeDef::id(ast);
     type->name(astText(nameAst));
     addStartLoc(type, ast);
@@ -187,16 +187,16 @@ void SourceCodeModelExtractor::visitDefType(AstNode& ast)
         compilationUnitType& compUnit = asXmlType<compilationUnitType>(top());
         assert(compUnit.definitions().present());
         definitionsType& definitions = compUnit.definitions().get();
-        definitions.typeDefinition().push_back(type);
+        definitions.typeDefinition().push_back(std::move(type));
     } else if (isXmlType<compositeTypesType>(top())) { // at the composite operator level
         compositeTypesType& compTypes = asXmlType<compositeTypesType>(top());
-        compTypes.type().push_back(type);
+        compTypes.type().push_back(std::move(type));
     }
 }
 
 void SourceCodeModelExtractor::visitFunctionDef(AstNode& ast)
 {
-    auto_ptr<functionDefinitionType> func(new functionDefinitionType());
+    unique_ptr<functionDefinitionType> func(new functionDefinitionType());
     addLocExtended(func, ast);
     {
         AutoStack as(*this, *func.get());
@@ -205,12 +205,12 @@ void SourceCodeModelExtractor::visitFunctionDef(AstNode& ast)
     compilationUnitType& compUnit = asXmlType<compilationUnitType>(top());
     assert(compUnit.definitions().present());
     definitionsType& definitions = compUnit.definitions().get();
-    definitions.functionDefinition().push_back(func);
+    definitions.functionDefinition().push_back(std::move(func));
 }
 
 void SourceCodeModelExtractor::visitFunctionHead(AstNode& ast)
 {
-    auto_ptr<functionHeadType> functionHead(new functionHeadType());
+    unique_ptr<functionHeadType> functionHead(new functionHeadType());
     AstNode& nameAst = AST::functionHead::id(ast);
     functionHead->name(astText(nameAst));
     AstNode& returnTypeAst = AST::functionHead::type(ast);
@@ -233,7 +233,7 @@ void SourceCodeModelExtractor::visitFunctionHead(AstNode& ast)
         AstVisitor::visitFunctionHead(ast);
     }
     functionDefinitionType& func = asXmlType<functionDefinitionType>(top());
-    func.functionHead(functionHead);
+    func.functionHead(std::move(functionHead));
 }
 
 void SourceCodeModelExtractor::visitBlockStmtNoScope(AstNode& ast)
@@ -241,7 +241,7 @@ void SourceCodeModelExtractor::visitBlockStmtNoScope(AstNode& ast)
     if (isXmlType<functionDefinitionType>(top())) {
         functionDefinitionType& func = asXmlType<functionDefinitionType>(top());
         if (!func.functionBody().present()) {
-            func.functionBody().set(auto_ptr<functionDefinitionType::functionBody_type>(
+            func.functionBody().set(unique_ptr<functionDefinitionType::functionBody_type>(
               new functionDefinitionType::functionBody_type()));
         }
         func.functionBody().get() = astCode(ast);
@@ -255,11 +255,11 @@ void addModifiers(xmlType& node, AstNode& ast)
         typedef typename xmlType::modifiers_type ModifiersType;
         typedef typename ModifiersType::modifier_type ModifierType;
         if (!node.modifiers().present()) {
-            node.modifiers().set(auto_ptr<ModifiersType>(new ModifiersType()));
+            node.modifiers().set(unique_ptr<ModifiersType>(new ModifiersType()));
         }
-        auto_ptr<ModifierType> modifier(new ModifierType());
+        unique_ptr<ModifierType> modifier(new ModifierType());
         modifier->name(astText(astChild(ast, i)));
-        node.modifiers().get().modifier().push_back(modifier);
+        node.modifiers().get().modifier().push_back(std::move(modifier));
     }
 }
 
@@ -282,7 +282,7 @@ void SourceCodeModelExtractor::visitModifiers(AstNode& ast)
 
 void SourceCodeModelExtractor::visitFunctionFormal(AstNode& ast)
 {
-    auto_ptr<functionParameterType> param(new functionParameterType());
+    unique_ptr<functionParameterType> param(new functionParameterType());
     AstNode& typeAst = AST::functionFormal::type(ast);
     param->type(astCode(typeAst));
     AstNode& nameAst = AST::functionFormal::id(ast);
@@ -294,26 +294,26 @@ void SourceCodeModelExtractor::visitFunctionFormal(AstNode& ast)
     }
     functionHeadType& funcHead = asXmlType<functionHeadType>(top());
     if (!funcHead.parameters().present()) {
-        funcHead.parameters().set(auto_ptr<functionParametersType>(new functionParametersType()));
+        funcHead.parameters().set(unique_ptr<functionParametersType>(new functionParametersType()));
     }
-    funcHead.parameters().get().parameter().push_back(param);
+    funcHead.parameters().get().parameter().push_back(std::move(param));
 }
 
 void SourceCodeModelExtractor::visitCompositeDef(AstNode& ast)
 {
-    auto_ptr<compositeDefinitionType> comp(new compositeDefinitionType());
+    unique_ptr<compositeDefinitionType> comp(new compositeDefinitionType());
     addLocExtended(comp, ast);
     {
         AutoStack as(*this, *comp.get());
         AstVisitor::visitCompositeDef(ast);
     }
     compilationUnitType& compUnit = asXmlType<compilationUnitType>(top());
-    compUnit.definitions().get().compositeDefinition().push_back(comp);
+    compUnit.definitions().get().compositeDefinition().push_back(std::move(comp));
 }
 
 void SourceCodeModelExtractor::visitCompositeHead(AstNode& ast)
 {
-    auto_ptr<compositeHeadType> compHead(new compositeHeadType());
+    unique_ptr<compositeHeadType> compHead(new compositeHeadType());
     AstNode& nameAst = AST::compositeHead::id(ast);
     compHead->name(astText(nameAst));
     // Finding the start line and column is difficult here.  We want to
@@ -339,14 +339,14 @@ void SourceCodeModelExtractor::visitCompositeHead(AstNode& ast)
         AstVisitor::visitCompositeHead(ast);
     }
     compositeDefinitionType& comp = asXmlType<compositeDefinitionType>(top());
-    comp.compositeHead(compHead);
+    comp.compositeHead(std::move(compHead));
 }
 
 void SourceCodeModelExtractor::visitCompositeIn(AstNode& ast)
 {
     compositeHeadType& compHead = asXmlType<compositeHeadType>(top());
     if (!compHead.inputs().present()) {
-        compHead.inputs().set(auto_ptr<compositeInputsType>(new compositeInputsType()));
+        compHead.inputs().set(unique_ptr<compositeInputsType>(new compositeInputsType()));
     }
     {
         AutoStack as(*this, compHead.inputs().get());
@@ -358,7 +358,7 @@ void SourceCodeModelExtractor::visitCompositeOut(AstNode& ast)
 {
     compositeHeadType& compHead = asXmlType<compositeHeadType>(top());
     if (!compHead.outputs().present()) {
-        compHead.outputs().set(auto_ptr<compositeOutputsType>(new compositeOutputsType()));
+        compHead.outputs().set(unique_ptr<compositeOutputsType>(new compositeOutputsType()));
     }
     {
         AutoStack as(*this, compHead.outputs().get());
@@ -368,7 +368,7 @@ void SourceCodeModelExtractor::visitCompositeOut(AstNode& ast)
 
 void SourceCodeModelExtractor::visitCompositePort(AstNode& ast)
 {
-    auto_ptr<compositePortType> port(new compositePortType());
+    unique_ptr<compositePortType> port(new compositePortType());
     AstNode& nameAst = AST::compositePort::id(ast);
     port->name(astText(nameAst));
     addLoc(port, nameAst);
@@ -379,36 +379,36 @@ void SourceCodeModelExtractor::visitCompositePort(AstNode& ast)
     if (isXmlType<compositeInputsType>(top())) { // at the type level
         compositeInputsType& ins = asXmlType<compositeInputsType>(top());
         port->index(ins.iport().size());
-        ins.iport().push_back(port);
+        ins.iport().push_back(std::move(port));
     } else if (isXmlType<compositeOutputsType>(top())) { // at the function level
         compositeOutputsType& outs = asXmlType<compositeOutputsType>(top());
         port->index(outs.oport().size());
-        outs.oport().push_back(port);
+        outs.oport().push_back(std::move(port));
     }
 }
 
 void SourceCodeModelExtractor::visitCompositeBody(AstNode& ast)
 {
-    auto_ptr<compositeBodyType> compBody(new compositeBodyType());
+    unique_ptr<compositeBodyType> compBody(new compositeBodyType());
     {
         AutoStack as(*this, *compBody.get());
         AstVisitor::visitCompositeBody(ast);
     }
     compositeDefinitionType& compDef = asXmlType<compositeDefinitionType>(top());
-    compDef.compositeBody(compBody);
+    compDef.compositeBody(std::move(compBody));
 }
 
 void SourceCodeModelExtractor::visitTypeClause(AstNode& ast)
 {
     if (isXmlType<compositeBodyType>(top())) {
-        auto_ptr<compositeTypesType> types(new compositeTypesType());
+        unique_ptr<compositeTypesType> types(new compositeTypesType());
         addLoc(types, ast);
         {
             AutoStack as(*this, *types.get());
             AstVisitor::visitTypeClause(ast);
         }
         compositeBodyType& compBody = asXmlType<compositeBodyType>(top());
-        compBody.types().set(types);
+        compBody.types().set(std::move(types));
     } else {
         AstVisitor::visitTypeClause(ast);
     }
@@ -416,23 +416,23 @@ void SourceCodeModelExtractor::visitTypeClause(AstNode& ast)
 
 void SourceCodeModelExtractor::visitFormalClause(AstNode& ast)
 {
-    auto_ptr<compositeParametersType> params(new compositeParametersType());
+    unique_ptr<compositeParametersType> params(new compositeParametersType());
     {
         AutoStack as(*this, *params.get());
         AstVisitor::visitFormalClause(ast);
     }
     compositeBodyType& compBody = asXmlType<compositeBodyType>(top());
-    compBody.parameters().set(params);
+    compBody.parameters().set(std::move(params));
 }
 
 void SourceCodeModelExtractor::visitCompositeFormal(AstNode& ast)
 {
-    auto_ptr<compositeParameterType> param(new compositeParameterType());
+    unique_ptr<compositeParameterType> param(new compositeParameterType());
     AstNode& nameAst = AST::compositeFormal::id(ast);
     param->name(astText(nameAst));
     addLoc(param, nameAst);
     AstNode& expModeAst = AST::compositeFormal::expressionMode(ast);
-    auto_ptr<compositeParameterExpressionModeType> expMode(
+    unique_ptr<compositeParameterExpressionModeType> expMode(
       new compositeParameterExpressionModeType());
     AstNode& expModeModeAst = AST::expressionMode::name(expModeAst);
     expMode->mode(astText(expModeModeAst));
@@ -444,41 +444,41 @@ void SourceCodeModelExtractor::visitCompositeFormal(AstNode& ast)
         }
         expMode->type(type);
     }
-    param->expressionMode(expMode);
+    param->expressionMode(std::move(expMode));
     AstNode& initAst = AST::compositeFormal::compositeFormalInit(ast);
     if (AST::compositeFormalInit::has_opActual(initAst)) {
         AstNode& valueAst = AST::compositeFormalInit::opActual(initAst);
         param->defaultValue(astCode(valueAst));
     }
     compositeParametersType& compParams = asXmlType<compositeParametersType>(top());
-    compParams.parameter().push_back(param);
+    compParams.parameter().push_back(std::move(param));
 }
 
 void SourceCodeModelExtractor::visitGraphClause(AstNode& ast)
 {
-    auto_ptr<compositeGraphType> graph(new compositeGraphType());
+    unique_ptr<compositeGraphType> graph(new compositeGraphType());
     {
         AutoStack as(*this, *graph.get());
         AstVisitor::visitGraphClause(ast);
     }
     compositeBodyType& compBody = asXmlType<compositeBodyType>(top());
-    compBody.graph().set(graph);
+    compBody.graph().set(std::move(graph));
 }
 
 void SourceCodeModelExtractor::visitOpInvoke(AstNode& ast)
 {
-    auto_ptr<operatorInvocationType> opInvoke(new operatorInvocationType());
+    unique_ptr<operatorInvocationType> opInvoke(new operatorInvocationType());
     {
         AutoStack as(*this, *opInvoke.get());
         AstVisitor::visitOpInvoke(ast);
     }
     compositeGraphType& compGraph = asXmlType<compositeGraphType>(top());
-    compGraph.operatorInvocation().push_back(opInvoke);
+    compGraph.operatorInvocation().push_back(std::move(opInvoke));
 }
 
 void SourceCodeModelExtractor::visitOpInvokeHead(AstNode& ast)
 {
-    auto_ptr<operatorInvocationHeadType> head(new operatorInvocationHeadType());
+    unique_ptr<operatorInvocationHeadType> head(new operatorInvocationHeadType());
     AstNode& splDocAst = AST::opInvokeHead::splDoc(ast);
     addSplDoc(head, splDocAst, pCtx_);
     AstNode& opNameAst = AST::opInvokeHead::opName(ast);
@@ -495,12 +495,12 @@ void SourceCodeModelExtractor::visitOpInvokeHead(AstNode& ast)
         AstVisitor::visitOpInvokeHead(ast);
     }
     operatorInvocationType& opInvoke = asXmlType<operatorInvocationType>(top());
-    opInvoke.operatorInvocationHead(head);
+    opInvoke.operatorInvocationHead(std::move(head));
 }
 
 void SourceCodeModelExtractor::visitOpOutput(AstNode& ast)
 {
-    auto_ptr<operatorInvocationOutputType> oport(new operatorInvocationOutputType());
+    unique_ptr<operatorInvocationOutputType> oport(new operatorInvocationOutputType());
     AstNode& streamTypeAst = AST::opOutput::streamType(ast);
     AstNode& tupleBodyAst = AST::streamType::tupleBody(streamTypeAst);
     oport->type(astCode(tupleBodyAst));
@@ -516,21 +516,21 @@ void SourceCodeModelExtractor::visitOpOutput(AstNode& ast)
     operatorInvocationHeadType& head = asXmlType<operatorInvocationHeadType>(top());
     if (!head.outputs().present()) {
         head.outputs().set(
-          auto_ptr<operatorInvocationOutputsType>(new operatorInvocationOutputsType()));
+          unique_ptr<operatorInvocationOutputsType>(new operatorInvocationOutputsType()));
     }
     oport->index(head.outputs().get().output().size());
-    head.outputs().get().output().push_back(oport);
+    head.outputs().get().output().push_back(std::move(oport));
 }
 
 void SourceCodeModelExtractor::visitPortInputs(AstNode& ast)
 {
-    auto_ptr<operatorInvocationInputType> iport(new operatorInvocationInputType());
+    unique_ptr<operatorInvocationInputType> iport(new operatorInvocationInputType());
     for (int i = 0, iu = AST::portInputs::idCount(ast); i < iu; ++i) {
         AstNode& streamNameAst = AST::portInputs::id(ast, i);
-        auto_ptr<operatorInvocationInputStreamType> stream(new operatorInvocationInputStreamType());
+        unique_ptr<operatorInvocationInputStreamType> stream(new operatorInvocationInputStreamType());
         stream->name(astText(streamNameAst));
         addLoc(stream, streamNameAst);
-        iport->istream().push_back(stream);
+        iport->istream().push_back(std::move(stream));
         if (i == 0) { // later, we will override if there is an alias
             addLoc(iport, streamNameAst);
         }
@@ -544,33 +544,33 @@ void SourceCodeModelExtractor::visitPortInputs(AstNode& ast)
     operatorInvocationHeadType& head = asXmlType<operatorInvocationHeadType>(top());
     if (!head.inputs().present()) {
         head.inputs().set(
-          auto_ptr<operatorInvocationInputsType>(new operatorInvocationInputsType()));
+          unique_ptr<operatorInvocationInputsType>(new operatorInvocationInputsType()));
     }
     iport->index(head.inputs().get().input().size());
-    head.inputs().get().input().push_back(iport);
+    head.inputs().get().input().push_back(std::move(iport));
 }
 
 void SourceCodeModelExtractor::visitOpInvokeBody(AstNode& ast)
 {
-    auto_ptr<operatorInvocationBodyType> body(new operatorInvocationBodyType());
+    unique_ptr<operatorInvocationBodyType> body(new operatorInvocationBodyType());
     {
         AutoStack as(*this, *body.get());
         AstVisitor::visitOpInvokeBody(ast);
     }
     operatorInvocationType& opInvoke = asXmlType<operatorInvocationType>(top());
-    opInvoke.operatorInvocationBody(body);
+    opInvoke.operatorInvocationBody(std::move(body));
 }
 
 void SourceCodeModelExtractor::visitLogicClause(AstNode& ast)
 {
-    auto_ptr<operatorInvocationLogicType> logic(new operatorInvocationLogicType());
+    unique_ptr<operatorInvocationLogicType> logic(new operatorInvocationLogicType());
     logic->hasState(false);
     {
         AutoStack as(*this, *logic.get());
         AstVisitor::visitLogicClause(ast);
     }
     operatorInvocationBodyType& opInvokeBody = asXmlType<operatorInvocationBodyType>(top());
-    opInvokeBody.logic().set(logic);
+    opInvokeBody.logic().set(std::move(logic));
 }
 
 void SourceCodeModelExtractor::visitLogicState(AstNode& ast)
@@ -581,37 +581,37 @@ void SourceCodeModelExtractor::visitLogicState(AstNode& ast)
 
 void SourceCodeModelExtractor::visitOnProcessLogic(AstNode& ast)
 {
-    auto_ptr<onProcessType> onProcess(new onProcessType());
+    unique_ptr<onProcessType> onProcess(new onProcessType());
     addLoc(onProcess, ast);
     operatorInvocationLogicType& logic = asXmlType<operatorInvocationLogicType>(top());
-    logic.onProcess().set(onProcess);
+    logic.onProcess().set(std::move(onProcess));
 }
 
 void SourceCodeModelExtractor::visitOnTupleLogic(AstNode& ast)
 {
-    auto_ptr<onTupleType> onTuple(new onTupleType());
+    unique_ptr<onTupleType> onTuple(new onTupleType());
     AstNode& portNameAst = AST::opInvokeLogicOnTuple::id(ast);
     onTuple->portName(astText(portNameAst));
     addLoc(onTuple, portNameAst);
     operatorInvocationLogicType& logic = asXmlType<operatorInvocationLogicType>(top());
-    logic.onTuple().push_back(onTuple);
+    logic.onTuple().push_back(std::move(onTuple));
 }
 
 void SourceCodeModelExtractor::visitOnPunctLogic(AstNode& ast)
 {
-    auto_ptr<onPunctType> onPunct(new onPunctType());
+    unique_ptr<onPunctType> onPunct(new onPunctType());
     AstNode& portNameAst = AST::opInvokeLogicOnPunct::id(ast);
     onPunct->portName(astText(portNameAst));
     addLoc(onPunct, portNameAst);
     operatorInvocationLogicType& logic = asXmlType<operatorInvocationLogicType>(top());
-    logic.onPunct().push_back(onPunct);
+    logic.onPunct().push_back(std::move(onPunct));
 }
 
 #if 0
 // STREAMS_SPL_EVENTTIME_CUSTOM_SUPPORT
 void SourceCodeModelExtractor::visitOnWatermarkLogic(AstNode & ast)
 {
-    auto_ptr<onWatermarkType> onWatermark(new onWatermarkType());
+    unique_ptr<onWatermarkType> onWatermark(new onWatermarkType());
     AstNode & portNameAst = AST::opInvokeLogicOnWatermark::id(ast);
     onWatermark->portName(astText(portNameAst));
     addLoc(onWatermark, portNameAst);
@@ -622,18 +622,18 @@ void SourceCodeModelExtractor::visitOnWatermarkLogic(AstNode & ast)
 
 void SourceCodeModelExtractor::visitWindowClause(AstNode& ast)
 {
-    auto_ptr<operatorInvocationWindowsType> windows(new operatorInvocationWindowsType());
+    unique_ptr<operatorInvocationWindowsType> windows(new operatorInvocationWindowsType());
     {
         AutoStack as(*this, *windows.get());
         AstVisitor::visitWindowClause(ast);
     }
     operatorInvocationBodyType& opInvokeBody = asXmlType<operatorInvocationBodyType>(top());
-    opInvokeBody.windows().set(windows);
+    opInvokeBody.windows().set(std::move(windows));
 }
 
 void SourceCodeModelExtractor::visitOpInvokeWindow(AstNode& ast)
 {
-    auto_ptr<operatorInvocationWindowType> window(new operatorInvocationWindowType());
+    unique_ptr<operatorInvocationWindowType> window(new operatorInvocationWindowType());
     AstNode& portNameAst = AST::opInvokeWindow::id(ast);
     window->portName(astText(portNameAst));
     addLoc(window, portNameAst);
@@ -653,7 +653,7 @@ void SourceCodeModelExtractor::visitOpInvokeWindow(AstNode& ast)
             AstNode& targetAst = AST::callExpr::target(exprAst);
             string target = astText(targetAst);
             if (target == "count" || target == "delta" || target == "punct" || target == "time") {
-                auto_ptr<windowPolicyType> policy(new windowPolicyType());
+                unique_ptr<windowPolicyType> policy(new windowPolicyType());
                 policy->kind(target);
                 addLoc(policy, targetAst);
                 if (target == "count" || target == "time") {
@@ -667,82 +667,82 @@ void SourceCodeModelExtractor::visitOpInvokeWindow(AstNode& ast)
                 }
                 if (!evictionFound) {
                     evictionFound = true;
-                    window->evictionPolicy(policy);
+                    window->evictionPolicy(std::move(policy));
                 } else {
-                    window->triggerPolicy().set(policy);
+                    window->triggerPolicy().set(std::move(policy));
                 }
             }
         }
     }
     if (!evictionFound) {
-        auto_ptr<windowPolicyType> policy(new windowPolicyType());
+        unique_ptr<windowPolicyType> policy(new windowPolicyType());
         policy->kind("count");
         policy->size().set("0");
         addLoc(policy, portNameAst);
-        window->evictionPolicy(policy);
+        window->evictionPolicy(std::move(policy));
     }
     if (!window->triggerPolicy().present() && window->windowType() == "sliding") {
-        auto_ptr<windowPolicyType> policy(new windowPolicyType());
+        unique_ptr<windowPolicyType> policy(new windowPolicyType());
         policy->kind("count");
         policy->size().set("1");
         addLoc(policy, portNameAst);
-        window->triggerPolicy().set(policy);
+        window->triggerPolicy().set(std::move(policy));
     }
     operatorInvocationWindowsType& windows = asXmlType<operatorInvocationWindowsType>(top());
-    windows.window().push_back(window);
+    windows.window().push_back(std::move(window));
 }
 
 void SourceCodeModelExtractor::visitActualClause(AstNode& ast)
 {
-    auto_ptr<operatorInvocationParametersType> parameters(new operatorInvocationParametersType());
+    unique_ptr<operatorInvocationParametersType> parameters(new operatorInvocationParametersType());
     {
         AutoStack as(*this, *parameters.get());
         AstVisitor::visitActualClause(ast);
     }
     operatorInvocationBodyType& opInvokeBody = asXmlType<operatorInvocationBodyType>(top());
-    opInvokeBody.parameters().set(parameters);
+    opInvokeBody.parameters().set(std::move(parameters));
 }
 
 void SourceCodeModelExtractor::visitOpInvokeActual(AstNode& ast)
 {
-    auto_ptr<operatorInvocationParameterType> parameter(new operatorInvocationParameterType());
+    unique_ptr<operatorInvocationParameterType> parameter(new operatorInvocationParameterType());
     AstNode& paramNameAst = AST::opInvokeActual::id(ast);
     parameter->name(astText(paramNameAst));
     addLoc(parameter, paramNameAst);
     AstNode& valueAst = AST::opInvokeActual::opActual(ast);
     for (int i = 0, iu = astSize(valueAst); i < iu; ++i) {
         AstNode& exprAst = opActualChild(valueAst, i);
-        auto_ptr<expressionType> value(new expressionType());
+        unique_ptr<expressionType> value(new expressionType());
         value->expr(astCode(exprAst));
-        parameter->value().push_back(value);
+        parameter->value().push_back(std::move(value));
     }
     operatorInvocationParametersType& parameters =
       asXmlType<operatorInvocationParametersType>(top());
-    parameters.parameter().push_back(parameter);
+    parameters.parameter().push_back(std::move(parameter));
 }
 
 void SourceCodeModelExtractor::visitOutputClause(AstNode& ast)
 {
-    auto_ptr<operatorInvocationOutputAssignmentsType> outAssigns(
+    unique_ptr<operatorInvocationOutputAssignmentsType> outAssigns(
       new operatorInvocationOutputAssignmentsType());
     {
         AutoStack as(*this, *outAssigns.get());
         AstVisitor::visitOutputClause(ast);
     }
     operatorInvocationBodyType& opInvokeBody = asXmlType<operatorInvocationBodyType>(top());
-    opInvokeBody.outputAssignments().set(outAssigns);
+    opInvokeBody.outputAssignments().set(std::move(outAssigns));
 }
 
 void SourceCodeModelExtractor::visitOpInvokeOutput(AstNode& ast)
 {
-    auto_ptr<operatorInvocationOutputAssignmentType> outAssign(
+    unique_ptr<operatorInvocationOutputAssignmentType> outAssign(
       new operatorInvocationOutputAssignmentType());
     AstNode& portNameAst = AST::opInvokeOutput::id(ast);
     outAssign->portName(astText(portNameAst));
     addLoc(outAssign, portNameAst);
     for (int i = 0, iu = astSize(ast) - 1; i < iu; ++i) {
         AstNode& exprAst = AST::opInvokeOutput::expr(ast, i);
-        auto_ptr<operatorInvocationAttributeAssignmentType> attrAssign(
+        unique_ptr<operatorInvocationAttributeAssignmentType> attrAssign(
           new operatorInvocationAttributeAssignmentType());
         assert(AST::infixExpr::is(exprAst));
         AstNode& attrAst = AST::infixExpr::lhs(exprAst);
@@ -758,72 +758,72 @@ void SourceCodeModelExtractor::visitOpInvokeOutput(AstNode& ast)
             attrAssign->outputFunction().set(astText(targetAst));
             for (int j = 0, ju = astSize(valueAst) - 1; j < ju; ++j) {
                 AstNode& subvalAst = AST::callExpr::actual(valueAst, j);
-                auto_ptr<expressionType> value(new expressionType());
+                unique_ptr<expressionType> value(new expressionType());
                 value->expr(astCode(subvalAst));
-                attrAssign->value().push_back(value);
+                attrAssign->value().push_back(std::move(value));
             }
         } else {
-            auto_ptr<expressionType> value(new expressionType());
+            unique_ptr<expressionType> value(new expressionType());
             value->expr(astCode(valueAst));
-            attrAssign->value().push_back(value);
+            attrAssign->value().push_back(std::move(value));
         }
-        outAssign->attributeAssignment().push_back(attrAssign);
+        outAssign->attributeAssignment().push_back(std::move(attrAssign));
     }
     operatorInvocationOutputAssignmentsType& outAssigns =
       asXmlType<operatorInvocationOutputAssignmentsType>(top());
-    outAssigns.outputAssignment().push_back(outAssign);
+    outAssigns.outputAssignment().push_back(std::move(outAssign));
 }
 
 void SourceCodeModelExtractor::visitConfigClause(AstNode& ast)
 {
-    auto_ptr<configsType> configs(new configsType());
+    unique_ptr<configsType> configs(new configsType());
     {
         AutoStack as(*this, *configs.get());
         AstVisitor::visitConfigClause(ast);
     }
     if (isXmlType<compositeBodyType>(top())) {
         compositeBodyType& compBody = asXmlType<compositeBodyType>(top());
-        compBody.configs().set(configs);
+        compBody.configs().set(std::move(configs));
     } else if (isXmlType<operatorInvocationBodyType>(top())) {
         operatorInvocationBodyType& opBody = asXmlType<operatorInvocationBodyType>(top());
-        opBody.configs().set(configs);
+        opBody.configs().set(std::move(configs));
     }
 }
 
 void SourceCodeModelExtractor::visitConfigItem(AstNode& ast)
 {
-    auto_ptr<configType> config(new configType());
+    unique_ptr<configType> config(new configType());
     AstNode& configNameAst = AST::config::id(ast);
     config->name(astText(configNameAst));
     addLoc(config, configNameAst);
     for (int i = 0, iu = AST::config::exprCount(ast); i < iu; ++i) {
         AstNode& optionAst = AST::config::expr(ast, i);
-        auto_ptr<configOptionType> option(new configOptionType());
+        unique_ptr<configOptionType> option(new configOptionType());
         if (AST::callExpr::is(optionAst)) {
             AstNode& valueAst = AST::callExpr::target(optionAst);
             option->value(astText(valueAst));
             addLoc(option, valueAst);
             for (int j = 0, ju = AST::callExpr::actualCount(optionAst); j < ju; ++j) {
                 AstNode& paramAst = AST::callExpr::actual(optionAst, j);
-                auto_ptr<configValueParameterType> param(new configValueParameterType());
+                unique_ptr<configValueParameterType> param(new configValueParameterType());
                 param->value(astCode(paramAst));
-                option->parameter().push_back(param);
+                option->parameter().push_back(std::move(param));
             }
         } else if (AST::infixExpr::is(optionAst) && astText(optionAst) == "=") {
             AstNode& optionLhsAst = AST::infixExpr::lhs(optionAst);
             AstNode& optionRhsAst = AST::infixExpr::rhs(optionAst);
             option->value(astText(optionLhsAst));
             addLoc(option, optionLhsAst);
-            auto_ptr<configValueParameterType> param(new configValueParameterType());
+            unique_ptr<configValueParameterType> param(new configValueParameterType());
             param->value(astCode(optionRhsAst));
-            option->parameter().push_back(param);
+            option->parameter().push_back(std::move(param));
         } else {
             option->value(astCode(optionAst));
         }
-        config->option().push_back(option);
+        config->option().push_back(std::move(option));
     }
     configsType& configs = asXmlType<configsType>(top());
-    configs.config().push_back(config);
+    configs.config().push_back(std::move(config));
 }
 
 } // namespace SPL

@@ -84,7 +84,7 @@ class ProbePointExpressionPredicate : public ProbePointPredicate
     static BaseProbePointExpression::ContextDefinition _probeContext;
 
     std::string _expn;
-    std::auto_ptr<BaseProbePointExpression> _probePoint;
+    std::unique_ptr<BaseProbePointExpression> _probePoint;
     const OperatorPort* _port;
 
     void initialize();

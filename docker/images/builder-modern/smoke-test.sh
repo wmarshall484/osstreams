@@ -462,8 +462,8 @@ int main()
     std::istringstream in("<item xmlns='http://www.ibm.com/xmlns/prod/streams/smoke' count='3'><name>x</name></item>");
     int rc = 0;
     {
-        // xsd 4.0.0 defaults to --std c++98, hence std::auto_ptr, like src/schema.
-        std::auto_ptr<itemType> parsed(
+        // Generated with --std c++11 (std::unique_ptr), like src/schema.
+        std::unique_ptr<itemType> parsed(
           item(in, xml_schema::flags::dont_validate | xml_schema::flags::dont_initialize));
         if (parsed->count() != 3 || parsed->name() != "x") rc = 1;
         std::ostringstream out;
@@ -477,7 +477,8 @@ EOF
 check xsd bash -c "
   set -e
   xsdcxx cxx-tree --proprietary-license --generate-serialization --generate-inline \
-    --generate-default-ctor --generate-ostream --hxx-suffix .h --cxx-suffix .cpp model.xsd
+    --generate-default-ctor --generate-ostream --hxx-suffix .h --cxx-suffix .cpp \
+    --std c++11 model.xsd
   ${CXX} ${CXXFLAGS} -I. -o xsd xsd.cpp model.cpp -lxerces-c
   ./xsd"
 

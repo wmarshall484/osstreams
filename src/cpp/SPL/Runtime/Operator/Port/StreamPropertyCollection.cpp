@@ -21,9 +21,9 @@ using namespace std;
 using namespace SPL;
 using namespace xmlns::prod::streams::application;
 
-auto_ptr<streamPropertiesType> SPL::toXML(const StreamPropertyCollection& prop)
+unique_ptr<streamPropertiesType> SPL::toXML(const StreamPropertyCollection& prop)
 {
-    auto_ptr<streamPropertiesType> xml(new streamPropertiesType());
+    unique_ptr<streamPropertiesType> xml(new streamPropertiesType());
     for (StreamPropertyCollection::const_iterator it = prop.begin(); it != prop.end(); ++it) {
         xml->property().push_back(toXML(*it));
     }

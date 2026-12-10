@@ -33,7 +33,7 @@ class StandaloneModel
     StandaloneModel(const StandaloneModel& ot);
     const StandaloneModel& operator=(const StandaloneModel& ot);
 
-    std::auto_ptr<standaloneModelType> toXsdInstance() const;
+    std::unique_ptr<standaloneModelType> toXsdInstance() const;
 
     void getCodeGenSignature(std::ostream& ostr) const;
 

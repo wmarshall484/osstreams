@@ -108,13 +108,13 @@ private:
         Mutex _mutex;
     <%}%>
     <%unless ($hotFile) {%>
-        std::auto_ptr<boost::iostreams::file_descriptor_source> _fd_src;
+        std::unique_ptr<boost::iostreams::file_descriptor_source> _fd_src;
     <%}%>
-    std::auto_ptr<boost::iostreams::filtering_streambuf<boost::iostreams::input> > _filt_str;
+    std::unique_ptr<boost::iostreams::filtering_streambuf<boost::iostreams::input> > _filt_str;
     <%if ($binary) {%>
-        std::auto_ptr<std::iostream> _fs;
+        std::unique_ptr<std::iostream> _fs;
     <%} else {%>
-        std::auto_ptr<std::istream> _fs;
+        std::unique_ptr<std::istream> _fs;
     <%}%>
     <%if ($readPunctuations) {%>
         bool _sawFinal;

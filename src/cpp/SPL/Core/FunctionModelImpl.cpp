@@ -48,12 +48,12 @@ const FunctionModel& FunctionModel::operator=(const FunctionModel& ot)
     return *this;
 }
 
-auto_ptr<functionModelType> FunctionModel::toXsdInstance() const
+unique_ptr<functionModelType> FunctionModel::toXsdInstance() const
 {
-    auto_ptr<functionModelType> model(new functionModelType());
+    unique_ptr<functionModelType> model(new functionModelType());
     for (size_t i = 0, iu = functionSets_.size(); i < iu; ++i) {
-        auto_ptr<functionSetType> fset = functionSets_[i]->toXsdInstance();
-        model->functionSet().push_back(fset);
+        unique_ptr<functionSetType> fset = functionSets_[i]->toXsdInstance();
+        model->functionSet().push_back(std::move(fset));
     }
     return model;
 }
@@ -103,17 +103,17 @@ FunctionSet::FunctionSet(const functionSetType& xml, const std::string& baseDir)
     }
 }
 
-auto_ptr<functionSetType> FunctionSet::toXsdInstance() const
+unique_ptr<functionSetType> FunctionSet::toXsdInstance() const
 {
-    auto_ptr<functionSetType> functionSet(new functionSetType());
+    unique_ptr<functionSetType> functionSet(new functionSetType());
     if (hasHeaderFileName())
         functionSet->headerFileName().set(headerFileName_);
     if (hasCppNamespaceName())
         functionSet->cppNamespaceName().set(cppNamespaceName_);
-    auto_ptr<functionsType> functions(new functionsType());
+    unique_ptr<functionsType> functions(new functionsType());
     for (size_t i = 0, iu = functions_.size(); i < iu; ++i) {
         const CppNameLocation& nl = functions_[i];
-        auto_ptr<prototypeType> proto(new prototypeType(nl.name()));
+        unique_ptr<prototypeType> proto(new prototypeType(nl.name()));
         if (nl.line())
             proto->line(nl.line());
         if (nl.col())
@@ -125,14 +125,14 @@ auto_ptr<functionSetType> FunctionSet::toXsdInstance() const
             f.description(nl.getDescription());
         functions->function().push_back(f);
     }
-    functionSet->functions(functions);
+    functionSet->functions(std::move(functions));
     if (!dependencies_.empty()) {
-        auto_ptr<dependenciesType> dependencies(new dependenciesType());
+        unique_ptr<dependenciesType> dependencies(new dependenciesType());
         for (size_t i = 0, iu = dependencies_.size(); i < iu; ++i) {
-            auto_ptr<libraryType> lib = dependencies_[i]->toXsdInstance();
-            dependencies->library().push_back(lib);
+            unique_ptr<libraryType> lib = dependencies_[i]->toXsdInstance();
+            dependencies->library().push_back(std::move(lib));
         }
-        functionSet->dependencies().set(dependencies);
+        functionSet->dependencies().set(std::move(dependencies));
     }
     return functionSet;
 }

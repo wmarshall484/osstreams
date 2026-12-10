@@ -50,7 +50,7 @@ ViewStreamSender* ViewStreamSender::newInstance(const std::string& label,
         isSecure = TCPInstance::instance()->isSecure();
     }
 
-    std::auto_ptr<ViewStreamSender> sender(new ViewStreamSender(label, isInfiniband, isSecure));
+    std::unique_ptr<ViewStreamSender> sender(new ViewStreamSender(label, isInfiniband, isSecure));
     sender->connect();
     return sender.release();
 }

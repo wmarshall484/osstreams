@@ -335,7 +335,7 @@ class TimeStarSlidingWindowImpl
     // TODO const
     double wsize_;
     OperatorImpl& oper_;
-    std::auto_ptr<WindowEvictionThread> evictThread_;
+    std::unique_ptr<WindowEvictionThread> evictThread_;
     TimestampsMapType timestamps_;
 };
 

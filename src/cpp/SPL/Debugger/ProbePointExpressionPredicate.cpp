@@ -133,7 +133,7 @@ bool ProbePointExpressionPredicate::evaluate(ProbePointServices& probePointServi
                 _port = &op.getOutputPortAt(probePoint->getPortIndex());
             }
         }
-        std::auto_ptr<Tuple> t(_port->createTuple());
+        std::unique_ptr<Tuple> t(_port->createTuple());
         return _probePoint->evaluate(*t, context);
     }
     return _probePoint->evaluate(*tuple, context);

@@ -98,7 +98,7 @@ class SignalThread : public SPL::Thread
     volatile bool signaled_;
     PEImpl& pe_;
 };
-static std::auto_ptr<SignalThread> signalThread_;
+static std::unique_ptr<SignalThread> signalThread_;
 
 static string SIGNAL_SIGINT_TRAPPED_SHUTDOWN_;
 static string SIGNAL_SIGQUIT_TRAPPED_SHUTDOWN_;
@@ -165,7 +165,7 @@ StandaloneApplicationImpl::StandaloneApplicationImpl()
   : _logLevelSet(false)
   , _traceLevelSet(false)
   , _stderrLoggerSet(false)
-  , _theModel(NULL)
+  , _theModel()
   , _thePE(NULL)
   , _shutdownTimer(0)
   , _appLogger(NULL)
@@ -609,7 +609,7 @@ static int translateLevel(const std::string& s)
 
 void StandaloneApplicationImpl::process()
 {
-    auto_ptr<ShutDownTimer> t;
+    unique_ptr<ShutDownTimer> t;
     PEImpl& pi = dynamic_cast<PEImpl&>(_thePE->getImpl());
     if (_shutdownTimer > 0) {
         // Create a thread to shutdown after _shutdownTimer seconds

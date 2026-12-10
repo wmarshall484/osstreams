@@ -44,7 +44,7 @@ bool OperatorPortImpl::isFacade() const
     }
 }
 
-std::auto_ptr<Tuple> OperatorPortImpl::createTuple() const
+std::unique_ptr<Tuple> OperatorPortImpl::createTuple() const
 {
     if (type_ == INPUT) {
         return oper_->process_[index_]->createTuple();

@@ -179,10 +179,10 @@ void MY_OPERATOR::initPendingStream() {
 }
 
 void MY_OPERATOR::swapStreams() {
-  _filt_str = _filt_str_pending;
-  _fs = _fs_pending;
+  _filt_str = std::move(_filt_str_pending);
+  _fs = std::move(_fs_pending);
   <%if ($binary) {%>
-    _sbfs = _sbfs_pending;
+    _sbfs = std::move(_sbfs_pending);
   <%}%>
 }
 

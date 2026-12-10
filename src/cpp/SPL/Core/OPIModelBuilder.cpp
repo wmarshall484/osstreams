@@ -480,7 +480,7 @@ void OPIModelBuilder::populateContext(PrimitiveOperatorInstance const& ir,
     if (stmt) {
         // Does the onProcess logic uses history (no, it can't)
         // We have some onProcess logic.
-        auto_ptr<Statement> newStmt(&stmt->clone());
+        unique_ptr<Statement> newStmt(&stmt->clone());
         if (!verify) {
             simplifyAndReplaceLiterals(newStmt, litRep);
         }
@@ -551,7 +551,7 @@ void OPIModelBuilder::populateContext(PrimitiveOperatorInstance const& ir,
 static bool isFoldableToLiteral(Expression const& expr)
 {
     ExpressionEvaluator ee(CompilerConfiguration::instance());
-    auto_ptr<Expression> newExpr(Expression::simplify(&expr.clone(), ee));
+    unique_ptr<Expression> newExpr(Expression::simplify(&expr.clone(), ee));
     return (NULL != newExpr->getLiteral());
 }
 
@@ -606,7 +606,7 @@ void OPIModelBuilder::populateInputPorts(PrimitiveOperatorInstance const& ir,
             visitor.visit(historyContext, *stmt);
 
             // We have some port tuple logic.
-            auto_ptr<Statement> newStmt(&stmt->clone());
+            unique_ptr<Statement> newStmt(&stmt->clone());
             if (!verify)
                 simplifyAndReplaceLiterals(newStmt, litRep);
             stringstream cppCode;
@@ -622,7 +622,7 @@ void OPIModelBuilder::populateInputPorts(PrimitiveOperatorInstance const& ir,
             visitor.visit(historyContext, *stmt);
 
             // We have some port punct logic.
-            auto_ptr<Statement> newStmt(&stmt->clone());
+            unique_ptr<Statement> newStmt(&stmt->clone());
             if (!verify)
                 simplifyAndReplaceLiterals(newStmt, litRep);
             stringstream cppCode;
@@ -640,7 +640,7 @@ void OPIModelBuilder::populateInputPorts(PrimitiveOperatorInstance const& ir,
                 visitor.visit(historyContext, *stmt);
 
                 // We have some port watermark logic.
-                auto_ptr<Statement> newStmt(&stmt->clone());
+                unique_ptr<Statement> newStmt(&stmt->clone());
                 if (!verify)
                     simplifyAndReplaceLiterals(newStmt, litRep);
                 stringstream cppCode;
@@ -1165,7 +1165,7 @@ ExpressionPtr OPIModelBuilder::buildExpression(const SPL::Expression& expr,
     // We need to clone the expression if we are going to (potentially) modify it
     string splExpression = expr.toString();
     bool hasRuntimeConstant = false;
-    auto_ptr<Expression> newExpr(&expr.clone());
+    unique_ptr<Expression> newExpr(&expr.clone());
     if (verify) {
         // Just simplify, don't replace literals
         ExpressionEvaluator ee(CompilerConfiguration::instance());
@@ -1224,7 +1224,7 @@ ExpressionPtr OPIModelBuilder::buildGetToolkitDirectoryRelativeExpression(
 
     const FunctionHeadSym& funcSym = SymbolTable::instance().getToolkitDirectorySym();
     string compositeName;
-    auto_ptr<Expression> expr(new CallExpression(rstringType, loc, funcSym, *elist, compositeName));
+    unique_ptr<Expression> expr(new CallExpression(rstringType, loc, funcSym, *elist, compositeName));
 
     if (!relativePath.empty()) {
         lit = new Literal(rstringType, new ExpressionValue(SPL::rstring(relativePath)));
@@ -1233,7 +1233,7 @@ ExpressionPtr OPIModelBuilder::buildGetToolkitDirectoryRelativeExpression(
           new BinaryExpression(rstringType, loc, Expression::plus, *expr.release(), *litExpr));
     }
 
-    auto_ptr<Expression> newExpr(&expr->clone());
+    unique_ptr<Expression> newExpr(&expr->clone());
 
     simplifyAndReplaceLiterals(newExpr, litRep, true);
 
@@ -1279,7 +1279,7 @@ ExpressionPtr OPIModelBuilder::buildStringExpression(string const& value)
 /// @param litRep holder for literals
 /// @param onlySTP if 'true', don't replace all literals, but only those needed for
 /// getSubmissionTimeValue* parameters.  If 'false', replace them all
-bool OPIModelBuilder::simplifyAndReplaceLiterals(auto_ptr<Expression>& expr,
+bool OPIModelBuilder::simplifyAndReplaceLiterals(unique_ptr<Expression>& expr,
                                                  LiteralReplacer& litRep,
                                                  bool onlySTP)
 {
@@ -1291,7 +1291,7 @@ bool OPIModelBuilder::simplifyAndReplaceLiterals(auto_ptr<Expression>& expr,
     return litsBeforeReplace != litRep.getLiterals().size();
 }
 
-void OPIModelBuilder::simplifyAndReplaceLiterals(auto_ptr<Statement>& stmt, LiteralReplacer& litRep)
+void OPIModelBuilder::simplifyAndReplaceLiterals(unique_ptr<Statement>& stmt, LiteralReplacer& litRep)
 {
     // First see if we can simplify the expression and replace any constants with runtime constants.
     ExpressionEvaluator ee(CompilerConfiguration::instance());

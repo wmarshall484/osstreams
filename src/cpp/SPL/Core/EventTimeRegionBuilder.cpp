@@ -606,17 +606,17 @@ void EventTimeRegionBuilder::synthesizeAnnotations()
 
         std::vector<SPLSimpleAnnotation::KeyValuePair*> values;
 
-        std::auto_ptr<SPLSimpleAnnotation::KeyValuePair> attribute(
+        std::unique_ptr<SPLSimpleAnnotation::KeyValuePair> attribute(
           new SPLSimpleAnnotation::KeyValuePair("attribute", ports->info.attribute,
                                                 TypeFactory::instance().primitiveT("rstring"),
                                                 SourceLocation::invalidSourceLocation));
 
-        std::auto_ptr<SPLSimpleAnnotation::KeyValuePair> resolution(
+        std::unique_ptr<SPLSimpleAnnotation::KeyValuePair> resolution(
           new SPLSimpleAnnotation::KeyValuePair("resolution", resolutionString.str(),
                                                 TypeFactory::instance().primitiveT("rstring"),
                                                 SourceLocation::invalidSourceLocation));
 
-        std::auto_ptr<SPLSimpleAnnotation::KeyValuePair> type(new SPLSimpleAnnotation::KeyValuePair(
+        std::unique_ptr<SPLSimpleAnnotation::KeyValuePair> type(new SPLSimpleAnnotation::KeyValuePair(
           "type", ports->info.type, TypeFactory::instance().primitiveT("rstring"),
           SourceLocation::invalidSourceLocation));
 

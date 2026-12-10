@@ -128,7 +128,7 @@ Java_com_ibm_streams_spl_internal_api_port_LogicalToPhysicalJNI_transformCpp(
     try {
         ADL::applicationType logicalApp;
         SAM_NAMESPACE::fromString(logicalApp, std::string(adlStr));
-        std::auto_ptr<ADL::applicationType> physApp =
+        std::unique_ptr<ADL::applicationType> physApp =
           SAM_NAMESPACE::LogicalToPhysical::transform(logicalApp);
         result = SAM_NAMESPACE::toString(*physApp);
     } catch (const DistilleryException& e) {
