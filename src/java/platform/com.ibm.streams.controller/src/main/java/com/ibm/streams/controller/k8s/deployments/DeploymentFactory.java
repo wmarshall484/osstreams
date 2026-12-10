@@ -41,6 +41,7 @@ import io.fabric8.kubernetes.client.KubernetesClient;
 import java.util.Arrays;
 import java.util.Collections;
 import java.util.HashMap;
+import java.util.Optional;
 import java.util.stream.Collectors;
 
 public class DeploymentFactory {
@@ -85,13 +86,12 @@ public class DeploymentFactory {
     /*
      * Build the container definition.
      */
-    var type = env.getBuildType().toLowerCase();
     var c0 = new Container();
     c0.setName("consistent-region-operator");
-    c0.setImage(
-        String.format(
-            "%s/%s/streams-runtime:6.%s", env.getRegistry(), env.getRegistryNameSpace(), type));
-    c0.setImagePullPolicy(cro.getSpec().getImagePullPolicy());
+    c0.setImage(env.getRuntimeImage(env.getBuildType()));
+    c0.setImagePullPolicy(
+        Optional.ofNullable(cro.getSpec().getImagePullPolicy())
+            .orElseGet(env::getImagePullPolicy));
     c0.setEnv(containerEnv);
     c0.setArgs(
         Arrays.asList(
@@ -104,6 +104,10 @@ public class DeploymentFactory {
      */
     var spec = new PodSpec();
     spec.setContainers(Collections.singletonList(c0));
+    /*
+     * The operator watches the job's resources: run it as the controller's service account.
+     */
+    env.getServiceAccountName().ifPresent(spec::setServiceAccountName);
     /*
      * Image pull secret.
      */
