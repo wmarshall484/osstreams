@@ -1,0 +1,16 @@
+# SPDX-License-Identifier: Apache-2.0
+apiVersion: v2
+name: osstreams
+description: >-
+  OSStreams instance operator: runs SPL applications (Streams jobs) on
+  Kubernetes. Installs the Streams custom resource definitions, the
+  controller and its application bundle repository.
+type: application
+version: 0.1.0
+# Version of the Streams install tree the runtime image packages.
+appVersion: "6.0.0.0"
+kubeVersion: ">=1.29.0-0"
+keywords:
+  - streams
+  - spl
+  - stream-processing

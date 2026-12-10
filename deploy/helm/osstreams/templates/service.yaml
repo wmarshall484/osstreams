@@ -1,0 +1,28 @@
+{{- /* SPDX-License-Identifier: Apache-2.0 */ -}}
+# The name is fixed: the processing elements and the controller itself reach
+# the REST API and the bundle repository as streams-api.<namespace>.
+apiVersion: v1
+kind: Service
+metadata:
+  name: streams-api
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "osstreams.labels" . | nindent 4 }}
+    app.kubernetes.io/component: controller
+  {{- with .Values.service.annotations }}
+  annotations:
+    {{- toYaml . | nindent 4 }}
+  {{- end }}
+spec:
+  type: ClusterIP
+  selector:
+    {{- include "osstreams.controllerSelectorLabels" . | nindent 4 }}
+  ports:
+    - name: api
+      port: 10000
+      targetPort: api
+      protocol: TCP
+    - name: repository
+      port: 6379
+      targetPort: redis
+      protocol: TCP
