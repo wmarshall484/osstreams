@@ -25,7 +25,7 @@
 
 <%SPL::CodeGen::implementationPrologue($model);%>
 
-#include <boost/atomic/atomic.hpp>
+#include <atomic>
 #include <SPL/Runtime/Common/ApplicationRuntimeMessage.h>
 
 using namespace std;
@@ -121,7 +121,7 @@ static void pause_instruction() {
 #elif defined(__powerpc__)
     __asm__ __volatile__("or 30,30,30" ::: "memory");
 #else
-    boost::atomic::atomic_thread_fence(boost::atomic::memory_order_seq_cst);
+    std::atomic_thread_fence(std::memory_order_seq_cst);
 #endif
 }
 

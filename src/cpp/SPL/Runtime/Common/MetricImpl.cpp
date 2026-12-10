@@ -42,7 +42,7 @@ MetricImpl::MetricImpl(string const& myName, string const& myLongName, Kind kind
 {
     APPTRC(L_DEBUG, "Allocating metric '" << name_ << "', kind '" << getKindName() << '\'',
            SPL_METRIC_DBG);
-    value_.store(0, boost::memory_order_relaxed);
+    value_.store(0, std::memory_order_relaxed);
 }
 
 MetricImpl::~MetricImpl(void)

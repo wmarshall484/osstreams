@@ -22,7 +22,7 @@
 #include <SPL/Runtime/Utility/Singleton.h>
 #include <SPL/Runtime/Utility/Visibility.h>
 
-#include <boost/atomic/atomic.hpp>
+#include <atomic>
 
 #include <cassert>
 #include <jni.h>
@@ -166,7 +166,7 @@ class DLL_PUBLIC JVMFactory : public Singleton<JVMFactory>
 
     mutable Distillery::Mutex javaMutex_;
     JavaVM* javaVM_;
-    boost::atomic<bool> isJVMStarted_;
+    std::atomic<bool> isJVMStarted_;
     std::vector<JVMListener*> listeners_;
 };
 

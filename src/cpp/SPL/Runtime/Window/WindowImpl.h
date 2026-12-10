@@ -24,7 +24,7 @@
 #include <SPL/Runtime/Operator/State/Checkpoint.h>
 #include <SPL/Runtime/Window/PartitionEvictionImpl.h>
 #include <SPL/Runtime/Window/PartitionEvictionPolicy.h>
-#include <boost/atomic/atomic.hpp>
+#include <atomic>
 #include <boost/shared_ptr.hpp>
 #include <stdexcept>
 #include <functional>
@@ -661,7 +661,7 @@ class WindowImpl
     }
 
   protected:
-    boost::atomic<bool> isShutdown_;
+    std::atomic<bool> isShutdown_;
     WindowType& window_;
     StorageType& data_;
     std::unique_ptr<PartitionEvictionImpl<T, G, D, S> > partitionEviction_;

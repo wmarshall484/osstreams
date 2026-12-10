@@ -50,7 +50,7 @@
 #include <UTILS/Mutex.h>
 #include <UTILS/ThreadPool.h>
 
-#include <boost/atomic/atomic.hpp>
+#include <atomic>
 #include <memory>
 #include <cassert>
 
@@ -1339,7 +1339,7 @@ class DLL_PUBLIC PEImpl
     int numCROps_;
 
     volatile bool allPortsReady_;
-    boost::atomic<bool> operatorsCreated_;
+    std::atomic<bool> operatorsCreated_{};
     volatile bool shutdownRequested_;
 
     uint64_t peId_;

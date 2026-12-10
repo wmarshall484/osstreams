@@ -31,7 +31,7 @@
 #include <UTILS/CV.h>
 #include <UTILS/Mutex.h>
 
-#include <boost/atomic/atomic.hpp>
+#include <atomic>
 #include <boost/lockfree/queue.hpp>
 #include <boost/lockfree/spsc_queue.hpp>
 #include <boost/thread/tss.hpp>
@@ -62,10 +62,10 @@ class ScheduledQueue
     void shutdown();
     void portClosed();
     void joinThreads();
-    void schedule(const boost::atomic<bool>& suspended,
-                  const boost::atomic<bool>& shutdown,
-                  const boost::atomic<bool>& allPortsClosed,
-                  boost::atomic<bool>& active);
+    void schedule(const std::atomic<bool>& suspended,
+                  const std::atomic<bool>& shutdown,
+                  const std::atomic<bool>& allPortsClosed,
+                  std::atomic<bool>& active);
     void adapt();
 
     void push(ScheduledData& data)
@@ -105,8 +105,8 @@ class ScheduledQueue
         if (_thisThread.get() != NULL) {
             return _thisThread->isFinished();
         }
-        return _globalIsShutdown.load(boost::memory_order_acquire) ||
-               _globalAllPortsClosed.load(boost::memory_order_acquire);
+        return _globalIsShutdown.load(std::memory_order_acquire) ||
+               _globalAllPortsClosed.load(std::memory_order_acquire);
     }
 
     bool isSuspended()
@@ -238,18 +238,18 @@ class ScheduledQueue
     }
 
     bool findWorkBlocking(ScheduledData& data,
-                          const boost::atomic<bool>& suspended,
-                          const boost::atomic<bool>& localShutdown,
-                          const boost::atomic<bool>& localAllPortsClosed,
-                          boost::atomic<bool>& active)
+                          const std::atomic<bool>& suspended,
+                          const std::atomic<bool>& localShutdown,
+                          const std::atomic<bool>& localAllPortsClosed,
+                          std::atomic<bool>& active)
     {
         long nsDelay = 1;
-        while (!localShutdown.load(boost::memory_order_acquire) &&
-               !localAllPortsClosed.load(boost::memory_order_acquire)) {
-            if (suspended.load(boost::memory_order_acquire)) {
+        while (!localShutdown.load(std::memory_order_acquire) &&
+               !localAllPortsClosed.load(std::memory_order_acquire)) {
+            if (suspended.load(std::memory_order_acquire)) {
                 _thisThread->suspend();
             }
-            active.store(true, boost::memory_order_release);
+            active.store(true, std::memory_order_release);
 
             if (findWorkNonBlocking(data)) {
                 return true;
@@ -359,9 +359,9 @@ class ScheduledQueue
 
         bool isInSuspension() const { return _inSuspension; }
 
-        bool isActive() const { return _active.load(boost::memory_order_acquire); }
+        bool isActive() const { return _active.load(std::memory_order_acquire); }
 
-        void resetActive() { _active.store(false, boost::memory_order_release); }
+        void resetActive() { _active.store(false, std::memory_order_release); }
 
       private:
         // for graceful thread suspension
@@ -369,12 +369,12 @@ class ScheduledQueue
         Distillery::CV _cv;
 
         // for lock-free notifications
-        boost::atomic<bool> _suspended;
-        boost::atomic<bool> _suspendable;
-        boost::atomic<bool> _inSuspension;
-        boost::atomic<bool> _shutdown;
-        boost::atomic<bool> _allPortsClosed;
-        boost::atomic<bool> _active;
+        std::atomic<bool> _suspended;
+        std::atomic<bool> _suspendable;
+        std::atomic<bool> _inSuspension;
+        std::atomic<bool> _shutdown;
+        std::atomic<bool> _allPortsClosed;
+        std::atomic<bool> _active;
     };
 
     class SPSCEnforcer
@@ -446,27 +446,27 @@ class ScheduledQueue
         {
             bool expected = false;
             return _consumerLocked.compare_exchange_strong(expected, true,
-                                                           boost::memory_order_acquire);
+                                                           std::memory_order_acquire);
         }
 
         bool tryLockProducer()
         {
             bool expected = false;
             return _producerLocked.compare_exchange_strong(expected, true,
-                                                           boost::memory_order_acquire);
+                                                           std::memory_order_acquire);
         }
 
-        void unLockConsumer() { _consumerLocked.store(false, boost::memory_order_release); }
+        void unLockConsumer() { _consumerLocked.store(false, std::memory_order_release); }
 
-        void unLockProducer() { _producerLocked.store(false, boost::memory_order_release); }
+        void unLockProducer() { _producerLocked.store(false, std::memory_order_release); }
 
         // We can't make this the destructor because we copy these objects into vectors
         void freeQueue() { delete _queue; }
 
       private:
         CircularQueue<ScheduledData>* _queue;
-        boost::atomic<bool> _producerLocked;
-        boost::atomic<bool> _consumerLocked;
+        std::atomic<bool> _producerLocked;
+        std::atomic<bool> _consumerLocked;
     };
 
     std::vector<SPSCEnforcer*> _queues;
@@ -489,8 +489,8 @@ class ScheduledQueue
 
     volatile size_t _portsClosed; // only accessed when _cvMutex is acquired
     uint32_t _allInputPorts;
-    boost::atomic<bool> _globalIsShutdown;
-    boost::atomic<bool> _globalAllPortsClosed;
+    std::atomic<bool> _globalIsShutdown;
+    std::atomic<bool> _globalAllPortsClosed;
     uint64_t _prevNTuples;
     double _prevThroughput;
 
@@ -508,8 +508,8 @@ class ScheduledQueue
     int _adaptCount;
     double efficiencyFactor;
 
-    boost::atomic<int> queueClosureRequested;
-    boost::atomic<int> queueClosureProcessed;
+    std::atomic<int> queueClosureRequested{};
+    std::atomic<int> queueClosureProcessed{};
 };
 }
 

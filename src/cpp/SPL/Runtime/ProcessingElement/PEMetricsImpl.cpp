@@ -117,7 +117,7 @@ void PEMetricsImpl::createInputPortMetric(uint32_t port,
         inputMetrics_.push_back(vector<SystemMetricImpl*>());
     }
     inputMetrics_[port].push_back(m);
-    inputMetricsRaw_[port][name].store(0, boost::memory_order_relaxed);
+    inputMetricsRaw_[port][name].store(0, std::memory_order_relaxed);
 }
 
 void PEMetricsImpl::createOutputPortMetric(uint32_t port,
@@ -135,14 +135,14 @@ void PEMetricsImpl::createOutputPortMetric(uint32_t port,
         outputMetrics_.push_back(vector<SystemMetricImpl*>());
     }
     outputMetrics_[port].push_back(m);
-    outputMetricsRaw_[port][name].store(0, boost::memory_order_relaxed);
+    outputMetricsRaw_[port][name].store(0, std::memory_order_relaxed);
 }
 
 SystemMetricImpl* PEMetricsImpl::createPortMetric(uint32_t port,
                                                   string const& shortName,
                                                   string const& longName,
                                                   Metric::Kind kind,
-                                                  boost::atomic<int64_t>* value)
+                                                  std::atomic<int64_t>* value)
 {
     stringstream strLong;
     strLong.imbue(locale::classic());

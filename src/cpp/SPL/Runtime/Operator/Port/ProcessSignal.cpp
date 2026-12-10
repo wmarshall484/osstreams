@@ -115,7 +115,7 @@ bool ProcessSignal::processFinalPunct()
 
     // This port is done, no tuples/puncts will be handled
     // from this point on
-    portClosed_.store(true, boost::memory_order_release);
+    portClosed_.store(true, std::memory_order_release);
     oper_.shutdownWindowsOnPort(index_);    // for threaded windows
     oper_.drainActiveQueuesOnPort(index_);  // for active queues
     oper_.notifyScheduledQueuePortClosed(); // for scheduled port threads

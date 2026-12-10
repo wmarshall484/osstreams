@@ -117,27 +117,27 @@ class PEMetricsImpl : public PEMetrics
     // @param size how many bytes were received
     inline void updateReceiveCounters(UpdateType type, uint32_t port, uint32_t size)
     {
-        boost::atomic<int64_t>* numberPtr;
+        std::atomic<int64_t>* numberPtr;
         switch (type) {
             case TUPLE: {
                 numberPtr = &inputMetricsRaw_[port][nTuplesProcessed];
-                numberPtr->store(numberPtr->load(boost::memory_order_relaxed) + 1,
-                                 boost::memory_order_relaxed);
+                numberPtr->store(numberPtr->load(std::memory_order_relaxed) + 1,
+                                 std::memory_order_relaxed);
                 numberPtr = &inputMetricsRaw_[port][nTupleBytesProcessed];
-                numberPtr->store(numberPtr->load(boost::memory_order_relaxed) + size,
-                                 boost::memory_order_relaxed);
+                numberPtr->store(numberPtr->load(std::memory_order_relaxed) + size,
+                                 std::memory_order_relaxed);
                 break;
             }
             case WINDOW_PUNCT: {
                 numberPtr = &inputMetricsRaw_[port][nWindowPunctsProcessed];
-                numberPtr->store(numberPtr->load(boost::memory_order_relaxed) + 1,
-                                 boost::memory_order_relaxed);
+                numberPtr->store(numberPtr->load(std::memory_order_relaxed) + 1,
+                                 std::memory_order_relaxed);
                 break;
             }
             case FINAL_PUNCT: {
                 numberPtr = &inputMetricsRaw_[port][nFinalPunctsProcessed];
-                numberPtr->store(numberPtr->load(boost::memory_order_relaxed) + 1,
-                                 boost::memory_order_relaxed);
+                numberPtr->store(numberPtr->load(std::memory_order_relaxed) + 1,
+                                 std::memory_order_relaxed);
                 break;
             }
             case SWITCH_PUNCT:
@@ -156,33 +156,33 @@ class PEMetricsImpl : public PEMetrics
     // @param nsubs number of downstream subscribers
     inline void updateSendCounters(UpdateType type, uint32_t port, uint32_t size, uint32_t nsubs)
     {
-        boost::atomic<int64_t>* numberPtr;
+        std::atomic<int64_t>* numberPtr;
         switch (type) {
             case TUPLE: {
                 numberPtr = &outputMetricsRaw_[port][nTuplesSubmitted];
-                numberPtr->store(numberPtr->load(boost::memory_order_relaxed) + 1,
-                                 boost::memory_order_relaxed);
+                numberPtr->store(numberPtr->load(std::memory_order_relaxed) + 1,
+                                 std::memory_order_relaxed);
                 numberPtr = &outputMetricsRaw_[port][nTupleBytesSubmitted];
-                numberPtr->store(numberPtr->load(boost::memory_order_relaxed) + size,
-                                 boost::memory_order_relaxed);
+                numberPtr->store(numberPtr->load(std::memory_order_relaxed) + size,
+                                 std::memory_order_relaxed);
                 numberPtr = &outputMetricsRaw_[port][nTuplesTransmitted];
-                numberPtr->store(numberPtr->load(boost::memory_order_relaxed) + nsubs,
-                                 boost::memory_order_relaxed);
+                numberPtr->store(numberPtr->load(std::memory_order_relaxed) + nsubs,
+                                 std::memory_order_relaxed);
                 numberPtr = &outputMetricsRaw_[port][nTupleBytesTransmitted];
-                numberPtr->store(numberPtr->load(boost::memory_order_relaxed) + size * nsubs,
-                                 boost::memory_order_relaxed);
+                numberPtr->store(numberPtr->load(std::memory_order_relaxed) + size * nsubs,
+                                 std::memory_order_relaxed);
                 break;
             }
             case WINDOW_PUNCT: {
                 numberPtr = &outputMetricsRaw_[port][nWindowPunctsSubmitted];
-                numberPtr->store(numberPtr->load(boost::memory_order_relaxed) + 1,
-                                 boost::memory_order_relaxed);
+                numberPtr->store(numberPtr->load(std::memory_order_relaxed) + 1,
+                                 std::memory_order_relaxed);
                 break;
             }
             case FINAL_PUNCT: {
                 numberPtr = &outputMetricsRaw_[port][nFinalPunctsSubmitted];
-                numberPtr->store(numberPtr->load(boost::memory_order_relaxed) + 1,
-                                 boost::memory_order_relaxed);
+                numberPtr->store(numberPtr->load(std::memory_order_relaxed) + 1,
+                                 std::memory_order_relaxed);
                 break;
             }
             case SWITCH_PUNCT:
@@ -198,18 +198,18 @@ class PEMetricsImpl : public PEMetrics
     // @param port index of the output port adding a new connection
     inline void addOutputPortConnection(uint32_t port)
     {
-        boost::atomic<int64_t>* numberPtr = &outputMetricsRaw_[port][nConnections];
-        numberPtr->store(numberPtr->load(boost::memory_order_relaxed) + 1,
-                         boost::memory_order_relaxed);
+        std::atomic<int64_t>* numberPtr = &outputMetricsRaw_[port][nConnections];
+        numberPtr->store(numberPtr->load(std::memory_order_relaxed) + 1,
+                         std::memory_order_relaxed);
     }
 
     // Remove an output port connection
     // @param port index of the output port removing a connection
     inline void deleteOutputPortConnection(uint32_t port)
     {
-        boost::atomic<int64_t>* numberPtr = &outputMetricsRaw_[port][nConnections];
-        numberPtr->store(numberPtr->load(boost::memory_order_relaxed) - 1,
-                         boost::memory_order_relaxed);
+        std::atomic<int64_t>* numberPtr = &outputMetricsRaw_[port][nConnections];
+        numberPtr->store(numberPtr->load(std::memory_order_relaxed) - 1,
+                         std::memory_order_relaxed);
     }
 
     /// Get all PE metrics data (excluding oper metrics)
@@ -225,7 +225,7 @@ class PEMetricsImpl : public PEMetrics
                                            uint32_t port,
                                            uint64_t incr = 1)
     {
-        outputMetricsRaw_[port][metric].fetch_add(incr, boost::memory_order_relaxed);
+        outputMetricsRaw_[port][metric].fetch_add(incr, std::memory_order_relaxed);
     }
 
   private:
@@ -248,7 +248,7 @@ class PEMetricsImpl : public PEMetrics
                                        std::string const& shortName,
                                        std::string const& longName,
                                        Metric::Kind kind,
-                                       boost::atomic<int64_t>* value);
+                                       std::atomic<int64_t>* value);
     void dumpMetricAtExit(Metric& metric);
 
     PEImpl& pe_;
@@ -260,13 +260,13 @@ class PEMetricsImpl : public PEMetrics
     // Structures to hold perf. sensitive metrics, per-port
     struct InputPortMetricBlock
     {
-        boost::atomic<int64_t> metrics_[numInputPortMetrics];
-        boost::atomic<int64_t>& operator[](size_t i) { return metrics_[i]; }
+        std::atomic<int64_t> metrics_[numInputPortMetrics]{};
+        std::atomic<int64_t>& operator[](size_t i) { return metrics_[i]; }
     };
     struct OutputPortMetricBlock
     {
-        boost::atomic<int64_t> metrics_[numOutputPortMetrics];
-        boost::atomic<int64_t>& operator[](size_t i) { return metrics_[i]; }
+        std::atomic<int64_t> metrics_[numOutputPortMetrics]{};
+        std::atomic<int64_t>& operator[](size_t i) { return metrics_[i]; }
     };
 
     // Local variables for perf. sensitive metrics

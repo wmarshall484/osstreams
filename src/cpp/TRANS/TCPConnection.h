@@ -27,7 +27,7 @@
 #include <UTILS/SBuffer.h>
 #include <UTILS/Socket.h>
 
-#include <boost/atomic.hpp>
+#include <atomic>
 #include <memory>
 
 UTILS_NAMESPACE_BEGIN
@@ -476,7 +476,7 @@ class TCPConnection
     bool autoRetryAfterFailure_; /// Indicates if this connection should always retry after a
                                  /// connection failure
 
-    boost::atomic<streams_time_t> lastWrite_; ///< timestamp of the last write (number of writes)
+    std::atomic<streams_time_t> lastWrite_; ///< timestamp of the last write (number of writes)
 
     /// Congestion info
     struct block_info_t
