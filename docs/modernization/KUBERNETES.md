@@ -6,9 +6,9 @@ describes how it works, how to deploy it with the Helm chart in
 `deploy/helm/osstreams`, the runtime image it needs, and the end-to-end test
 that proves an SPL job runs on a current Kubernetes.
 
-Status: tested on kind with Kubernetes 1.29 and 1.37 (`tests/e2e/kind.sh`,
-CI workflow `e2e-kind`). Before this work no Kubernetes deployment had been
-tested since 2021.
+Status: an SPL job runs end to end on kind with Kubernetes 1.29.14 and
+1.37.0 (`tests/e2e/kind.sh`, CI workflow `e2e-kind`). Before this work no
+Kubernetes deployment had been tested since 2021.
 
 ## Quick start
 
@@ -126,7 +126,7 @@ Environment variables (the chart sets them):
 | `STREAMS_IMAGE_PULL_POLICY` | `IfNotPresent` | their pull policy unless the job sets `spec.processingElement.imagePullPolicy` or `spec.imagePullPolicy` |
 | `STREAMS_SERVICE_ACCOUNT` | unset (namespace default) | service account of the consistent region operator pods |
 | `STREAMS_LOG_LEVEL` | `INFO` | log4j level of the controller and the consistent region operators |
-| `STREAMS_BUILD_TYPE` | `release` | build type in the default image name; PEs with `runWithValgrind` force `debug` |
+| `STREAMS_BUILD_TYPE` | `release` | build type in the default image name (the multi-architecture tag `streams-runtime:7.<build type>`), used only without `STREAMS_RUNTIME_IMAGE`; PEs with `runWithValgrind` then force `debug` |
 | `DOCKER_REGISTRY`, `DOCKER_NAMESPACE` | `docker.io`, `openstreams` | the default image name |
 | `STREAMS_CHECKPOINT_PATH`, `STREAMS_DATA_PATH` | unset | host paths mounted into every PE at `/checkpoint` and `/data` |
 
@@ -207,9 +207,13 @@ structure there and installed on a real API server by the end-to-end test.
 
 ### Pod security
 
-The controller pod satisfies the `restricted` Pod Security Standard. PE pods
-run as uid 2098 without privilege escalation or capabilities, except when a
-job asks for `allowPtrace` or `runWithValgrind` (debugging).
+The controller pod, the PE pods and the consistent region operator pods
+satisfy the `restricted` Pod Security Standard: uid 2098, `runAsNonRoot`,
+`RuntimeDefault` seccomp profile, no privilege escalation, all capabilities
+dropped. The exception is a job that asks for `allowPtrace` or
+`runWithValgrind` (debugging): its PEs get `SYS_PTRACE` and `SYS_ADMIN` and
+no seccomp profile, which needs a `privileged` namespace. PE pods do not
+mount a service account token; they never call the Kubernetes API.
 `checkpointHostPath`/`dataHostPath` add `hostPath` volumes, which `baseline`
 and `restricted` forbid.
 
@@ -246,8 +250,7 @@ runtime image is `make -C docker runtime`.
 1. compiles `tests/e2e/app` (`e2e::Main`: Beacon -> Functor -> Custom, with
    the source and the sink in different PEs) with `sc -a` in the builder
    image;
-2. creates a kind cluster (on a cgroup v1 host with `failCgroupV1: false`),
-   loads the runtime image, labels the namespace with the `restricted` Pod
+2. creates a kind cluster, loads the runtime image, labels the namespace with the `restricted` Pod
    Security Standard and installs the chart;
 3. stores the bundle in the repository with `redis-cli -x HSET`, applies
    `tests/e2e/manifests/job.yaml` (`fusion.manual: 2`), and waits for the job
@@ -258,6 +261,14 @@ runtime image is `make -C docker runtime`.
    pod to the other;
 5. deletes the job and checks that the controller removes its PEs and pods,
    uninstalls the chart and deletes the cluster.
+
+It adapts the kind configuration to the host: on a cgroup v1 host the
+kubelet gets `failCgroupV1: false`, and where a privileged container may not
+lower its `oom_score_adj` (some sandboxed Docker hosts), containerd gets
+`restrict_oom_score_adj = true`; without it no pod sandbox starts.
+Variables: `RUNTIME_IMAGE`, `SAB` (skip the compilation), `CLUSTER` (an
+existing cluster is reused and kept), `KIND_NODE_IMAGE`, `NAMESPACE`,
+`POD_SECURITY`, `ARTIFACTS`, `TIMEOUT`, `MIN_TUPLES`, `KEEP`.
 
 On failure it saves `kubectl get/describe`, events, the logs of every
 container and `kind export logs` in `build/e2e/diagnostics` and prints their
