@@ -298,6 +298,52 @@ hot-path code and kept the optimization flags. The legacy baseline measured in t
 is slower than the reference numbers above from the previous day; the CPU reported a
 different clock after a reboot, which is why only same-boot comparisons are meaningful.
 
+## Result: runtime built with NDEBUG (not adopted)
+
+The Release runtime is built `-O3` without `-DNDEBUG`, as in Streams 6, so its
+`assert`s stay on, and `ALWAYS_INLINE` (`SPL/Runtime/Operator/Port/Inline.h`), which
+forces inlining of the port submit path only under `NDEBUG`, expands to nothing.
+The experiment on branch `mod/ndebug` built it with `-O3 -DNDEBUG`.
+
+Same-boot A/B/A on 2026-12-10, measured in this order: A = the modern install at
+`c9daf49` (no `NDEBUG`), B = the same sources with `-DNDEBUG` (`44163e8`), A2 = A
+again. Each install was built separately, with 5 runs per install, pinned to CPUs
+1-3. A2 against A gives the drift between two runs of the same install. Gated
+metrics, deltas against A. Raw results:
+[A](benchmark-results/20261210-ndebug-ab-modern.json),
+[B](benchmark-results/20261210-ndebug-ab-ndebug.json),
+[A2](benchmark-results/20261210-ndebug-ab-modern-2.json).
+
+| benchmark | metric | A median | B (NDEBUG) | B delta | A2 delta (drift) |
+|---|---|---:|---:|---:|---:|
+| fused_pipeline | throughput | 9.476 M/s | 9.237 M/s | -2.5% | -2.4% |
+| fused_pipeline_nofacade | throughput | 11.855 M/s | 11.232 M/s | -5.3% | +0.8% |
+| fused_pipeline_strings | throughput | 4.396 M/s | 4.219 M/s | -4.0% | -0.1% |
+| threaded_port | throughput | 5.528 M/s | 5.120 M/s | -7.4% | +10.7% |
+| threaded_dynamic | throughput | 2.212 M/s | 2.514 M/s | +13.6% | -8.1% |
+| windowed_aggregate | throughput | 4.591 M/s | 4.741 M/s | +3.3% | +1.8% |
+| tcp_hop | throughput | 8.324 M/s | 8.390 M/s | +0.8% | -0.5% |
+| latency_fused | p90 | 271 ns | 280 ns | +3.3% | -1.5% |
+| latency_threaded | p99 | 61.2 us | 72.6 us | +18.6% | -14.3% |
+| latency_tcp | p99 | 1.34 ms | 1.02 ms | -24.5% | -36.7% |
+
+`NDEBUG` bought nothing measurable. The fused pipelines, where the inlined submit
+path matters most, were 2.5-5.3% *slower* (within the noise band), and everything else
+moved within noise in both directions. GCC 13 already inlines the submit path at `-O3`.
+Forcing it with `always_inline` mostly grows the code, and the runtime's asserts are not
+on any path hot enough to measure. Since asserts catch real bugs in production, the
+runtime keeps them. The branch's two fixes stay, so `-DNDEBUG` still builds cleanly
+with `-Werror`:
+- `XmlInternal.h` hides SPL's `Assert` macro from Xerces-C.
+- The window implementations re-expose `insert(Punctuation const&)`.
+
+`sc -a` still compiles applications with `-O3 -DNDEBUG`, as before. The window templates
+are header-only, so a window's checkpoint format (debug builds add markers and hashes)
+follows the application's flags, not the runtime's.
+
+The first gate run of this experiment also failed `latency_fused` p99 for A2 against
+A (+348%). That metric is noise, which is why `latency_fused` now gates p90 (see above).
+
 ## Noise and how to get trustworthy numbers
 
 * **Absolute numbers need dedicated hardware.** On a shared or virtualized machine,
@@ -322,7 +368,7 @@ different clock after a reboot, which is why only same-boot comparisons are mean
 * **Watch the CV.** A CV above a few percent means the machine is noisy; more
   repetitions (`--reps 10`) or longer runs (`--scale 2`) narrow the noise band.
 * **Latency tails are the noisiest metric.** p99.9 and max depend on scheduler
-  preemption and are not gated by default; p99 is.
+  preemption and are not gated by default; p99 is (p90 for `latency_fused`).
 * **Container overhead.** The container uses the host network (`--network host`)
   and no CPU or memory limits, so the overhead should be negligible, but it has not
   been measured: keep BASE and NEW in the same mode (container vs `--image none`).
