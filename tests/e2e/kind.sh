@@ -169,7 +169,17 @@ create_cluster() {
       echo "    kind: KubeletConfiguration"
       echo "    failCgroupV1: false"
     fi
+    # Some sandboxed hosts do not let even privileged containers lower their
+    # oom_score_adj, which runc does for every pod: containerd must not ask.
+    if ! docker run --rm --privileged --user 0 --entrypoint /bin/sh "$RUNTIME_IMAGE" \
+        -c 'echo -999 > /proc/self/oom_score_adj' > /dev/null 2>&1; then
+      echo "containerdConfigPatches:"
+      echo "  - |-"
+      echo "    [plugins.\"io.containerd.grpc.v1.cri\"]"
+      echo "      restrict_oom_score_adj = true"
+    fi
   } > "$config"
+  cat "$config"
   local args=(create cluster --name "$CLUSTER" --config "$config" --wait 180s)
   if [ -n "$KIND_NODE_IMAGE" ]; then
     args+=(--image "$KIND_NODE_IMAGE")
@@ -181,8 +191,6 @@ create_cluster() {
 
 install_chart() {
   log "Loading $RUNTIME_IMAGE into the cluster"
-  docker image inspect "$RUNTIME_IMAGE" > /dev/null 2>&1 \
-    || fail "image $RUNTIME_IMAGE not found; run make runtime-image-build"
   "$KIND" load docker-image "$RUNTIME_IMAGE" --name "$CLUSTER"
 
   # registry/repository:tag
@@ -279,6 +287,8 @@ main() {
   for tool in docker "$KIND" "$KUBECTL" "$HELM"; do
     command -v "$tool" > /dev/null || fail "$tool not found"
   done
+  docker image inspect "$RUNTIME_IMAGE" > /dev/null 2>&1 \
+    || fail "image $RUNTIME_IMAGE not found; run make runtime-image-build"
   build_sab
   create_cluster
   install_chart
