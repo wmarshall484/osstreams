@@ -129,7 +129,7 @@ jobs:
       # engine, which sees the builder image loaded into it.
       - name: Set up Docker Buildx
         id: buildx
-        uses: docker/setup-buildx-action@v3
+        uses: docker/setup-buildx-action@v4
         with:
           use: false
 
@@ -137,7 +137,7 @@ jobs:
         id: builder
         continue-on-error: true
         timeout-minutes: 150
-        uses: docker/build-push-action@v6
+        uses: docker/build-push-action@v7
         with:
           builder: ${{ steps.buildx.outputs.name }}
           context: docker
@@ -153,7 +153,7 @@ jobs:
       - name: Build builder image (retry)
         if: steps.builder.outcome == 'failure'
         timeout-minutes: 150
-        uses: docker/build-push-action@v6
+        uses: docker/build-push-action@v7
         with:
           builder: ${{ steps.buildx.outputs.name }}
           context: docker
