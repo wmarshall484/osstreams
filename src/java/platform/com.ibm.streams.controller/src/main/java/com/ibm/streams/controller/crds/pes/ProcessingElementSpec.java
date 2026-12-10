@@ -103,7 +103,7 @@ public class ProcessingElementSpec implements KubernetesResource {
     /*
      * Misc.
      */
-    this.imagePullPolicy = "Always";
+    this.imagePullPolicy = null; // inherited from the job, then the instance default
     this.runtimeTraceLevel = "INFO";
     this.transportSecurityType = "none";
     this.resources =

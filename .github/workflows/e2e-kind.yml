@@ -1,0 +1,237 @@
+#
+# OSStreams on Kubernetes.
+#
+#  chart  lints the Helm chart (deploy/helm/osstreams) and validates what it
+#         renders against the Kubernetes 1.29 and 1.37 schemas
+#         (tests/helm/validate.sh).
+#  e2e    builds OSStreams (Release) in the modern builder image, the runtime
+#         image (make runtime-image-build) and runs tests/e2e/kind.sh on kind
+#         clusters of the oldest supported and of a current Kubernetes: the
+#         chart is installed, an SPL job is submitted, and its processing
+#         elements must run and pass tuples to each other. Diagnostics are
+#         uploaded when it fails.
+#
+# The builder image is built as in build.yml, with the same GitHub Actions
+# cache scope. Tools are pinned and checked against their sha256.
+#
+name: e2e-kind
+
+on:
+  push:
+    branches:
+      - modernization
+      - mod/k8s
+    paths-ignore:
+      - "docs/**"
+      - "**.md"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+defaults:
+  run:
+    shell: bash
+
+env:
+  KIND_VERSION: v0.33.0
+  KIND_SHA256: aee6151561422756b764a4ae28e7f44cda5af5a9eead3cc9985112b1de8d8e0d
+  KUBECTL_VERSION: v1.37.4
+  KUBECTL_SHA256: dbb78632a3ce9f64c5dbe98bf4200d3063ef67f806745cdf95caf0e1497f4ca8
+  HELM_VERSION: v4.3.3
+  HELM_SHA256: 6cdf79e68da335e67f615c89c9ff090ff4733dbfef5ee8fd5f93ffbdd7460656
+  KUBECONFORM_VERSION: v0.8.0
+  KUBECONFORM_SHA256: 9bc2bffbf71f261128533edaf912153948b7ff238f9a531ae6d34466ec287883
+  # kind node images: the oldest Kubernetes the chart supports, and kind's
+  # default for KIND_VERSION.
+  NODE_IMAGE_OLDEST: kindest/node:v1.29.14@sha256:8703bd94ee24e51b778d5556ae310c6c0fa67d761fae6379c8e0bb480e6fea29
+  NODE_IMAGE_CURRENT: kindest/node:v1.37.0@sha256:a1ed56cfb0e7b93589bdf97c8cd566405a265939e3620fc4f5de89adff580ae5
+
+jobs:
+  chart:
+    name: Helm chart lint and schema validation
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - name: Check out sources
+        uses: actions/checkout@v7
+
+      - name: Install helm and kubeconform
+        run: |
+          mkdir -p "$RUNNER_TEMP/bin" "$RUNNER_TEMP/dl"
+          cd "$RUNNER_TEMP/dl"
+          curl -fsSLo helm.tar.gz "https://get.helm.sh/helm-${HELM_VERSION}-linux-amd64.tar.gz"
+          echo "${HELM_SHA256}  helm.tar.gz" | sha256sum -c -
+          tar -xzf helm.tar.gz linux-amd64/helm
+          install -m 0755 linux-amd64/helm "$RUNNER_TEMP/bin/helm"
+          curl -fsSLo kubeconform.tar.gz \
+            "https://github.com/yannh/kubeconform/releases/download/${KUBECONFORM_VERSION}/kubeconform-linux-amd64.tar.gz"
+          echo "${KUBECONFORM_SHA256}  kubeconform.tar.gz" | sha256sum -c -
+          tar -xzf kubeconform.tar.gz kubeconform
+          install -m 0755 kubeconform "$RUNNER_TEMP/bin/kubeconform"
+          echo "$RUNNER_TEMP/bin" >> "$GITHUB_PATH"
+
+      - name: Validate the chart
+        run: |
+          python3 -c 'import yaml'
+          tests/helm/validate.sh
+
+  e2e:
+    name: kind end-to-end test
+    runs-on: ubuntu-24.04
+    timeout-minutes: 300
+    env:
+      BUILDER_IMAGE: docker.io/openstreams/streams-builder-modern:7.x86_64
+      RUNTIME_IMAGE: docker.io/openstreams/streams-runtime:7.x86_64.release
+      BUILD_TYPE: Release
+      DOCKER_RUN_ARGS: >-
+        -e "MAVEN_OPTS=-Dmaven.wagon.http.retryHandler.count=3"
+      MIN_FREE_GB: 40
+      LOG_DIR: build/ci-logs
+    steps:
+      - name: Free disk space
+        run: |
+          df -h /
+          avail_gb=$(df --output=avail -BG / | tail -n 1 | tr -dc '0-9')
+          if [ "$avail_gb" -lt "$MIN_FREE_GB" ]; then
+            echo "Only ${avail_gb} GB free, removing unused preinstalled toolchains"
+            sudo rm -rf \
+              /opt/ghc /usr/local/.ghcup \
+              /opt/hostedtoolcache/CodeQL \
+              /usr/local/lib/android \
+              /usr/local/share/boost \
+              /usr/local/share/chromium \
+              /usr/local/share/powershell \
+              /usr/share/dotnet \
+              /usr/share/swift
+            docker image prune --all --force > /dev/null
+            sudo apt-get clean
+            df -h /
+          fi
+
+      - name: Check out sources
+        uses: actions/checkout@v7
+
+      - name: Cache Maven repository
+        uses: actions/cache@v6
+        with:
+          path: ~/.m2/repository
+          key: m2-${{ runner.os }}-${{ hashFiles('**/pom.xml') }}
+          restore-keys: |
+            m2-${{ runner.os }}-
+
+      # A separate builder for the cached image build, so that the plain
+      # `docker build` of the runtime image below still uses the Docker
+      # engine, which sees the builder image loaded into it.
+      - name: Set up Docker Buildx
+        id: buildx
+        uses: docker/setup-buildx-action@v3
+        with:
+          use: false
+
+      - name: Build builder image
+        id: builder
+        continue-on-error: true
+        timeout-minutes: 150
+        uses: docker/build-push-action@v6
+        with:
+          builder: ${{ steps.buildx.outputs.name }}
+          context: docker
+          file: docker/images/builder-modern/Dockerfile
+          build-args: |
+            NPROC=4
+          tags: ${{ env.BUILDER_IMAGE }}
+          load: true
+          push: false
+          cache-from: type=gha,scope=builder-modern
+          cache-to: type=gha,scope=builder-modern,mode=max
+
+      - name: Build builder image (retry)
+        if: steps.builder.outcome == 'failure'
+        timeout-minutes: 150
+        uses: docker/build-push-action@v6
+        with:
+          builder: ${{ steps.buildx.outputs.name }}
+          context: docker
+          file: docker/images/builder-modern/Dockerfile
+          build-args: |
+            NPROC=4
+          tags: ${{ env.BUILDER_IMAGE }}
+          load: true
+          push: false
+          cache-from: type=gha,scope=builder-modern
+          cache-to: type=gha,scope=builder-modern,mode=max
+
+      # Maven Central answers shared CI runners with HTTP 429 at times; read it
+      # through Google's mirror (the container sees ~/.m2 through M2_DIR).
+      - name: Configure Maven mirror
+        run: |
+          mkdir -p ~/.m2
+          cp .github/maven-settings.xml ~/.m2/settings.xml
+
+      - name: Build platform and runtime
+        timeout-minutes: 200
+        run: |
+          mkdir -p "$LOG_DIR"
+          docker image inspect "$BUILDER_IMAGE" > /dev/null
+          make platform 2>&1 | tee "$LOG_DIR/platform.log"
+          make runtime 2>&1 | tee "$LOG_DIR/runtime.log"
+
+      - name: Build runtime image
+        timeout-minutes: 30
+        run: |
+          make runtime-image-build 2>&1 | tee "$LOG_DIR/runtime-image.log"
+          docker image ls "${RUNTIME_IMAGE%:*}"
+
+      - name: Install kind, kubectl and helm
+        run: |
+          mkdir -p "$RUNNER_TEMP/bin" "$RUNNER_TEMP/dl"
+          cd "$RUNNER_TEMP/dl"
+          curl -fsSLo kind \
+            "https://github.com/kubernetes-sigs/kind/releases/download/${KIND_VERSION}/kind-linux-amd64"
+          echo "${KIND_SHA256}  kind" | sha256sum -c -
+          curl -fsSLo kubectl "https://dl.k8s.io/release/${KUBECTL_VERSION}/bin/linux/amd64/kubectl"
+          echo "${KUBECTL_SHA256}  kubectl" | sha256sum -c -
+          curl -fsSLo helm.tar.gz "https://get.helm.sh/helm-${HELM_VERSION}-linux-amd64.tar.gz"
+          echo "${HELM_SHA256}  helm.tar.gz" | sha256sum -c -
+          tar -xzf helm.tar.gz linux-amd64/helm
+          install -m 0755 kind kubectl linux-amd64/helm "$RUNNER_TEMP/bin/"
+          echo "$RUNNER_TEMP/bin" >> "$GITHUB_PATH"
+
+      - name: End-to-end test, current Kubernetes
+        id: e2e-current
+        timeout-minutes: 30
+        env:
+          KIND_NODE_IMAGE: ${{ env.NODE_IMAGE_CURRENT }}
+          CLUSTER: e2e-current
+          ARTIFACTS: build/e2e/current
+        run: tests/e2e/kind.sh
+
+      - name: End-to-end test, oldest supported Kubernetes
+        if: ${{ !cancelled() && steps.e2e-current.conclusion != 'skipped' }}
+        timeout-minutes: 30
+        env:
+          KIND_NODE_IMAGE: ${{ env.NODE_IMAGE_OLDEST }}
+          CLUSTER: e2e-oldest
+          ARTIFACTS: build/e2e/oldest
+          # The bundle the first run compiled.
+          SAB: build/e2e/app/output/e2e.Main.sab
+        run: |
+          [ -f "$SAB" ] || unset SAB
+          tests/e2e/kind.sh
+
+      - name: Upload logs and diagnostics
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@v7
+        with:
+          name: e2e-kind
+          overwrite: true
+          if-no-files-found: warn
+          retention-days: 14
+          path: |
+            build/ci-logs/
+            build/e2e/
