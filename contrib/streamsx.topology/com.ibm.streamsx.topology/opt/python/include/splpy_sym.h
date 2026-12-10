@@ -420,6 +420,23 @@ extern "C" {
 #pragma weak PyErr_Clear = __spl_fi_PyErr_Clear
 #pragma weak PyErr_SetString = __spl_fi_PyErr_SetString
 
+/*
+ * Reference counting.
+ * OSStreams: since Python 3.8 Py_DECREF calls the function _Py_Dealloc
+ * when a count drops to zero (it was a macro before), so the operator
+ * libraries reference it and it needs a trampoline like the rest.
+ */
+#if PY_VERSION_HEX >= 0x03080000
+typedef void (*__splpy_dealloc_fp)(PyObject *);
+extern "C" {
+  static __splpy_dealloc_fp __spl_fp__Py_Dealloc;
+  static void __spl_fi__Py_Dealloc(PyObject * o) {
+     __spl_fp__Py_Dealloc(o);
+  }
+}
+#pragma weak _Py_Dealloc = __spl_fi__Py_Dealloc
+#endif
+
 
 #define __SPLFIX_EX(_CPPNAME, _NAME, _TYPE) \
      { \
@@ -504,6 +521,9 @@ class SplpySym {
      __SPLFIX(PyErr_Print, __splpy_v_v_fp);
      __SPLFIX(PyErr_Clear, __splpy_v_v_fp);
      __SPLFIX(PyErr_SetString, __splpy_ess_fp);
+#if PY_VERSION_HEX >= 0x03080000
+     __SPLFIX(_Py_Dealloc, __splpy_dealloc_fp);
+#endif
    }
 };
 

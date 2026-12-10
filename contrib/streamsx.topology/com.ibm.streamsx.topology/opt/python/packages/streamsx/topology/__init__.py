@@ -2,7 +2,7 @@
 # Licensed Materials - Property of IBM
 # Copyright IBM Corp. 2017
 
-"""
+r"""
 Python application support for IBM Streams.
 
 Overview

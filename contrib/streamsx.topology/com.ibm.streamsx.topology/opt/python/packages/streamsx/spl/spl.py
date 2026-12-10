@@ -1,7 +1,7 @@
 # coding=utf-8
 # Licensed Materials - Property of IBM
 # Copyright IBM Corp. 2015,2019
-"""
+r"""
 SPL Python primitive operators.
 
 ********
