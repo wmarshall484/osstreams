@@ -94,5 +94,6 @@ around them.
 | Modern toolchain image | 0 | in progress | Ubuntu 24.04 builder image with pinned, checksummed third-party sources. |
 | C++ port | 0 | planned | Build the C++ runtime and compiler with gcc 13 / C++17 on the modern image. |
 | Java 17 port | 0 | in progress | Build and test the Java modules with OpenJDK 17. |
+| Java dependencies | 0 | done | Controller on fabric8 kubernetes-client 7.9 and Kubernetes RBAC/apiextensions v1; dependencies without known critical or high advisories; no deprecated-for-removal API use; see [JAVA-DEPS.md](JAVA-DEPS.md). |
 | auto_ptr/Boost migration | 0 | planned | Replace `std::auto_ptr` (839 uses) and Boost thread/smart-pointer/bind/function uses with `std`. |
 | Sanitizer CI | 0 | planned | ASan/UBSan/TSan builds and tests in CI. |

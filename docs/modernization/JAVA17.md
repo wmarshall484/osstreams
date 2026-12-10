@@ -239,6 +239,9 @@ is ready.
 
 ## Follow-ups
 
+These, and the vulnerable dependencies below, are addressed in
+[JAVA-DEPS.md](JAVA-DEPS.md).
+
 - **fabric8 6.x**: the controller uses fabric8 4.11.1 (Kubernetes model of
   2020). Moving to 6.x is an API migration; the roadmap replaces the Java
   controller with a Go controller anyway.
