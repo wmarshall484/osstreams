@@ -9,17 +9,11 @@ import static com.ibm.streamsx.topology.internal.graph.GraphKeys.CFG_STREAMS_VER
 import static com.ibm.streamsx.topology.internal.gson.GsonUtilities.object;
 
 import java.io.File;
-import java.util.Collection;
-import java.util.Map;
 import java.util.concurrent.Future;
 import java.util.logging.Logger;
 
 import com.google.gson.JsonObject;
-import com.ibm.json.java.JSONArray;
-import com.ibm.json.java.JSONObject;
 import com.ibm.streams.operator.version.Product;
-import com.ibm.streamsx.topology.Topology;
-import com.ibm.streamsx.topology.context.ContextProperties;
 import com.ibm.streamsx.topology.context.remote.RemoteContext;
 import com.ibm.streamsx.topology.internal.graph.GraphKeys;
 import com.ibm.streamsx.topology.internal.streams.InvokeMakeToolkit;
@@ -32,7 +26,7 @@ import com.ibm.streamsx.topology.internal.streams.InvokeMakeToolkit;
  */
 public class ToolkitStreamsContext extends JSONStreamsContext<File> {
 
-	static final Logger trace = Topology.TOPOLOGY_LOGGER;
+	static final Logger trace = RemoteContext.REMOTE_LOGGER;
     
 	private final boolean keepToolkit;
 
@@ -79,28 +73,5 @@ public class ToolkitStreamsContext extends JSONStreamsContext<File> {
         // Invoke spl-make-toolkit 
         InvokeMakeToolkit imt = new InvokeMakeToolkit(deploy, toolkitRoot);
         imt.invoke();
-    }
-
-    protected void addConfigToJSON(JSONObject graphConfig, Map<String,Object> config) {
-        
-        for (String key : config.keySet()) {
-            Object value = config.get(key);
-            
-            if (key.equals(ContextProperties.SUBMISSION_PARAMS)) {
-                // value causes issues below and no need to add this to json
-                continue;
-            }
-            if (JSONObject.isValidObject(value)) {
-                graphConfig.put(key, value);
-                continue;
-            }
-            if (value instanceof Collection) {
-                JSONArray ja = new JSONArray();
-                @SuppressWarnings("unchecked")
-                Collection<Object> coll = (Collection<Object>) value;
-                ja.addAll(coll);
-                graphConfig.put(key, ja);            
-            }
-        }
     }
 }

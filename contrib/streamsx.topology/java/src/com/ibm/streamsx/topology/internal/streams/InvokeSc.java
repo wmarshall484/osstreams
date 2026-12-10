@@ -136,10 +136,10 @@ public class InvokeSc {
 
         ProcessBuilder pb = new ProcessBuilder(commands);
         
-        // Force the SPL application to use the Java provided by
-        // Streams to ensure the bundle is not dependent on the
-        // local JVM install path.
-        pb.environment().remove("JAVA_HOME");
+        // OSStreams has no bundled JVM: its SPL tools run Java from
+        // JAVA_HOME, so pass it on (defaulting to the running JVM).
+        if (System.getenv("JAVA_HOME") == null)
+            pb.environment().put("JAVA_HOME", System.getProperty("java.home"));
         
         // Set STREAMS_INSTALL in case it was overriden for compilation
         pb.environment().put("STREAMS_INSTALL", installDir);

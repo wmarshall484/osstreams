@@ -4,11 +4,9 @@
  */
 package com.ibm.streamsx.topology.context;
 
-import java.util.Map;
 import java.util.concurrent.Future;
 
 import com.google.gson.JsonObject;
-import com.ibm.streamsx.topology.Topology;
 
 /**
  * A {@code StreamsContext} provides the ability to turn
@@ -289,39 +287,6 @@ public interface StreamsContext<T> {
      * @return type of this context.
      */
     Type getType();
-    
-    /**
-     * Answers if this StreamsContext supports execution of the
-     * {@code topology}.
-     * @see Type#EMBEDDED
-     * @param topology Topology to evaluate.
-     * @return true if this context supports execution of the topology.
-     */
-    boolean isSupported(Topology topology);
-
-    /**
-     * Submit {@code topology} to this Streams context.
-     * @param topology Topology to be submitted.
-     * @return Future for the submission, see the descriptions for the {@link Type}
-     * returned by {@link #getType()} for details on what the encapsulated returned
-     * value represents.
-     * @throws Exception Exception submitting the topology.
-     */
-    Future<T> submit(Topology topology) throws Exception;
-
-    /**
-     * Submit {@code topology} to this Streams context with a specific configuration.
-     * @param topology Topology to be submitted.
-     * @param config Configuration to be used for the submission, may be modified by this method.
-     * @return Future for the submission, see the descriptions for the {@link Type}
-     * returned by {@link #getType()} for details on what the encapsulated returned
-     * value represents.
-     * @throws Exception Exception submitting the topology.
-     * 
-     * @see ContextProperties
-     */
-    Future<T> submit(Topology topology, Map<String, Object> config)
-            throws Exception;
     
     /**
      * Submit a topology} to this Streams context as a JSON object.

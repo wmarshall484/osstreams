@@ -4,7 +4,6 @@
  */
 package com.ibm.streamsx.topology.context;
 
-import com.ibm.streamsx.rest.StreamsConnection;
 
 /**
  * Properties that can be specified when submitting the topology to a context.
@@ -140,7 +139,7 @@ public interface ContextProperties {
      * Only supported for {@link StreamsContext.Type#DISTRIBUTED distributed}.
      * <P>
      * The value in the configuration map must be an instance of
-     * {@link com.ibm.streamsx.rest.Instance} obtained from
+     * {@code com.ibm.streamsx.rest.Instance} obtained from
      * {@link com.ibm.streamsx.rest.Instance#ofEndpoint(String, String, String, String, boolean) Instance.of_endpoint()}
      * and will be used for job submission.
      * </P>
@@ -170,7 +169,7 @@ public interface ContextProperties {
      * not occur. This is useful for test distributed instances or the IBM Streams
      * Quick Start edition where a self-signed certificate is used.
      * 
-     * If an {@link com.ibm.streamsx.rest.Instance} is passed in to a submission context using
+     * If an {@code com.ibm.streamsx.rest.Instance} is passed in to a submission context using
      * {@link #STREAMS_INSTANCE} then this value is ignored.
      * 
      * @since 1.11

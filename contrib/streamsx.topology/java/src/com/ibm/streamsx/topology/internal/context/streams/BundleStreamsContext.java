@@ -25,7 +25,6 @@ import java.util.logging.Logger;
 import com.google.gson.JsonArray;
 import com.google.gson.JsonElement;
 import com.google.gson.JsonObject;
-import com.ibm.streamsx.topology.Topology;
 import com.ibm.streamsx.topology.context.remote.RemoteContext;
 import com.ibm.streamsx.topology.internal.context.ToolkitStreamsContext;
 import com.ibm.streamsx.topology.internal.context.remote.SubmissionResultsKeys;
@@ -41,7 +40,7 @@ import com.ibm.streamsx.topology.internal.streams.InvokeSc;
  */
 public class BundleStreamsContext extends ToolkitStreamsContext {
 
-    static final Logger trace = Topology.TOPOLOGY_LOGGER;
+    static final Logger trace = RemoteContext.REMOTE_LOGGER;
 
     private final boolean standalone;
     private final boolean keepBundle;
