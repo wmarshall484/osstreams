@@ -92,7 +92,8 @@ public class JobSpec implements KubernetesResource {
     this.threadingModel = new ThreadingModelSpec(spec.threadingModel);
     if (spec.resources != null) {
       this.resources =
-          new ResourceRequirements(spec.resources.getLimits(), spec.resources.getRequests());
+          new ResourceRequirements(
+              new ArrayList<>(), spec.resources.getLimits(), spec.resources.getRequests());
     }
   }
 }

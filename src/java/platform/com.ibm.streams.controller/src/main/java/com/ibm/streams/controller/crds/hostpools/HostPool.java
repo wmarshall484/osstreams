@@ -16,11 +16,23 @@
 
 package com.ibm.streams.controller.crds.hostpools;
 
+import static com.ibm.streams.controller.crds.ICustomResourceCommons.STREAMS_CRD_GROUP;
+import static com.ibm.streams.controller.crds.ICustomResourceCommons.STREAMS_CRD_VERSION;
+
+import io.fabric8.kubernetes.api.model.Namespaced;
 import io.fabric8.kubernetes.client.CustomResource;
+import io.fabric8.kubernetes.model.annotation.Group;
+import io.fabric8.kubernetes.model.annotation.Kind;
+import io.fabric8.kubernetes.model.annotation.Plural;
+import io.fabric8.kubernetes.model.annotation.Singular;
+import io.fabric8.kubernetes.model.annotation.Version;
 
-public class HostPool extends CustomResource {
-
-  private HostPoolSpec spec;
+@Group(STREAMS_CRD_GROUP)
+@Version(STREAMS_CRD_VERSION)
+@Kind("HostPool")
+@Singular("streamshostpool")
+@Plural("streamshostpools")
+public class HostPool extends CustomResource<HostPoolSpec, Void> implements Namespaced {
 
   @Override
   public String toString() {
@@ -30,15 +42,7 @@ public class HostPool extends CustomResource {
         + ", metadata="
         + getMetadata()
         + ", spec="
-        + spec
+        + getSpec()
         + '}';
-  }
-
-  public HostPoolSpec getSpec() {
-    return spec;
-  }
-
-  public void setSpec(HostPoolSpec spec) {
-    this.spec = spec;
   }
 }

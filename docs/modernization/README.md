@@ -94,5 +94,6 @@ around them.
 | Modern toolchain image | 0 | done | Ubuntu 24.04 builder image `streams-builder-modern:7` with pinned, checksummed third-party sources (`docker/images/builder-modern`); the default `BUILDER_IMAGE` and the CI image. Runtime image `streams-runtime-modern:7` (`docker/images/runtime-modern`). |
 | C++ port | 0 | done (merged) | The C++ runtime and compiler build with gcc 13 / C++17 and `-Werror` on the modern image; same test results as the baseline (128 Java tests, 0 failed, 2 skipped; 42/42 ctest), hash values and parallel-region partitioning unchanged; +18% to +51% throughput on every benchmark from the compiler upgrade alone. See [PORT.md](PORT.md) and [BENCHMARKS.md](BENCHMARKS.md). |
 | Java 17 port | 0 | done (merged) | Maven reactor builds and tests on OpenJDK 17 (`--release 17`) with the same totals as the Java 8 baseline. See [JAVA17.md](JAVA17.md). |
+| Java dependencies | 0 | done | Controller on fabric8 kubernetes-client 7.9 and Kubernetes RBAC/apiextensions v1; dependencies without known critical or high advisories; no deprecated-for-removal API use; see [JAVA-DEPS.md](JAVA-DEPS.md). |
 | auto_ptr/Boost migration | 0 | planned | Replace `std::auto_ptr` (839 uses) and Boost thread/smart-pointer/bind/function uses with `std`. |
 | Sanitizer CI | 0 | planned | ASan/UBSan/TSan builds and tests in CI. |

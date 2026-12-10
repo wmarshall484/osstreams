@@ -16,11 +16,24 @@
 
 package com.ibm.streams.controller.crds.pes;
 
+import static com.ibm.streams.controller.crds.ICustomResourceCommons.STREAMS_CRD_GROUP;
+import static com.ibm.streams.controller.crds.ICustomResourceCommons.STREAMS_CRD_VERSION;
+
+import io.fabric8.kubernetes.api.model.Namespaced;
 import io.fabric8.kubernetes.client.CustomResource;
+import io.fabric8.kubernetes.model.annotation.Group;
+import io.fabric8.kubernetes.model.annotation.Kind;
+import io.fabric8.kubernetes.model.annotation.Plural;
+import io.fabric8.kubernetes.model.annotation.Singular;
+import io.fabric8.kubernetes.model.annotation.Version;
 
-public class ProcessingElement extends CustomResource {
-
-  private ProcessingElementSpec spec;
+@Group(STREAMS_CRD_GROUP)
+@Version(STREAMS_CRD_VERSION)
+@Kind("ProcessingElement")
+@Singular("streamspe")
+@Plural("streamspes")
+public class ProcessingElement extends CustomResource<ProcessingElementSpec, Void>
+    implements Namespaced {
 
   @Override
   public String toString() {
@@ -30,15 +43,7 @@ public class ProcessingElement extends CustomResource {
         + ", metadata="
         + getMetadata()
         + ", spec="
-        + spec
+        + getSpec()
         + '}';
-  }
-
-  public ProcessingElementSpec getSpec() {
-    return spec;
-  }
-
-  public void setSpec(ProcessingElementSpec spec) {
-    this.spec = spec;
   }
 }

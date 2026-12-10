@@ -20,51 +20,35 @@ import static org.junit.Assert.assertNotNull;
 import static org.junit.Assert.fail;
 
 import com.ibm.streams.controller.crds.cros.ConsistentRegionOperator;
-import com.ibm.streams.controller.crds.cros.ConsistentRegionOperatorFactory;
 import com.ibm.streams.controller.crds.cros.ConsistentRegionOperatorList;
-import com.ibm.streams.controller.crds.cros.DoneableConsistentRegionOperator;
 import com.ibm.streams.controller.crds.crs.ConsistentRegion;
-import com.ibm.streams.controller.crds.crs.ConsistentRegionFactory;
 import com.ibm.streams.controller.crds.crs.ConsistentRegionList;
-import com.ibm.streams.controller.crds.crs.DoneableConsistentRegion;
-import com.ibm.streams.controller.crds.exports.DoneableExport;
 import com.ibm.streams.controller.crds.exports.Export;
 import com.ibm.streams.controller.crds.exports.ExportController;
 import com.ibm.streams.controller.crds.exports.ExportCoordinator;
-import com.ibm.streams.controller.crds.exports.ExportFactory;
 import com.ibm.streams.controller.crds.exports.ExportList;
-import com.ibm.streams.controller.crds.hostpools.DoneableHostPool;
 import com.ibm.streams.controller.crds.hostpools.HostPool;
-import com.ibm.streams.controller.crds.hostpools.HostPoolFactory;
 import com.ibm.streams.controller.crds.hostpools.HostPoolList;
 import com.ibm.streams.controller.crds.hostpools.HostPoolStore;
-import com.ibm.streams.controller.crds.imports.DoneableImport;
 import com.ibm.streams.controller.crds.imports.Import;
 import com.ibm.streams.controller.crds.imports.ImportController;
 import com.ibm.streams.controller.crds.imports.ImportCoordinator;
-import com.ibm.streams.controller.crds.imports.ImportFactory;
 import com.ibm.streams.controller.crds.imports.ImportList;
-import com.ibm.streams.controller.crds.jobs.DoneableJob;
 import com.ibm.streams.controller.crds.jobs.EJobSubmissionStatus;
 import com.ibm.streams.controller.crds.jobs.Job;
 import com.ibm.streams.controller.crds.jobs.JobController;
-import com.ibm.streams.controller.crds.jobs.JobFactory;
 import com.ibm.streams.controller.crds.jobs.JobList;
 import com.ibm.streams.controller.crds.jobs.JobStore;
 import com.ibm.streams.controller.crds.jobs.fsm.JobStateMachine;
-import com.ibm.streams.controller.crds.pes.DoneableProcessingElement;
 import com.ibm.streams.controller.crds.pes.ProcessingElement;
-import com.ibm.streams.controller.crds.pes.ProcessingElementFactory;
 import com.ibm.streams.controller.crds.pes.ProcessingElementList;
 import com.ibm.streams.controller.crds.pes.ProcessingElementStore;
 import com.ibm.streams.controller.crds.pes.instance.ProcessingElementController;
 import com.ibm.streams.controller.crds.pes.instance.ProcessingElementCoordinator;
-import com.ibm.streams.controller.crds.prs.DoneableParallelRegion;
 import com.ibm.streams.controller.crds.prs.IParallelRegionCoordinator;
 import com.ibm.streams.controller.crds.prs.ParallelRegion;
 import com.ibm.streams.controller.crds.prs.ParallelRegionController;
 import com.ibm.streams.controller.crds.prs.ParallelRegionCoordinator;
-import com.ibm.streams.controller.crds.prs.ParallelRegionFactory;
 import com.ibm.streams.controller.crds.prs.ParallelRegionList;
 import com.ibm.streams.controller.crds.prs.ParallelRegionStore;
 import com.ibm.streams.controller.events.GenericEventQueueConsumer;
@@ -89,9 +73,6 @@ import com.ibm.streams.mock.server.KubernetesServer;
 import com.ibm.streams.utils.Probe;
 import io.fabric8.kubernetes.api.model.ConfigMap;
 import io.fabric8.kubernetes.api.model.ConfigMapList;
-import io.fabric8.kubernetes.api.model.DoneableConfigMap;
-import io.fabric8.kubernetes.api.model.DoneablePod;
-import io.fabric8.kubernetes.api.model.DoneableService;
 import io.fabric8.kubernetes.api.model.Pod;
 import io.fabric8.kubernetes.api.model.PodList;
 import io.fabric8.kubernetes.api.model.Service;
@@ -102,10 +83,8 @@ import io.fabric8.kubernetes.client.dsl.NonNamespaceOperation;
 import io.fabric8.kubernetes.client.dsl.PodResource;
 import io.fabric8.kubernetes.client.dsl.Resource;
 import io.fabric8.kubernetes.client.dsl.ServiceResource;
-import io.fabric8.kubernetes.client.dsl.base.CustomResourceDefinitionContext;
+import io.fabric8.kubernetes.client.dsl.internal.VersionUsageUtils;
 import io.fabric8.kubernetes.client.dsl.internal.WatchHTTPManager;
-import io.fabric8.kubernetes.client.internal.VersionUsageUtils;
-import io.fabric8.kubernetes.client.server.mock.KubernetesAttributesExtractor;
 import java.io.IOException;
 import java.math.BigInteger;
 import java.time.Instant;
@@ -146,7 +125,6 @@ public class MockResource extends MockResourceBase {
     LogManager.getLogger(JobController.class).setLevel(Level.DEBUG);
     LogManager.getLogger(JobLauncher.class).setLevel(Level.DEBUG);
     LogManager.getLogger(JobStateMachine.class).setLevel(Level.DEBUG);
-    LogManager.getLogger(KubernetesAttributesExtractor.class).setLevel(Level.OFF);
     LogManager.getLogger(KubernetesServer.class).setLevel(Level.INFO);
     LogManager.getLogger(ParallelRegionController.class).setLevel(Level.DEBUG);
     LogManager.getLogger(ParallelRegionCoordinator.class).setLevel(Level.DEBUG);
@@ -165,25 +143,10 @@ public class MockResource extends MockResourceBase {
   private KubernetesServer server;
   private KubernetesClient client;
 
-  private CustomResourceDefinitionContext crContext;
-  private CustomResourceDefinitionContext croContext;
-  private CustomResourceDefinitionContext expContext;
-  private CustomResourceDefinitionContext hpContext;
-  private CustomResourceDefinitionContext impContext;
-  private CustomResourceDefinitionContext jobContext;
-  private CustomResourceDefinitionContext peContext;
-  private CustomResourceDefinitionContext prContext;
-
   private StreamsInstance instance;
 
-  private CustomResourceDefinitionContext loadAndCreateCustomResourceContext(
-      String fn, String name) {
-    client.customResourceDefinitions().load(CRDS_PATH + fn).create();
-    return client.customResourceDefinitions().list().getItems().stream()
-        .filter(e -> e.getMetadata().getName().equals(name))
-        .findAny()
-        .map(CustomResourceDefinitionContext::fromCrd)
-        .orElseThrow(AssertionError::new);
+  private void loadAndCreateCustomResourceDefinition(String fn) {
+    client.apiextensions().v1().customResourceDefinitions().load(CRDS_PATH + fn).create();
   }
 
   @Override
@@ -203,29 +166,14 @@ public class MockResource extends MockResourceBase {
     /*
      * Add the CRDs.
      */
-    crContext =
-        loadAndCreateCustomResourceContext(
-            "streams-cr.yaml", ConsistentRegionFactory.STREAMS_CR_CRD_NAME);
-    croContext =
-        loadAndCreateCustomResourceContext(
-            "streams-cro.yaml", ConsistentRegionOperatorFactory.STREAMS_CRO_CRD_NAME);
-    expContext =
-        loadAndCreateCustomResourceContext(
-            "streams-export.yaml", ExportFactory.STREAMS_EXPORT_CRD_NAME);
-    hpContext =
-        loadAndCreateCustomResourceContext(
-            "streams-hostpool.yaml", HostPoolFactory.STREAMS_HOSTPOOL_CRD_NAME);
-    impContext =
-        loadAndCreateCustomResourceContext(
-            "streams-import.yaml", ImportFactory.STREAMS_IMPORT_CRD_NAME);
-    jobContext =
-        loadAndCreateCustomResourceContext("streams-job.yaml", JobFactory.STREAMS_JOB_CRD_NAME);
-    peContext =
-        loadAndCreateCustomResourceContext(
-            "streams-pe.yaml", ProcessingElementFactory.STREAMS_PE_CRD_NAME);
-    prContext =
-        loadAndCreateCustomResourceContext(
-            "streams-pr.yaml", ParallelRegionFactory.STREAMS_HOSTPOOL_CRD_NAME);
+    loadAndCreateCustomResourceDefinition("streams-cr.yaml");
+    loadAndCreateCustomResourceDefinition("streams-cro.yaml");
+    loadAndCreateCustomResourceDefinition("streams-export.yaml");
+    loadAndCreateCustomResourceDefinition("streams-hostpool.yaml");
+    loadAndCreateCustomResourceDefinition("streams-import.yaml");
+    loadAndCreateCustomResourceDefinition("streams-job.yaml");
+    loadAndCreateCustomResourceDefinition("streams-pe.yaml");
+    loadAndCreateCustomResourceDefinition("streams-pr.yaml");
     /*
      * Create the instance.
      */
@@ -266,116 +214,74 @@ public class MockResource extends MockResourceBase {
     System.gc();
   }
 
-  public NonNamespaceOperation<Export, ExportList, DoneableExport, Resource<Export, DoneableExport>>
-      getExportClient() {
+  public NonNamespaceOperation<Export, ExportList, Resource<Export>> getExportClient() {
     assertNotNull(client);
-    return client
-        .customResources(expContext, Export.class, ExportList.class, DoneableExport.class)
-        .inNamespace(KUBE_NAMESPACE);
+    return client.resources(Export.class, ExportList.class).inNamespace(KUBE_NAMESPACE);
   }
 
-  public NonNamespaceOperation<Import, ImportList, DoneableImport, Resource<Import, DoneableImport>>
-      getImportClient() {
+  public NonNamespaceOperation<Import, ImportList, Resource<Import>> getImportClient() {
     assertNotNull(client);
-    return client
-        .customResources(impContext, Import.class, ImportList.class, DoneableImport.class)
-        .inNamespace(KUBE_NAMESPACE);
+    return client.resources(Import.class, ImportList.class).inNamespace(KUBE_NAMESPACE);
   }
 
-  public NonNamespaceOperation<
-          HostPool, HostPoolList, DoneableHostPool, Resource<HostPool, DoneableHostPool>>
-      getHostPoolClient() {
+  public NonNamespaceOperation<HostPool, HostPoolList, Resource<HostPool>> getHostPoolClient() {
     assertNotNull(client);
-    return client
-        .customResources(hpContext, HostPool.class, HostPoolList.class, DoneableHostPool.class)
-        .inNamespace(KUBE_NAMESPACE);
+    return client.resources(HostPool.class, HostPoolList.class).inNamespace(KUBE_NAMESPACE);
   }
 
-  public NonNamespaceOperation<
-          ParallelRegion,
-          ParallelRegionList,
-          DoneableParallelRegion,
-          Resource<ParallelRegion, DoneableParallelRegion>>
+  public NonNamespaceOperation<ParallelRegion, ParallelRegionList, Resource<ParallelRegion>>
       getParallelRegionClient() {
     assertNotNull(client);
     return client
-        .customResources(
-            prContext, ParallelRegion.class, ParallelRegionList.class, DoneableParallelRegion.class)
+        .resources(ParallelRegion.class, ParallelRegionList.class)
         .inNamespace(KUBE_NAMESPACE);
   }
 
-  public NonNamespaceOperation<Job, JobList, DoneableJob, Resource<Job, DoneableJob>>
-      getJobClient() {
+  public NonNamespaceOperation<Job, JobList, Resource<Job>> getJobClient() {
     assertNotNull(client);
-    return client
-        .customResources(jobContext, Job.class, JobList.class, DoneableJob.class)
-        .inNamespace(KUBE_NAMESPACE);
+    return client.resources(Job.class, JobList.class).inNamespace(KUBE_NAMESPACE);
   }
 
   public NonNamespaceOperation<
-          ProcessingElement,
-          ProcessingElementList,
-          DoneableProcessingElement,
-          Resource<ProcessingElement, DoneableProcessingElement>>
+          ProcessingElement, ProcessingElementList, Resource<ProcessingElement>>
       getPeClient() {
     assertNotNull(client);
     return client
-        .customResources(
-            peContext,
-            ProcessingElement.class,
-            ProcessingElementList.class,
-            DoneableProcessingElement.class)
+        .resources(ProcessingElement.class, ProcessingElementList.class)
         .inNamespace(KUBE_NAMESPACE);
   }
 
-  public NonNamespaceOperation<
-          ConsistentRegion,
-          ConsistentRegionList,
-          DoneableConsistentRegion,
-          Resource<ConsistentRegion, DoneableConsistentRegion>>
+  public NonNamespaceOperation<ConsistentRegion, ConsistentRegionList, Resource<ConsistentRegion>>
       getCRClient() {
     assertNotNull(client);
     return client
-        .customResources(
-            crContext,
-            ConsistentRegion.class,
-            ConsistentRegionList.class,
-            DoneableConsistentRegion.class)
+        .resources(ConsistentRegion.class, ConsistentRegionList.class)
         .inNamespace(KUBE_NAMESPACE);
   }
 
   public NonNamespaceOperation<
           ConsistentRegionOperator,
           ConsistentRegionOperatorList,
-          DoneableConsistentRegionOperator,
-          Resource<ConsistentRegionOperator, DoneableConsistentRegionOperator>>
+          Resource<ConsistentRegionOperator>>
       getCROClient() {
     assertNotNull(client);
     return client
-        .customResources(
-            croContext,
-            ConsistentRegionOperator.class,
-            ConsistentRegionOperatorList.class,
-            DoneableConsistentRegionOperator.class)
+        .resources(ConsistentRegionOperator.class, ConsistentRegionOperatorList.class)
         .inNamespace(KUBE_NAMESPACE);
   }
 
-  public NonNamespaceOperation<Pod, PodList, DoneablePod, PodResource<Pod, DoneablePod>>
-      getPodClient() {
+  public NonNamespaceOperation<Pod, PodList, PodResource> getPodClient() {
     assertNotNull(client);
     return client.pods().inNamespace(KUBE_NAMESPACE);
   }
 
-  private NonNamespaceOperation<
-          ConfigMap, ConfigMapList, DoneableConfigMap, Resource<ConfigMap, DoneableConfigMap>>
+  private NonNamespaceOperation<ConfigMap, ConfigMapList, Resource<ConfigMap>>
       getConfigMapClient() {
     assertNotNull(client);
     return client.configMaps().inNamespace(KUBE_NAMESPACE);
   }
 
-  public NonNamespaceOperation<
-          Service, ServiceList, DoneableService, ServiceResource<Service, DoneableService>>
-      getServiceClient() {
+  public NonNamespaceOperation<Service, ServiceList, ServiceResource<Service>> getServiceClient() {
     assertNotNull(client);
     return client.services().inNamespace(KUBE_NAMESPACE);
   }

@@ -126,27 +126,27 @@ public class RenderingDescriptor {
   public static final Hashtable<Integer, Font> FONTS_BOLD =
       new Hashtable<Integer, Font>() {
         {
-          put(new Integer(4), new Font(Font.SANS_SERIF, Font.BOLD, 4));
-          put(new Integer(5), new Font(Font.SANS_SERIF, Font.BOLD, 5));
-          put(new Integer(6), new Font(Font.SANS_SERIF, Font.BOLD, 6));
-          put(new Integer(7), new Font(Font.SANS_SERIF, Font.BOLD, 7));
-          put(new Integer(8), FONT_BOLD_DEFAULT);
-          put(new Integer(9), new Font(Font.SANS_SERIF, Font.BOLD, 9));
-          put(new Integer(10), new Font(Font.SANS_SERIF, Font.BOLD, 10));
-          put(new Integer(11), new Font(Font.SANS_SERIF, Font.BOLD, 11));
-          put(new Integer(12), new Font(Font.SANS_SERIF, Font.BOLD, 12));
-          put(new Integer(13), new Font(Font.SANS_SERIF, Font.BOLD, 13));
-          put(new Integer(14), new Font(Font.SANS_SERIF, Font.BOLD, 14));
-          put(new Integer(15), new Font(Font.SANS_SERIF, Font.BOLD, 15));
-          put(new Integer(16), new Font(Font.SANS_SERIF, Font.BOLD, 16));
-          put(new Integer(17), new Font(Font.SANS_SERIF, Font.BOLD, 17));
-          put(new Integer(18), new Font(Font.SANS_SERIF, Font.BOLD, 18));
-          put(new Integer(19), new Font(Font.SANS_SERIF, Font.BOLD, 19));
-          put(new Integer(20), new Font(Font.SANS_SERIF, Font.BOLD, 20));
-          put(new Integer(21), new Font(Font.SANS_SERIF, Font.BOLD, 21));
-          put(new Integer(22), new Font(Font.SANS_SERIF, Font.BOLD, 22));
-          put(new Integer(23), new Font(Font.SANS_SERIF, Font.BOLD, 23));
-          put(new Integer(24), new Font(Font.SANS_SERIF, Font.BOLD, 24));
+          put(Integer.valueOf(4), new Font(Font.SANS_SERIF, Font.BOLD, 4));
+          put(Integer.valueOf(5), new Font(Font.SANS_SERIF, Font.BOLD, 5));
+          put(Integer.valueOf(6), new Font(Font.SANS_SERIF, Font.BOLD, 6));
+          put(Integer.valueOf(7), new Font(Font.SANS_SERIF, Font.BOLD, 7));
+          put(Integer.valueOf(8), FONT_BOLD_DEFAULT);
+          put(Integer.valueOf(9), new Font(Font.SANS_SERIF, Font.BOLD, 9));
+          put(Integer.valueOf(10), new Font(Font.SANS_SERIF, Font.BOLD, 10));
+          put(Integer.valueOf(11), new Font(Font.SANS_SERIF, Font.BOLD, 11));
+          put(Integer.valueOf(12), new Font(Font.SANS_SERIF, Font.BOLD, 12));
+          put(Integer.valueOf(13), new Font(Font.SANS_SERIF, Font.BOLD, 13));
+          put(Integer.valueOf(14), new Font(Font.SANS_SERIF, Font.BOLD, 14));
+          put(Integer.valueOf(15), new Font(Font.SANS_SERIF, Font.BOLD, 15));
+          put(Integer.valueOf(16), new Font(Font.SANS_SERIF, Font.BOLD, 16));
+          put(Integer.valueOf(17), new Font(Font.SANS_SERIF, Font.BOLD, 17));
+          put(Integer.valueOf(18), new Font(Font.SANS_SERIF, Font.BOLD, 18));
+          put(Integer.valueOf(19), new Font(Font.SANS_SERIF, Font.BOLD, 19));
+          put(Integer.valueOf(20), new Font(Font.SANS_SERIF, Font.BOLD, 20));
+          put(Integer.valueOf(21), new Font(Font.SANS_SERIF, Font.BOLD, 21));
+          put(Integer.valueOf(22), new Font(Font.SANS_SERIF, Font.BOLD, 22));
+          put(Integer.valueOf(23), new Font(Font.SANS_SERIF, Font.BOLD, 23));
+          put(Integer.valueOf(24), new Font(Font.SANS_SERIF, Font.BOLD, 24));
         }
       };
 
@@ -156,27 +156,27 @@ public class RenderingDescriptor {
   public static final Hashtable<Integer, Font> FONTS_PLAIN =
       new Hashtable<Integer, Font>() {
         {
-          put(new Integer(4), new Font(Font.SANS_SERIF, Font.PLAIN, 4));
-          put(new Integer(5), new Font(Font.SANS_SERIF, Font.PLAIN, 5));
-          put(new Integer(6), new Font(Font.SANS_SERIF, Font.PLAIN, 6));
-          put(new Integer(7), new Font(Font.SANS_SERIF, Font.PLAIN, 7));
-          put(new Integer(8), FONT_PLAIN_DEFAULT);
-          put(new Integer(9), new Font(Font.SANS_SERIF, Font.PLAIN, 9));
-          put(new Integer(10), new Font(Font.SANS_SERIF, Font.PLAIN, 10));
-          put(new Integer(11), new Font(Font.SANS_SERIF, Font.PLAIN, 11));
-          put(new Integer(12), new Font(Font.SANS_SERIF, Font.PLAIN, 12));
-          put(new Integer(13), new Font(Font.SANS_SERIF, Font.PLAIN, 13));
-          put(new Integer(14), new Font(Font.SANS_SERIF, Font.PLAIN, 14));
-          put(new Integer(15), new Font(Font.SANS_SERIF, Font.PLAIN, 15));
-          put(new Integer(16), new Font(Font.SANS_SERIF, Font.PLAIN, 16));
-          put(new Integer(17), new Font(Font.SANS_SERIF, Font.PLAIN, 17));
-          put(new Integer(18), new Font(Font.SANS_SERIF, Font.PLAIN, 18));
-          put(new Integer(19), new Font(Font.SANS_SERIF, Font.PLAIN, 19));
-          put(new Integer(20), new Font(Font.SANS_SERIF, Font.PLAIN, 20));
-          put(new Integer(21), new Font(Font.SANS_SERIF, Font.PLAIN, 21));
-          put(new Integer(22), new Font(Font.SANS_SERIF, Font.PLAIN, 22));
-          put(new Integer(23), new Font(Font.SANS_SERIF, Font.PLAIN, 23));
-          put(new Integer(24), new Font(Font.SANS_SERIF, Font.PLAIN, 24));
+          put(Integer.valueOf(4), new Font(Font.SANS_SERIF, Font.PLAIN, 4));
+          put(Integer.valueOf(5), new Font(Font.SANS_SERIF, Font.PLAIN, 5));
+          put(Integer.valueOf(6), new Font(Font.SANS_SERIF, Font.PLAIN, 6));
+          put(Integer.valueOf(7), new Font(Font.SANS_SERIF, Font.PLAIN, 7));
+          put(Integer.valueOf(8), FONT_PLAIN_DEFAULT);
+          put(Integer.valueOf(9), new Font(Font.SANS_SERIF, Font.PLAIN, 9));
+          put(Integer.valueOf(10), new Font(Font.SANS_SERIF, Font.PLAIN, 10));
+          put(Integer.valueOf(11), new Font(Font.SANS_SERIF, Font.PLAIN, 11));
+          put(Integer.valueOf(12), new Font(Font.SANS_SERIF, Font.PLAIN, 12));
+          put(Integer.valueOf(13), new Font(Font.SANS_SERIF, Font.PLAIN, 13));
+          put(Integer.valueOf(14), new Font(Font.SANS_SERIF, Font.PLAIN, 14));
+          put(Integer.valueOf(15), new Font(Font.SANS_SERIF, Font.PLAIN, 15));
+          put(Integer.valueOf(16), new Font(Font.SANS_SERIF, Font.PLAIN, 16));
+          put(Integer.valueOf(17), new Font(Font.SANS_SERIF, Font.PLAIN, 17));
+          put(Integer.valueOf(18), new Font(Font.SANS_SERIF, Font.PLAIN, 18));
+          put(Integer.valueOf(19), new Font(Font.SANS_SERIF, Font.PLAIN, 19));
+          put(Integer.valueOf(20), new Font(Font.SANS_SERIF, Font.PLAIN, 20));
+          put(Integer.valueOf(21), new Font(Font.SANS_SERIF, Font.PLAIN, 21));
+          put(Integer.valueOf(22), new Font(Font.SANS_SERIF, Font.PLAIN, 22));
+          put(Integer.valueOf(23), new Font(Font.SANS_SERIF, Font.PLAIN, 23));
+          put(Integer.valueOf(24), new Font(Font.SANS_SERIF, Font.PLAIN, 24));
         }
       };
 
@@ -198,7 +198,7 @@ public class RenderingDescriptor {
 
     // Make the font scale a bit slower than the zoom
     double fontFactorOfZoom = 0.7;
-    int fontSize = new Double(zoom * fontFactorOfZoom * fontSizeDefault).intValue();
+    int fontSize = (int) (zoom * fontFactorOfZoom * fontSizeDefault);
     // Make sure it is at least the minimum
     if (fontSize < fontSizeMinimum) {
       fontSize = fontSizeMinimum;
@@ -208,7 +208,7 @@ public class RenderingDescriptor {
       fontSize = fontSizeMaximum;
     }
 
-    Integer key = new Integer(fontSize);
+    Integer key = Integer.valueOf(fontSize);
     Font font = FONTS_BOLD.get(key);
     if (font == null) {
       font = FONT_BOLD_DEFAULT;
@@ -221,7 +221,7 @@ public class RenderingDescriptor {
 
     // Make the font scale a bit slower than the zoom
     double fontFactorOfZoom = 0.6;
-    int fontSize = new Double(zoom * fontFactorOfZoom * fontSizeDefault).intValue();
+    int fontSize = (int) (zoom * fontFactorOfZoom * fontSizeDefault);
     // Make sure it is at least the minimum
     if (fontSize < fontSizeMinimum) {
       fontSize = fontSizeMinimum;
@@ -231,7 +231,7 @@ public class RenderingDescriptor {
       fontSize = fontSizeMaximum;
     }
 
-    Integer key = new Integer(fontSize);
+    Integer key = Integer.valueOf(fontSize);
     Font font = FONTS_PLAIN.get(key);
     if (font == null) {
       font = FONT_PLAIN_DEFAULT;
@@ -258,7 +258,7 @@ public class RenderingDescriptor {
 
   public static int getMargin(double zoom) {
 
-    int margin = new Double(zoom * marginDefault).intValue();
+    int margin = (int) (zoom * marginDefault);
     // Make sure it is at least the minimum
     if (margin < marginMinimum) {
       margin = marginMinimum;

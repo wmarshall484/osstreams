@@ -214,7 +214,7 @@ public class ToolkitManager {
             new Message(Key.CDISP7017E, (Object[]) args).getLocalizedMessageAndPrefix();
         throw new IllegalArgumentException(message);
       }
-      String value = toolkitUriIndexMap.get(new Integer(uriIndex));
+      String value = toolkitUriIndexMap.get(Integer.valueOf(uriIndex));
       if (value == null) {
         String[] args = {toolkitModel.getName(), uriIndex + ""};
         String message =
@@ -1001,7 +1001,7 @@ public class ToolkitManager {
     if (uriList == null) return toolkit;
     toolkit.toolkitUriIndexMap = new HashMap<Integer, String>();
     for (UriType uri : uriList) {
-      toolkit.toolkitUriIndexMap.put(new Integer(uri.getIndex()), uri.getValue());
+      toolkit.toolkitUriIndexMap.put(Integer.valueOf(uri.getIndex()), uri.getValue());
     }
 
     // Add the toolkit to the collection of all toolkit artifacts that can be

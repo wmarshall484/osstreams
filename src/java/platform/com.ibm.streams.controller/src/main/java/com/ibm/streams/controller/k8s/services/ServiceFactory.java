@@ -302,7 +302,7 @@ public class ServiceFactory {
      * Create the pod.
      */
     LOGGER.debug("ADD {}", meta.getName());
-    client.services().inNamespace(ns).create(svc);
+    client.services().inNamespace(ns).resource(svc).create();
   }
 
   /*
