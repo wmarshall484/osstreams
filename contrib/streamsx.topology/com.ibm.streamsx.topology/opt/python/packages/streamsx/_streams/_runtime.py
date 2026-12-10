@@ -5,7 +5,7 @@
 import inspect
 import logging
 import os
-import pkg_resources
+import importlib.metadata
 import sys
 import streamsx
 from pkgutil import extend_path
@@ -18,7 +18,6 @@ def _add_to_sys_path(dir_):
     if os.path.isdir(dir_) and dir_ not in sys.path and os.listdir(dir_):
         _TRACE.debug('Inserting as first entry to sys.path: %s', dir_)
         sys.path.insert(0, dir_)
-        pkg_resources.working_set.add_entry(dir_)
         # In case a streamsx module (e.g. streamsx.bm) 
         # is included in the additional code
         if os.path.isdir(os.path.join(dir_, 'streamsx')):
@@ -65,11 +64,10 @@ class _Setup(object):
             return
 
         _TRACE.info('sys.path: %s', str(sys.path))
-        dists = list(pkg_resources.working_set)
-        dists.sort(key=lambda d : d.key)
+        dists = sorted((d.metadata['Name'] or '', d.version) for d in importlib.metadata.distributions())
         _TRACE.info('*** Python packages ***')
-        for pkg_ in dists:
-            _TRACE.info(repr(pkg_))
+        for name, version in dists:
+            _TRACE.info('%s %s', name, version)
         _TRACE.info('*** End Python packages ***')
 
 

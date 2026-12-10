@@ -312,7 +312,7 @@ import time
 import inspect
 import logging
 import datetime
-import pkg_resources
+import re
 import warnings
 from enum import Enum
 
@@ -901,8 +901,11 @@ class Topology(object):
         """
         self._pip_packages.append(str(requirement))
         if name is None:
-            pr = pkg_resources.Requirement.parse(requirement)
-            self.exclude_packages.add(pr.project_name)
+            # Project name of a requirement specifier (PEP 508).
+            m = re.match(r'\s*([A-Za-z0-9][A-Za-z0-9._-]*)', str(requirement))
+            if not m:
+                raise ValueError("Invalid requirement: " + str(requirement))
+            self.exclude_packages.add(m.group(1))
         else:
             self.exclude_packages.add(name)
 

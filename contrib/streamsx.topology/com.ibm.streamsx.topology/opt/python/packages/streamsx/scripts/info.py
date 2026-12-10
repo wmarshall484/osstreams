@@ -5,7 +5,7 @@
 import sys
 import os
 import argparse
-import pkg_resources
+import importlib.metadata
 import streamsx._streams._version
 import streamsx.topology.context
 
@@ -17,10 +17,13 @@ def main(args=None):
     """
     _parse_args(args)
     streamsx._streams._version._mismatch_check('streamsx.topology.context')
-    srp = pkg_resources.working_set.find(pkg_resources.Requirement.parse('streamsx'))
-    if srp is not None:
-        srv = srp.parsed_version
-        location = srp.location
+    try:
+        dist = importlib.metadata.distribution('streamsx')
+    except importlib.metadata.PackageNotFoundError:
+        dist = None
+    if dist is not None:
+        srv = dist.version
+        location = str(dist.locate_file(''))
         spkg = 'package'
     else:
         srv = streamsx._streams._version.__version__

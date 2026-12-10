@@ -5,6 +5,13 @@
 
 Context for submission and build of topologies.
 
+On OSStreams a topology is built into an SPL application with the
+SPL compiler (``sc``) of the local install (environment variable
+``STREAMS_INSTALL``) and run standalone (:py:const:`~ContextTypes.STANDALONE`),
+or built into an application bundle (:py:const:`~ContextTypes.BUNDLE`) that
+runs on Kubernetes. OSStreams has no Streams instance, REST API or
+build service, so the contexts that submit to one are not supported.
+
 """
 
 __all__ = ['ContextTypes', 'ConfigParams', 'JobConfig', 'SubmissionResult', 'submit', 'build', 'run']
@@ -24,10 +31,7 @@ import copy
 import time
 import warnings
 
-import streamsx.rest
-import streamsx.rest_primitives
 import streamsx._streams._version
-import urllib.parse as up
 
 __version__ = streamsx._streams._version.__version__
 
@@ -43,22 +47,17 @@ def submit(ctxtype, graph, config=None, username=None, password=None):
     """
     Submits a `Topology` (application) using the specified context type.
 
-    Used to submit an application for compilation into a Streams application and
-    execution within an Streaming Analytics service or IBM Streams instance.
+    Used to compile an application into a Streams application bundle and
+    optionally execute it standalone.
 
     `ctxtype` defines how the application will be submitted, see :py:class:`ContextTypes`.
-
-    The parameters `username` and `password` are only required when submitting to an
-    IBM Streams instance and it is required to access the Streams REST API from the
-    code performing the submit. Accessing data from views created by
-    :py:meth:`~streamsx.topology.topology.Stream.view` requires access to the Streams REST API.
 
     Args:
         ctxtype(str): Type of context the application will be submitted to. A value from :py:class:`ContextTypes`.
         graph(Topology): The application topology to be submitted.
         config(dict): Configuration for the submission, augmented with values such as a :py:class:`JobConfig` or keys from :py:class:`ConfigParams`.
-        username(str): Deprecated: Username for the Streams REST api. Use environment variable ``STREAMS_USERNAME`` if using user-password authentication.
-        password(str): Deprecated: Password for `username`. Use environment variable ``STREAMS_PASSWORD`` if using user-password authentication.
+        username(str): Ignored (Streams REST API credentials, not used by OSStreams).
+        password(str): Ignored (Streams REST API credentials, not used by OSStreams).
 
     Returns:
         SubmissionResult: Result of the submission. Content depends on :py:class:`ContextTypes`
@@ -71,9 +70,9 @@ def submit(ctxtype, graph, config=None, username=None, password=None):
         raise ValueError("Topology {0} does not contain any streams.".format(graph.topology.name))
 
     if username or password:
-        warnings.warn("Use environment variables STREAMS_USERNAME and STREAMS_PASSWORD", DeprecationWarning, stacklevel=2)
+        warnings.warn("username and password are ignored: OSStreams has no Streams REST API", DeprecationWarning, stacklevel=2)
 
-    context_submitter = _SubmitContextFactory(graph, config, username, password).get_submit_context(ctxtype)
+    context_submitter = _SubmitContextFactory(graph, config).get_submit_context(ctxtype)
     sr = SubmissionResult(context_submitter.submit())
     sr._submitter = context_submitter
     return sr
@@ -85,13 +84,13 @@ def build(topology, config=None, dest=None, verify=None):
     Builds a topology using :py:func:`submit` with context type :py:const:`~ContextTypes.BUNDLE`. The result is a sab file on the local file system along
     with a job config overlay file matching the application.
 
-    The build uses a build service or a local install, see :py:const:`~ContextTypes.BUNDLE` for details.
+    The build uses the SPL compiler of the local OSStreams install, see :py:const:`~ContextTypes.BUNDLE` for details.
 
     Args:
         topology(Topology): Application topology to be built.
         config(dict): Configuration for the build.
         dest(str): Destination directory for the sab and JCO files. Default is context specific.
-        verify: SSL verification used by requests when using a build service. Defaults to enabling SSL verification.
+        verify: Ignored (SSL verification of a build service, not used by OSStreams).
 
     Returns:
         3-element tuple containing
@@ -100,13 +99,9 @@ def build(topology, config=None, dest=None, verify=None):
         - **jco_path** (*str*): path to file containing the job config overlay for the application or ``None`` if not created.
         - **result** (*SubmissionResult*): value returned from ``submit``.
 
-    .. seealso:: :py:const:`~ContextTypes.BUNDLE` for details on how to configure the build service to use.
+    .. seealso:: :py:const:`~ContextTypes.BUNDLE`
     .. versionadded:: 1.14
     """
-    if verify is not None:
-        config = config.copy() if config else dict()
-        config[ConfigParams.SSL_VERIFY] = verify
-
     sr = submit(ContextTypes.BUNDLE, topology, config=config)
     if 'bundlePath' in sr:
         if dest:
@@ -182,62 +177,20 @@ class _BaseSubmitter(object):
 
         tk_root = self._get_toolkit_root()
 
-        cp = os.path.join(tk_root, "lib", "com.ibm.streamsx.topology.jar")
-
-        remote_context = False
         streams_install = os.environ.get('STREAMS_INSTALL')
-        # If there is no streams install, get java from JAVA_HOME and use the remote contexts.
-        if streams_install is None:
-            java_home = os.environ.get('JAVA_HOME')
-            if java_home is None:
-                raise ValueError("JAVA_HOME not found. Please set the JAVA_HOME system variable")
+        if not streams_install:
+            raise ValueError("STREAMS_INSTALL is not set. Set it to the OSStreams install whose SPL compiler (sc) builds the application.")
 
-            jvm = os.path.join(java_home, "bin", "java")
-            remote_context = True
-        # Otherwise, use the Java version from the streams install
-        else:
-            jvm = os.path.join(streams_install, "java", "jre", "bin", "java")
-            if self.config.get(ConfigParams.FORCE_REMOTE_BUILD):
-                remote_context = True
-            cp = cp + ':' + os.path.join(streams_install, "lib", "com.ibm.streams.operator.samples.jar")
+        # The SPL generator, the Java operator API and the libraries
+        # (Gson, JAXB) of the install.
+        cp = os.pathsep.join([
+            os.path.join(tk_root, "lib", "com.ibm.streamsx.topology.jar"),
+            os.path.join(streams_install, "lib", "com.ibm.streams.operator.jar"),
+            os.path.join(streams_install, "ext", "lib", "*")])
 
+        jvm = _java()
         progress_fn = lambda _ : None
-        if remote_context:
-            submit_class = "com.ibm.streamsx.topology.context.remote.RemoteContextSubmit"
-            try:
-                # Verify we are in a IPython env.
-                get_ipython() # noqa : F821
-                import ipywidgets as widgets
-                logger.debug("ipywidgets available - creating IntProgress")
-                progress_bar = widgets.IntProgress(
-                    value=0,
-                    min=0, max=10, step=1,
-                    description='Initializing',
-                    bar_style='info', orientation='horizontal',
-                    style={'description_width':'initial'})
-                logger.debug("ipywidgets available - created IntProgress")
-                try:
-                    display(progress_bar) # noqa : F821
-                    def _show_progress(msg):
-                        if msg is True:
-                            progress_bar.value = progress_bar.max
-                            progress_bar.bar_style = 'success'
-                            return
-                        if msg is False:
-                            progress_bar.bar_style = 'danger'
-                            return
-                        msg = msg.split('-')
-                        progress_bar.value += 1
-                        progress_bar.description = msg[3]
-                    progress_fn = _show_progress
-                except:
-                    logger.debug("ipywidgets IntProgress error: %s", sys.exc_info()[1])
-                    pass
-            except:
-                logger.debug("ipywidgets not available: %s", sys.exc_info()[1])
-                pass
-        else:
-            submit_class = "com.ibm.streamsx.topology.context.local.StreamsContextSubmit"
+        submit_class = "com.ibm.streamsx.topology.context.local.StreamsContextSubmit"
 
         jul_cfg = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'logging.properties')
         jul = '-Djava.util.logging.config.file=' + jul_cfg
@@ -345,23 +298,21 @@ class _BaseSubmitter(object):
             view._submit_context = self
 
     def streams_connection(self):
-        raise NotImplementedError("Views require submission to DISTRIBUTED or ANALYTICS_SERVICE context")
+        raise NotImplementedError("Views need the Streams REST API, which OSStreams does not have")
 
-    # There are two modes for execution.
+    # Locations of the SPL toolkit com.ibm.streamsx.topology:
     #
     # Pypi (Python focused)
-    #  Pypi (pip install) package includes the SPL toolkit as
+    #   A pip package that includes the SPL toolkit as
     #      streamsx/.toolkit/com.ibm.streamsx.topology
-    #      However the streamsx Python packages have been moved out
-    #      of the toolkit's (opt/python/package) compared
-    #      to the original toolkit layout. They are moved to the
-    #      top level of the pypi package.
     #
     # SPL Toolkit (SPL focused):
     #   Streamsx Python packages are executed from opt/python/packages
+    #   of the toolkit (PYTHONPATH=<toolkit>/opt/python/packages).
     #
-    # This function determines the root of the SPL toolkit based
-    # upon the existance of the '.toolkit' directory.
+    # Package installed on its own (pip install of contrib/streamsx.topology):
+    #   the toolkit is $STREAMSX_TOPOLOGY_TOOLKIT, or
+    #   $STREAMS_INSTALL/toolkits/com.ibm.streamsx.topology.
     #
     @staticmethod
     def _get_toolkit_root():
@@ -377,446 +328,53 @@ class _BaseSubmitter(object):
         if os.path.isdir(tk_root):
             return tk_root
 
-        # Else dir is tk/opt/python/packages/streamsx
+        # Executing from the toolkit: dir is tk/opt/python/packages/streamsx
+        tk_root = os.path.dirname(os.path.dirname(os.path.dirname(os.path.dirname(dir))))
+        if os.path.isfile(os.path.join(tk_root, 'lib', 'com.ibm.streamsx.topology.jar')):
+            return tk_root
 
-        dir = os.path.dirname(dir)
-        dir = os.path.dirname(dir)
-        dir = os.path.dirname(dir)
-        tk_root = os.path.dirname(dir)
+        # Package installed on its own (pip install): the toolkit
+        # given by STREAMSX_TOPOLOGY_TOOLKIT or the one in the install.
+        tk_root = os.environ.get('STREAMSX_TOPOLOGY_TOOLKIT')
+        if not tk_root and os.environ.get('STREAMS_INSTALL'):
+            tk_root = os.path.join(os.environ['STREAMS_INSTALL'], 'toolkits', 'com.ibm.streamsx.topology')
+        if not tk_root or not os.path.isdir(tk_root):
+            raise ValueError("Toolkit com.ibm.streamsx.topology not found: set STREAMSX_TOPOLOGY_TOOLKIT, or STREAMS_INSTALL to an OSStreams install that contains it.")
         return tk_root
 
-class _StreamingAnalyticsSubmitter(_BaseSubmitter):
-    """
-    A submitter supports the ANALYTICS_SERVICE (Streaming Analytics service) context.
-    """
-
-    # Maintains the last time by service in ms since epoch the last
-    # time a thread saw the service running. Allows avoidance of
-    # status checks when we are somewhat confident the service
-    # is running, eg. during test runs or repeated submissions.
-    _SERVICE_ACTIVE = threading.local()
-
-    def __init__(self, ctxtype, config, graph):
-        super(_StreamingAnalyticsSubmitter, self).__init__(ctxtype, config, graph)
-        self._streams_connection = self._config().get(ConfigParams.STREAMS_CONNECTION)
-        if ConfigParams.SERVICE_DEFINITION in self._config():
-            # Convert the service definition to a VCAP services definition.
-            # Which is then passed through to Java as a VCAP_SERVICES env var
-            # Service name matching the generated VCAP is passed through config.
-            service_def = self._config().get(ConfigParams.SERVICE_DEFINITION)
-            self._vcap_services = _vcap_from_service_definition(service_def)
-            self._config()[ConfigParams.SERVICE_NAME] = _name_from_service_definition(service_def)
-        else:
-            self._vcap_services = self._config().get(ConfigParams.VCAP_SERVICES)
-        self._service_name = self._config().get(ConfigParams.SERVICE_NAME)
-
-        if self._streams_connection is not None:
-            if not isinstance(self._streams_connection, streamsx.rest.StreamingAnalyticsConnection):
-                raise ValueError("config must contain a StreamingAnalyticsConnection object when submitting to "
-                                 "{} context".format(ctxtype))
-
-            # Use credentials stored within StreamingAnalyticsConnection
-            self._service_name = self._streams_connection.service_name
-            self._vcap_services = {'streaming-analytics': [
-                {'name': self._service_name, 'credentials': self._streams_connection.credentials}
-            ]}
-            self._config()[ConfigParams.SERVICE_NAME] = self._service_name
-
-            # TODO: Compare credentials between the config and StreamsConnection, verify they are the same
-
-        # Clear the VCAP_SERVICES key in config, since env var will contain the content
-        self._config().pop(ConfigParams.VCAP_SERVICES, None)
-        self._config().pop(ConfigParams.SERVICE_DEFINITION, None)
-
-        self._setup_views()
-        self._job = None
-
-    def _create_full_json(self):
-        fj = super(_StreamingAnalyticsSubmitter, self)._create_full_json()
-        if hasattr(_StreamingAnalyticsSubmitter._SERVICE_ACTIVE, 'running'):
-            rts = _StreamingAnalyticsSubmitter._SERVICE_ACTIVE.running
-            if self._service_name in rts:
-                sn = self._service_name if self._service_name else os.environ['STREAMING_ANALYTICS_SERVICE_NAME']
-                fj['deploy']['serviceRunningTime'] = rts[sn]
-        return fj
-
-    def _job_access(self):
-        if self._job:
-            return self._job
-        if self._streams_connection is None:
-            self._streams_connection = streamsx.rest.StreamingAnalyticsConnection(self._vcap_services, self._service_name)
-        self._job = self._streams_connection.get_instances()[0].get_job(
-                id=self.submission_results['jobId'])
-        return self._job
-
-    def _augment_submission_result(self, submission_result):
-        vcap = streamsx.rest._get_vcap_services(self._vcap_services)
-        credentials = streamsx.rest._get_credentials(vcap, self._service_name)
-        
-        if streamsx.rest_primitives._IAMConstants.V2_REST_URL in credentials:
-            instance_id = credentials[streamsx.rest_primitives._IAMConstants.V2_REST_URL].split('streaming_analytics/', 1)[1]
-        else:
-            instance_id = credentials['jobs_path'].split('/service_instances/', 1)[1].split('/', 1)[0]
-        submission_result['instanceId'] = instance_id
-        if 'jobId' in submission_result:
-            if not hasattr(_StreamingAnalyticsSubmitter._SERVICE_ACTIVE, 'running'):
-                _StreamingAnalyticsSubmitter._SERVICE_ACTIVE.running = dict()
-            sn = self._service_name if self._service_name else os.environ['STREAMING_ANALYTICS_SERVICE_NAME']
-            _StreamingAnalyticsSubmitter._SERVICE_ACTIVE.running[sn] = int(time.time() * 1000.0)
-
-    def _get_java_env(self):
-        "Pass the VCAP through the environment to the java submission"
-        env = super(_StreamingAnalyticsSubmitter, self)._get_java_env()
-        vcap = streamsx.rest._get_vcap_services(self._vcap_services)
-        env['VCAP_SERVICES'] = json.dumps(vcap)
-        return env
-
-class _BundleSubmitter(_BaseSubmitter):
-    """
-    A submitter which supports the BUNDLE context
-    including remote build.
-    """
-    def __init__(self, ctxtype, config, graph):
-        _BaseSubmitter.__init__(self, ctxtype, config, graph)
-        self._remote = config.get(ConfigParams.FORCE_REMOTE_BUILD)
-
-        if not self._remote and 'STREAMS_INSTALL' in os.environ:
-            return
-
-        self._streams_connection = config.get(ConfigParams.STREAMS_CONNECTION)
-
-
-        if self._streams_connection is not None:
-            pass
-        else:
-            # Look for a service definition
-            svc_info = streamsx.rest_primitives.Instance._find_service_def(config)
-            if not svc_info:
-                # Look for endpoint set by env vars.
-                inst = streamsx.rest_primitives.Instance.of_endpoint(verify=config.get(ConfigParams.SSL_VERIFY))
-                if inst is not None:
-                    self._streams_connection = inst.rest_client._sc
-
-        if isinstance(self._streams_connection, streamsx.rest.StreamsConnection):
-            if isinstance(self._streams_connection.session.auth, streamsx.rest_primitives._ICPDExternalAuthHandler):
-                svc_info = self._streams_connection.session.auth._cfg
-                self._config()[ConfigParams.SERVICE_DEFINITION] = svc_info
-                if  self._streams_connection.session.verify == False:
-                    self._config()[ConfigParams.SSL_VERIFY] = False
-        else:
-            svc_info =  streamsx.rest_primitives.Instance._find_service_def(config)
-            if svc_info:
-                self._config()[ConfigParams.SERVICE_DEFINITION] = svc_info
-                streamsx.rest_primitives.Instance._clear_service_info(self._config())
-
-    def _get_java_env(self):
-        "Set env vars from connection if set"
-        env = super(_BundleSubmitter, self)._get_java_env()
-        env.pop('STREAMS_DOMAIN_ID', None)
-        env.pop('STREAMS_INSTANCE_ID', None)
-        if self._remote:
-            env.pop('STREAMS_INSTALL', None)
-        return env
-        
-class _EdgeSubmitter(_BaseSubmitter):
-    """
-    A submitter which supports the EDGE context (force remote build).
-    """
-    def __init__(self, ctxtype, config, graph):
-        _BaseSubmitter.__init__(self, ctxtype, config, graph)
-        config[ConfigParams.FORCE_REMOTE_BUILD] = True # EDGE is always remote build
-        self._remote = config.get(ConfigParams.FORCE_REMOTE_BUILD)
-        self._streams_connection = config.get(ConfigParams.STREAMS_CONNECTION)
-
-        if self._streams_connection is not None:
-            pass
-        else:
-            # Look for a service definition
-            svc_info = streamsx.rest_primitives.Instance._find_service_def(config)
-            if not svc_info:
-                # Look for endpoint set by env vars.
-                inst = streamsx.rest_primitives.Instance.of_endpoint(verify=config.get(ConfigParams.SSL_VERIFY))
-                if inst is not None:
-                    self._streams_connection = inst.rest_client._sc
-
-        if isinstance(self._streams_connection, streamsx.rest.StreamsConnection):
-            if isinstance(self._streams_connection.session.auth, streamsx.rest_primitives._ICPDExternalAuthHandler):
-                svc_info = self._streams_connection.session.auth._cfg
-                self._config()[ConfigParams.SERVICE_DEFINITION] = svc_info
-                if  self._streams_connection.session.verify == False:
-                    self._config()[ConfigParams.SSL_VERIFY] = False
-        else:
-            svc_info =  streamsx.rest_primitives.Instance._find_service_def(config)
-            if svc_info:
-                self._config()[ConfigParams.SERVICE_DEFINITION] = svc_info
-                streamsx.rest_primitives.Instance._clear_service_info(self._config())
-
-        # check that serviceBuildPoolsEndpoint is set
-        try:
-            serviceBuildPoolsEndpoint = self._config()[ConfigParams.SERVICE_DEFINITION]['connection_info']['serviceBuildPoolsEndpoint']
-        except KeyError: 
-                raise RuntimeError('Build service is not configured for EDGE submission')
-
-    def _get_java_env(self):
-        "Set env vars from connection if set"
-        env = super(_EdgeSubmitter, self)._get_java_env()
-        env.pop('STREAMS_DOMAIN_ID', None)
-        env.pop('STREAMS_INSTANCE_ID', None)
-        if self._remote:
-            env.pop('STREAMS_INSTALL', None)
-        return env
-
-def _get_distributed_submitter(config, graph, username, password):
-    # CP4D integrated environment and within project
-    svc_info = streamsx.rest_primitives.Instance._find_service_def(config)
-    if svc_info:
-        return _DistributedSubmitterCP4DIntegratedProject(config, graph, svc_info)
-
-    # CP4D integrated environment external to project
-    if  'CP4D_URL' in os.environ and \
-        'STREAMS_INSTANCE_ID' in os.environ and \
-        'STREAMS_PASSWORD' in os.environ:
-        return _DistributedSubmitterCP4DIntegrated(config, graph)
-
-    # CP4D standalone environment
-    if  'STREAMS_REST_URL' in os.environ and \
-        'STREAMS_PASSWORD' in os.environ:
-        return _DistributedSubmitterCP4DStandalone(config, graph)
-
-    # Streams 4.2/4.3 by connection
-    if  'STREAMS_INSTALL' in os.environ and \
-        'STREAMS_INSTANCE_ID' in os.environ and \
-        ConfigParams.STREAMS_CONNECTION in config and \
-        isinstance(config[ConfigParams.STREAMS_CONNECTION], streamsx.rest.StreamsConnection):
-        return _DistributedSubmitter4Conn(config, graph, username, password)
-
-    # Streams 4.2/4.3 by environment
-    if  'STREAMS_INSTALL' in os.environ and \
-        'STREAMS_DOMAIN_ID' in os.environ and \
-        'STREAMS_INSTANCE_ID' in os.environ:
-        return _DistributedSubmitter4(config, graph, username, password)
-
-    raise RuntimeError('Insufficient configuration for DISTRIBUTED submission')
-
-class _DistributedSubmitter(_BaseSubmitter):
-    """
-    A submitter which supports the DISTRIBUTED context.
-    Sub-classed for specific configurations
-    """
-    def __init__(self, config, graph, username, password):
-        super(_DistributedSubmitter, self).__init__(ContextTypes.DISTRIBUTED, config, graph)
-
-        self._streams_connection = None
-        self.username = username
-        self.password = password
-        self._job = None
-
-        # Give each view in the app the necessary information to connect to SWS.
-        self._setup_views()
-
-    def _job_access(self):
-        if self._job:
-            return self._job
-
-        instance = self._get_instance()
-        self._job = instance.get_job(id=self.submission_results['jobId'])
-        return self._job
-
-
-class _DistributedSubmitterCP4DIntegratedProject(_DistributedSubmitter):
-    """
-    A submitter which supports the CPD integrated configuration
-    within a project.
-    """
-    def __init__(self, config, graph, svc_info):
-        super(_DistributedSubmitterCP4DIntegratedProject, self).__init__(config, graph, None, None)
-        # use the config here rather than svc_info as the config contains SSL_VERIFY
-        streams_instance = streamsx.rest_primitives.Instance.of_service(config)
-        if hasattr(streams_instance, 'productVersion'):
-            svc_info['productVersion'] = streams_instance.productVersion
-        # when we use the REST-API of the CP4D from inside the CP4D (Notebook in a project)
-        # we go over this URL: https://internal-nginx-svc:12443
-        svc_info['cluster_ip'] = 'internal-nginx-svc'
-        svc_info['cluster_port'] = 12443
-
-        # user-provided cp4d URL to override the hard-coded from above
-        if ConfigParams.CP4D_URL in config:
-            userUrl = config[ConfigParams.CP4D_URL]
-            if userUrl:
-                es = up.urlparse(userUrl)
-                if ':' in es.netloc:
-                    cluster_ip = es.netloc.split(':')[0]
-                    cluster_port = es.netloc.split(':')[1]
-                else:
-                    cluster_ip = es.netloc
-                    cluster_port = 443
-                svc_info['cluster_ip_orig'] = svc_info['cluster_ip']
-                svc_info['cluster_port_orig'] = svc_info['cluster_port']
-                svc_info['cluster_ip'] = cluster_ip
-                svc_info['cluster_port'] = cluster_port
-
-        self._config()[ConfigParams.SERVICE_DEFINITION] = svc_info
-        self._config()[ConfigParams.FORCE_REMOTE_BUILD] = True
-        streamsx.rest_primitives.Instance._clear_service_info(self._config())
-
-    def _get_instance(self):
-        return streamsx.rest_primitives.Instance.of_service(self._config())
-
-    def _get_java_env(self):
-        env = super(_DistributedSubmitterCP4DIntegratedProject, self)._get_java_env()
-        env.pop('CP4D_URL', None)
-        env.pop('STREAMS_DOMAIN_ID', None)
-        env.pop('STREAMS_INSTANCE_ID', None)
-        env.pop('STREAMS_INSTALL', None)
-        return env
-
-
-class _DistributedSubmitterCP4DIntegrated(_DistributedSubmitter):
-    """
-    A submitter which supports the CPD integrated configuration
-    outside a project.
-    """
-    def __init__(self, config, graph):
-        super(_DistributedSubmitterCP4DIntegrated, self).__init__(config, graph, None, None)
-        # Look for endpoint set by env vars.
-        self._inst = streamsx.rest_primitives.Instance.of_endpoint(verify=config.get(ConfigParams.SSL_VERIFY))
-        if self._inst is None:
-            raise ValueError("Incorrect configuration for Cloud Pak for Data integrated configuration")
-        self._streams_connection = self._inst.rest_client._sc
-        svc_info = self._streams_connection.session.auth._cfg
-        if hasattr(self._inst, 'productVersion'):
-            svc_info['productVersion'] = self._inst.productVersion
-        self._config()[ConfigParams.SERVICE_DEFINITION] = svc_info
-        self._config()[ConfigParams.FORCE_REMOTE_BUILD] = True
-
-    def _get_instance(self):
-        return self._inst
-
-    def _get_java_env(self):
-        env = super(_DistributedSubmitterCP4DIntegrated, self)._get_java_env()
-        env.pop('CP4D_URL', None)
-        env.pop('STREAMS_DOMAIN_ID', None)
-        env.pop('STREAMS_INSTANCE_ID', None)
-        env.pop('STREAMS_INSTALL', None)
-        return env
-
-class _DistributedSubmitterCP4DStandalone(_DistributedSubmitter):
-    """
-    A submitter which supports the CPD standalone configuration.
-    """
-    def __init__(self, config, graph):
-        super(_DistributedSubmitterCP4DStandalone, self).__init__(config, graph, None, None)
-        # Look for endpoint set by env vars.
-        self._inst = streamsx.rest_primitives.Instance.of_endpoint(verify=config.get(ConfigParams.SSL_VERIFY))
-        if self._inst is None:
-            raise ValueError("Incorrect configuration for Cloud Pak for Data standalone configuration")
-        self._streams_connection = self._inst.rest_client._sc
-        self._config()[ConfigParams.FORCE_REMOTE_BUILD] = True
-
-    def _get_instance(self):
-        return self._inst
-
-    def _get_java_env(self):
-        env = super(_DistributedSubmitterCP4DStandalone, self)._get_java_env()
-        env.pop('CP4D_URL', None)
-        env.pop('STREAMS_DOMAIN_ID', None)
-        env.pop('STREAMS_INSTANCE_ID', None)
-        env.pop('STREAMS_INSTALL', None)
-        return env
-
-class _DistributedSubmitter4(_DistributedSubmitter):
-    """
-    A submitter which supports the DISTRIBUTED context
-    for IBM Streams 4.2/4.3.
-    """
-    def __init__(self, config, graph, username, password):
-        super(_DistributedSubmitter4, self).__init__(config, graph, username, password)
-
-    def _get_instance(self):
-        if not self._streams_connection:
-            self._streams_connection = streamsx.rest.StreamsConnection(self.username, self.password)
-            if ConfigParams.SSL_VERIFY in self._config():
-                self._streams_connection.session.verify = self._config()[ConfigParams.SSL_VERIFY]
-        return self._streams_connection.get_instance(os.environ['STREAMS_INSTANCE_ID'])
-       
-
-class _DistributedSubmitter4Conn(_DistributedSubmitter4):
-    """
-    A submitter which supports the DISTRIBUTED context
-    for IBM Streams 4.2/4.3 using a connection.
-    """
-    def __init__(self, config, graph, username, password):
-        super(_DistributedSubmitter4Conn, self).__init__(config, graph, username, password)
-        self._streams_connection = config.get(ConfigParams.STREAMS_CONNECTION)
-        self.username = self._streams_connection.session.auth[0]
-        self.password = self._streams_connection.session.auth[1]
-        if (username is not None and username != self.username) or (password is not None and password != self.password):
-            raise RuntimeError('Credentials supplied in the arguments differ than '
-                               'those specified in the StreamsConnection object')
-
-    def _get_instance(self):
-        iid = os.environ.get('STREAMS_INSTANCE_ID')
-        return self._streams_connection.get_instance(id=iid)
-
-    def _get_java_env(self):
-        env = super(_DistributedSubmitter4Conn, self)._get_java_env()
-        # Need to sure the environment matches the connection.
-        sc = self._streams_connection
-        env['STREAMS_DOMAIN_ID'] = sc.get_domains()[0].id
-        return env
+def _java():
+    """The java launcher: $JAVA_HOME/bin/java, else java on the PATH."""
+    java_home = os.environ.get('JAVA_HOME')
+    if java_home:
+        jvm = os.path.join(java_home, "bin", "java")
+        if os.path.isfile(jvm):
+            return jvm
+    jvm = shutil.which("java")
+    if jvm is None:
+        raise ValueError("Java not found. Set JAVA_HOME to a Java 17 installation or put java on the PATH.")
+    return jvm
 
 
 class _SubmitContextFactory(object):
     """
-    ContextSubmitter:
-        Responsible for performing the correct submission depending on a number of factors, including: the
-        presence/absence of a streams install, the type of context, and whether the user seeks to retrieve data via rest
+    Selects the submitter for a context type. Every supported context
+    runs the SPL generator (Java) with the local OSStreams install.
     """
-    def __init__(self, graph, config=None, username=None, password=None):
+    def __init__(self, graph, config=None):
         self.graph = graph
         self.config = config
-        self.username = username
-        self.password = password
 
         if self.config is None:
             self.config = {}
 
     def get_submit_context(self, ctxtype):
-
-        # If there is no streams install present, currently only ANALYTICS_SERVICE, TOOLKIT, and BUILD_ARCHIVE
-        # are supported.
-        streams_install = os.environ.get('STREAMS_INSTALL')
-        if streams_install is None:
-            if ctxtype == ContextTypes.STANDALONE:
-                raise ValueError(ctxtype + " must be submitted when an IBM Streams install is present.")
-
-        if ctxtype == ContextTypes.DISTRIBUTED:
-            logger.debug("Selecting the DISTRIBUTED context for submission")
-            return _get_distributed_submitter(self.config, self.graph, self.username, self.password)
-        elif ctxtype == ContextTypes.STREAMING_ANALYTICS_SERVICE:
-            logger.debug("Selecting the STREAMING_ANALYTICS_SERVICE context for submission")
-            ctxtype = ContextTypes.STREAMING_ANALYTICS_SERVICE
-            return _StreamingAnalyticsSubmitter(ctxtype, self.config, self.graph)
-        elif ctxtype == 'BUNDLE':
-            logger.debug("Selecting the BUNDLE context for submission")
-            if 'CP4D_URL' in os.environ:
-                return _BundleSubmitter(ctxtype, self.config, self.graph)
-            if 'VCAP_SERVICES' in os.environ or \
-                    ConfigParams.VCAP_SERVICES in self.config or \
-                    ConfigParams.SERVICE_DEFINITION in self.config:
-                sbs = _SasBundleSubmitter(self.config, self.graph)
-                if sbs._remote:
-                    return sbs
-            return _BundleSubmitter(ctxtype, self.config, self.graph)
-        elif ctxtype == 'EDGE':
-            logger.debug("Selecting the EDGE context for submission")
-            return _EdgeSubmitter(ctxtype, self.config, self.graph)
-        elif ctxtype == 'EDGE_BUNDLE':
-            logger.debug("Selecting the EDGE_BUNDLE context for submission")
-            return _EdgeSubmitter(ctxtype, self.config, self.graph)
-        else:
-            logger.debug("Using the BaseSubmitter, and passing the context type through to java.")
-            return _BaseSubmitter(ctxtype, self.config, self.graph)
+        if ctxtype not in _SUPPORTED_CONTEXTS:
+            raise ValueError("Context type " + str(ctxtype) + " is not supported by OSStreams. "
+                "OSStreams has no Streams instance, REST API, build service or cloud service: "
+                "use " + ", ".join(_SUPPORTED_CONTEXTS) + " and run the bundle on Kubernetes "
+                "(see deploy/helm/osstreams).")
+        logger.debug("Using the BaseSubmitter, and passing the context type through to java.")
+        return _BaseSubmitter(ctxtype, self.config, self.graph)
 
 
 # Used to delete the JSON file after it is no longer needed.
@@ -882,123 +440,45 @@ class ContextTypes(object):
         Submission context types.
 
         A :py:class:`~streamsx.topology.topology.Topology` is submitted using :py:func:`submit` and a context type.
-        Submision of a `Topology` generally builds the application into a Streams application
-        bundle (sab) file and then submits it for execution in the required context.
+        Submission of a `Topology` generates an SPL application from it and compiles it into
+        a Streams application bundle (sab file) with the SPL compiler ``sc`` of the
+        OSStreams install that the environment variable **STREAMS_INSTALL** points to.
 
         The Streams application bundle contains all the artifacts required by an application such
-        that it can be executed remotely (e.g. on a Streaming Analytics service), including
-        distributing the execution of the application across multiple resources (hosts).
+        that it can be executed elsewhere, including distributing the execution of the application
+        across multiple processing elements on Kubernetes.
 
-        The context type defines which context is used for submission.
+        The context types supported by OSStreams are:
 
-        The main context types result in a running application and are:
+            * :py:const:`STANDALONE` - Application is executed as a local process, a Streams `standalone` application.
+              Typically this is used during development or testing.
+            * :py:const:`BUNDLE` - Application is compiled into a bundle, which runs on Kubernetes
+              (a ``Job`` resource of the OSStreams Helm chart) or standalone.
+            * :py:const:`STANDALONE_BUNDLE` - Application is compiled into a standalone bundle.
+            * :py:const:`TOOLKIT` - The SPL application toolkit is generated but not compiled.
 
-            * :py:const:`STREAMING_ANALYTICS_SERVICE` - Application is submitted to a Streaming Analytics service running on IBM Cloud.
-            * :py:const:`DISTRIBUTED` - Application is submitted to an IBM Streams instance.
-            * :py:const:`STANDALONE` - Application is executed as a local process, IBM Streams `standalone` application. Typically this is used during development or testing.
-
-        The :py:const:`BUNDLE` context type compiles the application (`Topology`) to produce a
-        Streams application bundle (sab file). The bundle is not executed but may subsequently be submitted
-        to a Streaming Analytics service or an IBM Streams instance. A bundle may be submitted multiple
-        times to services or instances, each resulting in a unique job (running application).
+        The other context types (:py:const:`DISTRIBUTED`, :py:const:`STREAMING_ANALYTICS_SERVICE`,
+        :py:const:`BUILD_ARCHIVE`, :py:const:`EDGE`, :py:const:`EDGE_BUNDLE`) submit to an IBM Streams
+        instance, the Streaming Analytics service or a Cloud Pak for Data build service through their
+        REST APIs. OSStreams has none of these: :py:func:`submit` rejects them.
     """
     STREAMING_ANALYTICS_SERVICE = 'STREAMING_ANALYTICS_SERVICE'
-    """Submission to Streaming Analytics service running on IBM Cloud.
+    """Submission to the Streaming Analytics service on IBM Cloud. Not supported by OSStreams."""
 
-    The `Topology` is compiled and the resultant Streams application bundle
-    (sab file) is submitted for execution on the Streaming Analytics service.
-
-    When **STREAMS_INSTALL** is not set or the :py:func:`submit` `config` parameter has
-    :py:const:`~ConfigParams.FORCE_REMOTE_BUILD` set to `True` the compilation of the application
-    occurs remotely by the service. This allows creation and submission of Streams applications
-    without a local install of IBM Streams.
-
-    When **STREAMS_INSTALL** is set and the :py:func:`submit` `config` parameter has
-    :py:const:`~ConfigParams.FORCE_REMOTE_BUILD` set to `False` or not set then the creation of the
-    Streams application bundle occurs locally and the bundle is submitted for execution on the service.
-
-    Environment variables:
-        These environment variables define how the application is built and submitted.
-
-        * **STREAMS_INSTALL** - (optional) Location of a IBM Streams installation (4.0.1 or later). The install must be running on RedHat/CentOS 7 and `x86_64` architecture.
-
-    """
     DISTRIBUTED = 'DISTRIBUTED'
-    """Submission to an IBM Streams instance.
+    """Submission to an IBM Streams instance. Not supported by OSStreams.
 
-    .. rubric:: IBM Cloud Pak for Data integated configuration
-
-    *Projects (within cluster)*
-
-    The `Topology` is compiled using the Streams build service and submitted
-    to an Streams service instance running in the same Cloud Pak for
-    Data cluster as the Jupyter notebook or script declaring the application.
-
-    The instance is specified in the configuration passed into :py:func:`submit`. The code that selects a service instance by name is::
-
-        from icpd_core import icpd_util
-        cfg = icpd_util.get_service_instance_details(name='instanceName', instance_type="streams")
-
-        topo = Topology()
-        ...
-        submit(ContextTypes.DISTRIBUTED, topo, cfg)
-
-    The resultant `cfg` dict may be augmented with other values such as
-    a :py:class:`JobConfig` or keys from :py:class:`ConfigParams`.
-
-    *External to cluster or project*
-
-    The `Topology` is compiled using the Streams build service and submitted
-    to a Streams service instance running in Cloud Pak for Data.
-
-    Environment variables:
-        These environment variables define how the application is built and submitted.
-
-        * **CP4D_URL** - Cloud Pak for Data deployment URL, e.g. `https://cp4d_server:31843`
-        * **STREAMS_INSTANCE_ID** - Streams service instance name.
-        * **STREAMS_USERNAME** - (optional) User name to submit the job as, defaulting to the current operating system user name.
-        * **STREAMS_PASSWORD** - Password for authentication.
-
-    .. rubric:: IBM Cloud Pak for Data standalone configuration
-
-    The `Topology` is compiled using the Streams build service and submitted
-    to a Streams service instance using REST apis.
-
-    Environment variables:
-        These environment variables define how the application is built and submitted.
-
-        * **STREAMS_BUILD_URL** - Streams build service URL, e.g. when the service is exposed as node port: `https://<NODE-IP>:<NODE-PORT>`
-        * **STREAMS_REST_URL** - Streams SWS service (REST API) URL, e.g. when the service is exposed as node port: `https://<NODE-IP>:<NODE-PORT>`
-        * **STREAMS_USERNAME** - (optional) User name to submit the job as, defaulting to the current operating system user name.
-        * **STREAMS_PASSWORD** - Password for authentication.
-
-    .. rubric:: IBM Streams on-premise 4.2 & 4.3
-
-    The `Topology` is compiled locally and the resultant Streams application bundle
-    (sab file) is submitted to an IBM Streams instance.
-
-    Environment variables:
-        These environment variables define how the application is built and submitted.
-
-        * **STREAMS_INSTALL** - Location of a IBM Streams installation (4.2 or 4.3).
-        * **STREAMS_DOMAIN_ID** - Domain identifier for the Streams instance.
-        * **STREAMS_INSTANCE_ID** - Instance identifier.
-        * **STREAMS_ZKCONNECT** - (optional) ZooKeeper connection string for domain (when not using an embedded ZooKeeper)
-        * **STREAMS_USERNAME** - (optional) User name to submit the job as, defaulting to the current operating system user name.
-
-    .. warning::
-        ``streamtool`` is used to submit the job with on-premise 4.2 & 4.3 Streams and requires that ``streamtool`` does not prompt for authentication.  This is achieved by using ``streamtool genkey``.
-
-        .. seealso::
-            `Generating authentication keys for IBM Streams <https://www.ibm.com/support/knowledgecenter/SSCRJU_4.2.1/com.ibm.streams.cfg.doc/doc/ibminfospherestreams-user-security-authentication-rsa.html>`_
-
+    OSStreams runs a bundle built with :py:const:`BUNDLE` on Kubernetes: store it in the
+    bundle repository of the Helm chart and create a ``Job`` resource
+    (see ``docs/modernization/KUBERNETES.md``).
     """
 
     STANDALONE = 'STANDALONE'
     """Build and execute locally.
 
-    Compiles and executes the `Topology` locally in IBM Streams standalone mode as a separate sub-process.
-    Typically used for devlopment and testing.
+    Compiles and executes the `Topology` locally in Streams standalone mode as a separate sub-process
+    (``java -jar`` of the standalone bundle).
+    Typically used for development and testing.
 
     The call to :py:func:`submit` return when (if) the application completes. An application
     completes when it has finite source streams and all tuples from those streams have been
@@ -1008,8 +488,15 @@ class ContextTypes(object):
     Environment variables:
         This environment variables define how the application is built.
 
-        * **STREAMS_INSTALL** - Location of a IBM Streams installation (4.0.1 or later).
+        * **STREAMS_INSTALL** - Location of an OSStreams install.
+        * **JAVA_HOME** - (optional) Java 17 used to generate the SPL application and run the bundle; else ``java`` on the ``PATH``.
 
+    """
+
+    STANDALONE_BUNDLE = 'STANDALONE_BUNDLE'
+    """Create a standalone Streams application bundle.
+
+    The `Topology` is compiled with ``sc --standalone``; the bundle runs with ``java -jar``.
     """
 
     BUNDLE = 'BUNDLE'
@@ -1017,65 +504,18 @@ class ContextTypes(object):
 
     The `Topology` is compiled to produce Streams application bundle (sab file).
 
-    The resultant application can be submitted to:
-        * Streaming Analytics service using the Streams console or the Streaming Analytics REST api.
-        * IBM Streams instance using the Streams console, JMX api or command line ``streamtool submitjob``.
-        * Executed standalone for development or testing.
+    The resultant application can be:
+        * run on Kubernetes by the OSStreams controller (Helm chart ``deploy/helm/osstreams``),
+        * executed standalone for development or testing.
 
-    The bundle must be built on the same operating system version and architecture as the intended running
-    environment. For Streaming Analytics service this is currently RedHat/CentOS 7 and `x86_64` architecture.
-    
-    .. rubric:: IBM Cloud Pak for Data integated configuration
-
-    *Projects (within cluster)*
-
-    The `Topology` is compiled using the Streams build service for 
-    a Streams service instance running in the same Cloud Pak for
-    Data cluster as the Jupyter notebook or script declaring the application.
-
-    The instance is specified in the configuration passed into :py:func:`submit`. The code that selects a service instance by name is::
-
-        from icpd_core import icpd_util
-        cfg = icpd_util.get_service_instance_details(name='instanceName', instance_type="streams")
-
-        topo = Topology()
-        ...
-        submit(ContextTypes.BUNDLE, topo, cfg)
-
-    The resultant `cfg` dict may be augmented with other values such as
-    keys from :py:class:`ConfigParams`.
-
-    *External to cluster or project*
-
-    The `Topology` is compiled using the Streams build service for a Streams service instance running in Cloud Pak for Data.
-
-    Environment variables:
-        These environment variables define how the application is built and submitted.
-
-        * **CP4D_URL** - Cloud Pak for Data deployment URL, e.g. `https://cp4d_server:31843`
-        * **STREAMS_INSTANCE_ID** - Streams service instance name.
-        * **STREAMS_USERNAME** - (optional) User name to submit the job as, defaulting to the current operating system user name.
-        * **STREAMS_PASSWORD** - Password for authentication.
-
-    .. rubric:: IBM Cloud Pak for Data standalone configuration
-
-    The `Topology` is compiled using the Streams build service.
+    The bundle must be built for the same operating system, architecture and Python version (3.12) as
+    the runtime image it runs in.
 
     Environment variables:
         These environment variables define how the application is built.
 
-        * **STREAMS_BUILD_URL** - Streams build service URL, e.g. when the service is exposed as node port: `https://<NODE-IP>:<NODE-PORT>`
-        * **STREAMS_USERNAME** - (optional) User name to submit the job as, defaulting to the current operating system user name.
-        * **STREAMS_PASSWORD** - Password for authentication.
-
-    .. rubric:: IBM Streams on-premise 4.2 & 4.3
-    
-    The `Topology` is compiled using a local IBM Streams installation.
-
-    Environment variables:
-        These environment variables define how the application is built.
-
-        * **STREAMS_INSTALL** - Location of a local IBM Streams installation.
+        * **STREAMS_INSTALL** - Location of an OSStreams install.
+        * **JAVA_HOME** - (optional) Java 17 used to generate the SPL application; else ``java`` on the ``PATH``.
 
     """
     TOOLKIT = 'TOOLKIT'
@@ -1091,117 +531,18 @@ class ContextTypes(object):
     """
 
     BUILD_ARCHIVE = 'BUILD_ARCHIVE'
-    """Creates a build archive.
-
-    This context type produces the intermediate code archive used for bundle creation.
-
-    .. note::
-
-        `BUILD_ARCHIVE` is typically only used when diagnosing issues with bundle generation.
-    """
+    """Creates a build archive for a build service. Not supported by OSStreams."""
 
     EDGE = 'EDGE'
-    """Submission to build service running on IBM Cloud Pak for Data to create an image for Edge.
-
-    The `Topology` is compiled and the resultant Streams application bundle
-    (sab file) is added to an image for Edge.
-
-    .. rubric:: IBM Cloud Pak for Data integated configuration
-
-    *Projects (within cluster)*
-
-    The `Topology` is compiled using the Streams build service for 
-    a Streams service instance running in the same Cloud Pak for
-    Data cluster as the Jupyter notebook or script declaring the application.
-
-    The instance is specified in the configuration passed into :py:func:`submit`. The code that selects a service instance by name is::
-
-        from streamsx.topology.context import submit, ContextTypes
-        from icpd_core import icpd_util
-        cfg = icpd_util.get_service_instance_details(name='instanceName', instance_type="streams")
-
-        topo = Topology()
-        ...
-        submit(ContextTypes.EDGE, topo, cfg)
-
-    The resultant `cfg` dict may be augmented with other values such as
-    keys from :py:class:`ConfigParams` or :py:class:`JobConfig`.
-    For example, apply `imageName` and `imageTag`::
-
-        from streamsx.topology.context import submit, ContextTypes, JobConfig
-        from icpd_core import icpd_util
-        cfg = icpd_util.get_service_instance_details(name='instanceName', instance_type="streams")
-
-        topo = Topology()
-        ...
-        jc = JobConfig()
-        jc.raw_overlay = {'edgeConfig': {'imageName':'py-sample-app', 'imageTag':'v1.0'}}
-        jc.add(cfg)
-
-        submit(ContextTypes.EDGE, topo, cfg)
-
-    *External to cluster or project*
-
-    The `Topology` is compiled using the Streams build service for a Streams service instance running in Cloud Pak for Data.
-
-    Environment variables:
-        These environment variables define how the application is built and submitted.
-
-        * **CP4D_URL** - Cloud Pak for Data deployment URL, e.g. `https://cp4d_server:31843`
-        * **STREAMS_INSTANCE_ID** - Streams service instance name.
-        * **STREAMS_USERNAME** - (optional) User name to submit the job as, defaulting to the current operating system user name.
-        * **STREAMS_PASSWORD** - Password for authentication.
-
-    Example code to query the base images::
-
-        from streamsx.build import BuildService
-
-        bs = BuildService.of_endpoint(verify=False)
-        baseImages = bs.get_base_images()
-        print('# images = ' + str(len(baseImages)))
-        for i in baseImages:
-            print(i.id)
-            print(i.registry)
-
-    Example code to select a base image for the image build::
-
-        from streamsx.topology.context import submit, ContextTypes, JobConfig
-        topo = Topology()
-        ...
-        jc = JobConfig()
-        jc.raw_overlay = {'edgeConfig': {'imageName':'py-sample-app', 'imageTag':'v1.0', 'baseImage':'streams-base-edge-python-el7:5.3.0.0'}}
-        jc.add(cfg)
-
-        submit(ContextTypes.EDGE, topo, cfg)
-
-    .. rubric:: EDGE configuration
-    
-    The dict *edgeConfig* supports the following fields that are used for the image creation:
-
-        * **imageName** - [str] name of the image
-        * **imageTag** - [str] name of the image tag
-        * **baseImage** - [str] identify the name of the base image
-        * **pipPackages** - [list] identify one or more Python install packages that are to be included in the image.
-        * **rpms** - [list] identify one or more linux RPMs that are to be included in the image
-        * **locales** - [list] identify one or more locales that are to be included in the image. The first item in the list is the "default" locale. The locales are identified in the java format  <language>_<county>_<variant>. Example: "en_US"
-
-    Example with adding pip packages and rpms::
-
-        jc.raw_overlay = {'edgeConfig': {'imageName': image_name, 'imageTag': image_tag, 'pipPackages':['pandas','numpy'], 'rpms':['atlas-devel']}} 
-
-    """
+    """Submission to a Cloud Pak for Data build service to create an image for Edge. Not supported by OSStreams."""
 
     EDGE_BUNDLE = 'EDGE_BUNDLE'
-    """Creates a Streams application bundle.
+    """Creates a bundle with a Cloud Pak for Data build service. Not supported by OSStreams."""
 
-    The `Topology` is compiled on build service running on IBM Cloud Pak for Data and the resultant Streams application bundle
-    (sab file) is downloaded.
 
-    .. note::
+_SUPPORTED_CONTEXTS = (ContextTypes.STANDALONE, ContextTypes.BUNDLE,
+    ContextTypes.STANDALONE_BUNDLE, ContextTypes.TOOLKIT)
 
-        `EDGE_BUNDLE` is typically only used when diagnosing issues with applications for EDGE.
-
-    """
 
 class ConfigParams(object):
     """
@@ -1329,9 +670,6 @@ class JobConfig(object):
     A `JobConfig` is set in the `config` dictionary passed to :py:func:`~streamsx.topology.context.submit`
     using the key :py:const:`~ConfigParams.JOB_CONFIG`. :py:meth:`~JobConfig.add` exists as a convenience
     method to add it to a submission configuration.
-
-    A `JobConfig` can also be used when submitting a Streams application
-    bundle through the Streaming Analytics REST API method :py:meth:`~streamsx.rest_primitives.StreamingAnalyticsService.submit_job`.
 
     Args:
         job_name(str): The name that is assigned to the job. A job name must be unique within a Streasm instance
@@ -1685,18 +1023,6 @@ class SubmissionResult(object):
         submission_result = submit(ContextTypes.TOOLKIT, topology, config)
         print(submission_result.toolkitRoot)
 
-    Result when using :py:const:`~ContextTypes.DISTRIBUTED` depends if the `Topology` is compiled locally and the resultant Streams application bundle
-    (sab file) is submitted to an IBM Streams instance or if the `Topology` is compiled on build-service and submitted to an instance in Cloud Pak for Data::
-
-        submission_result = submit(ContextTypes.DISTRIBUTED, topology, config)
-        print(submission_result)
-
-    Result contains the generated `image`, `imageDigest`, `submitMetrics` (building the bundle), `submitImageMetrics` (building the image) when using :py:const:`~ContextTypes.EDGE`::
-
-        submission_result = submit(ContextTypes.EDGE, topology, config)
-        print(submission_result.image)
-        print(submission_result.imageDigest)
-
 """
     def __init__(self, results):
         self.results = results
@@ -1704,72 +1030,12 @@ class SubmissionResult(object):
 
     @property
     def job(self):
-        """REST binding for the job associated with the submitted build.
+        """REST binding for the job associated with the submission.
 
         Returns:
-            Job: REST binding for running job or ``None`` if connection information was not available or no job was submitted.
+            None: OSStreams has no Streams REST API.
         """
-        if self._submitter and hasattr(self._submitter, '_job_access'):
-            return self._submitter._job_access()
         return None
-
-    def cancel_job_button(self, description=None):
-        """Display a button that will cancel the submitted job.
-
-        Used in a Jupyter IPython notebook to provide an interactive
-        mechanism to cancel a job submitted from the notebook.
-
-        Once clicked the button is disabled unless the cancel fails.
-
-        A job may be cancelled directly using::
-
-            submission_result = submit(ctx_type, topology, config)
-            submission_result.job.cancel()
-
-        Args:
-
-            description(str): Text used as the button description, defaults to value based upon the job name.
-
-        .. warning::
-            Behavior when called outside a notebook is undefined.
-
-        .. versionadded:: 1.12
-        """
-        if not hasattr(self, 'jobId'):
-            return
-  
-        try:
-            # Verify we are in a IPython env.
-            get_ipython() # noqa : F821
-            import ipywidgets as widgets
-            if not description:
-                description = 'Cancel job: '
-                description += self.name if hasattr(self, 'name') else self.job.name
-            button = widgets.Button(description=description,
-                button_style='danger',
-                layout=widgets.Layout(width='40%'))
-            out = widgets.Output()
-            vb = widgets.VBox([button, out])
-            @out.capture(clear_output=True)
-            def _cancel_job_click(b):
-                b.disabled=True
-                print('Cancelling job: id=' + str(self.job.id) + ' ...\n', flush=True)
-                try:
-                    rc = self.job.cancel()
-                    out.clear_output()
-                    if rc:
-                        print('Cancelled job: id=' + str(self.job.id) + ' : ' + self.job.name + '\n', flush=True)
-                    else:
-                        print('Job already cancelled: id=' + str(self.job.id) + ' : ' + self.job.name + '\n', flush=True)
-                except:
-                    b.disabled=False
-                    out.clear_output()
-                    raise
- 
-            button.on_click(_cancel_job_click)
-            display(vb) # noqa : F821
-        except:
-            pass
 
     def __getattr__(self, key):
         if key in self.__getattribute__("results"):
@@ -1805,62 +1071,27 @@ class SubmissionResult(object):
         return r.__repr__()
 
 
-def _vcap_from_service_definition(service_def):
-    """Turn a service definition into a vcap services
-    containing a single service.
+def run(topology, config=None, job_name=None, verify=None, ctxtype=ContextTypes.STANDALONE):
     """
-    if 'credentials' in service_def:
-        credentials = service_def['credentials']
-    else:
-        credentials = service_def
+    Run a topology.
 
-    service = {}
-    service['credentials'] = credentials if isinstance(credentials, dict) else json.loads(credentials)
-    service['name'] = _name_from_service_definition(service_def)
-    vcap = {'streaming-analytics': [service]}
-    return vcap
-
-def _name_from_service_definition(service_def):
-    return service_def['name'] if 'credentials' in service_def else 'service'
-
-class _SasBundleSubmitter(_BaseSubmitter):
-    """
-    A submitter which supports the BUNDLE context
-    for Streaming Analytics service.
-    """
-    def __init__(self, config, graph):
-        _BaseSubmitter.__init__(self, 'SAS_BUNDLE', config, graph)
-        self._remote = config.get(ConfigParams.FORCE_REMOTE_BUILD) or \
-            not 'STREAMS_INSTALL' in os.environ
-            
-    def _get_java_env(self):
-        "Set env vars from connection if set"
-        env = super(_SasBundleSubmitter, self)._get_java_env()
-        env.pop('STREAMS_DOMAIN_ID', None)
-        env.pop('STREAMS_INSTANCE_ID', None)
-        env.pop('STREAMS_INSTALL', None)
-        return env
-
-def run(topology, config=None, job_name=None, verify=None, ctxtype=ContextTypes.DISTRIBUTED):
-    """
-    Run a topology in a distributed Streams instance.
-
-    Runs a topology using :py:func:`submit` with context type :py:const:`~ContextTypes.DISTRIBUTED` (by default). The result is running Streams job.
+    Runs a topology using :py:func:`submit` with context type :py:const:`~ContextTypes.STANDALONE` (by default).
+    On OSStreams this is the only context type that runs the application
+    (:py:const:`~ContextTypes.DISTRIBUTED` needs an IBM Streams instance).
 
     Args:
         topology(Topology): Application topology to be run.
         config(dict): Configuration for the build.
         job_name(str): Optional job name. If set will override any job name in `config`.
-        verify: SSL verification used by requests when using a build service. Defaults to enabling SSL verification.
+        verify: Ignored (SSL verification of a build service, not used by OSStreams).
         ctxtype(str): Context type for submission.
 
     Returns:
         2-element tuple containing
 
-        - **job** (*Job*): REST binding object for the running job or ``None`` if no job was submitted.
+        - **job** (*Job*): ``None`` (OSStreams has no Streams REST API).
         - **result** (*SubmissionResult*): value returned from ``submit``.
 
-    .. seealso:: :py:const:`~ContextTypes.DISTRIBUTED` for details on how to configure the Streams instance to use.
     .. versionadded:: 1.14
     """
     config = config.copy() if config else dict()
@@ -1872,9 +1103,6 @@ def run(topology, config=None, job_name=None, verify=None, ctxtype=ContextTypes.
             jc.add(config)
         else:
             JobConfig(job_name=job_name).add(config)
-
-    if verify is not None:
-        config[ConfigParams.SSL_VERIFY] = verify
 
     sr = submit(ctxtype, topology, config=config)
     return sr.job, sr

@@ -5,9 +5,26 @@
 ## Common PEP396 version for modules shipped with streamsx packages
 __version__='2.2.0'
 
-import pkg_resources
+import importlib.metadata
 import sys
 import warnings
+
+
+def _parse_version(v):
+    """Release part of a version string as a tuple of ints, e.g. '2.2.0.dev1' -> (2, 2, 0)."""
+    parts = []
+    for p in str(v).split('.'):
+        digits = ''
+        for c in p:
+            if not c.isdigit():
+                break
+            digits += c
+        if not digits:
+            break
+        parts.append(int(digits))
+        if len(digits) != len(p):
+            break
+    return tuple(parts)
 
 
 # Attempt to detect cases where the python code does not
@@ -15,14 +32,10 @@ import warnings
 # PYTHONPATH point into an older topology toolkit as
 # is set by default by streamsprofile.sh
 def _mismatch_check(module_name):
-    if sys.version_info.major == 2:
-        raise RuntimeError("Python 2.7 is not supported for module {}.".format(module_name))
-
-    srp = pkg_resources.working_set.find(pkg_resources.Requirement.parse('streamsx'))
-    if srp is None or not srp.has_version():
-        spv = pkg_resources.parse_version(__version__)
-    else:
-        spv = srp.parsed_version
+    try:
+        spv = importlib.metadata.version('streamsx')
+    except importlib.metadata.PackageNotFoundError:
+        spv = __version__
 
     if module_name not in sys.modules:
         return
@@ -38,11 +51,8 @@ def _mismatch_check(module_name):
         warnings.warn(_warning_msg(spv, module_name, file_name))
         return
 
-    opv = pkg_resources.parse_version(sm.__version__)
-    opv_base = pkg_resources.parse_version(opv.base_version)
-    spv_base = pkg_resources.parse_version(spv.base_version)
-    if opv_base < spv_base:
-        warnings.warn(_warning_msg(spv, module_name, file_name, opv))
+    if _parse_version(sm.__version__) < _parse_version(spv):
+        warnings.warn(_warning_msg(spv, module_name, file_name, sm.__version__))
         return
 
 def _warning_msg(spv, module_name, file_name, version=None):
