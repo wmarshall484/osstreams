@@ -16,6 +16,7 @@
 
 #include "WindowTestCommon.h"
 #include <SPL/Runtime/Operator/Operator.h>
+#include <SPL/TestSrc/Runtime/UnusedOperator.h>
 
 using namespace std;
 using namespace Distillery;
@@ -41,7 +42,7 @@ class WindowTest12 : public WindowTestBase
         test_CheckpointStream();
 
         // window policies: count based
-        Operator& oper = *((Operator*)NULL);
+        Operator& oper = unusedOperator();
         CountWindowPolicy policy_C4(4);
         TupleCountPartitionEvictionPolicy tupleCountEviction(tupleCount,
                                                              PartitionEvictionPolicy::LRU);
