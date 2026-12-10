@@ -988,7 +988,7 @@ class SplpyExceptionInfo {
     template <typename K, typename V>
     inline PyObject * pySplValueToPyObject(const SPL::map<K,V> & m) {
         PyObject * pyDict = PyDict_New();
-        for (typename std::tr1::unordered_map<K,V>::const_iterator it = m.begin();
+        for (typename SPL::map<K,V>::const_iterator it = m.begin();
              it != m.end(); it++) {
              PyObject *k = pySplValueToPyObject(it->first);
              PyObject *v = pySplValueToPyObject(it->second);
@@ -1006,7 +1006,7 @@ class SplpyExceptionInfo {
     template <typename T>
     inline PyObject * pySplValueToPyObject(const SPL::set<T> & s) {
         PyObject * pySet = PySet_New(NULL);
-        for (typename std::tr1::unordered_set<T>::const_iterator it = s.begin();
+        for (typename SPL::set<T>::const_iterator it = s.begin();
              it != s.end(); it++) {
              PyObject * e = pySplValueToPyObject(*it);
              PySet_Add(pySet, e);

@@ -4,18 +4,11 @@
     <name>com.ibm.streamsx.topology</name>
     <description>
 Toolkit providing mechanisms to build IBM Streams
-applications in other programming languages, with Java, Scala and Python support.
+applications in other programming languages.
 
-# Java
-*Java Application API* - A library that allows the definition
-and execution of streaming applications implemented in Java.
-Applications use Java code to process tuples and tuples are Java objects.
-
-See the documentation under `doc/javadoc/index.html` for details.
-# Scala
-*Scala Support* - The Java Application API supports applications written in Scala.
-
-See the documentation under `doc/scaladoc/index.html` for details.
+This is the OSStreams port of streamsx.topology 2.2.0: Python
+application API only (the Java and Scala APIs, the REST clients and the
+Python test framework are not included).
 
 # SPL
 *Topic based* [com.ibm.streamsx.topology.topic::Publish|Publish] and
@@ -32,9 +25,6 @@ in other languages.
 and execution of streaming applications implemented in Python.
 Applications use Python code to process tuples and tuples are Python objects.
 
-*Python functions as SPL operators* - A Python function can be simply turned into an SPL operator to allow
-tuple processing using Python.
-
 See the documentation under [namespace:com.ibm.streamsx.topology.python|com.ibm.streamsx.topology.python] for details.
 
     </description>
@@ -42,27 +32,11 @@ See the documentation under [namespace:com.ibm.streamsx.topology.python|com.ibm.
     <requiredProductVersion>4.2</requiredProductVersion>
     </identity>
   <dependencies/>
-  <resources>
-    <messageSet name="TopologySplpyResource">
-      <lang default="true">en_US/TopologySplpyResource.xlf</lang>
-      <lang>de_DE/TopologySplpyResource.xlf</lang>
-      <lang>es_ES/TopologySplpyResource.xlf</lang>
-      <lang>fr_FR/TopologySplpyResource.xlf</lang>
-      <lang>it_IT/TopologySplpyResource.xlf</lang>
-      <lang>ja_JP/TopologySplpyResource.xlf</lang>
-      <lang>ko_KR/TopologySplpyResource.xlf</lang>
-      <lang>pt_BR/TopologySplpyResource.xlf</lang>
-      <lang>ru_RU/TopologySplpyResource.xlf</lang>
-      <lang>zh_CN/TopologySplpyResource.xlf</lang>
-      <lang>zh_TW/TopologySplpyResource.xlf</lang>
-    </messageSet>
-  </resources>
   <sabFiles>
     <exclude path="opt/client/**"/>
     <exclude path="opt/icons/**"/>
     <exclude path="opt/python/codegen/**"/>
     <exclude path="opt/python/include/**"/>
-    <exclude path="opt/python/templates/**"/>
     <exclude path="opt/python/packages/**/__pycache__/**"/>
     <exclude path="opt/python/packages/**/*.pyi"/>
     <exclude path="opt/python/packages/.mypy_cache/**"/>

@@ -130,12 +130,14 @@ extern "C" {
 #pragma weak PyUnicode_AsUTF8String = __spl_fi_PyUnicode_AsUTF8String
 #pragma weak PyBytes_AsString = __spl_fi_PyBytes_AsString
 
-typedef char * (*__splpy_uauas_fp)(PyObject *, Py_ssize_t);
+// OSStreams: the size is returned through a pointer (upstream passed it
+// as a value, which only worked because both fit one register).
+typedef const char * (*__splpy_uauas_fp)(PyObject *, Py_ssize_t *);
 typedef PyObject * (*__splpy_mvfm_fp)(char *, Py_ssize_t, int);
 extern "C" {
   static __splpy_uauas_fp __spl_fp_PyUnicode_AsUTF8AndSize;
   static __splpy_mvfm_fp __spl_fp_PyMemoryView_FromMemory;
-  static char * __spl_fi_PyUnicode_AsUTF8AndSize(PyObject * o, Py_ssize_t size) {
+  static const char * __spl_fi_PyUnicode_AsUTF8AndSize(PyObject * o, Py_ssize_t * size) {
      return __spl_fp_PyUnicode_AsUTF8AndSize(o, size);
   }
   static PyObject * __spl_fi_PyMemoryView_FromMemory(char *mem, Py_ssize_t size, int flags) {

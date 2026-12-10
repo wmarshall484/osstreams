@@ -150,9 +150,11 @@ std::ostream & operator << (std::ostream &ostr, PyObject * obj){
 }
 
 
-// For windowing support, std::tr1::unordered_map requires specializations
-// of std::tr1::hash and std::equal_to for PythonObject *.  We need to forward
+// For windowing support, std::unordered_map requires specializations
+// of std::hash and std::equal_to for PythonObject *.  We need to forward
 // these calls to corresponding calls on the python object.
+// (OSStreams: upstream specialized std::tr1::hash; the SPL runtime
+// windows now use std::unordered_map.)
 namespace std {
 
   template<>
@@ -167,21 +169,19 @@ namespace std {
       return result == 1;
     }
   };
-  
-  namespace tr1 {
-    template<>
-    struct hash<PyObject *> {
-      inline size_t operator() (PyObject * object) const {
-        using namespace streamsx::topology;
-        SplpyGIL lock;
-        size_t result = PyObject_Hash(object);
-        if (result == static_cast<size_t>(-1)) {
-          throw SplpyExceptionInfo::pythonError("hash").exception();
-        }
-        return result;
+
+  template<>
+  struct hash<PyObject *> {
+    inline size_t operator() (PyObject * object) const {
+      using namespace streamsx::topology;
+      SplpyGIL lock;
+      size_t result = PyObject_Hash(object);
+      if (result == static_cast<size_t>(-1)) {
+        throw SplpyExceptionInfo::pythonError("hash").exception();
       }
-    };
-  } // namespace tr1
+      return result;
+    }
+  };
 
 } // namespace std
 

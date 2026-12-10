@@ -46,7 +46,6 @@
 
 #define __SPLPY_VERSION __SPLPY_MAJOR_VER "." __SPLPY_MINOR_VER 
  
-#define TOPOLOGY_PYTHON_LIBNAME "libpython" __SPLPY_VERSION "m.so"
 
 namespace streamsx {
   namespace topology {
@@ -139,20 +138,24 @@ class SplpySetup {
    }
 
   private:
+    /*
+     * Load libpython3.X with RTLD_GLOBAL so the dlsym() lookups in
+     * SplpySym::fixSymbols and any module extensions can see it.
+     *
+     * With PYTHONHOME set (e.g. a virtual environment's base
+     * install or a separate Python build) the library is taken from
+     * $PYTHONHOME/lib or $PYTHONHOME/lib64. Without it (OSStreams:
+     * the distribution's Python 3, as in the runtime image) the
+     * library is found through the dynamic linker's search path by
+     * its soname, so a bundle does not depend on a fixed install path.
+     */
     static void * loadPythonLib() {
 
-        std::string pyLibName(TOPOLOGY_PYTHON_LIBNAME);
         const char * pyHome = getenv("PYTHONHOME");
         if (pyHome != NULL) {
             SPLAPPLOG(L_INFO, TOPOLOGY_PYTHONHOME(pyHome), "python");
         } else {
-          std::string errtxt(TOPOLOGY_PYTHONHOME_NO(__SPLPY_VERSION));
-
-          SPLAPPLOG(L_ERROR, errtxt, "python");
-
-          // Can't use generalException as that calls into Python
-          SPL::SPLRuntimeOperatorException exc("setup", errtxt);
-          throw exc;
+            SPLAPPTRC(L_DEBUG, TOPOLOGY_PYTHONHOME_NO(__SPLPY_VERSION), "python");
         }
  
 #if PY_MAJOR_VERSION == 3
@@ -167,47 +170,39 @@ class SplpySetup {
           }
         }
 #endif
-        std::string wk(pyHome); wk.append("/lib/");
-        std::string wk64(pyHome); wk64.append("/lib64/");
-        std::string pyLib = wk + pyLibName;
-        struct stat st;
-        if (stat(pyLib.c_str(), &st) != 0) {
-               pyLib = wk64 + pyLibName;
-        }
+        // Names to try, most specific first. Python 3.8 dropped
+        // the 'm' ABI flag from the library name.
+        const char * libNames[] = {
+            "libpython" __SPLPY_VERSION ".so.1.0",
+            "libpython" __SPLPY_VERSION ".so",
+            "libpython" __SPLPY_VERSION "m.so.1.0",
+            "libpython" __SPLPY_VERSION "m.so",
+        };
 
-#if PY_MAJOR_VERSION == 3
-        /**
-         * With Python 3 we compile to the Stable ABI.
-         * We first look (above) for libpython3.Xm.so with
-         * 3.X matching the Python environment when the SPL
-         * application was compiled (e.g. 3.6).
-         *
-         * If a matching library does not exist then
-         * search for libaries from 3.9 to 3.X (exclusive).
-         */
-        if ((stat(pyLib.c_str(), &st) == -1) && errno == ENOENT)
-        {
-            // Remove Nm.so
-            std::string base = pyLibName.substr(0, pyLibName.size()-4);
-            base = base.substr(0, base.find_last_of('.')+1);
-            // Only release schedules for up to 3.9 as of Aug2019
-            for (int mv = 9; mv > PY_MINOR_VERSION; mv--) {
-                std::ostringstream mvs;
-                mvs << mv;
-                std::string possLibName = base + mvs.str() + "m.so";
-                std::string possLib = wk + possLibName;
-                if (stat(possLib.c_str(), &st) == 0) {
-                    pyLib = possLib;
-                    break;
+        std::string pyLib;
+        if (pyHome != NULL) {
+            const std::string dirs[] = {
+                std::string(pyHome) + "/lib/",
+                std::string(pyHome) + "/lib64/",
+            };
+            struct stat st;
+            for (const std::string & dir : dirs) {
+                for (const char * name : libNames) {
+                    std::string candidate = dir + name;
+                    if (stat(candidate.c_str(), &st) == 0) {
+                        pyLib = candidate;
+                        break;
+                    }
                 }
-                possLib = wk64 + possLibName;
-                if (stat(possLib.c_str(), &st) == 0) {
-                    pyLib = possLib;
+                if (!pyLib.empty())
                     break;
-                }
             }
         }
-#endif
+        if (pyLib.empty()) {
+            // Resolve by soname through the dynamic linker search path.
+            pyLib = libNames[0];
+        }
+
         SPLAPPLOG(L_INFO, TOPOLOGY_LOAD_LIB(pyLib), "python");
 
         void * pydl = dlopen(pyLib.c_str(),
@@ -244,56 +239,32 @@ class SplpySetup {
 
         if (_SPLPy_IsInitialized() == 0) {
           typedef void (*__splpy_ie)(int);
-#if PY_MAJOR_VERSION == 3
-          typedef void (*__splpy_ssae)(int, wchar_t**, int);
-#else
-          typedef void (*__splpy_ssae)(int, char**, int);
-#endif
-          typedef void (*__splpy_eit)(void);
           typedef PyThreadState * (*__splpy_est)(void);
 
-
-{
-
-#if PY_MAJOR_VERSION == 3
           SPLAPPTRC(L_DEBUG, "Including Python extension: _streamsx_ec", "python");
           typedef PyObject *(__splpy_initfunc)(void);
           typedef int (*__splpy_iai)(const char * name, __splpy_initfunc);
           __splpy_iai _SPLPyImport_AppendInittab =
              (__splpy_iai) dlsym(pydl, "PyImport_AppendInittab");
           _SPLPyImport_AppendInittab(__SPLPY_EC_MODULE_NAME, &init_streamsx_ec);
-#endif
-}
 
           SPLAPPTRC(L_DEBUG, "Starting Python runtime", "python");
 
-           
           __splpy_ie _SPLPy_InitializeEx =
              (__splpy_ie) dlsym(pydl, "Py_InitializeEx");
-
-          __splpy_ssae _SPLPySys_SetArgvEx =
-             (__splpy_ssae) dlsym(pydl, "PySys_SetArgvEx");
-
-          __splpy_eit _SPLPyEval_InitThreads =
-             (__splpy_eit) dlsym(pydl, "PyEval_InitThreads");
 
           __splpy_est _SPLPyEval_SaveThread =
              (__splpy_est) dlsym(pydl, "PyEval_SaveThread");
 
           _SPLPy_InitializeEx(0);
-#if PY_MAJOR_VERSION == 3
-          const wchar_t *argv[] = {L""};
-          _SPLPySys_SetArgvEx(1, (wchar_t **) argv, 0);
-#else
-          const char *argv[] = {""};
-          _SPLPySys_SetArgvEx(1, (char **) argv, 0);
-#endif
-#if PY_MAJOR_VERSION == 2
-          SPLAPPTRC(L_DEBUG, "Including Python extension: _streamsx_ec", "python");
-          init_streamsx_ec();
-#endif
-         
-          _SPLPyEval_InitThreads();
+
+          // OSStreams: upstream then called PySys_SetArgvEx(1, {L""}, 0)
+          // and PyEval_InitThreads(). Neither is needed since Python 3.8:
+          // Py_InitializeEx creates the GIL and sets sys.argv to [''],
+          // and an embedded interpreter does not prepend a script
+          // directory to sys.path. Both are deprecated (3.11, 3.9).
+
+          // Release the GIL; operators take it with SplpyGIL.
           _SPLPyEval_SaveThread();
 
         } else {

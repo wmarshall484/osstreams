@@ -298,7 +298,7 @@ sub convertAndAddToPythonDictionaryObject {
       $get = $get . $spaces."  {\n";
       $get = $get . $spaces."    // SPL Map Conversion to Python dict\n";
       $get = $get . $spaces."    PyObject * pyDict1 = PyDict_New();\n";
-      $get = $get . $spaces."    for (typename std::tr1::unordered_map<".SPL::CodeGen::Type::getKeyType($type).",".spl_cpp_type($name, 'SPL::map', SPL::CodeGen::Type::getValueType($type), $output_dir).">::const_iterator it = $ituple.get_$name().begin(); it != $ituple.get_$name().end(); it++) {\n";
+      $get = $get . $spaces."    for (auto it = $ituple.get_$name().begin(); it != $ituple.get_$name().end(); it++) {\n";
       $get = $get . $spaces."      PyObject *k = pySplValueToPyObject(it->first);\n";
       $get = $get . $spaces."      PyObject *value = 0;\n";      
       $get = $get . $spaces."      {\n";
