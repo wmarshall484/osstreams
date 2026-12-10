@@ -154,34 +154,37 @@ clean:
 	@rm -rf build
 
 #
-# Image build
+# Runtime images, from the install tree of the last `make runtime` (modern
+# toolchain). Built locally; the push targets publish them.
+#
+#  runtime-image-*         streams-runtime:7.<arch>.<build type>: what the
+#                          Kubernetes controller and processing elements run
+#                          (deploy/helm/osstreams)
+#  runtime-modern-image-*  streams-runtime-modern:7.<arch>.<build type>: the
+#                          runtime and the SPL compiler (sc)
+#
+# The legacy (CentOS 7) runtime image is `make -C docker runtime`.
+#
+# DOCKER_BUILD_ARGS passes extra `docker build` arguments, e.g. --network host.
 #
 
 runtime-image-build:
 	@make -C docker \
 		DOCKER_NAMESPACE=$(DOCKER_NAMESPACE) \
 		DOCKER_REGISTRY=$(DOCKER_REGISTRY) \
-		runtime-img-build
+		BUILD_TYPE=$(BUILD_TYPE) \
+		runtime-k8s
 
 image-build: runtime-image-build
-
-#
-# Image push
-#
 
 runtime-image-push:
 	@make -C docker \
 		DOCKER_NAMESPACE=$(DOCKER_NAMESPACE) \
 		DOCKER_REGISTRY=$(DOCKER_REGISTRY) \
-		runtime-img-push
+		BUILD_TYPE=$(BUILD_TYPE) \
+		runtime-k8s-push
 
 image-push: runtime-image-push
-
-#
-# Runtime image of the modern toolchain (streams-runtime-modern), from the
-# install tree of the last `make runtime`. The targets above package a legacy
-# build.
-#
 
 runtime-modern-image-build:
 	@make -C docker \
@@ -198,34 +201,28 @@ runtime-modern-image-push:
 		runtime-modern-push
 
 #
-# Image manifest build - x86 only (for testing)
+# Multi-architecture manifest of the runtime image, streams-runtime:7.<build
+# type>, the controller's default processing element image when
+# STREAMS_RUNTIME_IMAGE is not set. Push the per-architecture images first.
 #
 
 runtime-manifest-build-x86:
 	@docker manifest create --amend --insecure \
-		$(DOCKER_REGISTRY)/$(DOCKER_NAMESPACE)/streams-runtime:6.${IMAGE_BUILD} \
-		$(DOCKER_REGISTRY)/$(DOCKER_NAMESPACE)/streams-runtime:6.x86_64.${IMAGE_BUILD}
+		$(DOCKER_REGISTRY)/$(DOCKER_NAMESPACE)/streams-runtime:7.${IMAGE_BUILD} \
+		$(DOCKER_REGISTRY)/$(DOCKER_NAMESPACE)/streams-runtime:7.x86_64.${IMAGE_BUILD}
 
 manifest-build-x86: runtime-manifest-build-x86
 
-#
-# Image manifest build - x86 and POWER
-#
-
 runtime-manifest-build:
 	@docker manifest create --amend --insecure \
-		$(DOCKER_REGISTRY)/$(DOCKER_NAMESPACE)/streams-runtime:6.${IMAGE_BUILD} \
-		$(DOCKER_REGISTRY)/$(DOCKER_NAMESPACE)/streams-runtime:6.ppc64le.${IMAGE_BUILD} \
-		$(DOCKER_REGISTRY)/$(DOCKER_NAMESPACE)/streams-runtime:6.x86_64.${IMAGE_BUILD}
+		$(DOCKER_REGISTRY)/$(DOCKER_NAMESPACE)/streams-runtime:7.${IMAGE_BUILD} \
+		$(DOCKER_REGISTRY)/$(DOCKER_NAMESPACE)/streams-runtime:7.ppc64le.${IMAGE_BUILD} \
+		$(DOCKER_REGISTRY)/$(DOCKER_NAMESPACE)/streams-runtime:7.x86_64.${IMAGE_BUILD}
 
 manifest-build: runtime-manifest-build
 
-#
-# Image manifest push
-#
-
 runtime-manifest-push:
 	@docker manifest push --purge --insecure \
-		$(DOCKER_REGISTRY)/$(DOCKER_NAMESPACE)/streams-runtime:6.${IMAGE_BUILD}
+		$(DOCKER_REGISTRY)/$(DOCKER_NAMESPACE)/streams-runtime:7.${IMAGE_BUILD}
 
 manifest-push: runtime-manifest-push
