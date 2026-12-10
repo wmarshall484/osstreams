@@ -4,12 +4,23 @@ The Java control plane (the Kubernetes controller) and the Java operator
 runtime now run on current dependencies and on current Kubernetes. This
 builds on the [Java 17 port](JAVA17.md) and works through its follow-ups.
 
-Result, from a clean build on OpenJDK 17:
+Result, from a clean build in the modern builder image
+(`streams-builder-modern:7`, OpenJDK 17) through the top-level Makefile, as CI
+runs it:
 
-- `mvn -ntp package` and
-  `mvn -ntp -DskipTests=false -Dassembly.skipAssembly=true package` pass.
-- Tests: 128 run, 0 failed, 2 skipped (45 in `spl.expressions`, 83 in the
-  controller), as in the [baseline](BASELINE.md).
+- `make platform` and `make runtime BUILD_TYPE=Release` pass; the latter
+  generates the standard toolkit's SPLDOC, whose 38 operator diagrams Batik
+  draws.
+- `make platform-test`: 128 run, 0 failed, 2 skipped (45 in
+  `spl.expressions`, 83 in the controller), as in the
+  [baseline](BASELINE.md).
+- `make runtime-test`: 42/42.
+- `sc -T -j3` standalone applications run: Beacon -> Custom without Java, and
+  Beacon -> `JavaOp` (the `PassThrough` sample) -> `JavaOp` (an operator that
+  logs through log4j, which resolves to `ext/lib/reload4j-1.2.27.jar`) ->
+  Custom.
+- Every `Class-Path` entry of the install tree resolves (640), and no
+  Streams jar's class path holds a class twice.
 - No installed dependency has a known critical or high advisory
   ([Advisories](#advisories)).
 - javac reports no deprecated-for-removal API use (77 warnings before).
@@ -90,6 +101,16 @@ The controller tests run against an in-process mock API server
   and never reported N, so jobs stayed in `Submitting` under load. Writes and
   reads now hold one lock.
 
+One controller bug surfaced with the new client: the pod state machine
+(`PodStateMachine`) counted HostPool events and let a pod continue once the
+count equaled the job's HostPool count. Modifications count as events too,
+and a re-list after a watch restart reports every known HostPool again, so
+the count could overshoot and leave pods waiting forever (seen in
+`KubernetesServerStressTest` under load: a 10-PE job stuck in `Submitting`
+with one pod). It now keeps the set of HostPool names. A HostPool or Job
+event also stopped evaluating a job's pods at the first one that still
+waited; it now evaluates all of them.
+
 ## Dependency upgrades
 
 Versions resolved in the install tree (`ext/lib`) or, where marked, only at
@@ -113,7 +134,7 @@ build or test time.
 | commons-codec | 1.10 | 1.23.0 | |
 | commons-beanutils | 1.9.2 | 1.11.0 | via commons-validator |
 | dnsjava | 2.1.8 | 3.7.1 | |
-| Jersey | 2.27 | 2.48 | latest 2.x (`javax.ws.rs`) |
+| Jersey | 2.27 | 2.48 | latest 2.x (`javax.ws.rs`); the controller now declares `jersey-media-jaxb`, which `jersey-server` no longer brings and the REST API's XML bodies need |
 | HK2 | 2.5.0 | 2.6.1 | the version Jersey 2.48 uses |
 | JAX-RS API | javax.ws.rs-api 2.1.1 | jakarta.ws.rs-api 2.1.6 | same `javax.ws.rs` package |
 | Annotation API | javax.annotation-api 1.2 and jakarta.annotation-api 1.3.4 | jakarta.annotation-api 1.3.5 | one copy of `javax.annotation` |
@@ -158,7 +179,47 @@ Checked with [OSV](https://osv.dev) (one batch query per artifact list, no
 local database): the jars of the install tree mapped to their Maven
 coordinates, and every artifact of `mvn dependency:tree` (all scopes).
 
-<!-- ADVISORY-TABLES -->
+Before, the baseline install tree had 23 artifacts with advisories: 3
+critical, 37 high, 28 moderate and 1 low.
+
+| Artifact | Version | Critical | High | Moderate | Low | Critical and high |
+|---|---|---|---|---|---|---|
+| `com.fasterxml.jackson.core:jackson-core` | 2.11.2 |  | 3 | 1 |  | CVE-2025-52999, CVE-2026-68494, CVE-2026-89425 |
+| `com.fasterxml.jackson.core:jackson-databind` | 2.11.2 |  | 8 | 7 |  | CVE-2020-36518, CVE-2021-46877, CVE-2022-42003, CVE-2022-42004, CVE-2026-54512, CVE-2026-54513, CVE-2026-91776, CVE-2026-91777 |
+| `com.google.code.gson:gson` | 2.3.1 |  | 1 |  |  | CVE-2022-25647 |
+| `com.google.guava:guava` | 24.1.1-jre |  | 1 | 1 | 1 | CVE-2026-102554 |
+| `com.squareup.okhttp3:okhttp` | 3.12.1 |  | 1 |  |  | CVE-2021-0341 |
+| `com.squareup.okio:okio` | 1.15.0 |  |  | 1 |  |  |
+| `commons-beanutils:commons-beanutils` | 1.9.2 |  | 3 |  |  | CVE-2014-0114, CVE-2019-10086, CVE-2025-48734 |
+| `commons-io:commons-io` | 2.4 |  | 1 | 1 |  | CVE-2024-47554 |
+| `commons-lang:commons-lang` | 2.4 |  |  | 1 |  |  |
+| `dnsjava:dnsjava` | 2.1.8 |  | 1 |  |  | CVE-2024-25638 |
+| `io.fabric8:kubernetes-client` | 4.11.1 |  | 1 |  |  | CVE-2021-20218 |
+| `log4j:log4j` | 1.2.17 | 3 | 3 |  |  | CVE-2019-17571, CVE-2021-4104, CVE-2022-23302, CVE-2022-23305, CVE-2022-23307, CVE-2023-26464 |
+| `org.apache.commons:commons-compress` | 1.19 |  | 4 | 1 |  | CVE-2021-35515, CVE-2021-35516, CVE-2021-35517, CVE-2021-36090 |
+| `org.apache.xmlgraphics:batik-bridge` | 1.7 |  | 2 | 1 |  | CVE-2022-42890, CVE-2022-44729 |
+| `org.apache.xmlgraphics:batik-script` | 1.7 |  |  | 1 |  |  |
+| `org.apache.xmlgraphics:batik-transcoder` | 1.7 |  | 1 |  |  | CVE-2022-44729 |
+| `org.apache.xmlgraphics:fop` | 0.94 |  | 1 |  |  | CVE-2017-5661 |
+| `org.apache.xmlgraphics:xmlgraphics-commons` | 1.2 |  | 1 |  |  | CVE-2020-11988 |
+| `org.bouncycastle:bcpkix-jdk15on` | 1.66 |  |  | 2 |  |  |
+| `org.bouncycastle:bcprov-jdk15on` | 1.66 |  | 1 | 5 |  | CVE-2020-28052 |
+| `org.eclipse.platform:org.eclipse.core.runtime` | 3.12.0 |  |  | 1 |  |  |
+| `org.yaml:snakeyaml` | 1.26 |  | 2 | 5 |  | CVE-2022-1471, CVE-2022-25857 |
+| `xalan:xalan` | 2.6.0 |  | 2 |  |  | CVE-2014-0107, CVE-2022-34169 |
+
+After, the install tree (137 third-party jars) has two artifacts with
+advisories, both moderate and without a compatible fix (see
+[Remaining](#remaining)):
+
+| Artifact | Version | Advisory | Severity | Fixed in |
+|---|---|---|---|---|
+| `commons-lang:commons-lang` | 2.4 | CVE-2025-48924 | moderate | no 2.x release; commons-lang3 3.18.0 |
+| `org.eclipse.platform:org.eclipse.core.runtime` | 3.12.0 | CVE-2023-4218 | moderate | 3.29.0 |
+
+`mvn dependency:tree` over the whole reactor (165 third-party artifacts in
+all scopes, test and provided included) reports the same two and nothing
+else.
 
 ## Runtime class path
 
@@ -167,7 +228,43 @@ Java code in the install tree finds third-party jars only through the
 which the build regenerates. No C++ code, script or packaging file names a
 jar under `ext/lib`, so nothing outside the Maven build needs to change.
 
-<!-- CLASSPATH-CHANGES -->
+The C++ runtime starts the PE JVM with only
+`system/impl/lib/com.ibm.streams.javart.bootstrap.jar` on `-Djava.class.path`
+(`JNIUtils.cpp`); the operator runtime then follows the manifests. Changes to
+the `Class-Path` entries of the installed jars (both names of each jar, e.g.
+`com.ibm.streams.operator.jar` and `streams.operator-6.0.0.0.jar`):
+
+| Jar | Removed | Added |
+|---|---|---|
+| `lib/com.ibm.streams.operator.jar`, `lib/com.ibm.streams.operator.samples.jar`, `system/impl/lib/com.ibm.streams.operator.internal.jar`, `system/impl/lib/com.ibm.streams.spl.tools.internal.jar` | `log4j-1.2.17.jar` | `reload4j-1.2.27.jar` |
+| `system/impl/lib/com.ibm.streams.application.models.jar` | `gson-2.3.1.jar` | `gson-2.15.0.jar`, `error_prone_annotations-2.52.0.jar` |
+| `system/impl/lib/com.ibm.streams.platform.jar`, `spl.compiler.impl`, `spl.internal.impl`, `spl-app-info` | Guava 24.1.1 with `animal-sniffer-annotations`, `checker-compat-qual`, `jsr305`, `error_prone_annotations-2.1.3`, `j2objc-annotations-1.1`; `gson-2.3.1`, `commons-io-2.4`, `commons-compress-1.19` | Guava 33.8.0 with `failureaccess`, `listenablefuture`, `jspecify`, `error_prone_annotations-2.52.0`, `j2objc-annotations-3.1`; `gson-2.15.0`, `commons-io-2.22.0`, `commons-compress-1.28.0` with `commons-codec-1.23.0`, `commons-lang3-3.18.0` |
+| `system/impl/lib/com.ibm.streams.spl-make-doc.jar` | Batik 1.7 (23 jars), `fop-0.94`, `avalon-framework-api`/`-impl`, `xalan-2.6.0`, `xmlgraphics-commons-1.2`, `xml-apis-1.3.04`, `commons-io-2.4` | Batik 1.20 (27 jars: the same without `batik-js`, plus `batik-constants`, `batik-i18n`, `batik-shared-resources`, `batik-svgbrowser`, `batik-svgrasterizer`), `xmlgraphics-commons-2.12`, `xml-apis-1.4.01` |
+| `system/impl/lib/com.ibm.streams.controller.jar` | 75 of 103 entries | 71 (99 entries now): the fabric8, Jackson, Jersey, HK2, Bouncy Castle and slf4j changes in the table above |
+
+`samples/spl/feature/JavaOperators/lib/samples.jar` lists bare jar names; its
+`log4j-1.2.17.jar` entry is now `reload4j-1.2.27.jar`.
+
+Jars that left `ext/lib`: `animal-sniffer-annotations`, `automaton`,
+`avalon-framework-api`, `avalon-framework-impl`, `batik-js`, `bcpkix-jdk15on`, `bcprov-jdk15on`,
+`checker-compat-qual`, `fop`, `generex`, `javax.annotation-api`,
+`javax.inject`, `javax.ws.rs-api`, `jcip-annotations`,
+`jsr305`, `kubernetes-model` (the 4.x aggregate), `kubernetes-model-settings`,
+`log4j`, `logging-interceptor`, `microbean-development-annotations`,
+`microbean-kubernetes-controller`, `okhttp`, `okio`, `openshift-model`,
+`slf4j-log4j12`, `validation-api`, `xalan`. New in `ext/lib`:
+`bcpkix-jdk18on`, `bcprov-jdk18on`, `bcutil-jdk18on`, `batik-constants`, `batik-i18n`, `batik-shared-resources`,
+`batik-svgbrowser`, `batik-svgrasterizer`, `commons-lang3`, `failureaccess`,
+`jspecify`, `listenablefuture`, `jakarta.validation-api`, `jakarta.ws.rs-api`,
+`kubernetes-client-api`, `kubernetes-httpclient-jdk`,
+`kubernetes-model-flowcontrol`, `kubernetes-model-gatewayapi`,
+`kubernetes-model-node`, `kubernetes-model-resource`, `reload4j`,
+`slf4j-reload4j`, `snakeyaml-engine`. The others keep their names with the
+new version.
+
+`bundleInfoModel_v4000Sample.xml` (an example document of the bundle schema)
+still lists `lib/log4j-1.2.17.jar`; it is not read at build or run time.
+`JNIUtils` passes `-Dlog4j.configuration`, which reload4j reads as log4j did.
 
 ## Remaining
 
@@ -182,5 +279,10 @@ jar under `ext/lib`, so nothing outside the Maven build needs to change.
   companions, used by the SPL tooling): CVE-2023-4218 (moderate, XXE when
   reading workspace files), fixed in 3.29.0, which needs the whole Eclipse
   platform set moved together.
+- The operator runtime starts the PE JVM with
+  `-Dlog4j.configuration=com/ibm/streams/operator/internal/logtrace/log4j/log4j.properties`,
+  but that file sits under `src/main/java` and no jar packages it (before
+  and after this work), so log4j output of Java operators has no appender
+  ("log4j:WARN No appenders could be found"). Unrelated to reload4j.
 - The roadmap replaces the Java controller with a Go controller; the vendored
   microbean code goes with it.
