@@ -18,6 +18,7 @@ package com.ibm.streams.controller.instance;
 
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
+import static org.junit.Assert.assertTrue;
 
 import com.ibm.streams.controller.crds.jobs.Job;
 import com.ibm.streams.controller.instance.utils.JobUtils;
@@ -30,6 +31,7 @@ import io.fabric8.kubernetes.client.dsl.NonDeletingOperation;
 import java.util.ArrayList;
 import java.util.Collection;
 import java.util.HashMap;
+import java.util.List;
 import java.util.Map;
 import java.util.Properties;
 import java.util.concurrent.ExecutionException;
@@ -184,13 +186,15 @@ public class JobControllerTest {
     return mock.getProcessingElementStore().getPesWithJob(submitted).values().stream()
         .map(pe -> mock.getPodStore().getPodForProcessingElement(pe).get())
         .peek(pod -> assertFalse(pod.getSpec().getAutomountServiceAccountToken()))
+        .peek(pod -> assertTrue(pod.getSpec().getSecurityContext().getRunAsNonRoot()))
         .map(pod -> pod.getSpec().getContainers().get(0))
         .collect(Collectors.toList());
   }
 
   /*
-   * PE pods run the instance's runtime image with its pull policy unless the job names its own,
-   * and they do not mount a service account token.
+   * PE pods run the instance's runtime image with its pull policy unless the job names its own.
+   * They do not mount a service account token, run as non-root without privilege escalation or
+   * capabilities, and use the runtime's default seccomp profile.
    */
   @Test
   public void peImageDefaults() {
@@ -201,7 +205,16 @@ public class JobControllerTest {
         c -> {
           assertEquals(env.getRuntimeImage(env.getBuildType()), c.getImage());
           assertEquals(env.getImagePullPolicy(), c.getImagePullPolicy());
+          assertFalse(c.getSecurityContext().getAllowPrivilegeEscalation());
+          assertEquals(List.of("ALL"), c.getSecurityContext().getCapabilities().getDrop());
         });
+    var submitted = mock.getJobStore().getJobWithName("peImage").get();
+    mock.getProcessingElementStore().getPesWithJob(submitted).values().stream()
+        .map(pe -> mock.getPodStore().getPodForProcessingElement(pe).get().getSpec())
+        .forEach(
+            spec ->
+                assertEquals(
+                    "RuntimeDefault", spec.getSecurityContext().getSeccompProfile().getType()));
   }
 
   @Test

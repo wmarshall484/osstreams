@@ -16,8 +16,6 @@
 
 package com.ibm.streams.controller.k8s.pods.pes;
 
-import static com.ibm.streams.controller.crds.ICustomResourceCommons.STREAMS_DOCKER_GID;
-import static com.ibm.streams.controller.crds.ICustomResourceCommons.STREAMS_DOCKER_UID;
 import static com.ibm.streams.controller.crds.ICustomResourceCommons.STREAMS_JOB_LABEL_KEY;
 import static com.ibm.streams.controller.crds.ICustomResourceCommons.STREAMS_REDIS_CONFIG_ANNOTATION_KEY;
 
@@ -34,6 +32,7 @@ import com.ibm.streams.controller.k8s.pods.PodAffinityLabels;
 import com.ibm.streams.controller.k8s.pods.PodAntiAffinityLabels;
 import com.ibm.streams.controller.k8s.pods.SecretVolumeBinder;
 import com.ibm.streams.controller.k8s.pods.VolumeMountBinder;
+import com.ibm.streams.controller.k8s.utils.SecurityContexts;
 import com.ibm.streams.controller.utils.CommonEnvironment;
 import io.fabric8.kubernetes.api.model.Affinity;
 import io.fabric8.kubernetes.api.model.Capabilities;
@@ -45,7 +44,6 @@ import io.fabric8.kubernetes.api.model.LocalObjectReference;
 import io.fabric8.kubernetes.api.model.ObjectMeta;
 import io.fabric8.kubernetes.api.model.PodDNSConfig;
 import io.fabric8.kubernetes.api.model.PodDNSConfigOptionBuilder;
-import io.fabric8.kubernetes.api.model.PodSecurityContext;
 import io.fabric8.kubernetes.api.model.PodSpec;
 import io.fabric8.kubernetes.api.model.Probe;
 import io.fabric8.kubernetes.api.model.SecurityContext;
@@ -343,6 +341,10 @@ public class PodSpecBuilder {
     return buildType.toLowerCase();
   }
 
+  private boolean isDebug() {
+    return peSpec.isAllowPtrace() || peSpec.isRunWithValgrind();
+  }
+
   private String getContainerImage() {
     return peSpec.getImage() != null ? peSpec.getImage() : env.getRuntimeImage(getBuildType());
   }
@@ -366,14 +368,16 @@ public class PodSpecBuilder {
     c.setLivenessProbe(buildLivenessProbe());
     c.setResources(peSpec.getResources());
     /*
-     * Enable SYS_PTRACE if requested.
+     * Enable SYS_PTRACE if requested. Otherwise, no capabilities at all.
      */
-    if (peSpec.isAllowPtrace() || peSpec.isRunWithValgrind()) {
+    if (isDebug()) {
       var caps = new Capabilities();
       caps.setAdd(Arrays.asList("SYS_ADMIN", "SYS_PTRACE"));
       var sc = new SecurityContext();
       sc.setCapabilities(caps);
       c.setSecurityContext(sc);
+    } else {
+      c.setSecurityContext(SecurityContexts.container());
     }
     return Collections.singletonList(c);
   }
@@ -418,9 +422,7 @@ public class PodSpecBuilder {
     /*
      * Define the Pod's security context.
      */
-    var sc = new PodSecurityContext();
-    sc.setRunAsUser(STREAMS_DOCKER_UID);
-    sc.setRunAsGroup(STREAMS_DOCKER_GID);
+    var sc = SecurityContexts.pod(isDebug());
     /*
      * Build the pod spec. We use a restart policy of "Never" as the pod controller
      * takes care of that itself to track the restart count in the AADL.

@@ -26,6 +26,7 @@ import static com.ibm.streams.controller.crds.ICustomResourceCommons.STREAMS_SVC
 import static com.ibm.streams.controller.crds.ICustomResourceCommons.STREAMS_SVC_LABEL_KEY;
 
 import com.ibm.streams.controller.crds.cros.ConsistentRegionOperator;
+import com.ibm.streams.controller.k8s.utils.SecurityContexts;
 import com.ibm.streams.controller.utils.CommonEnvironment;
 import io.fabric8.kubernetes.api.model.Container;
 import io.fabric8.kubernetes.api.model.EnvVar;
@@ -90,9 +91,9 @@ public class DeploymentFactory {
     c0.setName("consistent-region-operator");
     c0.setImage(env.getRuntimeImage(env.getBuildType()));
     c0.setImagePullPolicy(
-        Optional.ofNullable(cro.getSpec().getImagePullPolicy())
-            .orElseGet(env::getImagePullPolicy));
+        Optional.ofNullable(cro.getSpec().getImagePullPolicy()).orElseGet(env::getImagePullPolicy));
     c0.setEnv(containerEnv);
+    c0.setSecurityContext(SecurityContexts.container());
     c0.setArgs(
         Arrays.asList(
             "java",
@@ -104,6 +105,7 @@ public class DeploymentFactory {
      */
     var spec = new PodSpec();
     spec.setContainers(Collections.singletonList(c0));
+    spec.setSecurityContext(SecurityContexts.pod(false));
     /*
      * The operator watches the job's resources: run it as the controller's service account.
      */
