@@ -72,8 +72,15 @@ install:
 	$(PKG_CONFIG_INSTALL) pkgconfigcfg/*.pc.tmpl
 	$(PKG_CONFIG_INSTALL) ${DST_BUILD_DIR}/cpp/SPL/pkgconfigcfg/*.pc
 
+# Extra ctest arguments, e.g. CTEST_ARGS='-E expression-evaluator-test'.
+CTEST_ARGS ?=
+
 test:
+ifeq ($(strip $(CTEST_ARGS)),)
 	$(NINJA) -C $(DST_BUILD_DIR) test
+else
+	cd $(DST_BUILD_DIR) && ctest --force-new-ctest-process $(CTEST_ARGS)
+endif
 
 format:
 	$(NINJA) -C $(DST_BUILD_DIR) streams_format

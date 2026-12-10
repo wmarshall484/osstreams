@@ -10,9 +10,11 @@ under them in `.github/workflows/sanitizers.yml`.
 make runtime BUILD_TYPE=Release SANITIZE=address,undefined
 # Only compile and run the unit tests, as CI does:
 make shell CMD="make -C src -f Makefile dstconfig configure all BUILD_TYPE=Release SANITIZE=address,undefined"
-make shell CMD="make -C src -f Makefile test BUILD_TYPE=Release" \
+make shell CMD="make -C src -f Makefile test BUILD_TYPE=Release CTEST_ARGS='-E expression-evaluator-test'" \
   DOCKER_RUN_ARGS='-e ASAN_OPTIONS=detect_leaks=0 -e CTEST_OUTPUT_ON_FAILURE=1'
 ```
+
+`CTEST_ARGS` passes extra arguments to ctest (here, to skip a test; see [CI](#ci)).
 
 - `SANITIZE` is a comma-separated list passed to `-fsanitize=`: `address,undefined`
   (ASan and UBSan, which combine) or `thread` (TSan, on its own). The build also gets
@@ -45,6 +47,9 @@ tests read the installed standard toolkit, but not the toolkit indexing
 (`make -C src toolkits`), which starts a JVM inside sanitized binaries (`spl-make-toolkit`). The JVM handles SIGSEGV
 itself, and its own threads are not instrumented, so that needs
 `ASAN_OPTIONS=handle_segv=0:allow_user_segv_handler=1` at least; it is not covered yet.
+Without the indexes (`toolkit.xml`), `expression-evaluator-test` cannot run, so the
+sanitizer jobs skip it (`CTEST_ARGS='-E expression-evaluator-test'`). The regular build
+workflow runs it.
 Neither are SPL applications built by `sc` against a sanitized runtime: their generated
 code is not instrumented, and linking it needs `-fsanitize` too.
 
@@ -53,6 +58,10 @@ code is not instrumented, and linking it needs `-fsanitize` too.
 | Sanitizer | Where | Finding | Resolution |
 |---|---|---|---|
 | TSan | `TestSrc/Runtime/RWMutexTest.cpp`, `SpinLockTest.cpp` | The test's worker threads poll a `volatile bool` shutdown flag that the main thread sets: a data race. | Fixed: `std::atomic<bool>`. Test code only. |
+| ASan | `SPL/Runtime/Operator/Port/FilterExpression.cpp`, `handle_bit_not` | Heap buffer overflow in the parser for import filter expressions. Each prefix expression pushes a "has `~`" flag on a `vector<bool>` and pops it when it completes. Completing a comparison cleared the whole stack, including the flags of the enclosing expressions, so in `(a > -100) && (a < 0)` the enclosing expression then read `back()` and called `pop_back()` on an empty vector. In libstdc++ that reads before the buffer, moves the end before it, and lets the next push write there. A stray `true` would also add a `~` to the predicate. `~(a)` popped the enclosing flag twice. | Fixed: a comparison no longer clears the stack; `~(a)` marks the enclosing flag applied instead of popping it; `handle_bit_not` ignores an empty stack. Regression cases in `FilterEvaluationTest.cpp`. |
+| UBSan | `include/SPL/Runtime/Type/BList.h`, `ListSerializer<T, NativeByteBuffer>::serialize` (numeric element types) | Serializing an empty `list<T>` took `&*data.begin()` of an empty vector: a reference bound to null. | Fixed: `data.data()`, and nothing is added for an empty list (it added 0 bytes before). The header is compiled into applications; the output does not change. |
+| UBSan | `TestSrc/Runtime/WindowTest*.cpp` (16 tests) | The tests bound the windows' `Operator&` to a null pointer. | Fixed in test code: `UnusedOperator.h` gives storage of the right size and alignment. The windows still must not call the operator in these tests. |
+| UBSan | `TestSrc/Runtime/OperatorStateTest.cpp` | The test cast a blob pointer, 4 bytes past an aligned buffer, to `NonBinaryData*` (8-byte alignment). | Fixed in test code: `memcpy` into a local. |
 | TSan | `SPL/Core/CompilerApp.cpp` `iceHandler`, `mySigIntHandler` | The compiler's handlers for fatal signals and SIGINT format a localized message (allocating) and call `exit()`, which is not async-signal-safe. They only run when the compiler is already failing or interrupted. | Known, suppressed for TSan (`tools/sanitizers/tsan.supp`, `signal:` entries only). A signal-safe version would pre-format the message at startup and use `_exit()`. |
 
 TSan suppressions live in `tools/sanitizers/tsan.supp`; CI passes them with

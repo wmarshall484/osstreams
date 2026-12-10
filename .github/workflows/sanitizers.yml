@@ -91,7 +91,7 @@ jobs:
             m2-${{ runner.os }}-
 
       - name: Set up Docker Buildx
-        uses: docker/setup-buildx-action@v3
+        uses: docker/setup-buildx-action@v4
 
       # All cache hits, and quick, when docker/images/builder-modern and what
       # it copies did not change.
@@ -102,7 +102,7 @@ jobs:
         id: builder
         continue-on-error: true
         timeout-minutes: 150
-        uses: docker/build-push-action@v6
+        uses: docker/build-push-action@v7
         with:
           context: docker
           file: docker/images/builder-modern/Dockerfile
@@ -117,7 +117,7 @@ jobs:
       - name: Build builder image (retry)
         if: steps.builder.outcome == 'failure'
         timeout-minutes: 150
-        uses: docker/build-push-action@v6
+        uses: docker/build-push-action@v7
         with:
           context: docker
           file: docker/images/builder-modern/Dockerfile
@@ -155,10 +155,13 @@ jobs:
           make shell CMD="make -C src -f Makefile dstconfig configure all pkgconfig install NPROC=4 BUILD_TYPE=$BUILD_TYPE SANITIZE=${{ matrix.sanitize }}" \
             2>&1 | tee "$LOG_DIR/runtime.log"
 
+      # expression-evaluator-test reads the installed SPL toolkits' indexes
+      # (toolkit.xml), which this job does not build: it needs the full
+      # toolkit build, and the regular CI job runs it.
       - name: Run runtime tests
         timeout-minutes: 60
         run: |
-          make shell CMD="make -C src -f Makefile test BUILD_TYPE=$BUILD_TYPE" \
+          make shell CMD="make -C src -f Makefile test BUILD_TYPE=$BUILD_TYPE CTEST_ARGS='-E expression-evaluator-test'" \
             2>&1 | tee "$LOG_DIR/runtime-test.log"
 
       - name: Upload logs
