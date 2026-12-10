@@ -229,8 +229,8 @@ mounted directory) and the hash check pass.
   values and order, so it needs a decision and a benchmark.
 - **Hardening**: adopt `_FORTIFY_SOURCE`, the stack protector and CET once the
   benchmarks show their cost.
-- **`auto_ptr` and Boost**: the planned migrations, including the `auto_ptr`
-  in `GenerateSourceReadLoop.cgt` and the Boost bind placeholders.
+- **`auto_ptr` and Boost**: done after the port; see
+  [API-CHANGES.md](API-CHANGES.md).
 - **Possible bugs kept as they behaved**: the `ExpressionTypeFinder`
   fall-through, `canCast()` for `int8`, the `Directory::rmdir()` argument, and
   what `AutoErrorTrap` was meant to do. `reverse()` of an empty `list` or

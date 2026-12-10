@@ -60,6 +60,30 @@ With `format: block`, the source operators (`FileSource`, `TCPSource`,
 If your toolkit copied one of these templates, apply the recipe below to the
 copy.
 
+## Deprecated declarations
+
+`sc` used to compile generated code and toolkit operators with
+`-Wno-deprecated-declarations` (added with the C++17 port because of
+`std::auto_ptr`). It no longer does, and the runtime headers no longer use
+deprecated declarations:
+
+| Header | Before | After |
+|---|---|---|
+| `SPL/Runtime/Type/MappedOperators.h` | `SPL::_and`, `_or`, `lshift`, `rshift`, `_xor` derive from `std::binary_function<T, T, T>` | no base class; the same `first_argument_type`, `second_argument_type` and `result_type` typedefs |
+| `SPL/Runtime/Function/CollectionFunctions.h` | `ListIndexSorter`, `BListIndexSorter` derive from `std::binary_function` | no base class; the same typedefs |
+| `SPL/Runtime/Utility/WatermarkPunctPayload.h`, `SPL/Runtime/Common/BlockingQueue.h` (`system/impl/include`) | `std::hash<StreamIdType>` and `unary_handler` derive from `std::unary_function` | no base class; the same typedefs |
+| `SPL/Runtime/Utility/BackoffSpinner.h` | calls `pthread_yield()` | calls `sched_yield()` (what glibc's `pthread_yield()` does) |
+
+Code that names these typedefs compiles unchanged. Code that converts one of
+these objects to a `std::binary_function` or `std::unary_function` (nothing
+should) no longer compiles.
+
+Your own toolkit code may now get deprecation warnings (not errors) from gcc
+13, typically for `std::binary_function`, `std::bind1st`/`bind2nd`,
+`std::random_shuffle`, Boost.Filesystem v2 names (`leaf()`, `branch_path()`,
+...) or OpenSSL 1.x functions. To hide them, as before, pass
+`--cxx-flags=-Wno-deprecated-declarations` to `sc`.
+
 ## Migration recipe
 
 1. Replace the name: `std::auto_ptr` to `std::unique_ptr` (and a bare
