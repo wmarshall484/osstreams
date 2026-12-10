@@ -179,11 +179,24 @@ worse by more than
 
 Gated by default: median throughput (`tuples_per_sec`) of the throughput
 benchmarks and median p99 latency (`p99_ns`) of the latency benchmarks, except
-`latency_fused`, which gates p90 (`p90_ns`). Its direct-call path takes about
-120 ns, so its p99 measures OS scheduling noise rather than the runtime: across
-runs of one install it ranged from 659 ns to 67 us (CV 141%), and two same-boot
-runs of the same install differed by +348%. Its p90 stays within a few percent.
-The override is `GATE_OVERRIDES` in `lib/analyze.py`.
+`latency_fused` and `latency_tcp`, which gate p90 (`p90_ns`); their p99 measures
+OS scheduling noise rather than the runtime. `latency_fused`'s direct-call path takes
+about 120 ns: across runs of one install its p99 ranged from 659 ns to 67 us (CV 141%),
+and two same-boot runs of the same install differed by +348%. `latency_tcp`'s p99
+ranged from 308 us to 2.0 ms across same-boot runs of one install, while its p90 stayed
+within 21-27 us. The overrides are `GATE_OVERRIDES` in `lib/analyze.py`; p99 is still
+reported.
+
+### How merges are gated: A/B/A
+
+The noise band protects against flaky failures but is wide: a real 7% loss on a
+benchmark with a 1% CV can pass it. Merges into `modernization` are therefore
+measured A/B/A in one boot on an idle machine (A = the current install, B = the
+candidate, A2 = A again), with `compare.py` for B against A and for A2 against A. A2
+against A shows the actual drift. A candidate whose gated throughput is consistently
+below A by clearly more than that drift is treated as a regression even when
+`compare.py` passes. The coordinator's script for this is not in the repository; it
+is three `run.sh` calls, with `--build-only` first and `--skip-build` after.
 `--gate` adds more (`p50_ns`, `p999_ns`, `cpu_ns_per_tuple`, ...). With the
 defaults and a CV of 2% on both sides the limit is 5% + 2.8% = 7.8%.
 
@@ -368,7 +381,8 @@ A (+348%). That metric is noise, which is why `latency_fused` now gates p90 (see
 * **Watch the CV.** A CV above a few percent means the machine is noisy; more
   repetitions (`--reps 10`) or longer runs (`--scale 2`) narrow the noise band.
 * **Latency tails are the noisiest metric.** p99.9 and max depend on scheduler
-  preemption and are not gated by default; p99 is (p90 for `latency_fused`).
+  preemption and are not gated by default; p99 is (p90 for `latency_fused` and
+  `latency_tcp`).
 * **Container overhead.** The container uses the host network (`--network host`)
   and no CPU or memory limits, so the overhead should be negligible, but it has not
   been measured: keep BASE and NEW in the same mode (container vs `--image none`).
