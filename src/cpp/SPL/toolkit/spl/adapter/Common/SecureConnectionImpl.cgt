@@ -979,10 +979,10 @@ public:
         _buf.resize(_size);
         _rnd.resize(_size);
 
-        // Try for strong randomness, but fall back
-        if (RAND_bytes(&_rnd[0], (int)_size) == 0) {
-            RAND_pseudo_bytes(&_rnd[0], (int)_size);
-        }
+        // There used to be a fall back to RAND_pseudo_bytes() here. Since
+        // OpenSSL 1.1 it uses the same generator as RAND_bytes(), so it
+        // fails when RAND_bytes() does (and it is deprecated).
+        RAND_bytes(&_rnd[0], (int)_size);
         for (size_t i = 0; i < _size; ++i) {
             _buf[i] = _rnd[i] ^ password[i];
         }
