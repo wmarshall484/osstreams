@@ -131,7 +131,7 @@ std::ostream& Distillery::operator<<(std::ostream& s, const TestKey& ref)
 // 2. Hash functor specialization for TestKey
 namespace std {
 template<>
-struct hash<Distillery::TestKey> : public std::unary_function<Distillery::TestKey, std::size_t>
+struct hash<Distillery::TestKey>
 {
     std::size_t operator()(const Distillery::TestKey& key) const { return key.hash(); }
 };

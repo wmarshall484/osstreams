@@ -2082,9 +2082,13 @@ inline void sortM(SPL::blist<T, N>& values)
 #ifndef DOXYGEN_SKIP_FOR_USERS
 /// function object used for indexed sort
 template<class T>
-class ListIndexSorter : public std::binary_function<int32_t, int32_t, bool>
+class ListIndexSorter
 {
   public:
+    typedef int32_t first_argument_type;
+    typedef int32_t second_argument_type;
+    typedef bool result_type;
+
     ListIndexSorter(const SPL::list<T>& vec)
       : _vec(vec)
     {}
@@ -2096,9 +2100,13 @@ class ListIndexSorter : public std::binary_function<int32_t, int32_t, bool>
 
 // function object used for indexed sort
 template<class T, int32_t N>
-class BListIndexSorter : public std::binary_function<int32_t, int32_t, bool>
+class BListIndexSorter
 {
   public:
+    typedef int32_t first_argument_type;
+    typedef int32_t second_argument_type;
+    typedef bool result_type;
+
     BListIndexSorter(const SPL::blist<T, N>& vec)
       : _vec(vec)
     {}

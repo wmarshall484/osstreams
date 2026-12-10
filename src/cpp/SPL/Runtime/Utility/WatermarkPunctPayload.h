@@ -100,8 +100,11 @@ namespace std {
 PUSH_DLL_PUBLIC
 /// Explicit hash specialization for StreamIdType.
 template<>
-struct hash<SPL::StreamIdType> : public std::unary_function<SPL::StreamIdType, std::size_t>
+struct hash<SPL::StreamIdType>
 {
+    typedef SPL::StreamIdType argument_type;
+    typedef std::size_t result_type;
+
     std::size_t operator()(const SPL::StreamIdType& sid) const
     {
         return hash<uint64_t>()(sid.jobId) ^ hash<uint32_t>()(sid.operInstanceId) ^

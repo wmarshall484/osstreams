@@ -114,7 +114,7 @@ class OperatorStats
         std::ostream& print(std::ostream&) const;
     };
 
-    struct RowSorter : std::binary_function<const Row&, const Row&, bool>
+    struct RowSorter
     {
         bool operator()(const Row& l, const Row& r) { return l._timeStamp < r._timeStamp; }
     };

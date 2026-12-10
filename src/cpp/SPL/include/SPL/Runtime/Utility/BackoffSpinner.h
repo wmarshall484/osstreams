@@ -19,6 +19,7 @@
 
 #include <inttypes.h>
 #include <pthread.h>
+#include <sched.h>
 #include <time.h>
 #include <SPL/Runtime/Utility/Visibility.h>
 
@@ -39,7 +40,7 @@ public:
           if (doYield) {
               yieldTime_ = time(NULL);
               state_ = Yield;
-              pthread_yield();
+              sched_yield();
           } else {
               state_ = Sleep;
           }
@@ -47,7 +48,7 @@ public:
         case Yield:
           // Haven't been waiting too long...
           if ((time(NULL) - yieldTime_) < 2) {
-            pthread_yield();
+            sched_yield();
             return;
           }
           state_ = Sleep;
@@ -64,7 +65,7 @@ public:
 #if defined(__powerpc__)
             __asm__ __volatile__("or 30,30,30");
 #elif !(defined (__i386__) ||  defined (__x86_64__))
-            pthread_yield();
+            sched_yield();
 #else
             __asm__ __volatile__("pause;");
 #endif

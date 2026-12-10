@@ -95,7 +95,7 @@ class DLL_PUBLIC TransportStats
         uint32_t _percentCPUReceiver; //! CPU util (%) receiver
     };
 
-    struct DataSorter : std::binary_function<const Data&, const Data&, bool>
+    struct DataSorter
     {
         bool operator()(const Data& l, const Data& r)
         {
