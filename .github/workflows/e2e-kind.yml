@@ -166,6 +166,13 @@ jobs:
           cache-from: type=gha,scope=builder-modern
           cache-to: type=gha,scope=builder-modern,mode=max
 
+      # Maven Central answers shared CI runners with HTTP 429 at times; read it
+      # through Google's mirror (the container sees ~/.m2 through M2_DIR).
+      - name: Configure Maven mirror
+        run: |
+          mkdir -p ~/.m2
+          cp .github/maven-settings.xml ~/.m2/settings.xml
+
       - name: Build platform and runtime
         timeout-minutes: 200
         run: |
