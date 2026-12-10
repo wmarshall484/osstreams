@@ -233,8 +233,9 @@ mounted directory) and the hash check pass.
   in `GenerateSourceReadLoop.cgt` and the Boost bind placeholders.
 - **Possible bugs kept as they behaved**: the `ExpressionTypeFinder`
   fall-through, `canCast()` for `int8`, the `Directory::rmdir()` argument, and
-  what `AutoErrorTrap` was meant to do. `reverse()` of an empty `list` or
-  `blist` reads before the start of the list (`size() - 1` wraps).
+  what `AutoErrorTrap` was meant to do. (`reverse()` of an empty `list` or
+  `blist`, which read before the start of the list, is fixed on
+  `mod/sanitizers`.)
 - **`-Wdangling-reference`**: turn it back on with gcc 14, which has fewer
   false positives.
 - **Runtime image**: `streams-runtime-modern` has no `kubectl`, unlike the
