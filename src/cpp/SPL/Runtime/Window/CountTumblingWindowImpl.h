@@ -41,6 +41,9 @@ class CountTumblingWindowImpl : public TumblingWindowImpl<T, G, D, S>
 
     virtual ~CountTumblingWindowImpl() {}
 
+    // Keep the base class's insert(Punctuation const&) visible.
+    using TumblingWindowImpl<T, G, D, S>::insert;
+
     void insert(TupleType const& tuple, PartitionType const& partition)
     {
         if (size_ == 0) {
