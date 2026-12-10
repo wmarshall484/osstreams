@@ -54,6 +54,8 @@ you, so files in `build/` stay owned by your user.
 | `platform-test` | Runs the Maven unit tests. Tests use the install tree, so build the runtime first. |
 | `runtime-test` | Runs the C++ tests (`ninja test`, i.e. CTest) in `build/objects`. |
 | `runtime-doc` | Generates the SPL and C++ API documentation. |
+| `python-toolkit` | Builds the Python application toolkit (`contrib/streamsx.topology`) into the install tree, `toolkits/com.ibm.streamsx.topology`; needs `runtime` first. See [PYTHON.md](PYTHON.md). |
+| `python-test` | Compiles the sample Python application into a bundle and runs it standalone, checking its output; needs `python-toolkit`. |
 | `format`, `lint` | clang-format and clang-tidy over the C++ sources (`format` rewrites files). |
 | `shell CMD='...'` | Runs a shell command line in the builder, from the source tree, e.g. `make shell CMD='gcc --version && mvn -v'`. Without `CMD`, opens a shell. |
 | `interactive` | Opens a shell in the builder. |

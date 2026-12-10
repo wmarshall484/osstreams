@@ -15,9 +15,8 @@ directory) and run it standalone::
     java -jar osstreams.sample.Pipeline.sab
 
 or in one step with ``--context STANDALONE``. ``--count 0`` makes the
-source endless (for a job on Kubernetes) and ``--isolate`` puts the source
-and the sink in separate processing elements, so tuples cross the
-transport between pods.
+source endless, for a job on Kubernetes (tests/e2e/python.sh), where the
+job's fusion places the operators in processing elements.
 """
 
 import argparse
@@ -53,15 +52,11 @@ def emit(text):
     print('PYTHON received ' + text, flush=True)
 
 
-def topology(count, period, isolate):
+def topology(count, period):
     topo = Topology('Pipeline', namespace='osstreams.sample')
     numbers = topo.source(Numbers(count, period), name='Numbers')
-    if isolate:
-        numbers = numbers.isolate()
     evens = numbers.filter(lambda n: n % 2 == 0, name='Evens')
     described = evens.map(describe, name='Describe')
-    if isolate:
-        described = described.isolate()
     described.for_each(emit, name='Print')
     return topo
 
@@ -72,13 +67,11 @@ def main():
                         help='number of source tuples, 0 for an endless source')
     parser.add_argument('--period', type=float, default=0.0,
                         help='seconds between source tuples')
-    parser.add_argument('--isolate', action='store_true',
-                        help='source and sink in separate processing elements')
     parser.add_argument('--context', default=context.ContextTypes.BUNDLE,
                         help='BUNDLE (default), STANDALONE or TOOLKIT')
     args = parser.parse_args()
 
-    topo = topology(args.count, args.period, args.isolate)
+    topo = topology(args.count, args.period)
     result = context.submit(args.context, topo)
     if result['return_code'] != 0:
         raise SystemExit('submission failed: {!r}'.format(result))
