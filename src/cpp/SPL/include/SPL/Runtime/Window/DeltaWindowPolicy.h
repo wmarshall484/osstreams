@@ -20,6 +20,7 @@
 #include <SPL/Runtime/Common/RuntimeException.h>
 
 #ifndef DOXYGEN_SKIP_FOR_USERS
+#include <memory>
 #include <sstream>
 #include <boost/shared_ptr.hpp>
 #include <boost/make_shared.hpp>
@@ -67,6 +68,13 @@ namespace SPL
         typedef P deref_type;
         static deref_type & deref (boost::shared_ptr<P> & t) { return *t; }
         static deref_type const & deref(boost::shared_ptr<P> const & t) { return *t; }
+    };
+
+    template <class P>
+    struct WTDereferencer<std::shared_ptr<P> > {
+        typedef P deref_type;
+        static deref_type & deref (std::shared_ptr<P> & t) { return *t; }
+        static deref_type const & deref(std::shared_ptr<P> const & t) { return *t; }
     };
 
     template <class P>

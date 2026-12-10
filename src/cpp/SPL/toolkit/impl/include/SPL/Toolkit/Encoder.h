@@ -17,7 +17,7 @@
 #include <iconv.h>
 #include <ios>
 #include <string>
-#include <boost/scoped_array.hpp>
+#include <memory>
 #include <errno.h>
 #include <SPL/Runtime/Common/ApplicationRuntimeMessage.h>
 #include <SPL/Runtime/Common/RuntimeDebugAspect.h>
@@ -48,7 +48,7 @@ namespace SPL {
             size_t inBytes;
             char * inputData = (char *) input.getData (inBytes);
             char *originalInputData = inputData;
-            boost::scoped_array<char> tmp_buf;
+            std::unique_ptr<char[]> tmp_buf;
             if (ibufNContents_) {
                 // We have leftover input data.  Make a new buffer with data combined
                 tmp_buf.reset(new char[ibufNContents_+inBytes]);

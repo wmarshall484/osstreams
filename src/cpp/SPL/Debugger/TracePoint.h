@@ -20,9 +20,9 @@
 #include <SPL/Debugger/ProbePoint.h>
 #include <SPL/Runtime/Operator/Port/Punctuation.h>
 #include <SPL/Runtime/ProcessingElement/PEImpl.h>
-#include <boost/bind.hpp>
 #include <fstream>
 #include <list>
+#include <memory>
 #include <string>
 
 #define TRACEPOINT_LOGFILE "logfile"
@@ -31,7 +31,7 @@ namespace SPL {
 class Tuple;
 class ProbePointServices;
 
-typedef boost::shared_ptr<Tuple> TuplePtr;
+typedef std::shared_ptr<Tuple> TuplePtr;
 
 typedef struct TypeRecord
 {
@@ -45,7 +45,7 @@ typedef struct TypeRecord
     double arrivalTime;
 } TraceRecordType;
 
-typedef boost::shared_ptr<TraceRecordType> TraceRecordPtr;
+typedef std::shared_ptr<TraceRecordType> TraceRecordPtr;
 
 /*!
  * Each instance of this class represents a trace point

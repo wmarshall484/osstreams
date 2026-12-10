@@ -31,13 +31,13 @@ using namespace xmlns::prod::streams::spl::common;
 using namespace xml_schema;
 
 class TransportProfile;
-typedef boost::shared_ptr<TransportProfile> TransportProfilePtr;
+typedef std::shared_ptr<TransportProfile> TransportProfilePtr;
 
 class TransportKindType;
-typedef boost::shared_ptr<TransportKindType> TransportKindTypePtr;
+typedef std::shared_ptr<TransportKindType> TransportKindTypePtr;
 
 class TuplePerf;
-typedef boost::shared_ptr<TuplePerf> TuplePerfPtr;
+typedef std::shared_ptr<TuplePerf> TuplePerfPtr;
 
 class DLL_PUBLIC TransportStatModel
 {
@@ -99,7 +99,7 @@ class TuplePerf
     unsigned_int receiverUtil_;
 };
 
-typedef boost::shared_ptr<TransportStatModel> TransportStatModelPtr;
+typedef std::shared_ptr<TransportStatModel> TransportStatModelPtr;
 };
 };
 

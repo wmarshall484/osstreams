@@ -90,7 +90,7 @@ static void getCallbackFunc(struct redisAsyncContext* redisc,
     std::string errMsg;
     if (RedisUtils::checkReplyGET(&(redisc->c), reply, isExisting, errMsg) == true) {
         status->numSuccess += 1;
-        status->replies.push_back(boost::shared_ptr<redisReply>(reply, freeReplyObject));
+        status->replies.push_back(std::shared_ptr<redisReply>(reply, freeReplyObject));
         freeReply = false;
     } else {
         status->numFailure += 1;
@@ -109,7 +109,7 @@ static void getArrayCallbackFunc(struct redisAsyncContext* redisc,
     std::string errMsg;
     if (RedisUtils::checkReplyArray(&(redisc->c), reply, errMsg) == true) {
         status->numSuccess += 1;
-        status->replies.push_back(boost::shared_ptr<redisReply>(reply, freeReplyObject));
+        status->replies.push_back(std::shared_ptr<redisReply>(reply, freeReplyObject));
         freeReply = false;
     } else {
         status->numFailure += 1;

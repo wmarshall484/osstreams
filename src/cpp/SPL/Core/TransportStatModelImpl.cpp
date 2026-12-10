@@ -19,7 +19,7 @@
 using namespace std;
 using namespace SPL;
 using namespace SPL::TransportStat;
-using boost::shared_ptr;
+using std::shared_ptr;
 
 TransportStatModel::TransportStatModel(const transportStatModelType& xml)
   : productVersion_(xml.productVersion())

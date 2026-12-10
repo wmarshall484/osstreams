@@ -64,7 +64,7 @@
 #include <boost/filesystem/convenience.hpp>
 #include <boost/filesystem/exception.hpp>
 #include <boost/filesystem/operations.hpp>
-#include <boost/scoped_array.hpp>
+#include <memory>
 
 #include <dst-config.h>
 

@@ -22,7 +22,7 @@
 #include <SPL/Runtime/ProcessingElement/PEMetricsInfo.h>
 #include <UTILS/Thread.h>
 
-#include <boost/shared_ptr.hpp>
+#include <memory>
 #include <prometheus/exposer.h>
 #include <prometheus/registry.h>
 
@@ -34,7 +34,7 @@ K8S_NAMESPACE_BEGIN
 class K8SMetricsThread : public UTILS_NAMESPACE::Thread
 {
   public:
-    using PE = boost::shared_ptr<SPL::BasePE>;
+    using PE = std::shared_ptr<SPL::BasePE>;
     using ConnectionMetrics = const std::map<SPL::IDPair, std::vector<int64_t> >;
     using PEMetricsInfo = SPL::PEMetricsInfo;
     using MetricNames = std::unordered_map<std::string, K8SMetric::Ref>;

@@ -24,7 +24,7 @@
 
 #include <SPL/Runtime/Utility/Visibility.h>
 #include <boost/noncopyable.hpp>
-#include <boost/scoped_ptr.hpp>
+#include <memory>
 #include <stdint.h>
 #include <string>
 
@@ -94,7 +94,7 @@ class DLL_PUBLIC CheckpointBatch : private boost::noncopyable
     int64_t seqID_;
     enum State state_;
     DataStoreAdapter* storeAdapter_;
-    boost::scoped_ptr<DataStoreUpdateBatch> batchImpl_;
+    std::unique_ptr<DataStoreUpdateBatch> batchImpl_;
 #endif
 };
 } // namespace SPL

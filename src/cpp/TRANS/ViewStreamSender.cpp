@@ -20,7 +20,7 @@
 #include <TRANS/ViewStreamMsgHeader.h>
 #include <TRANS/ViewStreamSender.h>
 #include <UTILS/Security.h>
-#include <boost/scoped_array.hpp>
+#include <memory>
 
 #include <iostream>
 
@@ -140,7 +140,7 @@ void ViewStreamSender::write(const void* viewIds,
         // Copy fragments into contiguous buffer
         uint32_t messageLen = fragLens[0] + fragLens[1];
         SPCDBG(L_TRACE, "Creating final data of length " << messageLen, TRANSPORT_DBG);
-        boost::scoped_array<char> new_buffer(new char[messageLen]);
+        std::unique_ptr<char[]> new_buffer(new char[messageLen]);
         char* data = new_buffer.get();
         memcpy(data, frags[0], fragLens[0]);
         memcpy(data + fragLens[0], frags[1], fragLens[1]);
@@ -152,7 +152,7 @@ void ViewStreamSender::write(const void* viewIds,
 
         // Copy fragments into contiguous buffer
         uint32_t messageLen = fragLens[0] + fragLens[1];
-        boost::scoped_array<unsigned char> new_buffer;
+        std::unique_ptr<unsigned char[]> new_buffer;
         if (messageLen > VIEW_SMALL_BUFFER) {
             new_buffer.reset(new unsigned char[messageLen]);
         }

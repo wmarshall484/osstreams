@@ -26,7 +26,6 @@
 #define BOOST_SPIRIT_DEBUG_OUT std::cerr
 #endif
 #include <boost/algorithm/string/trim.hpp>
-#include <boost/bind.hpp>
 #include <boost/lexical_cast.hpp>
 #include <boost/spirit/include/classic.hpp>
 #include <boost/variant/get.hpp>
@@ -1974,9 +1973,17 @@ struct FilterParserState
     std::vector<bool> bitNotStack;
 };
 
-#define BIND0(x) boost::bind(&FilterParserState::x, &const_cast<filterExpn&>(self).state)
-#define BIND1(x) boost::bind(&FilterParserState::x, &const_cast<filterExpn&>(self).state, _1)
-#define BIND2(x) boost::bind(&FilterParserState::x, &const_cast<filterExpn&>(self).state, _1, _2)
+// Semantic actions. Spirit calls an action with the parsed value, or with the
+// first and last iterators of the matched text; the action passes on as many
+// arguments as the member function takes and ignores the rest.
+#define BIND0(x)                                                                                   \
+    ([st = &const_cast<filterExpn&>(self).state](auto&&...) { st->x(); })
+#define BIND1(x)                                                                                   \
+    ([st = &const_cast<filterExpn&>(self).state](auto&& a1, auto&&...) { st->x(a1); })
+#define BIND2(x)                                                                                   \
+    ([st = &const_cast<filterExpn&>(self).state](auto&& a1, auto&& a2, auto&&...) {                \
+        st->x(a1, a2);                                                                             \
+    })
 
 struct filterExpn : public grammar<filterExpn>
 {
@@ -2122,7 +2129,7 @@ struct filterExpn : public grammar<filterExpn>
 
 static Distillery::Mutex parserMutex_;
 static __thread filterExpn* parser_ = NULL;
-static vector<boost::shared_ptr<filterExpn> > parsers_;
+static vector<std::shared_ptr<filterExpn> > parsers_;
 static void allocateParser()
 {
 #ifdef BOOST_SPIRIT_DEBUG
@@ -2133,7 +2140,7 @@ static void allocateParser()
     parser_ = new filterExpn();
     BOOST_SPIRIT_DEBUG_TRACE_NODE_NAME(*parser_, "filterExpn", debugFlags);
     Distillery::AutoMutex am(parserMutex_);
-    parsers_.push_back(boost::shared_ptr<filterExpn>(parser_));
+    parsers_.push_back(std::shared_ptr<filterExpn>(parser_));
 }
 } // end nameless namespace
 

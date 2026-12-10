@@ -38,7 +38,7 @@
 #include <UTILS/HostToNetwork.h>
 #include <assert.h>
 #include <boost/lexical_cast.hpp>
-#include <boost/scoped_ptr.hpp>
+#include <memory>
 #include <exception>
 #include <set>
 #include <vector>
@@ -49,7 +49,7 @@ using namespace std;
 
 CheckpointContextImpl::CheckpointContextImpl(Operator& op, const OPModel& opmod)
   : op_(op)
-  , storeEntry_(NULL)
+  , storeEntry_()
   , checkpointCounter_(0)
   , isEnabled_(true)
   , lastCkptSizeNorm_(0)

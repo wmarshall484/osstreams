@@ -17,7 +17,7 @@
 #ifndef SPL_DEBUGGER_ValueDefinition_H
 #define SPL_DEBUGGER_ValueDefinition_H
 
-#include <boost/shared_ptr.hpp>
+#include <memory>
 #include <string>
 #include <vector>
 
@@ -30,7 +30,7 @@ class ValueDefinition;
 namespace Meta {
 class BaseType;
 }
-typedef boost::shared_ptr<ValueDefinition> ValueDefinitionPtr;
+typedef std::shared_ptr<ValueDefinition> ValueDefinitionPtr;
 typedef std::vector<ValueDefinitionPtr> ValueDefinitionVector;
 
 /*!

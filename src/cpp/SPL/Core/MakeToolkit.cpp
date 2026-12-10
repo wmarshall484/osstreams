@@ -46,7 +46,7 @@
 #include <boost/filesystem/convenience.hpp>
 #include <boost/filesystem/exception.hpp>
 #include <boost/filesystem/operations.hpp>
-#include <boost/scoped_array.hpp>
+#include <memory>
 
 #include <dst-config.h>
 
@@ -573,7 +573,7 @@ void MakeToolkit::runJavaIndexer(const bf::path& tkdir)
     vm_args.nOptions = 3;
     vm_args.ignoreUnrecognized = JNI_TRUE;
 
-    boost::scoped_array<JavaVMOption> options(new JavaVMOption[vm_args.nOptions]);
+    std::unique_ptr<JavaVMOption[]> options(new JavaVMOption[vm_args.nOptions]);
     JavaVMOption* pOption = options.get();
     std::string classPath = std::string("-Djava.class.path=") + getJavaClassPath(*_config.get());
     pOption->optionString = (char*)classPath.c_str();

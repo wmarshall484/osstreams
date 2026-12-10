@@ -2116,7 +2116,7 @@ void PEImpl::routingInfoNotificationHandler(const RoutingNotificationType ntype,
             try {
                 Distillery::DataSender::ConnectionCallback* c =
                   new PEOPortConnectionCallback(*this, opidx, oportid, nslabel);
-                boost::shared_ptr<Distillery::DataSender::ConnectionCallback> callback(c);
+                std::shared_ptr<Distillery::DataSender::ConnectionCallback> callback(c);
                 top->newConnectionStarting();
                 Distillery::DataSender::PortDescription pd(
                   nslabel, callback, remotePortIndex, isExportedPortWithBlockOnCongestion(opidx));

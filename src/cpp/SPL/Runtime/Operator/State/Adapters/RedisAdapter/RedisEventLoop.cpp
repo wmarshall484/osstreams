@@ -43,7 +43,7 @@ RedisEventLoop::RedisEventLoop(const uint32_t maxNumEvents)
   : numEvents_(0)
   , numEventsProcessed_(0)
   , maxNumEvents_(maxNumEvents)
-  , events_(NULL)
+  , events_()
 {
     try {
         if (maxNumEvents_ == 0) {

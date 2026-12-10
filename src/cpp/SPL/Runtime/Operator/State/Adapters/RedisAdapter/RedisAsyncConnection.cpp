@@ -28,7 +28,7 @@
 #include <SPL/Runtime/Operator/State/Adapters/RedisAdapter/RedisUtils.h>
 #include <SPL/Runtime/Operator/State/DataStoreException.h>
 #include <assert.h>
-#include <boost/shared_ptr.hpp>
+#include <memory>
 #include <hiredis/read.h> // from hiredis for REDIS_ERR_OTHER
 #include <string.h>
 
@@ -326,7 +326,7 @@ void RedisAsyncConnection::authenticate()
         if (cmdLength == -1 || packedCmd == NULL) {
             THROW_STRING(DataStore, "Cannot format Redis command");
         }
-        boost::shared_ptr<char> packCmdPtr(packedCmd, free);
+        std::shared_ptr<char> packCmdPtr(packedCmd, free);
         std::vector<enum RedisCmdType> cmdTypes(1, REDIS_CMD_AUTH);
         RedisCommandSet cmdSet(packedCmd, uint64_t(cmdLength), cmdTypes, 1);
         // use a separate event loop to send the AUTH command

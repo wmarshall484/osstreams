@@ -216,8 +216,8 @@ Java_com_ibm_streams_splsupport_ApplicationCheckpointCleaner_addCheckpointRestri
 
 CheckpointCleaner::CheckpointCleaner(const std::string& backendType,
                                      const std::string& backendConfig)
-  : storeAdapterFactory_(NULL)
-  , storeAdapter_(NULL)
+  : storeAdapterFactory_()
+  , storeAdapter_()
 {
     APPTRC(L_DEBUG, "Creating CheckpointCleaner ...", SPL_CKPT);
     if (backendType.empty() == true) {

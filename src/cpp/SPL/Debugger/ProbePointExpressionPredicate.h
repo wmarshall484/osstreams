@@ -90,7 +90,7 @@ class ProbePointExpressionPredicate : public ProbePointPredicate
     void initialize();
 };
 
-typedef boost::shared_ptr<ProbePointExpressionPredicate> ProbePointExpressionPredicatePtr;
+typedef std::shared_ptr<ProbePointExpressionPredicate> ProbePointExpressionPredicatePtr;
 }
 
 #endif /* SPL_DEBUGGER_ProbePointExpressionPredicate_H */

@@ -51,7 +51,7 @@
 #include <UTILS/ThreadPool.h>
 
 #include <boost/atomic/atomic.hpp>
-#include <boost/shared_ptr.hpp>
+#include <memory>
 #include <cassert>
 
 #define PAYLOAD_BIT 0x80
@@ -59,8 +59,8 @@
 SAM_NAMESPACE_USE
 
 namespace SPL {
-typedef boost::shared_ptr<ProcessSignal> ProcessSignalPtr;
-typedef boost::shared_ptr<SubmitSignal> SubmitSignalPtr;
+typedef std::shared_ptr<ProcessSignal> ProcessSignalPtr;
+typedef std::shared_ptr<SubmitSignal> SubmitSignalPtr;
 
 class PEVisualizer;
 class ViewProperties;
@@ -288,7 +288,7 @@ class DLL_PUBLIC PEImpl
     /// are registered with the callFirst parameter set as false
     /// @return hook id
     /// @throws SPLRuntimeInvalidArgument if no debug hook point exist for the port
-    uint32_t registerProbePoint(boost::shared_ptr<DebugHook> cbHandle,
+    uint32_t registerProbePoint(std::shared_ptr<DebugHook> cbHandle,
                                 const std::string& opName,
                                 PortType pType,
                                 uint32_t pIdx,
@@ -360,7 +360,7 @@ class DLL_PUBLIC PEImpl
 
     /// Get a pointer to the SAM object
     /// @return a pointer to the SAM object
-    boost::shared_ptr<Streams::SAMClient> getSAM()
+    std::shared_ptr<Streams::SAMClient> getSAM()
     {
         assert(sam_);
         return sam_;
@@ -1432,7 +1432,7 @@ class DLL_PUBLIC PEImpl
     // to talk to sam
     CORBA::ORB* orb_;
     Distillery::RPCRetryController* rc_;
-    boost::shared_ptr<Streams::SAMClient> sam_;
+    std::shared_ptr<Streams::SAMClient> sam_;
 
     // auto services
     std::unique_ptr<AutoCheckpointServices> autoCheckpointServices_;

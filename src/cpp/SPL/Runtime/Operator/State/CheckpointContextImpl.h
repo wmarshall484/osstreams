@@ -32,9 +32,8 @@
 #include <SPL/Runtime/Utility/Visibility.h>
 #include <UTILS/Mutex.h>
 #include <boost/noncopyable.hpp>
-#include <boost/scoped_ptr.hpp>
-#include <deque>
 #include <memory>
+#include <deque>
 #include <string>
 #include <utility>
 #include <vector>
@@ -159,7 +158,7 @@ class DLL_PUBLIC CheckpointContextImpl : private boost::noncopyable
     Operator& op_;                   // the operator handle
     DataStoreAdapter* storeAdapter_; // Data Store Adapter handle
     std::string storeEntryName_;     // unique Data Store Entry name
-    boost::scoped_ptr<DataStoreEntry> storeEntry_;
+    std::unique_ptr<DataStoreEntry> storeEntry_;
     // Data Store Entry handle
     int64_t checkpointCounter_;  // counter to generate checkpoint sequcne ID if operator is outside
                                  // Consistent Region

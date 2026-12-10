@@ -117,13 +117,6 @@ if(${ENABLE_SPL_VSTRING})
 endif()
 
 #
-# Boost 1.73 and later note that <boost/bind.hpp> declares the placeholders
-# (_1, _2, ...) in the global namespace, which the sources rely on. Keep that
-# without the note.
-#
-add_definitions(-DBOOST_BIND_GLOBAL_PLACEHOLDERS)
-
-#
 # Still needed for the Boost.Filesystem v2 names (leaf(), branch_path(),
 # normalize(), complete(), ...; removed in Boost 1.85), the per-version TLS
 # methods and ENGINE functions of OpenSSL (deprecated since OpenSSL 1.1 and

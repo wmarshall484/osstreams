@@ -36,7 +36,7 @@ using namespace SPL;
 using namespace std;
 
 CheckpointThreadPool::CheckpointThreadPool(uint32_t numWorkers, uint32_t queueSize)
-  : pool_(NULL)
+  : pool_()
   , numWorkers_(numWorkers)
 {
     if (numWorkers == 0) {

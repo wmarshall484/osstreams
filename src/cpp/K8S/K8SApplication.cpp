@@ -86,7 +86,7 @@ int K8SApplication::run(const UTILS_NAMESPACE::arg_vector_t& args)
     /*
      * Decode the AADL.
      */
-    shared_ptr<AADL::augmentedPEType> peSpec(new AADL::augmentedPEType);
+    std::shared_ptr<AADL::augmentedPEType> peSpec(new AADL::augmentedPEType);
     SAM_NAMESPACE::fromString(*peSpec, descStr);
     /*
      * Grab the launch count and override the AADL definition.

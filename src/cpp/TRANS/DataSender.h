@@ -25,7 +25,7 @@
 #include <UTILS/UTILSTypes.h>
 
 #include <boost/lexical_cast.hpp>
-#include <boost/shared_ptr.hpp>
+#include <memory>
 
 #include <limits.h>
 #include <limits>
@@ -142,7 +142,7 @@ class DataSender
         /// Port name (label) as registered with the Name Service.
         std::string label;
         /// Listener of connection events.
-        boost::shared_ptr<ConnectionCallback> callback;
+        std::shared_ptr<ConnectionCallback> callback;
         /// Application port index (compile-time ADL value).
         unsigned int index;
         bool blockOnCongestion;
@@ -155,7 +155,7 @@ class DataSender
           , operator_label(ol)
         {}
         PortDescription(const std::string& l,
-                        const boost::shared_ptr<ConnectionCallback>& cb,
+                        const std::shared_ptr<ConnectionCallback>& cb,
                         unsigned long long idx = 0,
                         bool boc = true,
                         const std::string& ol = "")
@@ -300,7 +300,7 @@ class DataSender
      * Provide the sender with a handle to a connection helper.
      * @param helper handle to a connection helper
      */
-    virtual void setConnectionHelper(boost::shared_ptr<ConnectionHelper>& helper){};
+    virtual void setConnectionHelper(std::shared_ptr<ConnectionHelper>& helper){};
 
     /**
      * Make one pass to continue connection processing as needed.

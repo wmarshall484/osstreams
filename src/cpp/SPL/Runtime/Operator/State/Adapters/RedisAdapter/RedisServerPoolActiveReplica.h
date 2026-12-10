@@ -32,7 +32,7 @@
 #include <boost/noncopyable.hpp>
 #include <boost/random/mersenne_twister.hpp>
 #include <boost/random/uniform_int_distribution.hpp>
-#include <boost/shared_ptr.hpp>
+#include <memory>
 #include <sstream>
 #include <string>
 #include <vector>
@@ -268,11 +268,11 @@ class DLL_PUBLIC RedisServerPoolActiveReplica : public RedisServerPool
                                            std::stringstream& errMsg);
 
   private:
-    uint32_t numShards_;                                   // number of shards
-    uint32_t numReplicas_;                                 // number of active replicas
-    uint32_t majorityNumReplicas_;                         // majority number of active replicas
-    std::vector<boost::shared_ptr<RedisServer> > servers_; // Redis servers
-    RedisServerSelector selector_;                         // utility for selecting preferred server
+    uint32_t numShards_;                                 // number of shards
+    uint32_t numReplicas_;                               // number of active replicas
+    uint32_t majorityNumReplicas_;                       // majority number of active replicas
+    std::vector<std::shared_ptr<RedisServer> > servers_; // Redis servers
+    RedisServerSelector selector_;                       // utility for selecting preferred server
 };
 } // namespace SPL
 

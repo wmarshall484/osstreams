@@ -25,7 +25,7 @@
 #include <SPL/Runtime/Operator/OperatorContext.h>
 #include <SPL/Runtime/Operator/State/DataStoreException.h>
 #include <boost/noncopyable.hpp>
-#include <boost/scoped_ptr.hpp>
+#include <memory>
 
 namespace SPL
 {
@@ -100,7 +100,7 @@ namespace SPL
         std::string name_;     // name of context
         enum Kind kind_;       // kind of checkpointing
         double ckptInterval_;  // checkpointing interval
-        boost::scoped_ptr<CheckpointContextImpl> impl_; // internal handle
+        std::unique_ptr<CheckpointContextImpl> impl_; // internal handle
 #endif
     };
 }

@@ -32,7 +32,7 @@ using namespace std;
 using namespace SPL;
 using namespace SPL::Operator;
 using namespace SPL::Common;
-using boost::shared_ptr;
+using std::shared_ptr;
 using namespace opmodel;
 namespace bf = boost::filesystem;
 

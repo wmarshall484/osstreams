@@ -23,7 +23,7 @@
 #include <SPL/Runtime/Operator/State/CheckpointContextImpl.h>
 #include <UTILS/HashMapHelpers.h>
 
-#include <boost/shared_ptr.hpp>
+#include <memory>
 #include <sstream>
 #include <vector>
 
@@ -40,7 +40,7 @@ class annotationType;
 namespace SPL {
 class EventTimeContextSetup;
 
-typedef boost::shared_ptr<OperatorMetrics> OperatorMetricsPtr;
+typedef std::shared_ptr<OperatorMetrics> OperatorMetricsPtr;
 
 /// Context information regarding an operator
 class OperatorContextImpl : public OperatorContext

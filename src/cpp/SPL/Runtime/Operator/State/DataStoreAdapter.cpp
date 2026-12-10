@@ -23,7 +23,7 @@
 #include <SPL/Runtime/Operator/State/DataStoreException.h>
 #include <SPL/Runtime/Operator/State/DataStoreUpdateBatchImpl.h>
 #include <assert.h>
-#include <boost/scoped_ptr.hpp>
+#include <memory>
 #include <exception>
 #include <string>
 

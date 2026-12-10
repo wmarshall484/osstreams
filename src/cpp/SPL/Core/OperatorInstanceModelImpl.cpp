@@ -38,7 +38,7 @@
 using namespace std;
 using namespace SPL;
 using namespace SPL::Operator::Instance;
-using boost::shared_ptr;
+using std::shared_ptr;
 using namespace opimodel;
 
 OperatorInstanceModel::OperatorInstanceModel()

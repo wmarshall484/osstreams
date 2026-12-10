@@ -25,7 +25,7 @@
 #include <SPL/Runtime/Operator/State/CheckpointContextImpl.h>
 #include <SPL/Runtime/Utility/Visibility.h>
 #include <UTILS/ThreadPool.h>
-#include <boost/scoped_array.hpp>
+#include <memory>
 #include <stdint.h>
 #include <string>
 
@@ -104,7 +104,7 @@ class DLL_PUBLIC CheckpointThreadPool
 
     typedef UTILS_NAMESPACE::FixedThreadPool* ThreadPoolImpl;
 
-    boost::scoped_array<ThreadPoolImpl> pool_;
+    std::unique_ptr<ThreadPoolImpl[]> pool_;
     // thread pool implemented as a pool of FixedThreadPool each with one thread
     uint32_t numWorkers_; // number of worker threads
 #endif

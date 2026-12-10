@@ -28,8 +28,7 @@
 #include <UTILS/Socket.h>
 
 #include <boost/atomic.hpp>
-#include <boost/scoped_ptr.hpp>
-#include <boost/shared_ptr.hpp>
+#include <memory>
 
 UTILS_NAMESPACE_BEGIN
 
@@ -55,7 +54,7 @@ class TCPConnection
      */
     static TCPConnection* newInstance(const DataSender::Id& senderId,
                                       const DataSender::PortDescription& pd,
-                                      boost::shared_ptr<ConnectionHelper>& helper,
+                                      std::shared_ptr<ConnectionHelper>& helper,
                                       const bool required = true);
 
     /**
@@ -64,8 +63,8 @@ class TCPConnection
      */
     static TCPConnection* newInstance(const std::string& server,
                                       uint16_t port,
-                                      boost::shared_ptr<DataSender::ConnectionCallback>& cb,
-                                      boost::shared_ptr<ConnectionHelper>& helper,
+                                      std::shared_ptr<DataSender::ConnectionCallback>& cb,
+                                      std::shared_ptr<ConnectionHelper>& helper,
                                       const bool required = true);
 
     /** Set connection id. */
@@ -242,7 +241,7 @@ class TCPConnection
      * @param required  required connection (true=required, false=optional)
      */
     TCPConnection(const DataSender::PortDescription& pd,
-                  boost::shared_ptr<ConnectionHelper>& helper,
+                  std::shared_ptr<ConnectionHelper>& helper,
                   const bool required);
 
     /**
@@ -255,8 +254,8 @@ class TCPConnection
      */
     TCPConnection(const std::string& server,
                   uint16_t port,
-                  boost::shared_ptr<DataSender::ConnectionCallback>& cb,
-                  boost::shared_ptr<ConnectionHelper>& helper,
+                  std::shared_ptr<DataSender::ConnectionCallback>& cb,
+                  std::shared_ptr<ConnectionHelper>& helper,
                   const bool required);
 
     /// Connection label
@@ -452,16 +451,16 @@ class TCPConnection
     uint16_t port_;                ///< destination PE input port port
     const bool reqConnFlag_;       ///< is connection required (i.e. static)
     const bool blockOnCongestion_; ///< true if exportCongestionPolicy is wait (compile-time)
-    boost::shared_ptr<DataSender::ConnectionCallback> callback_; ///< connection's callback
-    boost::shared_ptr<ConnectionHelper> helper_;                 ///< completes optional connections
+    std::shared_ptr<DataSender::ConnectionCallback> callback_; ///< connection's callback
+    std::shared_ptr<ConnectionHelper> helper_;                 ///< completes optional connections
 
     mutable Mutex mutex_; ///< this mutex protects all connection state (including socket_)
     mutable Mutex ns_label_mutex_;
 
     // Connection state
     // TODO review state flags semantics and reduce their number
-    boost::scoped_ptr<InetSocket> socket_; ///< output socket
-    boost::scoped_ptr<SBuffer> handshakeBuffer_;
+    std::unique_ptr<InetSocket> socket_; ///< output socket
+    std::unique_ptr<SBuffer> handshakeBuffer_;
     ConnectionState::State state_;   ///< current state
     atomic_bool closed_;             ///< connection closed (removal pending)
     bool hasConnected_;              ///< connection has connected at least once

@@ -16,7 +16,7 @@
 
 #include <SPL/Runtime/Common/RuntimeMessage.h>
 #include <SPL/Runtime/Serialization/NetworkByteBuffer.h>
-#include <boost/scoped_array.hpp>
+#include <memory>
 
 #include <cstdlib>
 #include <cstring>
@@ -154,7 +154,7 @@ USTRING_BB_TYPE
 NetworkByteBuffer::getUnicodeString()
 {
     uint32_t stlen = deserializeLength();
-    boost::scoped_array<UChar> uch(new UChar[stlen]);
+    std::unique_ptr<UChar[]> uch(new UChar[stlen]);
     for (uint32_t i = 0; i < stlen; ++i) {
         uch[i] = getUInt16();
     }

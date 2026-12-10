@@ -32,7 +32,7 @@ CheckpointBatch::CheckpointBatch()
   : seqID_(0)
   , state_(NO_BATCH)
   , storeAdapter_(CheckpointConfig::instance()->getDataStoreAdapter())
-  , batchImpl_(NULL)
+  , batchImpl_()
 {}
 
 CheckpointBatch::~CheckpointBatch() {}

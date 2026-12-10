@@ -20,7 +20,7 @@
 using namespace std;
 using namespace SPL;
 using namespace SPL::ToolkitInfo;
-using boost::shared_ptr;
+using std::shared_ptr;
 
 IMPL_EXCEPTION(SPL, SPLCompilerInvalidToolkitInfoModel, SPLCompiler)
 

@@ -16,5 +16,5 @@
 
 class FunctionSet;
 
-typedef boost::shared_ptr<FunctionSet> FunctionSetPtr;
-typedef boost::shared_ptr<Common::Library> LibraryPtr;
+typedef std::shared_ptr<FunctionSet> FunctionSetPtr;
+typedef std::shared_ptr<Common::Library> LibraryPtr;

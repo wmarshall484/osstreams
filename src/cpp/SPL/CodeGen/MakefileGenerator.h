@@ -21,7 +21,7 @@
 #include <SPL/CodeGen/TypeGenerator.h>
 #include <UTILS/HashMapHelpers.h>
 #include <boost/filesystem/path.hpp>
-#include <boost/shared_ptr.hpp>
+#include <memory>
 #include <errno.h>
 #include <iostream>
 
@@ -168,7 +168,7 @@ class MakefileGenerator
                                 std::unordered_set<std::string>& duplicates,
                                 std::string& objectDeps,
                                 std::string& linkCmd);
-        void grabLinkInformation(std::vector<boost::shared_ptr<Common::Library> > const& libs,
+        void grabLinkInformation(std::vector<std::shared_ptr<Common::Library> > const& libs,
                                  uint32_t toolkitIndex,
                                  std::string& linkCmd,
                                  std::unordered_set<std::string>& dups);

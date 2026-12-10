@@ -581,7 +581,7 @@ void PETransportOPortCollection::open(const std::vector<bool>& autoRetryAfterRec
                  */
                 DataSender::PortDescription pd(
                   label,
-                  boost::shared_ptr<PETransportOPort::ConnectionCallback>(
+                  std::shared_ptr<PETransportOPort::ConnectionCallback>(
                     new PEOPortConnectionCallback(*pe_, o, op->id(), label)),
                   sc->iportIndex(), true, operator_label);
                 /*

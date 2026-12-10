@@ -26,7 +26,6 @@
 #define BOOST_SPIRIT_DEBUG_OUT std::cerr
 #endif
 #include <boost/algorithm/string/trim.hpp>
-#include <boost/bind.hpp>
 #include <boost/spirit/include/classic.hpp>
 
 using namespace std;
@@ -702,8 +701,15 @@ struct ParserState
     SubscriptionExpression::Op currentOperation;
 };
 
-#define BIND1(x) boost::bind(&ParserState::x, &const_cast<subscriptExpn&>(self).state, _1)
-#define BIND2(x) boost::bind(&ParserState::x, &const_cast<subscriptExpn&>(self).state, _1, _2)
+// Semantic actions. Spirit calls an action with the parsed value, or with the
+// first and last iterators of the matched text; the action passes on as many
+// arguments as the member function takes and ignores the rest.
+#define BIND1(x)                                                                                   \
+    ([st = &const_cast<subscriptExpn&>(self).state](auto&& a1, auto&&...) { st->x(a1); })
+#define BIND2(x)                                                                                   \
+    ([st = &const_cast<subscriptExpn&>(self).state](auto&& a1, auto&& a2, auto&&...) {             \
+        st->x(a1, a2);                                                                             \
+    })
 
 struct subscriptExpn : public grammar<subscriptExpn>
 {
@@ -763,7 +769,7 @@ struct subscriptExpn : public grammar<subscriptExpn>
 
 static Distillery::Mutex parserMutex_;
 static __thread subscriptExpn* parser_ = NULL;
-static vector<boost::shared_ptr<subscriptExpn> > parsers_;
+static vector<std::shared_ptr<subscriptExpn> > parsers_;
 static void allocateParser()
 {
 #ifdef BOOST_SPIRIT_DEBUG
@@ -774,7 +780,7 @@ static void allocateParser()
     parser_ = new subscriptExpn();
     BOOST_SPIRIT_DEBUG_TRACE_NODE_NAME(*parser_, "subscriptionExpn", debugFlags);
     Distillery::AutoMutex am(parserMutex_);
-    parsers_.push_back(boost::shared_ptr<subscriptExpn>(parser_));
+    parsers_.push_back(std::shared_ptr<subscriptExpn>(parser_));
 }
 
 SubscriptionExpressionPtr SubscriptionExpression::fromString(const string& str)

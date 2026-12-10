@@ -24,7 +24,7 @@
 #include <TRANS/ConnectionState.h>
 #include <UTILS/Thread.h>
 
-#include <boost/shared_ptr.hpp>
+#include <memory>
 
 #include <atomic>
 #include <condition_variable>
@@ -36,7 +36,7 @@ class K8SConnectivityThread
   , public UTILS_NAMESPACE::ConnectionStateListener
 {
   public:
-    using PE = boost::shared_ptr<SPL::BasePE>;
+    using PE = std::shared_ptr<SPL::BasePE>;
 
     K8SConnectivityThread(PE const& pe,
                           std::string const& ns,

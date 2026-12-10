@@ -548,7 +548,7 @@ class EventTimeRegionPorts
 
 void EventTimeRegionBuilder::synthesizeAnnotations()
 {
-    typedef std::map<std::string, boost::shared_ptr<EventTimeRegionPorts> > EventTimeContextMap;
+    typedef std::map<std::string, std::shared_ptr<EventTimeRegionPorts> > EventTimeContextMap;
     EventTimeContextMap map;
 
     // input connections.
@@ -593,7 +593,7 @@ void EventTimeRegionBuilder::synthesizeAnnotations()
     for (EventTimeContextMap::iterator nodeIterator = map.begin(); nodeIterator != map.end();
          ++nodeIterator) {
         std::string const& nodeName = nodeIterator->first;
-        const boost::shared_ptr<EventTimeRegionPorts> ports = nodeIterator->second;
+        const std::shared_ptr<EventTimeRegionPorts> ports = nodeIterator->second;
 
         // Create the synthetic annotation
         assert(ports->info.resolution != Default);

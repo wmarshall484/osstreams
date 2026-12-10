@@ -17,7 +17,7 @@
 #ifndef SPL_RUNTIME_OPERATOR_PORT_DEBUG_HOOK_H
 #define SPL_RUNTIME_OPERATOR_PORT_DEBUG_HOOK_H
 
-#include <boost/shared_ptr.hpp>
+#include <memory>
 #include <stdint.h>
 
 namespace SPL {
@@ -39,7 +39,7 @@ class DebugHook
     virtual bool process(uint32_t hookId, Tuple* tuple, Punctuation* punct) = 0;
 };
 
-typedef boost::shared_ptr<DebugHook> DebugHookPtr;
+typedef std::shared_ptr<DebugHook> DebugHookPtr;
 
 };
 
