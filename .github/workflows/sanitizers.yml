@@ -1,6 +1,7 @@
 #
 # Build the C++ runtime with GCC sanitizers and run its unit tests (ctest).
-# Every test binary is instrumented. The toolkit/install steps are skipped: they
+# Every test binary is instrumented. The Java platform is built normally first.
+# The toolkit/install steps are skipped: they
 # run a JVM inside sanitized binaries, which needs a separate setup.
 # See docs/modernization/SANITIZERS.md.
 #
@@ -80,6 +81,14 @@ jobs:
       - name: Check out sources
         uses: actions/checkout@v7
 
+      - name: Cache Maven repository
+        uses: actions/cache@v6
+        with:
+          path: ~/.m2/repository
+          key: m2-${{ runner.os }}-${{ hashFiles('**/pom.xml') }}
+          restore-keys: |
+            m2-${{ runner.os }}-
+
       - name: Set up Docker Buildx
         uses: docker/setup-buildx-action@v3
 
@@ -124,6 +133,15 @@ jobs:
           docker image inspect "$BUILDER_IMAGE" > /dev/null
           docker run --rm "$BUILDER_IMAGE" cat /usr/local/share/streams-builder/versions
           mkdir -p "$LOG_DIR"
+
+      # The runtime build needs the Java build's outputs (message generator,
+      # jars). Read Maven Central through Google's mirror (see build.yml).
+      - name: Build platform
+        timeout-minutes: 60
+        run: |
+          mkdir -p ~/.m2
+          cp .github/maven-settings.xml ~/.m2/settings.xml
+          make platform 2>&1 | tee "$LOG_DIR/platform.log"
 
       # The runner kernel randomizes mmap with 32 bits, which the sanitizer
       # runtimes of GCC 13 cannot map their shadow memory around.
