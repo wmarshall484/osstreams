@@ -21,7 +21,7 @@ import java.math.BigInteger;
 import java.text.CharacterIterator;
 import java.text.StringCharacterIterator;
 import java.util.List;
-import org.apache.commons.lang.text.StrTokenizer;
+import org.apache.commons.text.StringTokenizer;
 
 public class SubmissionTimeValue {
   private final String compositeName;
@@ -125,7 +125,6 @@ public class SubmissionTimeValue {
   }
 
   public List<String> getValueList() {
-    StrTokenizer tokenizer = StrTokenizer.getCSVInstance(value);
-    return (List<String>) tokenizer.getTokenList();
+    return StringTokenizer.getCSVInstance(value).getTokenList();
   }
 }

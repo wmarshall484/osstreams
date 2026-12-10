@@ -19,7 +19,7 @@ package com.ibm.streams.instance.sam.model.topology;
 import com.ibm.streams.instance.sam.TopologyTracker;
 import java.math.BigInteger;
 import java.util.Map;
-import org.apache.commons.lang.builder.CompareToBuilder;
+import org.apache.commons.lang3.builder.CompareToBuilder;
 
 public class TopologyNodeConnectionId implements Comparable<TopologyNodeConnectionId> {
 

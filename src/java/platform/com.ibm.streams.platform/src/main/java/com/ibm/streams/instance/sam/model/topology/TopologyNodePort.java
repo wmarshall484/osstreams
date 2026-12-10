@@ -29,7 +29,7 @@ import java.util.IdentityHashMap;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
-import org.apache.commons.lang.builder.EqualsBuilder;
+import org.apache.commons.lang3.builder.EqualsBuilder;
 
 public abstract class TopologyNodePort extends TopologyObject
     implements IDotGraph, Validator, Comparable<TopologyNodePort> {

@@ -21,7 +21,7 @@ import com.ibm.streams.instance.sam.SAMStaticContext;
 import com.ibm.streams.instance.sam.model.topology.TopologyNodeInputPort;
 import java.math.BigInteger;
 import java.util.Objects;
-import org.apache.commons.lang.builder.EqualsBuilder;
+import org.apache.commons.lang3.builder.EqualsBuilder;
 
 public class FusedContainerInputPort extends FusedContainerPort {
 

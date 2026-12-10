@@ -33,7 +33,7 @@ import java.util.Objects;
 import java.util.Set;
 import java.util.TreeMap;
 import java.util.stream.Collectors;
-import org.apache.commons.lang.builder.EqualsBuilder;
+import org.apache.commons.lang3.builder.EqualsBuilder;
 
 public class TopologyNodeOutputPort extends TopologyNodePort
     implements ConnectionSource, Validator, IXmlSerializer<PhysOperInstanceOutputPortType> {

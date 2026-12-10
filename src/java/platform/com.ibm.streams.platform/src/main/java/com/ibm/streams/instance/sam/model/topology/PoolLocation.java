@@ -23,8 +23,8 @@ import com.ibm.streams.instance.sam.model.Validator;
 import com.ibm.streams.instance.sam.persistence.IXmlSerializer;
 import com.ibm.streams.platform.services.PoolLocationType;
 import java.math.BigInteger;
-import org.apache.commons.lang.builder.EqualsBuilder;
-import org.apache.commons.lang.builder.HashCodeBuilder;
+import org.apache.commons.lang3.builder.EqualsBuilder;
+import org.apache.commons.lang3.builder.HashCodeBuilder;
 
 public class PoolLocation implements Validator, IXmlSerializer<PoolLocationType> {
 

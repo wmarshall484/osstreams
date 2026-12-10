@@ -101,7 +101,7 @@ import java.util.SortedSet;
 import java.util.TreeMap;
 import java.util.TreeSet;
 import java.util.Vector;
-import org.apache.commons.lang.builder.CompareToBuilder;
+import org.apache.commons.lang3.builder.CompareToBuilder;
 
 /* This PE class exists as the bridge between the logical, physical, and runtime
  * constructs that contain Processing Element information

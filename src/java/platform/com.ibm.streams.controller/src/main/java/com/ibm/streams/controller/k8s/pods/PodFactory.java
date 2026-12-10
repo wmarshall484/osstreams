@@ -34,7 +34,7 @@ import io.fabric8.kubernetes.client.dsl.NonDeletingOperation;
 import java.util.Collections;
 import java.util.HashMap;
 import java.util.concurrent.ConcurrentHashMap;
-import org.apache.commons.lang.RandomStringUtils;
+import org.apache.commons.lang3.RandomStringUtils;
 
 public class PodFactory {
 
@@ -59,7 +59,7 @@ public class PodFactory {
   private String getUniquePodName(ProcessingElement pe) {
     String podName;
     do {
-      var suffix = RandomStringUtils.random(5, true, true).toLowerCase();
+      var suffix = RandomStringUtils.insecure().next(5, true, true).toLowerCase();
       podName = pe.getMetadata().getName() + "-" + suffix;
     } while (allocateUniquePodName(podName));
     return podName;
