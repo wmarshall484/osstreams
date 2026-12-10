@@ -16,6 +16,8 @@
 
 package com.ibm.streams.tools.sdl.splmakedoc;
 
+import static com.ibm.streams.tools.doc.utilities.Constants.PATH_SEPARATOR;
+
 import com.ibm.streams.spl.messages.doc.StreamsSPLDOCMessagesKey.Key;
 import com.ibm.streams.tools.doc.generator.dita.GeneratorDita;
 import com.ibm.streams.tools.doc.utilities.DriverDitaOT;
@@ -28,7 +30,6 @@ import com.ibm.streams.tools.doc.utilities.ToolkitManager.Toolkit;
 import com.ibm.streams.tools.sdl.reader.LoadModel;
 import com.ibm.xmlns.prod.streams.spl.toolkit.ToolkitType;
 import java.io.File;
-import org.eclipse.core.runtime.Path;
 
 /**
  * Main driver for spl-make-doc.
@@ -151,7 +152,7 @@ public class Driver {
   private static Toolkit addToolkit(String toolkitPath) {
     // Load the toolkit model.
     ToolkitType toolkitModel =
-        LoadModel.loadToolkitModel(toolkitPath + Path.SEPARATOR + FileOutput.ToolkitModelFileName);
+        LoadModel.loadToolkitModel(toolkitPath + PATH_SEPARATOR + FileOutput.ToolkitModelFileName);
     if (toolkitModel == null) return null;
 
     // add the toolkit to the collection of toolkits to be processed

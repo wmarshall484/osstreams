@@ -16,6 +16,8 @@
 
 package com.ibm.streams.tools.doc.generator.operviz;
 
+import static com.ibm.streams.tools.doc.utilities.Constants.PATH_SEPARATOR;
+
 import com.ibm.streams.tools.doc.generator.operviz.OperatorModelProperties.InputPortSet.WindowingMode;
 import com.ibm.xmlns.prod.streams.spl.operator.IconUriType;
 import com.ibm.xmlns.prod.streams.spl.operator.InputPortOpenSetType;
@@ -35,7 +37,6 @@ import com.ibm.xmlns.prod.streams.spl.operator.SingleThreadedContextType;
 import com.ibm.xmlns.prod.streams.spl.operator.WindowPunctuationInputModeType;
 import com.ibm.xmlns.prod.streams.spl.operator.WindowPunctuationOutputModeType;
 import com.ibm.xmlns.prod.streams.spl.operator.WindowingModeType;
-import org.eclipse.core.runtime.Path;
 import org.eclipse.emf.common.util.EList;
 
 public class OperatorModelPropertiesBuilder {
@@ -60,11 +61,11 @@ public class OperatorModelPropertiesBuilder {
       if (cmodel != null) {
         EList<IconUriType> icons = cmodel.getContext().getIconUri();
         if (icons.size() > 0)
-          icon = modelDir_ + Path.SEPARATOR + icons.get(icons.size() - 1).getValue();
+          icon = modelDir_ + PATH_SEPARATOR + icons.get(icons.size() - 1).getValue();
       } else {
         EList<IconUriType> icons = jmodel.getContext().getIconUri();
         if (icons.size() > 0)
-          icon = modelDir_ + Path.SEPARATOR + icons.get(icons.size() - 1).getValue();
+          icon = modelDir_ + PATH_SEPARATOR + icons.get(icons.size() - 1).getValue();
       }
     }
     props.setIconPath(icon);
