@@ -1,7 +1,8 @@
 #
 # Build the C++ runtime with GCC sanitizers and run its unit tests (ctest).
 # Every test binary is instrumented. The Java platform is built normally first.
-# The toolkit/install steps are skipped: they
+# The install step runs (some tests read the installed standard toolkit), but
+# toolkit indexing (`toolkits`) is skipped: it would
 # run a JVM inside sanitized binaries, which needs a separate setup.
 # See docs/modernization/SANITIZERS.md.
 #
@@ -55,7 +56,7 @@ jobs:
       DOCKER_RUN_ARGS: >-
         -e "ASAN_OPTIONS=detect_leaks=0:halt_on_error=1:abort_on_error=0:print_summary=1"
         -e "UBSAN_OPTIONS=print_stacktrace=1:halt_on_error=1"
-        -e "TSAN_OPTIONS=halt_on_error=1:second_deadlock_stack=1"
+        -e "TSAN_OPTIONS=halt_on_error=1:second_deadlock_stack=1:suppressions=${{ github.workspace }}/tools/sanitizers/tsan.supp"
         -e CTEST_OUTPUT_ON_FAILURE=1
     steps:
       - name: Free disk space
@@ -151,7 +152,7 @@ jobs:
       - name: Build runtime with ${{ matrix.sanitize }}
         timeout-minutes: 150
         run: |
-          make shell CMD="make -C src -f Makefile dstconfig configure all NPROC=4 BUILD_TYPE=$BUILD_TYPE SANITIZE=${{ matrix.sanitize }}" \
+          make shell CMD="make -C src -f Makefile dstconfig configure all pkgconfig install NPROC=4 BUILD_TYPE=$BUILD_TYPE SANITIZE=${{ matrix.sanitize }}" \
             2>&1 | tee "$LOG_DIR/runtime.log"
 
       - name: Run runtime tests
