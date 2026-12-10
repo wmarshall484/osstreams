@@ -1,0 +1,29 @@
+// SPDX-License-Identifier: Apache-2.0
+namespace e2e;
+
+// Application of the Kubernetes end-to-end test (tests/e2e/kind.sh). The
+// source and the sink are placed in different processing elements, so every
+// tuple crosses the transport between two pods. The sink prints each tuple.
+composite Main {
+  graph
+    stream<uint64 seq, rstring text> Numbers = Beacon() {
+      param
+        period : 0.1;
+      output
+        Numbers : seq = IterationCount(), text = "tuple " + (rstring)IterationCount();
+      config
+        placement : partitionExlocation("e2e");
+    }
+
+    stream<uint64 seq, rstring text> Doubled = Functor(Numbers) {
+      output
+        Doubled : seq = seq * 2ul;
+    }
+
+    () as Sink = Custom(Doubled) {
+      logic
+        onTuple Doubled : printStringLn("E2E received " + text + " doubled=" + (rstring)seq);
+      config
+        placement : partitionExlocation("e2e");
+    }
+}
