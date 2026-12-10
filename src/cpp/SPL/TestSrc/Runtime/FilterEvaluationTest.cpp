@@ -268,6 +268,14 @@ class FilterEvaluationTest : public DistilleryApplication
         checkE("~(irving | 4) == -15", true);
         checkE("(~irving | 8) == -3", true);
 
+        // A bit not applied to a parenthesized symbol
+        checkE("~(irving) == -11", true);
+        checkE("~(irving) == 10", false);
+
+        // Parenthesized comparisons nested in parenthesized expressions
+        checkE("((a > -100) && (a < 0)) || (irving == 0)", true);
+        checkE("(irving == 0) || ((a > -100) && (a > 0))", false);
+
         return EXIT_SUCCESS;
     }
 };
