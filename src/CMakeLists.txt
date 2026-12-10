@@ -75,6 +75,15 @@ option(ENABLE_DEBUG_INSTRUMENTATION "Enable debug instrumentation" OFF)
 option(ENABLE_SPL_SHARED_VARIABLES  "Enable SPL shared variables" OFF)
 option(ENABLE_SPL_VSTRING           "Enable SPL vstring" OFF)
 option(GENERATE_DOCUMENTATION       "Generate the documentation with the build" OFF)
+option(WARNINGS_AS_ERRORS           "Compile with -Werror" ON)
+
+#
+# Language standard
+#
+
+set(CMAKE_CXX_STANDARD 17)
+set(CMAKE_CXX_STANDARD_REQUIRED ON)
+set(CMAKE_CXX_EXTENSIONS ON)
 
 #
 # Flags preferences
@@ -86,7 +95,10 @@ endif()
 
 set(CMAKE_CXX_FLAGS "${CMAKE_CXX_FLAGS} -Wall")
 set(CMAKE_CXX_FLAGS "${CMAKE_CXX_FLAGS} -Wextra")
-set(CMAKE_CXX_FLAGS "${CMAKE_CXX_FLAGS} -Werror")
+
+if(${WARNINGS_AS_ERRORS})
+  set(CMAKE_CXX_FLAGS "${CMAKE_CXX_FLAGS} -Werror")
+endif()
 
 if(NOT ${DISABLE_RDYNAMIC})
   set(RDYNAMIC_FLAG "-rdynamic")
@@ -104,6 +116,13 @@ if(${ENABLE_SPL_VSTRING})
   add_definitions(-DUSE_VSTRING_AS_RSTRING_BASE=1)
 endif()
 
+#
+# Boost 1.73 and later note that <boost/bind.hpp> declares the placeholders
+# (_1, _2, ...) in the global namespace, which the sources rely on. Keep that
+# without the note.
+#
+add_definitions(-DBOOST_BIND_GLOBAL_PLACEHOLDERS)
+
 set(CMAKE_CXX_FLAGS "${CMAKE_CXX_FLAGS} -Wno-deprecated-declarations")
 set(CMAKE_CXX_FLAGS "${CMAKE_CXX_FLAGS} -Wno-ignored-qualifiers")
 set(CMAKE_CXX_FLAGS "${CMAKE_CXX_FLAGS} -Wno-missing-field-initializers")
@@ -115,6 +134,43 @@ if(CMAKE_CXX_COMPILER_ID STREQUAL "GNU")
   if(CMAKE_CXX_COMPILER_VERSION VERSION_GREATER "4.4.7")
     set(CMAKE_CXX_FLAGS "${CMAKE_CXX_FLAGS} -Wno-unused-local-typedefs")
   endif()
+  #
+  # GCC 13 takes any reference that a function returns from a temporary
+  # argument for a dangling one. The runtime gets such references from value
+  # handles (which refer to values that they do not own) and from
+  # Meta::BaseType::makeType (which returns types that live until the process
+  # exits): these are not dangling.
+  #
+  if(CMAKE_CXX_COMPILER_VERSION VERSION_GREATER_EQUAL "13")
+    set(CMAKE_CXX_FLAGS "${CMAKE_CXX_FLAGS} -Wno-dangling-reference")
+  endif()
+endif()
+
+#
+# Ubuntu's GCC hardens code by default (_FORTIFY_SOURCE=3, stack protector,
+# stack clash protection, CET). The GCC of the legacy toolchain did not. Turn
+# these off so that the code is generated as in the legacy build; adopting them
+# is a separate change, to be measured.
+#
+if(CMAKE_CXX_COMPILER_ID STREQUAL "GNU" AND
+   CMAKE_CXX_COMPILER_VERSION VERSION_GREATER_EQUAL "8")
+  set(LEGACY_CODEGEN_FLAGS "-U_FORTIFY_SOURCE -fno-stack-protector")
+  set(LEGACY_CODEGEN_FLAGS "${LEGACY_CODEGEN_FLAGS} -fno-stack-clash-protection")
+  set(LEGACY_CODEGEN_FLAGS "${LEGACY_CODEGEN_FLAGS} -fcf-protection=none")
+  set(CMAKE_C_FLAGS "${CMAKE_C_FLAGS} ${LEGACY_CODEGEN_FLAGS}")
+  set(CMAKE_CXX_FLAGS "${CMAKE_CXX_FLAGS} ${LEGACY_CODEGEN_FLAGS}")
+endif()
+
+#
+# Ubuntu's linker writes run paths as DT_RUNPATH by default; the legacy one
+# wrote DT_RPATH. The runtime relies on DT_RPATH: the DT_RPATH of a PE
+# executable also applies to the libraries that the operator shared objects it
+# loads need (libstreams-stdtk-runtime, ...), the DT_RUNPATH does not.
+#
+if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
+  set(CMAKE_EXE_LINKER_FLAGS "${CMAKE_EXE_LINKER_FLAGS} -Wl,--disable-new-dtags")
+  set(CMAKE_SHARED_LINKER_FLAGS "${CMAKE_SHARED_LINKER_FLAGS} -Wl,--disable-new-dtags")
+  set(CMAKE_MODULE_LINKER_FLAGS "${CMAKE_MODULE_LINKER_FLAGS} -Wl,--disable-new-dtags")
 endif()
 
 set(CMAKE_CXX_FLAGS_DEBUG "-ggdb -g3 -O0")
@@ -131,14 +187,23 @@ add_definitions(-DSTREAMS_VERSION="${STREAMS_VERSION}")
 # Dependencies checks
 #
 
-find_package(AWSSDKCPP 1.0.133 REQUIRED)
+# The S3/object storage checkpoint adapters are built only when aws-sdk-cpp is
+# available.
+if(${INCLUDE_OBJECTSTORAGE})
+  find_package(AWSSDKCPP)
+  if(NOT AWSSDKCPP_FOUND)
+    message(WARNING "aws-sdk-cpp not found: the object storage adapters are disabled")
+    set(INCLUDE_OBJECTSTORAGE OFF)
+  endif()
+endif()
+
 find_package(Boost 1.55.0 REQUIRED COMPONENTS filesystem iostreams thread)
 find_package(BFD 2.27 REQUIRED)
 find_package(CURL 7.0.0 REQUIRED)
 find_package(Decnumber 1.0.0 REQUIRED)
 find_package(Doxygen REQUIRED)
 find_package(Hiredis 0.12.0 REQUIRED)
-find_package(ICU 56.1 REQUIRED COMPONENTS data i18n io le lx tu uc)
+find_package(ICU 56.1 REQUIRED COMPONENTS data i18n io tu uc)
 find_package(JNI REQUIRED)
 find_package(Ldap 2.4.44 REQUIRED)
 find_package(Lber 2.4 REQUIRED)

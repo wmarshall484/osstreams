@@ -65,7 +65,6 @@ using namespace SPL;
 using namespace Enumeration_;
 using namespace Tuple_;
 using namespace std;
-using namespace std::tr1;
 using namespace Distillery;
 
 using namespace xmlns::prod::streams::spl::bundleInfoModel;
@@ -886,7 +885,7 @@ void MakefileGenerator::createStandaloneRules(ofstream& mf)
     mf << "bin/standalone.exe: build/standalone/standalone.o build/" LD_FLAG_FILE "\n";
     mf << "\t@echo ' [LD-standalone] standalone'\n";
     mf << "\t@$(CXX_LN) $(SPL_CXXFLAGS) -o bin/standalone.exe build/standalone/standalone.o "
-          "$(SO_STAND_LIB)\n";
+          "$(SO_STAND_LIB) -Wl,--disable-new-dtags\n";
 
     // Only create a symlink if the main composte name is not standalone
     // because there is already a script named standalone in that directory
@@ -1293,11 +1292,14 @@ void MakefileGenerator::createHeader(ofstream& mf)
         cppFlags = "-O3 -DNDEBUG ";
     }
 
-    if (_config.getCxxLangLevel() == CompilerConfiguration::LangLevelCxx98) {
-        cppFlags += " -std=gnu++98 ";
-    } else if (_config.getCxxLangLevel() == CompilerConfiguration::LangLevelCxx11) {
-        cppFlags += " -std=gnu++11 -Wno-deprecated ";
-    }
+    // The runtime headers need C++17. std::auto_ptr is still used in them and
+    // is deprecated since C++11: do not warn about it in every generated file.
+    cppFlags += " -std=gnu++17 -Wno-deprecated-declarations ";
+
+    // Generate code as Streams 6 did: without the hardening that Ubuntu's GCC
+    // turns on by default (see the top-level CMakeLists.txt of the runtime).
+    cppFlags += " -U_FORTIFY_SOURCE -fno-stack-protector -fno-stack-clash-protection"
+                " -fcf-protection=none ";
 
     if (_config.isSet(CompilerConfiguration::CxxFlags)) {
         cppFlags += _config.getStringValue(CompilerConfiguration::CxxFlags);
@@ -1319,8 +1321,11 @@ void MakefileGenerator::createHeader(ofstream& mf)
 
     mf << "SPL_CXXFLAGS += $(SO_INCLUDE) " << cppFlags;
 
-    // Loader flags
-    string ldFlags;
+    // Loader flags. Write run paths as DT_RPATH, as the legacy toolchain did,
+    // not as the DT_RUNPATH that Ubuntu's linker writes by default: the DT_RPATH
+    // of the executable also applies to the libraries that the operators'
+    // shared objects need (libstreams-stdtk-runtime, ...).
+    string ldFlags = " -Wl,--disable-new-dtags";
     if (_config.isSet(CompilerConfiguration::LdFlags)) {
         ldFlags = " " + _config.getStringValue(CompilerConfiguration::LdFlags);
     }

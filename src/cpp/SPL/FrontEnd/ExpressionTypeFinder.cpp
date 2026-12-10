@@ -697,6 +697,7 @@ static RootTyp const& infixExprHelper(ParserContext const& pCtx,
                     result = res;
                     constrained = &ExpressionTypeFinder::elementType(type0);
                 }
+                [[fallthrough]];
             case T0_ELEMOF_T1:
                 if (ExpressionTypeFinder::isMappableContainer(type1) &&
                     ExpressionTypeFinder::isElementOf(type0, type1)) {
@@ -1223,7 +1224,7 @@ void ExpressionTypeFinder::visitOpInvokeOutput(AstNode& ast)
     OpInvokeOutputSym& sym = astSymbol(ast).as<OpInvokeOutputSym>();
     AstNode& labelAst = AST::opInvokeOutput::id(ast);
     RootTyp const& labelTyp = astSymbol(labelAst).type();
-    std::tr1::unordered_set<std::string> attributeNames;
+    std::unordered_set<std::string> attributeNames;
     for (int i = 0, n = AST::opInvokeOutput::exprCount(ast); i < n; i++) {
         AstNode& exprAst = AST::opInvokeOutput::expr(ast, i);
         AstNode& lhsAst = AST::infixExpr::lhs(exprAst);

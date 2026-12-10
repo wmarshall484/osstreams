@@ -188,7 +188,7 @@ void ConsistentRegionEventHandler::executeDrainSequence()
 
 void ConsistentRegionEventHandler::changeThreadState(uint8_t state)
 {
-    std::tr1::unordered_map<uint64_t, uint8_t>::iterator it;
+    std::unordered_map<uint64_t, uint8_t>::iterator it;
     for (it = threadState_.begin(); it != threadState_.end(); it++) {
         if (threadState_[it->first] == THREAD_STATE_INITIAL) {
             threadState_[it->first] = state;

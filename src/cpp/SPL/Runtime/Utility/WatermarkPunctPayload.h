@@ -97,7 +97,6 @@ POP_DLL_PUBLIC
 }; // end namespace SPL
 
 namespace std {
-namespace tr1 {
 PUSH_DLL_PUBLIC
 /// Explicit hash specialization for StreamIdType.
 template<>
@@ -110,8 +109,7 @@ struct hash<SPL::StreamIdType> : public std::unary_function<SPL::StreamIdType, s
     }
 };
 POP_DLL_PUBLIC
-}
-} // end std::tr1
+} // end namespace std
 
 namespace SPL {
 /**

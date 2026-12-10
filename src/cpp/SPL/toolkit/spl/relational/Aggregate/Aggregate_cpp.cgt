@@ -70,7 +70,7 @@
                          ($isProjOptimized ? "ProjectedTupleType*" : "IPort0Type*");
     if ($window->isTimeInterval()) {
       $windowTupleType =~ s/\*$//; # remove trailing * if present
-      $windowTupleType = "std::tr1::shared_ptr<" . $windowTupleType . "> ";
+      $windowTupleType = "std::shared_ptr<" . $windowTupleType . "> ";
     }
 
     my $windowDataIterator = $optimizeTumbling ? "*it" : "**it";
@@ -191,7 +191,7 @@ void MY_OPERATOR::checkpoint(Checkpoint & ckpt)
 <%if (!$window->isTumbling() && $aggregateIncompleteWindows eq "false") {%>
     SPLAPPTRC(L_DEBUG, "Before checkpoint the size of _windowFull is: " << _windowFull.size(), SPL_OPER_DBG);
     ckpt << static_cast<uint64_t>(_windowFull.size());
-    for (std::tr1::unordered_set<WindowEventType::PartitionType>::const_iterator it = _windowFull.begin();
+    for (std::unordered_set<WindowEventType::PartitionType>::const_iterator it = _windowFull.begin();
             it != _windowFull.end(); ++it) {
         ckpt << *it;
     }
@@ -316,10 +316,10 @@ void MY_OPERATOR::aggregatePartition(
     <%} else {%>
       <%
         my $groupMapDataType = ($isProjOptimized) ? "ProjectedTupleType" : "IPort0Type";
-        my $groupMapDataPtrType = ($window->isTimeInterval()) ? "std::tr1::shared_ptr<$groupMapDataType const>" : "$groupMapDataType const *";
+        my $groupMapDataPtrType = ($window->isTimeInterval()) ? "std::shared_ptr<$groupMapDataType const>" : "$groupMapDataType const *";
       %>
         typedef std::vector<<%=$groupMapDataPtrType%> > GroupMapDataType;
-        typedef std::tr1::unordered_map<GroupByType, GroupMapDataType> GroupMapType;
+        typedef std::unordered_map<GroupByType, GroupMapDataType> GroupMapType;
         GroupMapType _groupMap;
         // Walk the data, adding to the right groups
         WindowType::DataType::const_iterator it;
@@ -679,7 +679,7 @@ sub generateOptimizedTumblingClass()
         my $keyArgs = SPL::CodeGen::prefixLiteralsAndStatesInCppExpressions($groupByArgs, "_oper.");
         print "
 struct $tumblingStructName : public $BaseType {
-    typedef std::tr1::unordered_map<MY\$OP::GroupByType,$fqGroupTypeName*> MapType;
+    typedef std::unordered_map<MY\$OP::GroupByType,$fqGroupTypeName*> MapType;
     MapType _map;
     uint64_t _count;
     MY\$OP& _oper;

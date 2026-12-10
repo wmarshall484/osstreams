@@ -21,7 +21,7 @@
 #include <SPL/Utility/SysOut.h>
 #include <UTILS/auto_array.h>
 
-#include <tr1/unordered_set>
+#include <unordered_set>
 #include <unicode/uchar.h>
 #include <unicode/unistr.h>
 
@@ -29,7 +29,6 @@
 
 using namespace std;
 using namespace icu;
-using namespace std::tr1;
 using namespace SPL;
 using namespace UTILS_NAMESPACE;
 using namespace xmlns::prod::streams::spl::sourceCode;

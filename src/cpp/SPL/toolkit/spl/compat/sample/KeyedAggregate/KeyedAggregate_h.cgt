@@ -62,8 +62,8 @@ private:
     typedef <%=$akeyCppType%> AKeyType;
     typedef <%=$rvalCppType%> RValueType;
 
-    typedef std::tr1::unordered_map<RKeyType, RValueType> ReplacementTable;
-    typedef std::tr1::unordered_map<AKeyType, std::pair<RValueType, ReplacementTable*> > AggregationTable;
+    typedef std::unordered_map<RKeyType, RValueType> ReplacementTable;
+    typedef std::unordered_map<AKeyType, std::pair<RValueType, ReplacementTable*> > AggregationTable;
     AggregationTable _aggregationMap;
 };
 

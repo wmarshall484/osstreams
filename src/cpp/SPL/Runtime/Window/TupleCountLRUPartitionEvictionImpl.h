@@ -31,7 +31,7 @@ namespace SPL {
 template<class T,
          class G = int32_t,
          class D = std::deque<T>,
-         class S = std::tr1::unordered_map<G, D> >
+         class S = std::unordered_map<G, D> >
 class TupleCountLRUPartitionEvictionImpl : public WindowEvent<T, G, D, S>
 {
     typedef WindowEvent<T, G, D, S> BaseClass;

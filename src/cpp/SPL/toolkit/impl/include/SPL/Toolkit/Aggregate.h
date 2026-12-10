@@ -717,7 +717,7 @@ namespace SPL
                 return _set.size();
             }
         private:
-            std::tr1::unordered_set<ElementType> _set;
+            std::unordered_set<ElementType> _set;
         };
 
         /// Result: list of all distinct expressions
@@ -750,7 +750,7 @@ namespace SPL
                     list.push_back(*it);
                 return list;
             }
-            typedef std::tr1::unordered_set<ElementType> SetType;
+            typedef std::unordered_set<ElementType> SetType;
             SetType set() const
             {
                 return _set;
@@ -806,7 +806,7 @@ namespace SPL
                 return list;
             }
         private:
-            typedef std::tr1::unordered_map<ElementType, uint64_t> MapType;
+            typedef std::unordered_map<ElementType, uint64_t> MapType;
             MapType _map;
             D * _dcol;
         };
@@ -960,7 +960,7 @@ namespace SPL
                 _args.insert(w);
             }
 
-            typedef std::tr1::unordered_set<ElementType2> SetType;
+            typedef std::unordered_set<ElementType2> SetType;
             const ResultType operator ()()
             {
                 ResultType list;

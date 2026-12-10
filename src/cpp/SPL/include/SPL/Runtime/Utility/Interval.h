@@ -197,7 +197,7 @@ public:
   size_t hashCode() const
   {
       size_t r = 17;
-      std::tr1::hash<T> hs;
+      SPL::hash<T> hs;
       r = 37 * r + hs(left_);
       r = 37 * r + hs(right_);
       return r;
@@ -218,12 +218,12 @@ namespace std {
   { a.swap(b); }
 }
 
-namespace std { namespace tr1 {
+namespace std { 
   template<typename T>
   struct hash<SPL::interval<T> > {
     inline size_t operator()(SPL::interval<T> const & value) const
     { return value.hashCode(); }
   };
-}}
+}
 
 #endif // SPL_RUNTIME_WINDOW_INTERVAL_H

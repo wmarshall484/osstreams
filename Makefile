@@ -26,7 +26,10 @@ IMAGE_BUILD = $(shell echo "$(BUILD_TYPE)" | tr '[:upper:]' '[:lower:]')
 #
 # Builder container settings, used by every target that runs in the builder.
 #
-#  BUILDER_IMAGE    image the build runs in (default: the published builder).
+#  BUILDER_IMAGE    image the build runs in. Default: MODERN_BUILDER_IMAGE,
+#                   the Ubuntu 24.04 / gcc 13 / Java 17 toolchain. The legacy
+#                   CentOS 7 / gcc 4.8 toolchain image, LEGACY_BUILDER_IMAGE,
+#                   stays selectable: make BUILDER_IMAGE=<legacy image> ...
 #  DOCKER_RUN_ARGS  extra `docker run` arguments: proxy variables, extra mounts,
 #                   `--network host`, ... Quote values that contain spaces, e.g.
 #                   DOCKER_RUN_ARGS='-e JAVA_TOOL_OPTIONS="-Da=1 -Db=2"'.
@@ -40,7 +43,9 @@ IMAGE_BUILD = $(shell echo "$(BUILD_TYPE)" | tr '[:upper:]' '[:lower:]')
 #  M2_DIR           host Maven cache shared with the container.
 #  CMD              shell command line run by the `shell` target.
 #
-BUILDER_IMAGE ?= $(DOCKER_REGISTRY)/$(DOCKER_NAMESPACE)/streams-builder:6.$(shell uname -m)
+MODERN_BUILDER_IMAGE := $(DOCKER_REGISTRY)/$(DOCKER_NAMESPACE)/streams-builder-modern:7.$(shell uname -m)
+LEGACY_BUILDER_IMAGE := $(DOCKER_REGISTRY)/$(DOCKER_NAMESPACE)/streams-builder:6.$(shell uname -m)
+BUILDER_IMAGE ?= $(MODERN_BUILDER_IMAGE)
 DOCKER_RUN_ARGS ?=
 DOCKER_TTY ?= $(shell test -t 0 && echo -it)
 AS_UID ?= $(shell id -u)
@@ -76,12 +81,22 @@ in_builder = docker run --rm $(DOCKER_TTY) \
 
 BUILDER_TARGETS := platform platform-test runtime runtime-doc runtime-test format lint
 
-.PHONY: all info prepare builder $(BUILDER_TARGETS) shell interactive clean \
-	test image
+.PHONY: all info prepare builder builder-legacy $(BUILDER_TARGETS) shell \
+	interactive clean test image
 
 all: info platform runtime
 
+# Build the modern builder image locally (push it with
+# `make -C docker builder-modern-push`).
 builder:
+	@make -C docker \
+		DOCKER_NAMESPACE=$(DOCKER_NAMESPACE) \
+		DOCKER_REGISTRY=$(DOCKER_REGISTRY) \
+		builder-modern
+
+# Build the legacy builder image and the package images it is made of, and
+# push them all.
+builder-legacy:
 	@make -C docker builder
 
 info:
@@ -161,6 +176,26 @@ runtime-image-push:
 		runtime-img-push
 
 image-push: runtime-image-push
+
+#
+# Runtime image of the modern toolchain (streams-runtime-modern), from the
+# install tree of the last `make runtime`. The targets above package a legacy
+# build.
+#
+
+runtime-modern-image-build:
+	@make -C docker \
+		DOCKER_NAMESPACE=$(DOCKER_NAMESPACE) \
+		DOCKER_REGISTRY=$(DOCKER_REGISTRY) \
+		BUILD_TYPE=$(BUILD_TYPE) \
+		runtime-modern
+
+runtime-modern-image-push:
+	@make -C docker \
+		DOCKER_NAMESPACE=$(DOCKER_NAMESPACE) \
+		DOCKER_REGISTRY=$(DOCKER_REGISTRY) \
+		BUILD_TYPE=$(BUILD_TYPE) \
+		runtime-modern-push
 
 #
 # Image manifest build - x86 only (for testing)

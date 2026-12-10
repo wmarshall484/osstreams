@@ -71,7 +71,6 @@ using namespace xmlns::prod::streams::runtime::utils;
 using namespace xmlns::prod::streams::runtime::utils::mr;
 
 using namespace std;
-using namespace std::tr1;
 namespace bf = boost::filesystem;
 
 using namespace SPL;

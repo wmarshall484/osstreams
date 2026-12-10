@@ -73,8 +73,8 @@ class DLL_PUBLIC WatermarkReceiver
         size_t hashCode() const
         {
             size_t r = 17;
-            std::tr1::hash<uint32_t> hs;
-            r = 37 * r + std::tr1::hash<uint64_t>()(jobId);
+            std::hash<uint32_t> hs;
+            r = 37 * r + std::hash<uint64_t>()(jobId);
             r = 37 * r + hs(operatorIndex);
             r = 37 * r + hs(oportIndex);
             r = 37 * r + hs(iportIndex);
@@ -121,7 +121,6 @@ POP_DLL_PUBLIC
 } // end namespace SPL
 
 namespace std {
-namespace tr1 {
 PUSH_DLL_PUBLIC
 template<>
 struct hash<SPL::WatermarkReceiver::ConnectionId>
@@ -132,7 +131,6 @@ struct hash<SPL::WatermarkReceiver::ConnectionId>
     }
 };
 POP_DLL_PUBLIC
-}
-} // end std::tr1
+} // end namespace std
 
 #endif /* SRC_SPL_RUNTIME_OPERATOR_WATERMARKRECEIVER_H */

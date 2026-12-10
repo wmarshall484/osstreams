@@ -108,7 +108,7 @@ class DLL_PUBLIC FileSystemDataStoreAdapter : public DataStoreAdapter
     /// @param names return a set of matching Data Store Entry names
     /// @throws DataStoreException if the names cannot be obtained due to error
     void getDataStoreEntryNames(const std::string& prefix,
-                                std::tr1::unordered_set<std::string>& names)
+                                std::unordered_set<std::string>& names)
     {
         std::string matchStr = ckptDirectory_ + "/" + prefix;
         size_t ckptDirLength = ckptDirectory_.size() + 1;

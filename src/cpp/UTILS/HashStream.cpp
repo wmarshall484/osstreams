@@ -30,28 +30,30 @@ HashStream::HashStream(const string& algo)
         THROW(UnknownDigest, "");
     }
 
-    EVP_MD_CTX_init(&_mdctx);
-    if (EVP_DigestInit_ex(&_mdctx, md, NULL) != 1) {
+    _mdctx = EVP_MD_CTX_new();
+    if (!_mdctx || EVP_DigestInit_ex(_mdctx, md, NULL) != 1) {
+        EVP_MD_CTX_free(_mdctx);
         THROW(DigestInitFailed, "");
     }
 }
 
 HashStream::HashStream(const EVP_MD* md)
 {
-    EVP_MD_CTX_init(&_mdctx);
-    if (EVP_DigestInit_ex(&_mdctx, md, NULL) != 1) {
+    _mdctx = EVP_MD_CTX_new();
+    if (!_mdctx || EVP_DigestInit_ex(_mdctx, md, NULL) != 1) {
+        EVP_MD_CTX_free(_mdctx);
         THROW(DigestInitFailed, "");
     }
 }
 
 HashStream::~HashStream()
 {
-    EVP_MD_CTX_cleanup(&_mdctx);
+    EVP_MD_CTX_free(_mdctx);
 }
 
 void HashStream::add(const void* d, size_t cnt)
 {
-    if (EVP_DigestUpdate(&_mdctx, d, cnt) != 1) {
+    if (EVP_DigestUpdate(_mdctx, d, cnt) != 1) {
         THROW(DigestUpdateFailed, "");
     }
 }
@@ -61,7 +63,7 @@ string HashStream::toString()
     unsigned char buffer[EVP_MAX_MD_SIZE];
     unsigned int len = EVP_MAX_MD_SIZE;
 
-    if (EVP_DigestFinal_ex(&_mdctx, buffer, &len) != 1) {
+    if (EVP_DigestFinal_ex(_mdctx, buffer, &len) != 1) {
         THROW(DigestFinalFailed, "");
     }
 
@@ -79,7 +81,7 @@ string HashStream::toString()
 void HashStream::toRaw(unsigned char* buffer, unsigned int& len)
 {
     unsigned int l = len;
-    if (EVP_DigestFinal_ex(&_mdctx, buffer, &l) != 1) {
+    if (EVP_DigestFinal_ex(_mdctx, buffer, &l) != 1) {
         THROW(DigestFinalFailed, "");
     }
     len = l;

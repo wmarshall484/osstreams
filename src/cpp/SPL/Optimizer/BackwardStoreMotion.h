@@ -92,7 +92,7 @@ class DLL_PUBLIC BackwardStoreMotion : public Singleton<BackwardStoreMotion>
                           int32_t stmtSeq,
                           bool sideNode)
         {
-            std::tr1::unordered_map<std::string, References*>::iterator ix =
+            std::unordered_map<std::string, References*>::iterator ix =
               _allReferences.find(refName);
             if (ix == _allReferences.end()) {
                 References* refPtr = new References;
@@ -105,7 +105,7 @@ class DLL_PUBLIC BackwardStoreMotion : public Singleton<BackwardStoreMotion>
         }
         References* findReference(const std::string& refName) const
         {
-            std::tr1::unordered_map<std::string, References*>::const_iterator ix =
+            std::unordered_map<std::string, References*>::const_iterator ix =
               _allReferences.find(refName);
             if (ix == _allReferences.end()) {
                 return NULL;
@@ -146,7 +146,7 @@ class DLL_PUBLIC BackwardStoreMotion : public Singleton<BackwardStoreMotion>
 
       private:
         Statement& _loopStmt;
-        std::tr1::unordered_map<std::string, References*> _allReferences;
+        std::unordered_map<std::string, References*> _allReferences;
     };
 
     // backward store motion candidate:  location and seq number of constant attr init statement
@@ -247,7 +247,7 @@ class DLL_PUBLIC BackwardStoreMotion : public Singleton<BackwardStoreMotion>
         Expression& lhs = assignExpr.getLhs();
         return lhs.toString();
     }
-    void removeStmtFromBlock(Statement& blockStmt, std::tr1::unordered_set<Statement*>& removeStmt);
+    void removeStmtFromBlock(Statement& blockStmt, std::unordered_set<Statement*>& removeStmt);
     bool directFlowDependent(std::string& id, int32_t storeSeq, BsmContext& bsm);
     bool directFlowDependentChild(std::string& id,
                                   int32_t storeSeq,
@@ -272,7 +272,7 @@ class DLL_PUBLIC BackwardStoreMotion : public Singleton<BackwardStoreMotion>
 
     int32_t _portNo;
 
-    std::tr1::unordered_set<std::string> _renames;
+    std::unordered_set<std::string> _renames;
 
     bool _traceBackwardStoreMotion; // trace flag
     bool _outerLoops;

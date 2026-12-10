@@ -27,10 +27,10 @@
 #include <boost/atomic/atomic.hpp>
 #include <boost/shared_ptr.hpp>
 #include <stdexcept>
-#include <tr1/functional>
-#include <tr1/memory>
-#include <tr1/type_traits>
-#include <tr1/unordered_map>
+#include <functional>
+#include <memory>
+#include <type_traits>
+#include <unordered_map>
 
 namespace SPL {
 // Forward declarations
@@ -105,23 +105,23 @@ struct Referencer<boost::shared_ptr<T const> >
 };
 
 template<typename T>
-struct Referencer<std::tr1::shared_ptr<T> >
+struct Referencer<std::shared_ptr<T> >
 {
     typedef T dereference_t;
     typedef T* reference_t;
-    static T& dereference(std::tr1::shared_ptr<T>& t) { return *t; }
-    static T const& dereference(std::tr1::shared_ptr<T> const& t) { return *t; }
-    static T* reference(std::tr1::shared_ptr<T>& t) { return t.get(); }
-    static T const* reference(std::tr1::shared_ptr<T> const& t) { return t.get(); }
+    static T& dereference(std::shared_ptr<T>& t) { return *t; }
+    static T const& dereference(std::shared_ptr<T> const& t) { return *t; }
+    static T* reference(std::shared_ptr<T>& t) { return t.get(); }
+    static T const* reference(std::shared_ptr<T> const& t) { return t.get(); }
 };
 
 template<typename T>
-struct Referencer<std::tr1::shared_ptr<T const> >
+struct Referencer<std::shared_ptr<T const> >
 {
     typedef T const dereference_t;
     typedef T const* reference_t;
-    static T const& dereference(std::tr1::shared_ptr<T const> const& t) { return *t; }
-    static T const* reference(std::tr1::shared_ptr<T const> const& t) { return t.get(); }
+    static T const& dereference(std::shared_ptr<T const> const& t) { return *t; }
+    static T const* reference(std::shared_ptr<T const> const& t) { return t.get(); }
 };
 
 // Create a new tuple as a copy of a tuple.  This will create a
@@ -150,11 +150,11 @@ struct Creator<boost::shared_ptr<T> >
 };
 
 template<typename T>
-struct Creator<std::tr1::shared_ptr<T> >
+struct Creator<std::shared_ptr<T> >
 {
-    static std::tr1::shared_ptr<T> create(T const& t) { return std::tr1::shared_ptr<T>(new T(t)); }
+    static std::shared_ptr<T> create(T const& t) { return std::shared_ptr<T>(new T(t)); }
     // This assumes ownership of the pointer.
-    static std::tr1::shared_ptr<T> create(T* t) { return std::tr1::shared_ptr<T>(t); }
+    static std::shared_ptr<T> create(T* t) { return std::shared_ptr<T>(t); }
 };
 
 template<class T, class G, class D, class S>
@@ -384,18 +384,18 @@ class WindowImpl
 
         for (StorageConstIterator storageIt = storage.begin(); storageIt != storage.end();
              ++storageIt) {
-            result ^= std::tr1::hash<PartitionType>()(storageIt->first);
-            result ^= std::tr1::hash<size_t>()(storageIt->second.size());
+            result ^= std::hash<PartitionType>()(storageIt->first);
+            result ^= std::hash<size_t>()(storageIt->second.size());
             // XXX We don't hash tuples
         }
 
         // Hash the ordered partition list:
-        result ^= std::tr1::hash<size_t>()(orderedPartitionsSize_);
+        result ^= std::hash<size_t>()(orderedPartitionsSize_);
         for (typename WindowEventType::TimeOrderedPartition::const_iterator it =
                orderedPartitions_.begin();
              it != orderedPartitions_.end(); ++it) {
-            result ^= std::tr1::hash<PartitionType>()(it->first);
-            result ^= std::tr1::hash<size_t>()(it->second);
+            result ^= std::hash<PartitionType>()(it->first);
+            result ^= std::hash<size_t>()(it->second);
         }
         return result;
     }
@@ -667,7 +667,7 @@ class WindowImpl
     std::auto_ptr<PartitionEvictionImpl<T, G, D, S> > partitionEviction_;
     std::auto_ptr<PartitionEvictionPolicy> partionEvictionPolicy_;
     typedef typename WindowEventType::TimeOrderedPartition TimeOrderedPartition;
-    typedef std::tr1::unordered_map<PartitionType, typename TimeOrderedPartition::iterator>
+    typedef std::unordered_map<PartitionType, typename TimeOrderedPartition::iterator>
       OrderedPartitionMapType;
 
   private:

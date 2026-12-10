@@ -25,7 +25,7 @@ add_format_target(spl_testsrc_runtime_format SOURCES)
 # NOTE(xrg): TumblingWindow.h uses a BOOST_STATIC_ASSERT that does not play
 # well with clang-tidy. Once this is fixed, please uncomment the line below:
 #
-# add_lint_target(spl_testsrc_runtime_lint gnu++03 SOURCES)
+# add_lint_target(spl_testsrc_runtime_lint gnu++17 SOURCES)
 #
 
 foreach(SOURCE ${SOURCES})

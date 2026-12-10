@@ -174,7 +174,7 @@ uint32_t RedisUtils::getStringLen(uint32_t i)
 
 int RedisUtils::formatHDELCommand(char** cmd,
                                   const std::string& hashtableName,
-                                  const std::tr1::unordered_set<std::string>& keys)
+                                  const std::unordered_set<std::string>& keys)
 {
     assert(!hashtableName.empty());
     assert(!keys.empty());
@@ -188,7 +188,7 @@ int RedisUtils::formatHDELCommand(char** cmd,
     int htNameSize = hashtableName.size() + 1;
     int cmdSize =
       14 + getStringLen(keys.size() + 2) + getStringLen(htNameSize) + 2 + htNameSize + 2;
-    for (std::tr1::unordered_set<std::string>::const_iterator iter = keys.begin();
+    for (std::unordered_set<std::string>::const_iterator iter = keys.begin();
          iter != keys.end(); ++iter) {
         int keySize = iter->size();
         cmdSize += 1 + getStringLen(keySize) + 2 + keySize + 2;
@@ -197,7 +197,7 @@ int RedisUtils::formatHDELCommand(char** cmd,
     int cmdLength = sprintf(packedCmd, "*%u\r\n$4\r\nHDEL\r\n$%u\r\nD%s", (uint32_t)keys.size() + 2,
                             htNameSize, hashtableName.c_str());
     char* keyStart = packedCmd + cmdLength;
-    for (std::tr1::unordered_set<std::string>::const_iterator iter = keys.begin();
+    for (std::unordered_set<std::string>::const_iterator iter = keys.begin();
          iter != keys.end(); ++iter) {
         int kvSize = sprintf(keyStart, "\r\n$%u\r\n%s", (uint32_t)iter->size(), iter->c_str());
         keyStart += kvSize;

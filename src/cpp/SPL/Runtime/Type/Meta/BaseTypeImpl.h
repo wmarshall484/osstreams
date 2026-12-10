@@ -32,7 +32,7 @@ class DLL_PUBLIC BaseTypeFactory
 {
   public:
     typedef boost::shared_ptr<BaseTypeImpl> P;
-    typedef std::tr1::unordered_map<std::string, P> TypeMap;
+    typedef std::unordered_map<std::string, P> TypeMap;
 
     /// Construct a meta-type from an spl type
     ///
@@ -562,7 +562,7 @@ class TupleTypeImpl
 {
   public:
     typedef std::vector<std::pair<std::string, BaseTypeImpl const*> > Attributes;
-    typedef std::tr1::unordered_map<std::string, uint32_t> Name2Index;
+    typedef std::unordered_map<std::string, uint32_t> Name2Index;
     TupleTypeImpl(Name2Index*, Attributes*);
     uint32_t getNumberOfAttributes() const { return attrs_->size(); }
     const std::string& getAttributeName(uint32_t index) const

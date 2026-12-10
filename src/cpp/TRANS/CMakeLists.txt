@@ -22,7 +22,7 @@ include_directories(${XercesC_INCLUDE_DIR})
 file(GLOB SOURCES RELATIVE ${CMAKE_CURRENT_SOURCE_DIR} *.cpp *.h)
 
 add_format_target(trans_format SOURCES)
-add_lint_target(trans_lint gnu++03 SOURCES)
+add_lint_target(trans_lint gnu++17 SOURCES)
 
 add_library(trans OBJECT ${SOURCES})
 add_dependencies(trans schema_xsd streams_messages)

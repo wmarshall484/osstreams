@@ -17,6 +17,7 @@
 #include <SPL/Core/CompilerConfiguration.h> // Include the class header first
 #include <SPL/Runtime/Utility/Singleton.t>
 
+#include <algorithm>
 #include <memory.h>
 #include <stdlib.h>
 
@@ -28,7 +29,7 @@ SPL::CompilerConfiguration::CompilerConfiguration()
 {
     memset(_boolOptions, 0, sizeof _boolOptions);
     memset(_intOptions, 0, sizeof _intOptions);
-    memset(_floatOptions, 0, sizeof _floatOptions);
+    std::fill_n(_floatOptions, static_cast<size_t>(numFloatOptions), 0.0); // may be empty
     memset(_isSetBool, 0, sizeof _isSetBool);
     memset(_isSetString, 0, sizeof _isSetString);
     memset(_isSetInt, 0, sizeof _isSetInt);
@@ -36,7 +37,7 @@ SPL::CompilerConfiguration::CompilerConfiguration()
     memset(_isSetStringVector, 0, sizeof _isSetStringVector);
     _fusionMode = FusionDefault;
     _aryMode = ARYAuto;
-    _cxxLangLevel = LangLevelCxx98;
+    _cxxLangLevel = LangLevelCxx17;
 
     const char* modelFile = getenv("STREAMS_SPL_MODEL_FILE");
     if (modelFile) {

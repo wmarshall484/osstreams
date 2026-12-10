@@ -40,10 +40,10 @@ class CCInfo;
 class CCRegion;
 } // namespace ConsistentCutRegion
 
-typedef std::tr1::unordered_set<const OperatorGraphNode*> GraphNodeSet;
-typedef std::tr1::unordered_set<const PrimitiveOperatorInstance*> PrimitiveOperatorSet;
-typedef std::tr1::unordered_set<const CompositeOperatorInstance*> CompositeOperatorSet;
-typedef std::tr1::unordered_set<ConsistentCutRegion::CCInfo*> InfoSet;
+typedef std::unordered_set<const OperatorGraphNode*> GraphNodeSet;
+typedef std::unordered_set<const PrimitiveOperatorInstance*> PrimitiveOperatorSet;
+typedef std::unordered_set<const CompositeOperatorInstance*> CompositeOperatorSet;
+typedef std::unordered_set<ConsistentCutRegion::CCInfo*> InfoSet;
 typedef std::vector<OperatorGraphNode::ConnectionInfo> Connections;
 
 class ConsistentCutRegionBuilder : public Singleton<ConsistentCutRegionBuilder>
@@ -90,14 +90,14 @@ class ConsistentCutRegionBuilder : public Singleton<ConsistentCutRegionBuilder>
     void checkForFeedbackLoops(const ConsistentCutRegion::CCRegion& region);
     void recursivelyCheckOperator(const OperatorGraphNode& op,
                                   const ConsistentCutRegion::CCRegion& region,
-                                  std::tr1::unordered_set<uint32_t>& visited,
+                                  std::unordered_set<uint32_t>& visited,
                                   std::vector<uint32_t>& visitPath);
     void validateOperator(const ConsistentCutRegion::CCInfo& ccInfo);
     bool replicationWouldTriggerAMerge(const OperatorGraphNode& node,
                                        GraphNodeSet& nodesSeen,
                                        const std::string& parallelRegionName) const;
 
-    typedef std::tr1::unordered_map<const PrimitiveOperatorInstance*, ConsistentCutRegion::CCInfo*>
+    typedef std::unordered_map<const PrimitiveOperatorInstance*, ConsistentCutRegion::CCInfo*>
       InfoMap;
     const OperatorGraph& _ograph;
     PathSearch& _path;

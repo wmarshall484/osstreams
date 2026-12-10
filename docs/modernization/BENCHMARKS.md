@@ -190,6 +190,109 @@ Exit status: 0 pass; 1 regression, or a benchmark failed or is missing in NEW
 profile or scale; `--force` overrides). Differences in host, CPU, pinning or
 kernel are printed as warnings.
 
+## Reference numbers: legacy baseline
+
+Recorded 2026-12-08 on the legacy toolchain (CentOS 7, gcc 4.8.5, generated code
+`-std=gnu++98`) from the baseline install of `main` at `c6287bd` (plus the two
+build-metadata fixes described in [BASELINE.md](BASELINE.md)). Default profile, 5 runs
+each, pinned to CPUs 1-3 of a 4 vCPU cloud VM (Intel Xeon @ 2.30 GHz), machine otherwise
+idle (load average 0.08 at start). Raw results:
+[benchmark-results/20261208-baseline-legacy.json](benchmark-results/20261208-baseline-legacy.json).
+
+These numbers are for orientation. A regression check must compare a baseline and a
+candidate measured on the same machine in the same boot (see "Noise" below); this JSON is
+not a substitute for re-running the baseline next to the candidate.
+
+| benchmark | metric | median | min | max | CV | runs |
+|---|---|---:|---:|---:|---:|---:|
+| fused_pipeline | throughput * | 7.138 M/s | 5.588 M/s | 7.500 M/s | 11.4% | 5 |
+| fused_pipeline | CPU/tuple | 140.4 ns | 133.8 ns | 180.0 ns | 12.6% | 5 |
+| fused_pipeline_nofacade | throughput * | 9.885 M/s | 9.587 M/s | 10.025 M/s | 1.9% | 5 |
+| fused_pipeline_nofacade | CPU/tuple | 100.6 ns | 100.2 ns | 105.0 ns | 2.0% | 5 |
+| fused_pipeline_strings | throughput * | 2.848 M/s | 2.676 M/s | 2.898 M/s | 3.2% | 5 |
+| fused_pipeline_strings | CPU/tuple | 351.3 ns | 343.4 ns | 373.9 ns | 3.4% | 5 |
+| threaded_port | throughput * | 3.778 M/s | 3.278 M/s | 4.256 M/s | 11.2% | 5 |
+| threaded_port | CPU/tuple | 513.6 ns | 399.5 ns | 593.8 ns | 15.9% | 5 |
+| threaded_dynamic | throughput * | 1.962 M/s | 1.944 M/s | 2.099 M/s | 3.1% | 5 |
+| threaded_dynamic | CPU/tuple | 1325.1 ns | 1220.4 ns | 1342.2 ns | 3.9% | 5 |
+| windowed_aggregate | throughput * | 3.637 M/s | 3.446 M/s | 3.815 M/s | 4.3% | 5 |
+| windowed_aggregate | CPU/tuple | 276.2 ns | 261.8 ns | 286.6 ns | 4.0% | 5 |
+| latency_fused | p50 | 136 ns | 136 ns | 142 ns | 1.9% | 5 |
+| latency_fused | p99 * | 11.2 us | 659 ns | 67.2 us | 141.0% | 5 |
+| latency_fused | p99.9 | 686.2 us | 18.9 us | 1.50 ms | 98.4% | 5 |
+| latency_threaded | p50 | 19.2 us | 16.1 us | 20.1 us | 8.8% | 5 |
+| latency_threaded | p99 * | 117.5 us | 47.7 us | 403.1 us | 89.6% | 5 |
+| latency_threaded | p99.9 | 1.62 ms | 444.1 us | 2.18 ms | 42.7% | 5 |
+| tcp_hop | throughput * | 6.723 M/s | 4.966 M/s | 7.054 M/s | 13.3% | 5 |
+| tcp_hop | CPU/tuple | 133.8 ns | 108.7 ns | 139.6 ns | 10.7% | 5 |
+| latency_tcp | p50 | 19.6 us | 19.0 us | 20.7 us | 3.4% | 5 |
+| latency_tcp | p99 * | 2.56 ms | 1.76 ms | 3.65 ms | 26.6% | 5 |
+| latency_tcp | p99.9 | 3.96 ms | 3.89 ms | 32.01 ms | 129.9% | 5 |
+
+`*` = gated by `compare.py` (median throughput, median p99 latency). CV = stdev/mean over
+the runs.
+
+Observations worth following up:
+
+- **Fixed-layout ("facade") tuples are slower than regular tuples in a fused pipeline**
+  (7.1 M/s vs 9.9 M/s, with the facade run noisier). Facade tuples exist to make
+  serialization a single memcpy; in a fused pipeline nothing is serialized, and attribute
+  access goes through an extra indirection into a heap buffer. Worth profiling before
+  recommending `-k` (prefer facade tuples) for fused-heavy applications.
+- **Tail latency is very noisy on this VM** (p99 CV 27-141%). The p99 gate is therefore
+  weak here; trustworthy tail-latency comparisons need dedicated, isolated hardware.
+
+## Result: C++ port to the modern toolchain
+
+Same-boot comparison on 2026-12-09: the legacy baseline install (gcc 4.8.5, generated
+code `-std=gnu++98`) against the ported install at `c9daf49` (gcc 13.3, generated code
+`-std=gnu++17`), both with identical optimization flags (runtime `-O3` without `NDEBUG`,
+generated code `-O3 -DNDEBUG`, no hardening flags). Default profile, 5 runs each, pinned
+to CPUs 1-3, machine otherwise idle. `compare.py` result: **PASS**. Raw results:
+[baseline](benchmark-results/20261209-baseline-legacy.json),
+[port](benchmark-results/20261209-port-modern.json).
+
+| benchmark | metric | base median | new median | delta | limit | status |
+|---|---|---:|---:|---:|---:|---|
+| fused_pipeline | tuples_per_sec * | 5.044 M/s | 7.373 M/s | +46.2% | 15.0% | improved |
+| fused_pipeline | cpu_ns_per_tuple | 198.6 ns | 135.6 ns | -31.7% | 15.0% | improved |
+| fused_pipeline_nofacade | tuples_per_sec * | 7.453 M/s | 8.769 M/s | +17.7% | 12.5% | improved |
+| fused_pipeline_nofacade | cpu_ns_per_tuple | 134.1 ns | 113.8 ns | -15.1% | 12.2% | improved |
+| fused_pipeline_strings | tuples_per_sec * | 2.048 M/s | 3.095 M/s | +51.1% | 16.7% | improved |
+| fused_pipeline_strings | cpu_ns_per_tuple | 488.7 ns | 318.4 ns | -34.8% | 17.2% | improved |
+| threaded_port | tuples_per_sec * | 3.577 M/s | 4.387 M/s | +22.6% | 13.9% | improved |
+| threaded_port | cpu_ns_per_tuple | 538.6 ns | 408.5 ns | -24.2% | 18.9% | improved |
+| threaded_dynamic | tuples_per_sec * | 1.558 M/s | 1.968 M/s | +26.3% | 18.4% | improved |
+| threaded_dynamic | cpu_ns_per_tuple | 1704.4 ns | 1303.5 ns | -23.5% | 20.3% | improved |
+| windowed_aggregate | tuples_per_sec * | 2.644 M/s | 3.372 M/s | +27.5% | 17.9% | improved |
+| windowed_aggregate | cpu_ns_per_tuple | 380.1 ns | 296.2 ns | -22.1% | 18.3% | improved |
+| latency_fused | p50_ns | 226 ns | 188 ns | -16.8% | 29.8% | ok |
+| latency_fused | p90_ns | 613 ns | 513 ns | -16.3% | 27.1% | ok |
+| latency_fused | p99_ns * | 58.4 us | 114.6 us | +96.4% | 168.3% | ok (within noise) |
+| latency_fused | p999_ns | 2.61 ms | 2.38 ms | -9.0% | 113.7% | ok |
+| latency_fused | max_ns | 5.76 ms | 4.30 ms | -25.4% | 93.0% | ok |
+| latency_fused | mean_ns | 8.8 us | 10.7 us | +20.8% | 114.1% | ok (within noise) |
+| latency_threaded | p50_ns | 19.8 us | 20.0 us | +0.8% | 13.6% | ok |
+| latency_threaded | p90_ns | 27.8 us | 27.0 us | -2.9% | 9.9% | ok |
+| latency_threaded | p99_ns * | 311.9 us | 217.8 us | -30.2% | 122.3% | ok |
+| latency_threaded | p999_ns | 2.13 ms | 2.04 ms | -4.4% | 146.9% | ok |
+| latency_threaded | max_ns | 5.22 ms | 4.52 ms | -13.3% | 106.9% | ok |
+| latency_threaded | mean_ns | 28.3 us | 25.2 us | -10.9% | 74.6% | ok |
+| tcp_hop | tuples_per_sec * | 5.169 M/s | 6.093 M/s | +17.9% | 16.3% | improved |
+| tcp_hop | cpu_ns_per_tuple | 174.7 ns | 145.9 ns | -16.5% | 13.1% | improved |
+| latency_tcp | p50_ns | 22.5 us | 21.5 us | -4.1% | 9.8% | ok |
+| latency_tcp | p90_ns | 49.4 us | 41.7 us | -15.5% | 82.1% | ok |
+| latency_tcp | p99_ns * | 2.65 ms | 2.54 ms | -3.9% | 34.6% | ok |
+| latency_tcp | p999_ns | 4.33 ms | 4.38 ms | +1.1% | 131.2% | ok |
+| latency_tcp | max_ns | 7.30 ms | 7.37 ms | +0.9% | 120.0% | ok |
+| latency_tcp | mean_ns | 114.1 us | 107.1 us | -6.2% | 64.9% | ok |
+
+Every throughput benchmark improved (+18% to +51%), and no latency metric regressed
+beyond its noise band. The gain comes from the newer compiler alone: the port changed no
+hot-path code and kept the optimization flags. The legacy baseline measured in this boot
+is slower than the reference numbers above from the previous day; the CPU reported a
+different clock after a reboot, which is why only same-boot comparisons are meaningful.
+
 ## Noise and how to get trustworthy numbers
 
 * **Absolute numbers need dedicated hardware.** On a shared or virtualized machine,

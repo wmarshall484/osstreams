@@ -22,14 +22,27 @@
 
 #include <UTILS/DistilleryException.h>
 
+namespace {
+// Window tests pass a reference to a NULL operator. A reference cannot be
+// NULL in C++, so the compiler drops a plain `&ref != NULL` test. Hide where
+// the address comes from to keep the test.
+template<class T>
+inline bool isNullRef(T& ref)
+{
+    T* p = &ref;
+    asm("" : "+r"(p));
+    return p == NULL;
+}
+}
+
 using namespace SPL;
 
 BaseWindow::BaseWindow(Operator& oper, uint32_t port)
   // NULL operator in testing only
-  : oper_((&oper != NULL) ? (PEImpl::instance().getOperatorImpl(oper)) : (*(OperatorImpl*)NULL))
-  , port_((&oper != NULL) ? port : std::numeric_limits<uint32_t>::max())
+  : oper_(!isNullRef(oper) ? (PEImpl::instance().getOperatorImpl(oper)) : (*(OperatorImpl*)NULL))
+  , port_(!isNullRef(oper) ? port : std::numeric_limits<uint32_t>::max())
 {
-    if (&oper_ != NULL)
+    if (!isNullRef(oper_))
         oper_.registerWindow(*this, port);
 }
 
@@ -40,14 +53,14 @@ BaseWindow::BaseWindow()
 
 BaseWindow::~BaseWindow()
 {
-    if (&oper_ != NULL)
+    if (!isNullRef(oper_))
         oper_.unregisterWindow(*this, port_);
 }
 
 Operator& BaseWindow::getOperator() const
 {
     // NULL operator in testing only
-    if (&oper_ != NULL)
+    if (!isNullRef(oper_))
         return oper_.getOperator();
     return *(Operator*)NULL;
 }

@@ -239,6 +239,12 @@ typedef std::vector<DistilleryKnobSet*>::iterator DistilleryKnobSetChildrenItera
 DECL_EXCEPTION(UTILS_NAMESPACE, InvalidKnobSet, Utils);
 DECL_EXCEPTION(UTILS_NAMESPACE, InvalidKnob, Utils);
 
+// Namespace-scope declarations of the friend operators defined in the .cpp file
+// with a qualified name.
+std::ostream& operator<<(std::ostream& o, const DistilleryKnob& dk);
+std::ostream& operator<<(std::ostream& o, const DistilleryKnobSet& dks);
+std::ostream& operator<<(std::ostream& o, const DistilleryKnobs& dk);
+
 UTILS_NAMESPACE_END
 
 #endif

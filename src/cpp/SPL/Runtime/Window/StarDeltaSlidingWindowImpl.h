@@ -18,7 +18,7 @@
 #define SPL_RUNTIME_WINDOW_IMPL_STAR_DELTA_SLIDING_WINDOW_IMPL_H
 
 #include <SPL/Runtime/Window/DeltaWindowPolicy.h>
-#include <tr1/unordered_map>
+#include <unordered_map>
 
 namespace SPL {
 template<class T, class G, class D, class S>
@@ -27,7 +27,7 @@ class StarDeltaSlidingWindowImpl : public virtual SlidingWindowImpl<T, G, D, S>
   public:
 #include "SlidingTypedefs.h"
     typedef typename WTDereferencer<TupleType>::deref_type DerefTupleType;
-    typedef typename std::tr1::unordered_map<PartitionType, DerefTupleType>::const_iterator
+    typedef typename std::unordered_map<PartitionType, DerefTupleType>::const_iterator
       PartitionTupleMapConstIterator;
 
     StarDeltaSlidingWindowImpl(WindowType& window)
@@ -66,7 +66,7 @@ class StarDeltaSlidingWindowImpl : public virtual SlidingWindowImpl<T, G, D, S>
         size_t result = static_cast<size_t>(14695981039346656037ULL);
         for (PartitionTupleMapConstIterator it = triggerTuples_.begin(); it != triggerTuples_.end();
              ++it) {
-            result ^= std::tr1::hash<PartitionType>()(it->first);
+            result ^= std::hash<PartitionType>()(it->first);
             // XXX we don't hash tuples
         }
         return result;
@@ -119,7 +119,7 @@ class StarDeltaSlidingWindowImpl : public virtual SlidingWindowImpl<T, G, D, S>
 
   protected:
     // Copy of the last tuple that triggered (we need to take special care for pointers to tuples)
-    std::tr1::unordered_map<PartitionType, DerefTupleType> triggerTuples_;
+    std::unordered_map<PartitionType, DerefTupleType> triggerTuples_;
     // TODO const
     DeltaWindowPolicyBase<TupleType> const* triggerPolicy_;
 };

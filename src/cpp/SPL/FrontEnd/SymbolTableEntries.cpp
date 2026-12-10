@@ -59,7 +59,6 @@
 // #define DEFAULT_NS_NAME ""
 
 using namespace std;
-using namespace tr1;
 using namespace SPL;
 
 // Given an ast fragment, which should be an r- or u-string literal, extract the value as a string

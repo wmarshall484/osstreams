@@ -24,7 +24,7 @@ include_directories(
 file(GLOB SOURCES RELATIVE ${CMAKE_CURRENT_SOURCE_DIR} *.cpp *.h)
 
 add_format_target(sam_format SOURCES)
-add_lint_target(sam_lint gnu++03 SOURCES)
+add_lint_target(sam_lint gnu++17 SOURCES)
 
 set(LTOP_SOURCES
   LogicalToPhysical.cpp LogicalToPhysical.h
@@ -35,4 +35,9 @@ add_dependencies(sam_ltop schema_xsd streams_messages)
 
 list(REMOVE_ITEM SOURCES ${LTOP_SOURCES})
 add_library(sam OBJECT ${SOURCES})
+
+# Assigns objects of xsd-generated classes, which have a copy constructor but
+# no copy assignment (see FindXSD.cmake).
+set_source_files_properties(SAMHelperFunctions.cpp PROPERTIES
+  COMPILE_OPTIONS -Wno-deprecated-copy)
 add_dependencies(sam schema_xsd streams_messages)

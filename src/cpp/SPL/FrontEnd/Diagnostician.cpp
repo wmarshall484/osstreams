@@ -30,15 +30,13 @@ using namespace std;
 // TODO: Move the Diagnostition phase to a later pass post-Concord.
 
 namespace std {
-namespace tr1 {
 
 size_t hash<struct SPL::SetEntry>::operator()(const struct SPL::SetEntry& s) const
 {
-    std::tr1::hash<std::string> stringHash;
+    std::hash<std::string> stringHash;
     return stringHash(s._formalName);
 }
 
-}
 }
 
 namespace SPL {

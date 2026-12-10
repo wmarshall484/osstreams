@@ -28,33 +28,34 @@ namespace SPL
 {
     /// \class std::tr1::unordered_map
 
-    /// \brief Class that represents a map type (extends from std::tr1::unordered_map).
+    /// \brief Class that represents a map type (extends from std::tr1::unordered_map,
+    /// see SPL::MapTable).
     /// \extends std::tr1::unordered_map
     template <class K, class V>
     class map : public Map
 #ifndef DOXYGEN_SKIP_FOR_USERS
     // doxygen does not pickup overloaded functions with multiple inheritance
-              , public std::tr1::unordered_map<K, V>
+              , public MapTable<K, V>
 #endif /*DOXYGEN_SKIP_FOR_USERS*/
     {
     public:
         /// Default constructor
         ///
-        explicit map() : std::tr1::unordered_map<K,V>() {}
+        explicit map() : MapTable<K,V>() {}
 
-        /// Construct from a unordered_map
-        /// @param x unordered_map to use
-        map(const std::tr1::unordered_map<K,V> & x) : std::tr1::unordered_map<K,V>(x) {}
+        /// Construct from the underlying hash table
+        /// @param x hash table to use
+        map(const MapTable<K,V> & x) : MapTable<K,V>(x) {}
 
         /// Copy constructor
         /// @param x map to construct from
-        map(const map<K,V> & x) : std::tr1::unordered_map<K,V>(x) {}
+        map(const map<K,V> & x) : MapTable<K,V>(x) {}
 
         /// Construct from a sequence
         /// @param first begin iterator, inclusive
         /// @param last end iterator, exclusive
         template <class InputIterator>
-        map(InputIterator first, InputIterator last) : std::tr1::unordered_map<K,V>(first,last) {}
+        map(InputIterator first, InputIterator last) : MapTable<K,V>(first,last) {}
 
         /// Construct from a reflective map
         /// @param o reflective map to construct from
@@ -113,15 +114,15 @@ namespace SPL
         /// @return self
         const map<K,V> & operator =(const map<K,V> & o)
         {
-            std::tr1::unordered_map<K,V>::operator =(o); return *this;
+            MapTable<K,V>::operator =(o); return *this;
         }
 
-        /// Assignment operator (from a unordered_map)
-        /// @param o unordered_map to assign from
+        /// Assignment operator (from the underlying hash table)
+        /// @param o hash table to assign from
         /// @return self
-        const map<K,V> & operator =(const std::tr1::unordered_map<K,V> & o)
+        const map<K,V> & operator =(const MapTable<K,V> & o)
         {
-            std::tr1::unordered_map<K,V>::operator =(o); return *this;
+            MapTable<K,V>::operator =(o); return *this;
         }
 
         /// Equality comparison
@@ -129,7 +130,17 @@ namespace SPL
         /// @return true if the contained elements are the same, false otherwise
         bool operator ==(const map<K,V> & o) const
         {
-            return *(std::tr1::unordered_map<K,V> const *)(this)==o;
+            if (this->size() != o.size()) {
+                return false;
+            }
+            typename map<K,V>::const_iterator eit = o.end();
+            for (typename map<K,V>::const_iterator it = this->begin(); it != this->end(); ++it) {
+                typename map<K,V>::const_iterator oit = o.find(it->first);
+                if (oit == eit || it->second != oit->second) {
+                    return false;
+                }
+            }
+            return true;
         }
 
         /// Non-equality comparison
@@ -260,8 +271,8 @@ namespace SPL
         size_t hashCode() const
         {
             size_t r = 17;
-            std::tr1::hash<K> hsk;
-            std::tr1::hash<V> hsv;
+            SPL::hash<K> hsk;
+            SPL::hash<V> hsv;
             typename map<K,V>::const_iterator bit = this->begin();
             typename map<K,V>::const_iterator eit = this->end();
             for(typename map<K,V>::const_iterator it = bit; it!=eit; ++it) {
@@ -281,7 +292,7 @@ namespace SPL
             }
             // the below is safe, based on our inheritance hierarchy
             map<K,V> const & o = static_cast<map<K,V> const &>(ot);
-            return *(const std::tr1::unordered_map<K,V> *)(this)==o;
+            return *this == o;
         }
 
         virtual Collection * clone() const
@@ -777,7 +788,6 @@ namespace SPL
 #ifndef DOXYGEN_SKIP_FOR_USERS
 // Hashability requirements
 namespace std {
-    namespace tr1 {
         template <class K, class V>
         struct hash<SPL::map<K,V> >
         {
@@ -786,7 +796,6 @@ namespace std {
                 return m.hashCode();
             }
         };
-    }
 }
 #endif /* DOXYGEN_SKIP_FOR_USERS */
 

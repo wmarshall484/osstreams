@@ -31,7 +31,7 @@
 #include <hiredis/hiredis.h>
 #include <stdint.h>
 #include <string>
-#include <tr1/unordered_set>
+#include <unordered_set>
 
 namespace SPL {
 /// \brief Class that represents a Redis server instance.
@@ -159,7 +159,7 @@ class DLL_PUBLIC RedisServer : private boost::noncopyable
     /// @param names return a set of matching Data Store Entry names
     /// @throws DataStoreException if the names cannot be obtained due to error
     void getRedisStoreEntryNames(const std::string& prefix,
-                                 std::tr1::unordered_set<std::string>& names);
+                                 std::unordered_set<std::string>& names);
 
     /// Get a synchronous connection to this server
     /// @return a synchronous connection to this server
@@ -193,9 +193,9 @@ class DLL_PUBLIC RedisServer : private boost::noncopyable
     /// password (empty if authentication is not required)
     std::string serverPassword_;
     /// free synchronous connections
-    std::tr1::unordered_set<redisContext*> connPool_;
+    std::unordered_set<redisContext*> connPool_;
     /// free asynchronous connections
-    std::tr1::unordered_set<redisAsyncContext*> asyncConnPool_;
+    std::unordered_set<redisAsyncContext*> asyncConnPool_;
 
   private:
     /// Authenticate with password

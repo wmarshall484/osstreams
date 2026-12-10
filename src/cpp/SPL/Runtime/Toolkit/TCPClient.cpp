@@ -753,7 +753,7 @@ bool TCPClientExtended::confirmWireFormat(WireFormatIO& io)
         if (!success) {
             SPLTRACEMSG(L_ERROR, SPL_APPLICATION_RUNTIME_WIRE_FORMAT_READ_TIMEOUT("TCPClient", 3),
                         SPL_OPER_DBG);
-            delete buffer;
+            delete [] buffer;
             return failHandshake(io, "");
         }
     }

@@ -29,7 +29,6 @@
 #include <fstream>
 
 using namespace std;
-using namespace std::tr1;
 using namespace SPL;
 using namespace SPL::Operator;
 using namespace SPL::Common;

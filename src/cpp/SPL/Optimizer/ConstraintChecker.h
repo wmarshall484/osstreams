@@ -47,7 +47,7 @@ class NodeInfo
     bool _relocatabilitySet; // Is relocatability set?
     bool _relocatable;       // Is the operator relocatable?
     // List of candidate host placements (before the actual placement is done)
-    std::tr1::unordered_set<int> _candidateHosts;
+    std::unordered_set<int> _candidateHosts;
     int _poolIndex;        // index of the assigned pool
     bool _isImplicitPool;  // true if assigned to a ImplicitPool
     bool _isExclusivePool; // true if assigned to an exclusive pool
@@ -93,33 +93,33 @@ class ConstraintChecker
     /// Set of empty partitions
     /// Some partitions may get merged while processing HIS, this may make
     /// some partitions empty
-    std::tr1::unordered_set<int> _emptyPEs;
+    std::unordered_set<int> _emptyPEs;
 
     /// bucketId indexed by partitionIds (populated in processHCL_HIS)
     std::vector<int> _bucketId;
 
     /// Constraint Information about various constraints
-    std::tr1::unordered_map<std::string, std::tr1::unordered_set<uint32_t> >
+    std::unordered_map<std::string, std::unordered_set<uint32_t> >
       _location[(int)PlacementConstraint::numConstraintTypes];
 
     /// Mini partitions after processing PartitionColocation
     /// The index is peId and the string is the PartitionColocationId
-    std::vector<std::tr1::unordered_set<std::string> > _pCLpartitions;
+    std::vector<std::unordered_set<std::string> > _pCLpartitions;
 
     /// Host buckets after processing hostColocation
     /// The index is hostBucketId and int is peId
-    std::vector<std::tr1::unordered_set<int> > _hostBuckets;
+    std::vector<std::unordered_set<int> > _hostBuckets;
 
     /// List of hosts
     std::vector<std::string> _hosts;
 
     /// Mapping of hostnames to index
-    std::tr1::unordered_map<std::string, int> _hostToIndex;
+    std::unordered_map<std::string, int> _hostToIndex;
 
     /// List of candidate host placements (per hostBucket)
     /// The index is the hostBucketId and int is hostId
     /// Populated in processHP
-    std::vector<std::tr1::unordered_set<int> > _bucketCandidateHosts;
+    std::vector<std::unordered_set<int> > _bucketCandidateHosts;
 
     /// Status of whether a feasible placement is found
     bool _status;
@@ -175,7 +175,7 @@ class ConstraintChecker
 
     /// Get Partitions
     /// @param P vector of sets of operators
-    void getPartitions(std::vector<std::tr1::unordered_set<uint32_t> >& partitions);
+    void getPartitions(std::vector<std::unordered_set<uint32_t> >& partitions);
 
     /// Sanity check: check if all the constraints are satisfied
     /// b=true => check all constraints

@@ -24,7 +24,7 @@
 #include <exception>
 #include <rocksdb/db.h>
 #include <rocksdb/write_batch.h>
-#include <tr1/unordered_map>
+#include <unordered_map>
 
 namespace SPL {
 class DLL_PUBLIC FileSystemDataStoreUpdateBatch : public DataStoreUpdateBatchImpl
@@ -42,7 +42,7 @@ class DLL_PUBLIC FileSystemDataStoreUpdateBatch : public DataStoreUpdateBatchImp
     /// Destructor
     ~FileSystemDataStoreUpdateBatch()
     {
-        for (std::tr1::unordered_map<rocksdb::DB*, rocksdb::WriteBatch*>::iterator it =
+        for (std::unordered_map<rocksdb::DB*, rocksdb::WriteBatch*>::iterator it =
                writeBatches_.begin();
              it != writeBatches_.end(); ++it) {
             delete it->second;
@@ -69,7 +69,7 @@ class DLL_PUBLIC FileSystemDataStoreUpdateBatch : public DataStoreUpdateBatchImp
     {
         if (getState() == DataStoreUpdateBatch::INPROGRESS ||
             getState() == DataStoreUpdateBatch::ERROR) {
-            for (std::tr1::unordered_map<rocksdb::DB*, rocksdb::WriteBatch*>::iterator it =
+            for (std::unordered_map<rocksdb::DB*, rocksdb::WriteBatch*>::iterator it =
                    writeBatches_.begin();
                  it != writeBatches_.end(); ++it) {
                 it->second->Clear();
@@ -84,7 +84,7 @@ class DLL_PUBLIC FileSystemDataStoreUpdateBatch : public DataStoreUpdateBatchImp
     /// Wait for pending operations to complete
     void wait()
     {
-        for (std::tr1::unordered_map<rocksdb::DB*, rocksdb::WriteBatch*>::iterator it =
+        for (std::unordered_map<rocksdb::DB*, rocksdb::WriteBatch*>::iterator it =
                writeBatches_.begin();
              it != writeBatches_.end(); ++it) {
             rocksdb::Status status = it->first->Write(syncWriteOptions_, it->second);
@@ -103,7 +103,7 @@ class DLL_PUBLIC FileSystemDataStoreUpdateBatch : public DataStoreUpdateBatchImp
     rocksdb::WriteBatch* getWriteBatch(rocksdb::DB* db)
     {
         try {
-            std::tr1::unordered_map<rocksdb::DB*, rocksdb::WriteBatch*>::iterator it =
+            std::unordered_map<rocksdb::DB*, rocksdb::WriteBatch*>::iterator it =
               writeBatches_.find(db);
             if (it == writeBatches_.end()) {
                 it = writeBatches_.insert(std::make_pair(db, new rocksdb::WriteBatch())).first;
@@ -120,7 +120,7 @@ class DLL_PUBLIC FileSystemDataStoreUpdateBatch : public DataStoreUpdateBatchImp
     }
 
   private:
-    std::tr1::unordered_map<rocksdb::DB*, rocksdb::WriteBatch*> writeBatches_;
+    std::unordered_map<rocksdb::DB*, rocksdb::WriteBatch*> writeBatches_;
     rocksdb::WriteOptions syncWriteOptions_;
 };
 }

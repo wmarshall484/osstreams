@@ -28,7 +28,7 @@
 #include <list>
 #include <memory>
 #include <sys/time.h>
-#include <tr1/unordered_map>
+#include <unordered_map>
 #include <utility>
 
 namespace SPL {
@@ -36,22 +36,22 @@ namespace SPL {
 template<class T,
          class G = int32_t,
          class D = std::deque<T>,
-         class S = std::tr1::unordered_map<G, D> >
+         class S = std::unordered_map<G, D> >
 class PartitionAgePartitionEvictionImpl;
 template<class T,
          class G = int32_t,
          class D = std::deque<T>,
-         class S = std::tr1::unordered_map<G, D> >
+         class S = std::unordered_map<G, D> >
 class PartitionCountPartitionEvictionImpl;
 template<class T,
          class G = int32_t,
          class D = std::deque<T>,
-         class S = std::tr1::unordered_map<G, D> >
+         class S = std::unordered_map<G, D> >
 class TupleCountPartitionEvictionImpl;
 template<class T,
          class G = int32_t,
          class D = std::deque<T>,
-         class S = std::tr1::unordered_map<G, D> >
+         class S = std::unordered_map<G, D> >
 class PartitionEvictionImpl
 {
   public:

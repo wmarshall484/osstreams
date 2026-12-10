@@ -45,7 +45,7 @@ private:
     TimeType            _delay;
     typedef <%=$keyCppType%> KeyType;
 
-    typedef std::tr1::unordered_map<KeyType, IPort0Type*> MapType;
+    typedef std::unordered_map<KeyType, IPort0Type*> MapType;
     typedef std::deque<std::pair<TimeType, KeyType> > DelayQueue;
     MapType             _map;
     DelayQueue          _delayQueue;

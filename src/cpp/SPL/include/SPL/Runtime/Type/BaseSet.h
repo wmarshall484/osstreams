@@ -18,7 +18,9 @@
 #define SPL_RUNTIME_TYPE_BASE_SET_H
 
 #include <SPL/Runtime/Type/Collection.h>
+#include <SPL/Runtime/Type/Hash.h>
 #include <SPL/Runtime/Type/SetIterator.h>
+#include <tr1/unordered_set>
 
 /*!
  * \file BaseSet.h \brief Definition of the SPL::Set class.
@@ -26,6 +28,13 @@
 
 namespace SPL
 {
+    /// Hash table that SPL::set extends: libstdc++'s TR1 unordered_set with
+    /// SPL::hash. It iterates in the same order as the Streams 6 set type,
+    /// which fixes the printed and serialized form of sets and their
+    /// hashCode(); std::unordered_set would iterate in a different order.
+    template <class K>
+    using SetTable = std::tr1::unordered_set<K, SPL::hash<K> >;
+
     /// Class that defines reflective interfaces for sets
     class DLL_PUBLIC Set : public Collection
     {

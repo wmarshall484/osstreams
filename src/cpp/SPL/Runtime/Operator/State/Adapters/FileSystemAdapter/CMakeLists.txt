@@ -15,14 +15,13 @@
 #
 
 set(CMAKE_POSITION_INDEPENDENT_CODE 1)
-set(CMAKE_CXX_FLAGS "${CMAKE_CXX_FLAGS} -std=gnu++11")
 
 include_directories(${RocksDB_INCLUDE_DIRS})
 
 file(GLOB SOURCES RELATIVE ${CMAKE_CURRENT_SOURCE_DIR} *.cpp *.h)
 
 add_format_target(spl_runtime_operator_state_adapters_fs_format SOURCES)
-add_lint_target(spl_runtime_operator_state_adapters_fs_lint gnu++03 SOURCES)
+add_lint_target(spl_runtime_operator_state_adapters_fs_lint gnu++17 SOURCES)
 
 add_library(spl_runtime_operator_state_adapters_fs OBJECT ${SOURCES})
 add_dependencies(spl_runtime_operator_state_adapters_fs schema_xsd)

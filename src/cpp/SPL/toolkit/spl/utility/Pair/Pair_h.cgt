@@ -138,7 +138,7 @@ public:
     };
 
     <%if ($seenPartitionBy) {%>
-        typedef std::tr1::unordered_map<<%=$partitionCppType%>, OneQueueSet> MapType;
+        typedef std::unordered_map<<%=$partitionCppType%>, OneQueueSet> MapType;
     <%}%>
 
     MY_OPERATOR();

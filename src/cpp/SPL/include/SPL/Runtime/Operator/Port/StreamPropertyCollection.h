@@ -54,6 +54,11 @@ namespace SPL
         StreamPropertyCollection(const StreamPropertyCollection &x)
             : std::vector<StreamProperty>(x) {}
 
+        /// Assignment operator
+        /// @param x list to assign from
+        /// @return this
+        StreamPropertyCollection & operator=(const StreamPropertyCollection &x) = default;
+
         /// Construct from a sequence
         /// @param first begin iterator, inclusive
         /// @param last end iterator, exclusive

@@ -45,13 +45,11 @@
 #include <sys/stat.h>
 
 namespace std {
-namespace tr1 {
 template<>
 struct hash<struct stat>
 {
     size_t operator()(const struct stat& s) const { return s.st_ino ^ s.st_dev; }
 };
-}
 }
 
 bool operator==(const struct stat& l, const struct stat& r)
@@ -60,7 +58,6 @@ bool operator==(const struct stat& l, const struct stat& r)
 }
 
 using namespace std;
-using namespace std::tr1;
 using namespace SPL;
 using namespace xmlns::prod::streams::spl::toolkit;
 
@@ -257,7 +254,6 @@ void PathSearch::checkToolkits(unordered_set<string>& outOfDateDirectories)
 
 bool PathSearch::locateToolkits()
 {
-    AutoErrorTrap aet();
     uint32_t numDirs = _dirNames.size();
     bool success = true;
 

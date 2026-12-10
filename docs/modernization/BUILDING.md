@@ -1,16 +1,28 @@
-# Building OSStreams (legacy toolchain)
+# Building OSStreams
 
-The build runs inside the published builder image
-`openstreams/streams-builder:6.<arch>` (CentOS 7, gcc 4.8.5, OpenJDK 8, CMake
-3.17, Maven 3.6.3, Boost 1.55, ICU 56). The top-level `Makefile` wraps
-`docker run` for you: on the host you only need Docker and GNU make.
+The build runs inside the builder image
+`openstreams/streams-builder-modern:7.<arch>`: Ubuntu 24.04, gcc 13.3 (C++17),
+CMake 3.28, Ninja, Maven 3.8, OpenJDK 17, Boost 1.83, ICU 74, Perl 5.38; see
+[docker/images/builder-modern/README.md](../../docker/images/builder-modern/README.md)
+for the full list. The top-level `Makefile` wraps `docker run` for you: on the
+host you only need Docker and GNU make.
+
+The legacy image `openstreams/streams-builder:6.<arch>` (CentOS 7, gcc 4.8.5,
+OpenJDK 8) is still selectable with `BUILDER_IMAGE`. It builds trees from
+before the C++17/Java 17 port, such as pristine `main` for the reference
+numbers in [BASELINE.md](BASELINE.md); it cannot build the current tree.
 
 ## Prerequisites
 
-- Linux on x86_64 (the image recipes also support ppc64le) with Docker; the
-  user running `make` must be able to run `docker`.
+- Linux on x86_64 with Docker; the user running `make` must be able to run
+  `docker`.
 - GNU make and bash.
-- Disk: the builder image is about 2.3 GB; plan for 20 GB or more free for the
+- The builder image. It is built locally (it is not published yet):
+  `make builder` builds it; the first build takes a while, as aws-sdk-cpp and
+  a few other dependencies are compiled from source. Pushing it is a separate
+  step:
+  `make -C docker builder-modern-push`.
+- Disk: the builder image is about 2.9 GB; plan for 20 GB or more free for the
   Maven cache and the `build/` tree. Debug builds (the default) are much larger
   than Release builds.
 - Memory: 16 GB recommended. The platform tests run two JVMs by default (half
@@ -21,6 +33,7 @@ The build runs inside the published builder image
 ## Quick start
 
 ```bash
+make builder            # once: build the builder image
 make                    # platform (Java) + runtime (C++), Debug
 make BUILD_TYPE=Release # same, optimized
 make platform-test      # Java unit tests; run after `make runtime`
@@ -37,7 +50,7 @@ you, so files in `build/` stay owned by your user.
 |---|---|
 | `all` (default) | `platform` then `runtime`. |
 | `platform` | Builds the Java modules with Maven (`mvn package`). |
-| `runtime` | Configures CMake/ninja in `build/objects`, builds the C++ compiler and runtime, installs into `build/install/Streams/<version>` and indexes the SPL standard toolkit. |
+| `runtime` | Configures CMake/ninja in `build/objects`, builds the C++ compiler and runtime, installs into `build/install/Streams/<version>`, indexes the SPL standard toolkit (`spl-make-toolkit`) and generates its SPLDOC (`spl-make-doc`). Needs `platform` first. |
 | `platform-test` | Runs the Maven unit tests. Tests use the install tree, so build the runtime first. |
 | `runtime-test` | Runs the C++ tests (`ninja test`, i.e. CTest) in `build/objects`. |
 | `runtime-doc` | Generates the SPL and C++ API documentation. |
@@ -45,8 +58,10 @@ you, so files in `build/` stay owned by your user.
 | `shell CMD='...'` | Runs a shell command line in the builder, from the source tree, e.g. `make shell CMD='gcc --version && mvn -v'`. Without `CMD`, opens a shell. |
 | `interactive` | Opens a shell in the builder. |
 | `clean` | Removes `build/`. |
-| `builder` | Rebuilds the builder image and its dependency images and **pushes** them to `DOCKER_REGISTRY/DOCKER_NAMESPACE`. |
-| `runtime-image-build`, `runtime-image-push`, `runtime-manifest-*` | Build and publish the runtime image. |
+| `builder` | Builds the builder image locally (`make -C docker builder-modern`). |
+| `builder-legacy` | Builds the legacy builder image and its package images, and **pushes** them to `DOCKER_REGISTRY/DOCKER_NAMESPACE`. |
+| `runtime-modern-image-build`, `runtime-modern-image-push` | Build (locally) and push the runtime image `streams-runtime-modern:7.<arch>.<build type>` from the install tree of the last `make runtime`; see below. |
+| `runtime-image-build`, `runtime-image-push`, `runtime-manifest-*` | Build and publish the legacy runtime image (`streams-runtime:6`), for a legacy build. |
 
 ## Variables
 
@@ -57,7 +72,7 @@ environment.
 |---|---|---|
 | `BUILD_TYPE` | `Debug` | CMake build type (`Debug`, `Release`). |
 | `NPROC` | all cores | Parallel jobs for Maven (`-T`) and ninja. Forwarded to the container only when you set it; it then also sets the number of test JVMs. |
-| `BUILDER_IMAGE` | `$(DOCKER_REGISTRY)/$(DOCKER_NAMESPACE)/streams-builder:6.<arch>` | Image the build runs in. |
+| `BUILDER_IMAGE` | `$(MODERN_BUILDER_IMAGE)`, i.e. `$(DOCKER_REGISTRY)/$(DOCKER_NAMESPACE)/streams-builder-modern:7.<arch>` | Image the build runs in. `make BUILDER_IMAGE='$(LEGACY_BUILDER_IMAGE)' ...` selects the legacy one. |
 | `DOCKER_REGISTRY`, `DOCKER_NAMESPACE` | `docker.io`, `openstreams` | Where images are pulled from and pushed to. |
 | `DOCKER_RUN_ARGS` | empty | Extra `docker run` arguments: proxy variables, extra mounts, `--network host`, resource limits. May span several lines. |
 | `DOCKER_TTY` | `-it` if stdin is a terminal, else empty | Terminal flags for `docker run`. |
@@ -71,9 +86,13 @@ the image without the wrapper:
 
 ```bash
 docker run --rm -e DOCKER=1 -e SOURCE_PATH="$PWD" -v "$PWD:$PWD" -w "$PWD" \
-  -v "$HOME/.m2:/root/.m2" openstreams/streams-builder:6.x86_64 \
+  -v "$HOME/.m2:/root/.m2" openstreams/streams-builder-modern:7.x86_64 \
   make BUILD_TYPE=Release platform runtime
 ```
+
+`make -C src` accepts `CMAKE_ARGS` for the CMake configure step, for example
+`CMAKE_ARGS=-DWARNINGS_AS_ERRORS=OFF` to build past new compiler warnings
+(the default, `ON`, compiles the runtime with `-Werror`).
 
 ## Running non-interactively
 
@@ -113,10 +132,11 @@ make platform
   mount.
 - Build the Java truststore from the JDK's default one plus your CA, so public
   certificates stay trusted:
-  `cp "$JAVA_HOME/jre/lib/security/cacerts" truststore.jks && keytool -importcert -noprompt -alias corp-ca -file corp-ca.pem -keystore truststore.jks -storepass changeit`.
+  `cp "$JAVA_HOME/lib/security/cacerts" truststore.jks && keytool -importcert -noprompt -alias corp-ca -file corp-ca.pem -keystore truststore.jks -storepass changeit`.
 - Values with spaces must be quoted inside `DOCKER_RUN_ARGS`, as above.
-- Pulling the builder image goes through the Docker daemon, which has its own
-  proxy configuration (see the Docker documentation on daemon proxies).
+- Pulling images goes through the Docker daemon, which has its own proxy
+  configuration (see the Docker documentation on daemon proxies). Building the
+  builder image behind a proxy: see the builder image's README.
 
 ## Build outputs
 
@@ -129,30 +149,66 @@ Everything is generated under `build/` at the top of the tree:
 | `build/install/Streams/<version>` | The install tree (`bin`, `lib`, `system`, `toolkits`, ...). |
 | `build/pkgconfig` | pkg-config files used by the tests. |
 | `build/doc` | Generated documentation. |
+| `build/images` | Build contexts of the runtime images. |
 
 `make clean` removes it. The Maven cache lives outside the tree in `M2_DIR`.
 
+## Compiling applications
+
+`sc` compiles the C++ it generates as C++17 (`-std=gnu++17`), with `-O3
+-DNDEBUG` for optimized builds as before, and with Ubuntu's default hardening
+(`_FORTIFY_SOURCE`, stack protector, stack clash protection, CET) turned off,
+as the legacy toolchain generated it. A toolkit with C++ code that is not
+C++17 compatible (for example `std::tr1` or `register`) has to be ported; see
+[PORT.md](PORT.md). In the builder:
+
+```bash
+make shell CMD='export STREAMS_INSTALL=$PWD/build/install/Streams/6.0.0.0 \
+  PATH=$PWD/build/install/Streams/6.0.0.0/bin:$PATH; \
+  cd /path/to/app && sc -M Main -T && ./output/bin/standalone'
+```
+
+## Runtime image
+
+`docker/images/runtime-modern` packages the install tree of a modern build on
+Ubuntu 24.04 with the shared libraries it needs, OpenJDK 17, and g++
+with the headers and libraries that `sc` needs. The libraries built from
+source (libantlr3c, XQilla, decNumber++, aws-sdk-cpp, ...) are copied from the
+builder image.
+
+```bash
+make BUILD_TYPE=Release platform runtime
+make runtime-modern-image-build BUILD_TYPE=Release
+# compile and run an application (main composite Main) in /path/to/app
+docker run --rm -v /path/to/app:/app -w /app \
+  openstreams/streams-runtime-modern:7.x86_64.release \
+  bash -c 'sc -M Main -T && ./output/bin/standalone'
+```
+
+The image runs as root; `/app/output` is then owned by root on the host.
+
+Unlike the legacy runtime image, it does not include `kubectl`.
+
 ## Continuous integration
 
-`.github/workflows/legacy-build.yml` runs on every push and pull request (except
-documentation-only changes): it builds the platform and a Release runtime, runs
-both test suites in the builder image through the targets above, caches
+`.github/workflows/build.yml` runs on every push and pull request (except
+documentation-only changes). It builds the builder image from
+`docker/images/builder-modern` with the GitHub Actions cache as layer cache
+(an unchanged image is all cache hits), then builds the platform and a Release
+runtime and runs both test suites in it through the targets above. It caches
 `~/.m2/repository` and uploads the logs and test reports as the
-`legacy-build-reports` artifact. On a fork, enable GitHub Actions in the
-repository's Actions tab first.
+`build-reports` artifact. On a fork, enable GitHub Actions in the repository's
+Actions tab first.
 
 To reproduce a CI run locally:
 
 ```bash
+make builder
 BUILD_TYPE=Release make platform runtime platform-test runtime-test
 ```
 
 ## Known issues
 
-- Some `org.eclipse.platform` dependencies are pulled through open version
-  ranges, which now resolve to releases compiled for Java 17 and break the
-  Java 8 platform build (`class file has wrong version 61.0`). Pinning those
-  artifacts to their early-2021 releases fixes it.
 - The `doas` script that maps your uid inside the container is part of the
-  builder image; changes to `docker/images/builder/doas` take effect only once
-  the image is rebuilt. The Makefile does not depend on them.
+  builder image (both images copy `docker/images/builder/doas`); changes to it
+  take effect only once the image is rebuilt. The Makefile does not depend on them.

@@ -341,10 +341,10 @@ class OperatorImpl
     /// Return the set of parameter names for all operator parameters that do
     /// not reference input attributes
     /// @return all the parameter names for an operator instance
-    const std::tr1::unordered_set<std::string>& getParameterNames();
+    const std::unordered_set<std::string>& getParameterNames();
 
     typedef std::vector<ParameterValue*> ParameterValueListType;
-    typedef std::tr1::unordered_map<std::string, ParameterValueListType> ParameterMapType;
+    typedef std::unordered_map<std::string, ParameterValueListType> ParameterMapType;
 
     /// Get the list of parameter expression values for a given parameter name
     /// @param param parameter name
@@ -532,7 +532,7 @@ class OperatorImpl
 
     // Window registry
     Distillery::Mutex windowMutex_;
-    typedef std::tr1::unordered_map<uint32_t, std::vector<BaseWindow*> > WindowRegistry;
+    typedef std::unordered_map<uint32_t, std::vector<BaseWindow*> > WindowRegistry;
     typedef WindowRegistry::key_type BaseWindowPortIndexType;
     typedef WindowRegistry::mapped_type::value_type BaseWindowIndexType;
 
@@ -540,7 +540,7 @@ class OperatorImpl
 
     // Active queue registry
     Distillery::Mutex activeQueueMutex_;
-    std::tr1::unordered_map<uint32_t, std::vector<ActiveQueue*> > activeQueues_;
+    std::unordered_map<uint32_t, std::vector<ActiveQueue*> > activeQueues_;
 
     // Shutdown handling
     Distillery::Mutex shutdownFuncMutex_;
@@ -559,7 +559,7 @@ class OperatorImpl
     void badPortCtor(uint32_t port);
 
     // Parameter support
-    std::tr1::unordered_set<std::string> paramNames_;
+    std::unordered_set<std::string> paramNames_;
 
     // Parameter value is thread safe, because it will be initialized by the generated
     // operator in its base ctor.  For this reason, it will always be set to a valid value,

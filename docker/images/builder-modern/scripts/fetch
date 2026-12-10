@@ -1,0 +1,38 @@
+#!/bin/sh
+# SPDX-License-Identifier: Apache-2.0
+
+#
+# fetch SHA256 OUTPUT URL [URL...]
+#
+# Download OUTPUT from the first URL that answers and whose content matches
+# SHA256. Later URLs are mirrors. Fails if no URL yields the expected content.
+#
+
+set -eu
+
+if [ $# -lt 3 ]; then
+  echo "Usage: $0 SHA256 OUTPUT URL [URL...]" >&2
+  exit 2
+fi
+
+SUM=$1
+OUT=$2
+shift 2
+
+for URL in "$@"; do
+  rm -f "${OUT}.part"
+  if ! curl -fsSL --retry 3 --retry-delay 5 --connect-timeout 30 -o "${OUT}.part" "${URL}"; then
+    echo "fetch: download failed: ${URL}" >&2
+    continue
+  fi
+  if echo "${SUM}  ${OUT}.part" | sha256sum -c - >/dev/null 2>&1; then
+    mv "${OUT}.part" "${OUT}"
+    echo "fetch: ${OUT} OK (${URL})"
+    exit 0
+  fi
+  echo "fetch: checksum mismatch: ${URL}: got $(sha256sum "${OUT}.part" | cut -d' ' -f1)" >&2
+done
+
+rm -f "${OUT}.part"
+echo "fetch: could not get ${OUT}" >&2
+exit 1
