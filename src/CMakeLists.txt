@@ -123,6 +123,13 @@ endif()
 #
 add_definitions(-DBOOST_BIND_GLOBAL_PLACEHOLDERS)
 
+#
+# Still needed for the Boost.Filesystem v2 names (leaf(), branch_path(),
+# normalize(), complete(), ...; removed in Boost 1.85), the per-version TLS
+# methods and ENGINE functions of OpenSSL (deprecated since OpenSSL 1.1 and
+# 3.0) and std::random_shuffle in the optimizer. The runtime headers that
+# generated code includes are free of deprecated declarations.
+#
 set(CMAKE_CXX_FLAGS "${CMAKE_CXX_FLAGS} -Wno-deprecated-declarations")
 set(CMAKE_CXX_FLAGS "${CMAKE_CXX_FLAGS} -Wno-ignored-qualifiers")
 set(CMAKE_CXX_FLAGS "${CMAKE_CXX_FLAGS} -Wno-missing-field-initializers")
