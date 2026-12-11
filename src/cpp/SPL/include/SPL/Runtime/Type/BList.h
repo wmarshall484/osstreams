@@ -131,10 +131,12 @@ namespace SPL
     inline void ListSerializer<SPL::TYPE, NativeByteBuffer>::deserialize (ByteBuffer<NativeByteBuffer> & buf,      \
             std::vector<SPL::TYPE>& data, uint32_t numElems)                                                       \
     {                                                                                                              \
-        data.clear();                                                                                              \
-        data.reserve(numElems);                                                                                    \
-        SPL::TYPE *d = reinterpret_cast<SPL::TYPE*>(buf.getFixedCharSequence(sizeof (SPL::TYPE) * numElems));      \
-        data.assign (d, d+numElems);                                                                               \
+        /* The elements need not be aligned in the buffer: copy their bytes. */                                    \
+        const char *d = buf.getFixedCharSequence(sizeof (SPL::TYPE) * numElems);                                   \
+        data.resize(numElems);                                                                                     \
+        if (numElems != 0) {                                                                                       \
+            memcpy(data.data(), d, sizeof (SPL::TYPE) * numElems);                                                 \
+        }                                                                                                          \
     }
 
 BLIST_SPECIALIZATION(int8)

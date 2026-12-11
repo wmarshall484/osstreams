@@ -116,7 +116,9 @@ SBuffer::SBuffer(const SBuffer& r)
         THROW(Serialization, "SBuffer implementation requires sizeof(uint16_t)==sizeof(UChar)");
     }
     buf = alloc(size);
-    memcpy(buf, r.buf, size);
+    if (size != 0) {
+        memcpy(buf, r.buf, size);
+    }
 }
 
 SBuffer::SBuffer(SBuffer& r, const bool isDestructive)
@@ -143,7 +145,9 @@ SBuffer::SBuffer(SBuffer& r, const bool isDestructive)
     // a non-destructive copy will duplicate the original object
     else {
         buf = alloc(size);
-        memcpy(buf, r.buf, size);
+        if (size != 0) {
+            memcpy(buf, r.buf, size);
+        }
     }
 }
 
@@ -157,7 +161,9 @@ SBuffer& SBuffer::assign(const SBuffer& sb)
         ocursor = sb.ocursor;
         dealloc(buf);
         buf = alloc(size);
-        memcpy(buf, sb.buf, size);
+        if (size != 0) {
+            memcpy(buf, sb.buf, size);
+        }
     }
     return *this;
 }
@@ -168,7 +174,9 @@ SBuffer& SBuffer::copyData(const SBuffer& sb)
         if (size < sb.icursor) {
             resize(sb.icursor - size);
         }
-        memcpy(buf, sb.buf, sb.icursor);
+        if (sb.icursor != 0) {
+            memcpy(buf, sb.buf, sb.icursor);
+        }
         icursor = sb.icursor;
     }
     ocursor = 0;
