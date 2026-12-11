@@ -20,8 +20,7 @@ import com.ibm.streams.operator.Type.MetaType;
 import com.ibm.streams.operator.internal.logtrace.Log;
 import com.ibm.streams.operator.internal.logtrace.Setup;
 import com.ibm.streams.operator.internal.logtrace.Trace;
-import com.ibm.streams.operator.internal.logtrace.log4j.LogAppender;
-import com.ibm.streams.operator.internal.logtrace.log4j.TraceAppender;
+import com.ibm.streams.operator.internal.logtrace.log4j.RuntimeAppenders;
 import com.ibm.streams.operator.internal.network.TypeEncoding;
 import com.ibm.streams.operator.internal.runtime.api.SPLRuntime;
 import com.ibm.streams.operator.internal.types.ImplementationType;
@@ -69,12 +68,9 @@ public final class JNISPLRuntimeBridge {
 
   /** Setup standard Java logging to point at the SPL trace and the log facilities. */
   static {
-    // Define JNI Log4j appenders through system properties to provide
-    // values for the log4j.properties file
-    System.setProperty(
-        TraceAppender.APPENDER_PROPERTY, "com.ibm.streams.operator.internal.jni.JNITraceAppender");
-    System.setProperty(
-        LogAppender.APPENDER_PROPERTY, "com.ibm.streams.operator.internal.jni.JNILogAppender");
+    // The log4j appenders that log4j.properties configures send their
+    // messages through these JNI senders.
+    RuntimeAppenders.register(JNITraceSendApp::new, JNILogSend::new);
 
     Setup.setup(new JNITraceSendApp(), new JNILogSend(), new JNITraceSendSPL());
   }
