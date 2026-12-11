@@ -160,6 +160,21 @@ jobs:
         timeout-minutes: 90
         run: make runtime-test 2>&1 | tee "$LOG_DIR/runtime-test.log"
 
+      # Python applications (contrib/streamsx.topology): build the toolkit
+      # into the install tree, compile samples/pipeline.py into a bundle and
+      # run it standalone, checking what its sink prints.
+      - name: Build Python toolkit
+        id: python-toolkit
+        if: ${{ !cancelled() && steps.runtime.outcome == 'success' }}
+        timeout-minutes: 15
+        run: make python-toolkit 2>&1 | tee "$LOG_DIR/python-toolkit.log"
+
+      - name: Test Python application (standalone)
+        id: python-test
+        if: ${{ !cancelled() && steps.python-toolkit.outcome == 'success' }}
+        timeout-minutes: 30
+        run: make python-test 2>&1 | tee "$LOG_DIR/python-test.log"
+
       - name: Summarize test results
         if: ${{ !cancelled() }}
         run: |
@@ -186,6 +201,10 @@ jobs:
             echo "### Runtime tests (CTest)"
             grep -h -E 'tests passed|tests failed' "$LOG_DIR/runtime-test.log" 2> /dev/null \
               || echo "not run"
+            echo
+            echo "### Python application (standalone)"
+            grep -h -E '^(=== PASS|FAIL)' "$LOG_DIR/python-test.log" 2> /dev/null \
+              || echo "not run"
           } >> "$GITHUB_STEP_SUMMARY"
           df -h /
 
@@ -199,6 +218,8 @@ jobs:
           retention-days: 14
           path: |
             build/ci-logs/
+            build/python/standalone/*.log
+            build/python/standalone/*.txt
             build/targets/*/surefire-reports/
             build/objects/Testing/Temporary/
             build/objects/CMakeFiles/CMakeOutput.log
