@@ -1,0 +1,152 @@
+# OSStreams modernization: handoff
+
+This file lets another engineer or agent pick up the modernization work. It is the
+only modernization change on `main`. All the work itself is on other branches of
+this fork. State as of 2026-12-11 05:00 UTC.
+
+## Where things are
+
+- **`modernization`** is the integration branch. Every workstream merges into it
+  only when CI is green, and changes that touch the runtime also need the
+  benchmark gate (below). Its head is `b228459`. Pull request #1
+  (`modernization` → `main`) was opened by the repository owner; leave it to them.
+- **Documentation lives on `modernization`** under `docs/modernization/`:
+  - `README.md`: roadmap (phases 0–3), decisions, status table.
+  - `BUILDING.md`: how to build.
+  - `BASELINE.md`: the legacy reference build and its numbers.
+  - `PORT.md`, `JAVA17.md`, `JAVA-DEPS.md`: the toolchain and dependency ports and their follow-ups.
+  - `BENCHMARKS.md`: harness, gate rules, results.
+  - `KUBERNETES.md`: Helm chart, runtime image, kind end-to-end test.
+  - `SANITIZERS.md`: on `mod/sanitizers` until it merges.
+
+  Read `docs/modernization/README.md` first.
+- **Guiding rule:** performance is the project's moat. No change may knowingly slow
+  the runtime hot path.
+
+## What is done (merged into `modernization`)
+
+| Branch | Content |
+|---|---|
+| `mod/build-tooling` | Docker build wrapper (non-interactive), GitHub Actions `build` workflow, docs |
+| `mod/toolchain` | C++ compiler and runtime on Ubuntu 24.04, gcc 13, C++17, Boost 1.83, `-Werror`; same test results as the legacy build; +18% to +51% throughput on every benchmark |
+| `mod/java17` | Maven reactor on OpenJDK 17 (`--release 17`), same test totals |
+| `mod/benchmarks` | 10 SPL benchmark applications, `benchmarks/run.sh`, `compare.py`, regression gate |
+| `mod/java-deps` | fabric8 7.9, RBAC/apiextensions v1, reload4j; no critical or high advisories left |
+| `mod/ndebug` | Runtime built with `-DNDEBUG`: no gain, not adopted; its build fixes were kept |
+| `mod/k8s` | Helm chart `deploy/helm/osstreams`, non-root runtime image, kind e2e workflow (passes on Kubernetes 1.29 and 1.37) |
+
+Test baselines on the modern toolchain:
+- `make platform-test`: 128 Java tests, 0 failed, 2 skipped.
+- `make runtime-test`: 42/42 ctest.
+
+## Open branches and the next step for each
+
+| Branch | Head | State | Next step |
+|---|---|---|---|
+| `mod/sanitizers` | `dce4c48` | ASan/UBSan/TSan builds (`SANITIZE=` make/CMake option) and the `sanitizers` workflow. Fixes real bugs: the filter-expression parser's bit-not stack (heap overflow), list (de)serialization of empty and unaligned data, `reverse()` of an empty list, null-reference "no operator" windows, empty `SBuffer` memcpy. TSan passes. | Two fixes, then CI, then merge. (1) Cherry-pick `5f3ca08` from `mod/fuzzing`: the regular `-Werror` build rejects `memcpy` into `std::vector<SPL::int8>` etc. (`-Wclass-memaccess`); the fix casts the destination to `void*`. (2) UBSan in `operator-state-test`: `OperatorStateTest.cpp:249` passes a null pointer to `memcmp` for an empty operator state; skip the comparison when the size is 0 (test code). Then both `build` and `sanitizers` must be green before merging. |
+| `mod/cxx-modernize` | `da8c0f6` | `std::auto_ptr` → `std::unique_ptr`, Boost smart pointers/bind/atomic → `std`. 0 warnings; test results unchanged; generated code and hash values byte-identical. **Not merged:** `fused_pipeline_strings` is 6–8% slower than its base in three A/B/A runs. Cachegrind shows the branch runs 4–6 *fewer* instructions per tuple, but has more simulated I-cache misses in the generated operators' `process`, which points to code layout. | Finish the layout test: rebuild base (`f109b20`) and branch (`77a5fbe` tree) runtimes with `-falign-functions=64 -falign-loops=32`, then A/B/A them. If the gap disappears, record the evidence in `BENCHMARKS.md` and merge. If not, bisect its parts (`57ba5bd` = auto_ptr, `e083598` = smart pointers/bind, `b4645cf` = atomics) with `BENCH=fused_pipeline_strings,windowed_aggregate`. |
+| `mod/python` | `e8c6aae` | streamsx.topology Python applications on OSStreams, vendored in `contrib/streamsx.topology`: SPL generator and Python package ported, CPython 3.12 embedding, make targets, images, standalone test, kind e2e (passed locally), CI job, `PYTHON.md`. | Check that the `build` and `e2e-kind` CI runs for the branch head are green, review the diff, then merge. The agent also found that `spl-make-resource` is broken (`xliff.jar` missing, class name doubled, `genrb` path). |
+| `mod/java-followups` | `d66d06b` | 7 commits: commons-lang 2.4 → commons-lang3 / commons-text (clears CVE-2025-48924); packages the operator runtime's `log4j.properties` (Java operators had no log4j appender); drops unused Eclipse platform jars from spldoc (CVE-2023-4218); PE log4j appenders created through loadable classes. Stopped mid-way on a JAXB fix and a package build. | Rebuild and test (`platform-test` must still be 128/0/2), run the OSV scan described in `JAVA-DEPS.md`, update `JAVA-DEPS.md`, get CI green, then merge. |
+| `mod/fuzzing` | `5f3ca08` | Just started, branched from `mod/sanitizers`. libFuzzer harnesses for the filter and subscription expression parsers, tuple deserialization and, if separable, the SPL parser. The builder image has clang 18 but no compiler-rt, so it needs a small separate image with `libclang-rt-18-dev`. | Harnesses with checked-in seed corpora, replayed under ctest in the normal and sanitizer builds; `FUZZING.md`; fix or document every crash. Gate any hot-path fix with the benchmarks. |
+| `mod/eclipse-deps` | `f76a84c` | Old: pins the Eclipse platform bundle ranges for the legacy build. Superseded by the baseline patches. | Nothing. |
+
+Unpushed work at handoff: `mod/java-followups` had 2 and `mod/fuzzing` 5 uncommitted
+files in the previous container. Treat them as lost and redo the step from the branch
+head.
+
+## How merges are gated
+
+1. CI green on the branch: workflow `build` (always), plus `sanitizers` and
+   `e2e-kind` where relevant.
+2. For runtime or code-generation changes: a same-boot **A/B/A** benchmark on an idle
+   machine.
+   - A is the base install, B the branch, and A2 the base again. A2 measures drift.
+   - `benchmarks/run.sh ... --compare <dir>` computes the limit per metric:
+     `5% + noise_k * sqrt(cvA² + cvB²)`.
+   - Latency benchmarks are gated on p90, not p99, whose tail is too noisy.
+   - A "pass" is not enough when B is consistently slower than A and A2 across runs:
+     investigate before merging. That is why `mod/cxx-modernize` waits.
+3. Merge with `git merge --no-ff` into `modernization`, push, and update the status
+   table in `docs/modernization/README.md`.
+
+The A/B/A driver used so far:
+
+```sh
+# Env: TAG, A_INST, A_SHA, B_INST, B_SHA; optional BENCH (comma list), REPS (default 5).
+IMG=openstreams/streams-builder-modern:7.x86_64
+R=benchmarks/results; A=$R/$TAG-A; B=$R/$TAG-B; A2=$R/$TAG-A2
+common="--image $IMG --cpus 1-3 --reps ${REPS:-5}"; [ -n "${BENCH:-}" ] && common="$common --bench $BENCH"
+for x in "A $A_INST $A_SHA $A" "B $B_INST $B_SHA $B" "A2 $A_INST $A_SHA $A2"; do set -- $x
+  benchmarks/run.sh $common --streams-install $2 --install-commit $3 --label $TAG-$1 --out $4 --build-only; done
+# wait until /proc/loadavg < 0.4, then:
+benchmarks/run.sh $common --streams-install $A_INST --install-commit $A_SHA --label $TAG-A  --out $A  --skip-build
+benchmarks/run.sh $common --streams-install $B_INST --install-commit $B_SHA --label $TAG-B  --out $B  --skip-build --compare $A
+benchmarks/run.sh $common --streams-install $A_INST --install-commit $A_SHA --label $TAG-A2 --out $A2 --skip-build --compare $A
+```
+
+Only one benchmark may run at a time, with no builds alongside it. Earlier runs used
+a lock file that all agents checked before starting heavy work.
+
+## Building
+
+From a checkout of `modernization`, see `docs/modernization/BUILDING.md`. In short:
+
+- `make platform`: Java, in the builder image.
+- `make runtime BUILD_TYPE=Release NPROC=4`: C++ runtime, install tree under `build/install`.
+- `make platform-test`, `make runtime-test`.
+- `make shell CMD='...'` runs a command in the builder image `openstreams/streams-builder-modern:7.x86_64`. Build it from `docker/images/builder-modern` if it is not local.
+- Sanitizers: `make runtime SANITIZE=address,undefined` (or `thread`). See `SANITIZERS.md`.
+
+## Environment notes (the cloud container used so far)
+
+- The machine reboots without warning. After a reboot, start dockerd if it is not
+  running; never kill a running one. The local HTTPS proxy port changes on every
+  reboot: read it from `$HTTPS_PROXY`.
+- Pass the proxy into containers with
+  `DOCKER_RUN_ARGS='--network host -e HTTPS_PROXY=... -e JAVA_TOOL_OPTIONS=-Djavax.net.ssl.trustStore=...'`.
+  Java needs a truststore with the proxy's CA.
+- Maven Central rate-limits the shared egress IP (HTTP 429), and Maven caches the
+  429 body as an artifact. Use the Google Cloud Storage mirror of Central with
+  `checksumPolicy=fail`. CI does this with `.github/maven-settings.xml` (on
+  `modernization`); locally, pass the same settings with `mvn -s`. Delete corrupt
+  `.pom`/`.jar` directories from `~/.m2` if a 429 got cached.
+- The GitHub API (`gh`) works only for this fork. Use `git ls-remote` or
+  `git clone --depth 1` to look at other repositories.
+- Sanitizer runtimes need `sudo sysctl -w vm.mmap_rnd_bits=28` on Ubuntu 24.04
+  kernels.
+- The legacy toolchain (CentOS 7, gcc 4.8.5, Java 8) is only the baseline reference.
+  `BASELINE.md` documents it.
+
+## Conventions
+
+- Work on a `mod/<topic>` branch, push to this fork, never force-push, never open
+  pull requests. `main` stays upstream except for this file.
+- Small commits with clear messages. Keep model names and identifiers out of code,
+  comments, docs and commit messages.
+- Treat a report as unverified until you check it yourself (CI run, test counts,
+  benchmark tables).
+
+## Backlog after the open branches
+
+- **Phase 0:**
+  - Reformat once with clang-format 18, in its own commit, after the open C++ branches merge.
+  - Enable hardening flags (`_FORTIFY_SOURCE`, stack protector, CET) if the benchmarks allow.
+  - Decide whether `SPL::hash` and `SPL::map`/`set` move to `std` (this changes user-visible values and order).
+  - Fix the `Join_cpp.cgt` `-Wmisleading-indentation`.
+  - Remaining Java items in `JAVA17.md` / `JAVA-DEPS.md`: JUnit 4.13, Jersey/HK2, Prometheus operator.
+- **Phase 1:**
+  - Publish the builder and runtime images (outward-facing: needs the owner).
+  - JRE instead of JDK in the runtime image.
+  - OCI bundles instead of Redis.
+  - OpenTelemetry.
+  - Autoscaling of parallel regions.
+  - The Go controller to replace the Java controller (about 27k lines, 210 files in `com.ibm.streams.controller`).
+- **Phase 2:**
+  - Replace the Perl code generator.
+  - A graph IR shared by the front ends.
+  - A Python API on that IR.
+  - An SPL language server.
+- **Phase 3:**
+  - LTO/PGO of the runtime and generated code, gated by A/B/A.
+  - Zero-copy tuples.
+  - io_uring and shared-memory transport.
