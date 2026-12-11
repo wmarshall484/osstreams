@@ -132,10 +132,11 @@ namespace SPL
             std::vector<SPL::TYPE>& data, uint32_t numElems)                                                       \
     {                                                                                                              \
         /* The elements need not be aligned in the buffer: copy their bytes. */                                    \
+        /* The SPL integer classes wrap one scalar: their bytes are the value. */                                  \
         const char *d = buf.getFixedCharSequence(sizeof (SPL::TYPE) * numElems);                                   \
         data.resize(numElems);                                                                                     \
         if (numElems != 0) {                                                                                       \
-            memcpy(data.data(), d, sizeof (SPL::TYPE) * numElems);                                                 \
+            memcpy(static_cast<void *>(data.data()), d, sizeof (SPL::TYPE) * numElems);                            \
         }                                                                                                          \
     }
 
