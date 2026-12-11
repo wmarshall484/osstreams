@@ -11,7 +11,7 @@ generated typed tuples, adaptive threading) and modernize everything around it.
 Performance is the project's moat: no change may knowingly slow the runtime hot
 path.
 
-How to build today: [BUILDING.md](BUILDING.md).
+How to build today: [BUILDING.md](BUILDING.md). Picking up the work: [HANDOFF.md](HANDOFF.md).
 
 ## Roadmap
 
