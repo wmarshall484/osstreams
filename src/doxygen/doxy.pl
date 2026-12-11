@@ -94,7 +94,9 @@ if ($rc)
 `rm -f $DIRNAME/*.bak`;
 
 my @filelist = `find $DIRNAME -type f -name "*.htm*" -print `;
-my $tidy = "/usr/bin/tidyp -q -m -b --force-output yes --add-xml-decl yes --indent-spaces 4 --wrap 0 --tab-size 4 --char-encoding utf8 --output-encoding utf8 --indent auto --output-xhtml yes --language en --numeric-entities no --new-empty-tags dt --enclose-text yes --tidy-mark no --logical-emphasis yes --quote-marks no --clean yes --drop-empty-paras yes --preserve-entities yes --wrap-attributes no --wrap-sections no --merge-divs no";
+# tidyp (legacy image) or HTML Tidy 5 (Ubuntu's tidy), which takes the same options.
+my $tidybin = -x "/usr/bin/tidyp" ? "/usr/bin/tidyp" : "tidy";
+my $tidy = "$tidybin -q -m -b --force-output yes --add-xml-decl yes --indent-spaces 4 --wrap 0 --tab-size 4 --char-encoding utf8 --output-encoding utf8 --indent auto --output-xhtml yes --language en --numeric-entities no --new-empty-tags dt --enclose-text yes --tidy-mark no --logical-emphasis yes --quote-marks no --clean yes --drop-empty-paras yes --preserve-entities yes --wrap-attributes no --wrap-sections no --merge-divs no";
 
 print "Processing files...\n";
 

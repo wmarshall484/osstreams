@@ -16,7 +16,6 @@
 
 package com.ibm.streams.controller.crds.jobs;
 
-import static com.ibm.streams.controller.crds.ICustomResourceCommons.STREAMS_API_VERSION;
 import static com.ibm.streams.controller.crds.ICustomResourceCommons.STREAMS_APP_LABEL_KEY;
 import static com.ibm.streams.controller.crds.ICustomResourceCommons.STREAMS_APP_LABEL_VALUE;
 import static com.ibm.streams.controller.crds.ICustomResourceCommons.STREAMS_APP_NAME_ANNOTATION_KEY;
@@ -28,22 +27,24 @@ import static com.ibm.streams.controller.crds.ICustomResourceCommons.STREAMS_RED
 import static com.ibm.streams.controller.crds.ICustomResourceCommons.STREAMS_SVC_JOB_LABEL_VALUE;
 import static com.ibm.streams.controller.crds.ICustomResourceCommons.STREAMS_SVC_LABEL_KEY;
 
+import com.ibm.streams.controller.crds.CustomResourceContexts;
 import com.ibm.streams.controller.instance.utils.RedisServiceConfigurator;
 import com.ibm.streams.controller.utils.ObjectUtils;
 import io.fabric8.kubernetes.api.model.DeletionPropagation;
 import io.fabric8.kubernetes.client.KubernetesClient;
+import io.fabric8.kubernetes.client.KubernetesClientException;
 import io.fabric8.kubernetes.client.dsl.base.CustomResourceDefinitionContext;
-import io.fabric8.kubernetes.internal.KubernetesDeserializer;
 import java.math.BigInteger;
+import java.net.HttpURLConnection;
 import java.util.HashMap;
 import java.util.Optional;
-import lombok.var;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
 public class JobFactory {
 
   private static final Logger LOGGER = LoggerFactory.getLogger(JobFactory.class);
+  private static final int MAX_REPLACE_ATTEMPTS = 10;
 
   private static final String STREAMS_JOB_PLURAL_NAME = "streamsjobs";
   public static final String STREAMS_JOB_CRD_NAME =
@@ -58,20 +59,9 @@ public class JobFactory {
      */
     this.client = client;
     /*
-     * Pre-register our CRD signature with the embedded JSON deserializer. This is a required step.
-     *
-     * See: fabric8io/kubernetes-client#1099
-     */
-    KubernetesDeserializer.registerCustomKind(STREAMS_API_VERSION, "Job", Job.class);
-    /*
      * Look for the Job CRD.
      */
-    this.context =
-        client.customResourceDefinitions().list().getItems().stream()
-            .filter(e -> e.getMetadata().getName().equals(STREAMS_JOB_CRD_NAME))
-            .findFirst()
-            .map(CustomResourceDefinitionContext::fromCrd)
-            .orElseThrow(RuntimeException::new);
+    this.context = CustomResourceContexts.lookup(client, STREAMS_JOB_CRD_NAME);
   }
 
   public CustomResourceDefinitionContext getContext() {
@@ -96,7 +86,7 @@ public class JobFactory {
      */
     var rsrc =
         client
-            .customResources(context, Job.class, JobList.class, DoneableJob.class)
+            .resources(Job.class, JobList.class)
             .inNamespace(job.getMetadata().getNamespace())
             .withName(job.getMetadata().getName())
             .get();
@@ -123,7 +113,7 @@ public class JobFactory {
                */
               LOGGER.debug("UPD {}", job.getMetadata().getName());
               client
-                  .customResources(context, Job.class, JobList.class, DoneableJob.class)
+                  .resources(Job.class, JobList.class)
                   .inNamespace(job.getMetadata().getNamespace())
                   .withName(job.getMetadata().getName())
                   .patch(target);
@@ -200,12 +190,29 @@ public class JobFactory {
                * Replace the Job. Not sure why but patching fails on Kubernetes.
                */
               LOGGER.debug("UPD {}", job.getMetadata().getName());
-              client
-                  .customResources(context, Job.class, JobList.class, DoneableJob.class)
-                  .inNamespace(job.getMetadata().getNamespace())
-                  .withName(job.getMetadata().getName())
-                  .replace(target);
+              replace(target);
             });
+  }
+
+  /*
+   * Overwrite the Job with the given state, whatever its current resource version. This is what
+   * replace() did in kubernetes-client 4.x: update() with no resource version uses the latest one
+   * from the server; retry if the Job changed in between.
+   */
+  private void replace(Job target) {
+    var op =
+        client.resources(Job.class, JobList.class).inNamespace(target.getMetadata().getNamespace());
+    for (int attempt = 1; ; attempt++) {
+      target.getMetadata().setResourceVersion(null);
+      try {
+        op.resource(target).update();
+        return;
+      } catch (KubernetesClientException e) {
+        if (e.getCode() != HttpURLConnection.HTTP_CONFLICT || attempt == MAX_REPLACE_ATTEMPTS) {
+          throw e;
+        }
+      }
+    }
   }
 
   /*
@@ -228,10 +235,10 @@ public class JobFactory {
                */
               LOGGER.debug("RST {}", job.getMetadata().getName());
               client
-                  .customResources(context, Job.class, JobList.class, DoneableJob.class)
+                  .resources(Job.class, JobList.class)
                   .inNamespace(job.getMetadata().getNamespace())
-                  .withName(job.getMetadata().getName())
-                  .create(target);
+                  .resource(target)
+                  .create();
             });
   }
 }

@@ -254,11 +254,11 @@ void DataStoreEntry::removeByteBuffer(const std::string& key, DataStoreUpdateBat
     }
 }
 
-void DataStoreEntry::getUniqueShortKeys(std::tr1::unordered_set<std::string>& keys)
+void DataStoreEntry::getUniqueShortKeys(std::unordered_set<std::string>& keys)
 {
-    std::tr1::unordered_set<std::string> allKeys;
+    std::unordered_set<std::string> allKeys;
     impl_->getKeys(allKeys);
-    for (std::tr1::unordered_set<std::string>::const_iterator iter = allKeys.begin();
+    for (std::unordered_set<std::string>::const_iterator iter = allKeys.begin();
          iter != allKeys.end(); ++iter) {
         try {
             // check if *iter is a unique short key
@@ -275,12 +275,12 @@ void DataStoreEntry::getUniqueShortKeys(std::tr1::unordered_set<std::string>& ke
     }
 }
 
-void DataStoreEntry::getByteBufferKeys(std::tr1::unordered_set<std::string>* headerKeys,
-                                       std::tr1::unordered_set<ChunkKey>* chunkKeys)
+void DataStoreEntry::getByteBufferKeys(std::unordered_set<std::string>* headerKeys,
+                                       std::unordered_set<ChunkKey>* chunkKeys)
 {
-    std::tr1::unordered_set<std::string> allKeys;
+    std::unordered_set<std::string> allKeys;
     impl_->getKeys(allKeys);
-    for (std::tr1::unordered_set<std::string>::const_iterator iter = allKeys.begin();
+    for (std::unordered_set<std::string>::const_iterator iter = allKeys.begin();
          iter != allKeys.end(); ++iter) {
         try {
             DataStoreChunking::KeyType type;
@@ -298,26 +298,26 @@ void DataStoreEntry::getByteBufferKeys(std::tr1::unordered_set<std::string>* hea
     }
 }
 
-void DataStoreEntry::remove(const std::tr1::unordered_set<std::string>* headerKeys,
-                            const std::tr1::unordered_set<ChunkKey>* chunkKeys,
-                            const std::tr1::unordered_set<std::string>* shortKeys,
+void DataStoreEntry::remove(const std::unordered_set<std::string>* headerKeys,
+                            const std::unordered_set<ChunkKey>* chunkKeys,
+                            const std::unordered_set<std::string>* shortKeys,
                             DataStoreUpdateBatch* batch)
 {
-    std::tr1::unordered_set<std::string> keys;
+    std::unordered_set<std::string> keys;
     if (headerKeys != NULL) {
-        for (std::tr1::unordered_set<std::string>::const_iterator iter = headerKeys->begin();
+        for (std::unordered_set<std::string>::const_iterator iter = headerKeys->begin();
              iter != headerKeys->end(); ++iter) {
             keys.insert(DataStoreChunking::getChunkHeaderKey(*iter));
         }
     }
     if (chunkKeys != NULL) {
-        for (std::tr1::unordered_set<ChunkKey>::const_iterator iter = chunkKeys->begin();
+        for (std::unordered_set<ChunkKey>::const_iterator iter = chunkKeys->begin();
              iter != chunkKeys->end(); ++iter) {
             keys.insert(DataStoreChunking::getChunkKey(iter->first, iter->second));
         }
     }
     if (shortKeys != NULL) {
-        for (std::tr1::unordered_set<std::string>::const_iterator iter = shortKeys->begin();
+        for (std::unordered_set<std::string>::const_iterator iter = shortKeys->begin();
              iter != shortKeys->end(); ++iter) {
             keys.insert(DataStoreChunking::getUniqueShortKey(*iter));
         }

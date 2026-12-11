@@ -100,7 +100,7 @@ namespace SPL
     /// @ingroup Window
     /// @brief Common base for window classes with template parameters.
     template <class T, class G=int32_t, class D=std::deque<T>,
-              class S=std::tr1::unordered_map<G, D> >
+              class S=std::unordered_map<G, D> >
     class Window : public BaseWindow
     {
     public:
@@ -348,7 +348,7 @@ namespace SPL
         and when destructed, calls releaseData() on the window
     */
     template <class T, class G=int32_t, class D=std::deque<T>,
-              class S=std::tr1::unordered_map<G, D> >
+              class S=std::unordered_map<G, D> >
     class AutoWindowDataAcquirer
     {
     public:

@@ -21,7 +21,7 @@ import static org.junit.Assert.assertEquals;
 import com.ibm.streams.controller.instance.utils.JobUtils;
 import com.ibm.streams.mock.instance.MockResource;
 import com.ibm.streams.utils.Probe;
-import lombok.var;
+import io.fabric8.kubernetes.client.dsl.NonDeletingOperation;
 import org.junit.Rule;
 import org.junit.Test;
 
@@ -34,7 +34,7 @@ public class ImportExportTest {
   @Test
   public void addExportsForJob() {
     var job = JobUtils.makeJob("test", "apps.pubsub.Exporter.sab", 1);
-    mock.getJobClient().createOrReplace(job);
+    mock.getJobClient().resource(job).createOr(NonDeletingOperation::update);
     mock.assertJobSubmitted("test", DELAY_IN_SEC);
     mock.assertExportSize(3);
   }
@@ -42,7 +42,7 @@ public class ImportExportTest {
   @Test
   public void addImportsForJob() {
     var job = JobUtils.makeJob("test", "apps.pubsub.Importer.sab", 1);
-    mock.getJobClient().createOrReplace(job);
+    mock.getJobClient().resource(job).createOr(NonDeletingOperation::update);
     mock.assertJobSubmitted("test", DELAY_IN_SEC);
     mock.assertImportSize(4);
   }
@@ -53,14 +53,14 @@ public class ImportExportTest {
      * Create the exporting job.
      */
     var exp = JobUtils.makeJob("exporter", "apps.pubsub.Exporter.sab", 1);
-    mock.getJobClient().createOrReplace(exp);
+    mock.getJobClient().resource(exp).createOr(NonDeletingOperation::update);
     mock.assertJobSubmitted("exporter", DELAY_IN_SEC);
     mock.assertExportSize(3);
     /*
      * Create the importing job.
      */
     var imp = JobUtils.makeJob("importer", "apps.pubsub.Importer.sab", 1);
-    mock.getJobClient().createOrReplace(imp);
+    mock.getJobClient().resource(imp).createOr(NonDeletingOperation::update);
     mock.assertJobSubmitted("importer", DELAY_IN_SEC);
     mock.assertImportSize(4);
     /*
@@ -96,14 +96,14 @@ public class ImportExportTest {
      * Create the importing job.
      */
     var imp = JobUtils.makeJob("importer", "apps.pubsub.Importer.sab", 1);
-    mock.getJobClient().createOrReplace(imp);
+    mock.getJobClient().resource(imp).createOr(NonDeletingOperation::update);
     mock.assertJobSubmitted("importer", DELAY_IN_SEC);
     mock.assertImportSize(4);
     /*
      * Create the exporting job.
      */
     var exp = JobUtils.makeJob("exporter", "apps.pubsub.Exporter.sab", 1);
-    mock.getJobClient().createOrReplace(exp);
+    mock.getJobClient().resource(exp).createOr(NonDeletingOperation::update);
     mock.assertJobSubmitted("exporter", DELAY_IN_SEC);
     mock.assertExportSize(3);
     /*

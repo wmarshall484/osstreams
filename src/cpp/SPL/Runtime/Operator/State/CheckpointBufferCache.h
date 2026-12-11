@@ -27,7 +27,7 @@
 #include <SPL/Runtime/Utility/Visibility.h>
 #include <stdint.h>
 #include <string>
-#include <tr1/unordered_map>
+#include <unordered_map>
 
 namespace SPL {
 /// \brief The class that represents a cache of DataStoerByteBuffers for restoring incremental
@@ -51,7 +51,7 @@ class DLL_PUBLIC CheckpointBufferCache
 
 #ifndef DOXYGEN_SKIP_FOR_USERS
   private:
-    typedef std::tr1::unordered_map<std::string, DataStoreByteBuffer*> BufferMap;
+    typedef std::unordered_map<std::string, DataStoreByteBuffer*> BufferMap;
 
     DataStoreEntry* storeEntry_;
     BufferMap bufferCache_;

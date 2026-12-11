@@ -154,7 +154,7 @@ USTRING_BB_TYPE
 NetworkByteBuffer::getUnicodeString()
 {
     uint32_t stlen = deserializeLength();
-    boost::scoped_array<uint16_t> uch(new uint16_t[stlen]);
+    boost::scoped_array<UChar> uch(new UChar[stlen]);
     for (uint32_t i = 0; i < stlen; ++i) {
         uch[i] = getUInt16();
     }

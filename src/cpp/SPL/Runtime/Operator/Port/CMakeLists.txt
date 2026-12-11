@@ -20,7 +20,7 @@ set(CMAKE_CXX_FLAGS "${CMAKE_CXX_FLAGS} -Wno-deprecated")
 file(GLOB SOURCES RELATIVE ${CMAKE_CURRENT_SOURCE_DIR} *.cpp *.h)
 
 add_format_target(spl_runtime_operator_port_format SOURCES)
-add_lint_target(spl_runtime_operator_port_lint gnu++03 SOURCES)
+add_lint_target(spl_runtime_operator_port_lint gnu++17 SOURCES)
 
 add_library(spl_runtime_operator_port OBJECT ${SOURCES})
 add_dependencies(spl_runtime_operator_port schema_xsd streams_messages)

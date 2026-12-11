@@ -24,7 +24,7 @@
 #include <SPL/Runtime/Serialization/ByteBuffer.h>
 #include <SPL/Runtime/Operator/State/DataStoreException.h>
 #include <string>
-#include <tr1/unordered_map>
+#include <unordered_map>
 
 #ifndef DOXYGEN_SKIP_FOR_USERS
 #include <SPL/Runtime/Type/TypeHelper.h>

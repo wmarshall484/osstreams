@@ -23,7 +23,6 @@ import com.ibm.streams.controller.crds.jobs.Job;
 import java.math.BigInteger;
 import java.util.Optional;
 import java.util.concurrent.ConcurrentHashMap;
-import lombok.var;
 
 public class HostPoolStore extends ConcurrentHashMap<Object, HostPool> {
 

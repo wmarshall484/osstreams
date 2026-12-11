@@ -31,7 +31,6 @@ import java.io.IOException;
 import java.math.BigInteger;
 import java.text.MessageFormat;
 import java.time.Instant;
-import lombok.var;
 import org.microbean.kubernetes.controller.AbstractEvent;
 import org.microbean.kubernetes.controller.Controller;
 import org.slf4j.Logger;
@@ -77,12 +76,7 @@ public class JobController extends GenericEventQueueConsumer<Job> {
      * Create the controller.
      */
     this.controller =
-        new Controller<>(
-            client
-                .customResources(
-                    jobFactory.getContext(), Job.class, JobList.class, DoneableJob.class)
-                .inNamespace(ns),
-            this);
+        new Controller<>(client.resources(Job.class, JobList.class).inNamespace(ns), this);
     this.currentJobId = BigInteger.ZERO;
   }
 

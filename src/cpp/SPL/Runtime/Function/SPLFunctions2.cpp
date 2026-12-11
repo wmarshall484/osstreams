@@ -69,7 +69,7 @@ class RegularExpressionCache
     PatternPtr getRegEx(const Input& patt)
     {
         Distillery::AutoMutex am(regexMutex_);
-        typename tr1::unordered_map<Input, uint32_t>::iterator it;
+        typename std::unordered_map<Input, uint32_t>::iterator it;
         if ((it = regexMap_.find(patt)) != regexMap_.end()) {
             return regexBuf_[it->second].first;
         }
@@ -80,7 +80,7 @@ class RegularExpressionCache
     uint32_t rbufPos_;
     uint32_t rbufCsz_;
     uint32_t rbufCap_;
-    tr1::unordered_map<Input, uint32_t> regexMap_;
+    std::unordered_map<Input, uint32_t> regexMap_;
     vector<pair<PatternPtr, Input> > regexBuf_;
     Distillery::Mutex regexMutex_;
     PatternPtr compile(const Input& patt);
@@ -89,7 +89,7 @@ class RegularExpressionCache
     {
         if (rbufCsz_ == rbufCap_) {
             const Input& opatt = regexBuf_[rbufPos_].second;
-            typename tr1::unordered_map<Input, uint32_t>::iterator it = regexMap_.find(opatt);
+            typename std::unordered_map<Input, uint32_t>::iterator it = regexMap_.find(opatt);
             if (it != regexMap_.end()) {
                 regexMap_.erase(it);
             }

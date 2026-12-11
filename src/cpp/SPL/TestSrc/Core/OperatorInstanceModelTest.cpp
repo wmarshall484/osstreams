@@ -22,7 +22,6 @@
 #include <string>
 
 using namespace std;
-using namespace std::tr1;
 using namespace SPL;
 using namespace SPL::Operator::Instance;
 using namespace opimodel;

@@ -18,9 +18,9 @@ package com.ibm.streams.controller.k8s.utils;
 
 import io.fabric8.kubernetes.api.model.*;
 import io.fabric8.kubernetes.client.KubernetesClient;
+import io.fabric8.kubernetes.client.dsl.NonDeletingOperation;
 import java.time.Instant;
 import java.util.concurrent.ConcurrentHashMap;
-import lombok.var;
 
 public class EventUtils {
 
@@ -82,6 +82,6 @@ public class EventUtils {
     /*
      * Send the event.
      */
-    client.events().inNamespace(ns).createOrReplace(event);
+    client.v1().events().inNamespace(ns).resource(event).createOr(NonDeletingOperation::update);
   }
 }

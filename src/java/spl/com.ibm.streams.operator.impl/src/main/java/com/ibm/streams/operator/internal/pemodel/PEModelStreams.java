@@ -270,13 +270,13 @@ public class PEModelStreams extends PEModel {
     // Since this is only used once set a fast boot option
     // to reduce excesstive spent setting up the JAXBContext
     // RTC34719
-    final String fb = "com.sun.xml.internal.bind.v2.runtime.JAXBContextImpl.fastBoot";
+    final String fb = "com.sun.xml.bind.v2.runtime.JAXBContextImpl.fastBoot";
     final boolean setFb = System.getProperty(fb) == null;
     Logger jaxbSunTrace = null;
     if (setFb) {
       System.setProperty(fb, "true");
       // Disable jaxb logging, verbose and no value
-      jaxbSunTrace = Logger.getLogger("com.sun.xml.internal.bind");
+      jaxbSunTrace = Logger.getLogger("com.sun.xml.bind");
       jaxbSunTrace.setLevel(Level.OFF);
     }
 

@@ -314,7 +314,7 @@ class CodeGenHelper : public SPL::Singleton<CodeGenHelper>
     boost::filesystem::path templateDir_;
     boost::filesystem::path scriptDir_;
     boost::filesystem::path internalScriptDir_;
-    typedef std::tr1::unordered_set<std::string> SeenSet;
+    typedef std::unordered_set<std::string> SeenSet;
     mutable SeenSet seen_;
 };
 };

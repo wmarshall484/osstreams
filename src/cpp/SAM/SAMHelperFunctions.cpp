@@ -39,7 +39,6 @@ using namespace ADL;
 using namespace PADL;
 using namespace SAM_INTERFACE;
 using namespace std;
-using namespace std::tr1;
 
 #define SAM_OBJ_TO_XML_STRING(_func, _var, _str)                                                   \
     do {                                                                                           \
@@ -413,7 +412,7 @@ static void formatRstring(ostringstream& ostr, const string& str)
 
 #define DISPLAY_VAR_NAME "streams::pe.display"
 
-typedef tr1::unordered_map<uint32_t, pair<string, const submissionTimeValueType*> > IndexMap;
+typedef std::unordered_map<uint32_t, pair<string, const submissionTimeValueType*> > IndexMap;
 
 void processingParallelRegions(applicationType& adl, const IndexMap* indexToValue)
 {
@@ -834,8 +833,8 @@ void replaceSubmissionTimeValues(ADL::applicationSetType& adl,
 }
 
 void findSubmissionTimeValues(const ADL::applicationSetType& adl,
-                              tr1::unordered_set<string>& requiredValues,
-                              tr1::unordered_map<string, string>& optionalValues)
+                              std::unordered_set<string>& requiredValues,
+                              std::unordered_map<string, string>& optionalValues)
 {
     using namespace xmlns::prod::streams::application;
     // Get the required command line arguments from ADL

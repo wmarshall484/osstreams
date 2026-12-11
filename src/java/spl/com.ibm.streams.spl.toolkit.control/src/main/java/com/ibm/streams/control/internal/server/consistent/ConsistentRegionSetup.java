@@ -166,7 +166,7 @@ public class ConsistentRegionSetup {
     for (Object operDefObj : allOperDefs) {
       JSONObject operDef = JSONObject.parse(operDefObj.toString());
 
-      Integer defIndex = new Integer(operDef.get(OPERATOR_INDEX).toString());
+      Integer defIndex = Integer.valueOf(operDef.get(OPERATOR_INDEX).toString());
       String operKind = operDef.get(KIND).toString();
 
       operDefIndexToOperKindMap.put(defIndex, operKind);

@@ -24,7 +24,7 @@ include_directories(
 file(GLOB SOURCES RELATIVE ${CMAKE_CURRENT_SOURCE_DIR} *.cpp *.h)
 
 add_format_target(k8s_format SOURCES)
-add_lint_target(k8s_lint c++11 SOURCES)
+add_lint_target(k8s_lint gnu++17 SOURCES)
 
 set(CMAKE_CXX_FLAGS "${CMAKE_CXX_FLAGS} -Wno-deprecated")
 

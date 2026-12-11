@@ -24,7 +24,6 @@ import java.util.Objects;
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.stream.Collectors;
-import lombok.var;
 
 @JsonDeserialize
 public class SubscriptionBoard extends ConcurrentHashMap<String, Subscriptions> {

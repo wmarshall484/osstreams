@@ -23,7 +23,8 @@
 
 #include <sstream>
 #include <string>
-#include <tr1/array>
+#include <array>
+#include <cstdlib>
 #include <vector>
 
 namespace SPL {
@@ -93,6 +94,13 @@ class DLL_PUBLIC ZeroStreamWatermarkReceiver
     ~ZeroStreamWatermarkReceiver() {}
 
     Watermark receive(Punctuation const& punct, uint32_t iportIndex); // C++11 override
+
+    // Not used, since receive() is overridden; WatermarkReceiverBase refers to
+    // them, and its own versions would call themselves.
+    WmEntryType& storage(size_t i) { std::abort(); } // there is no storage
+    WmEntryType* find(ConnectionId const& sid) { return NULL; }
+    void sortStorage() {}
+    Watermark const& getMinWatermark() const { return wmIn_; }
 };
 
 /// @brief WatermarkReceiver specialization for single input stream.
@@ -129,7 +137,7 @@ class DLL_PUBLIC TwoStreamWatermarkReceiver
 
   protected:
     TwoStreamWatermarkReceiver(); // for testing only
-    std::tr1::array<WmEntryType, 2> wmStorage_;
+    std::array<WmEntryType, 2> wmStorage_;
 };
 
 /////////////////////////////////////////////////////////////////////////////
@@ -139,7 +147,7 @@ class DLL_PUBLIC MultiStreamWatermarkReceiver
   : public WatermarkReceiverBase<MultiStreamWatermarkReceiver>
 {
   public:
-    typedef std::tr1::unordered_map<ConnectionId, WmEntryType*> WatermarkMapType;
+    typedef std::unordered_map<ConnectionId, WmEntryType*> WatermarkMapType;
     typedef std::vector<WmEntryType*> WatermarkHeapType;
 
     MultiStreamWatermarkReceiver(OperatorContextImpl const& ctx,

@@ -34,7 +34,7 @@ file(GLOB SOURCES RELATIVE ${CMAKE_CURRENT_SOURCE_DIR} *.cpp *.h)
 list(REMOVE_ITEM SOURCES ${SKIP_SOURCES})
 
 add_format_target(utils_format SOURCES)
-add_lint_target(utils_lint gnu++03 SOURCES)
+add_lint_target(utils_lint gnu++17 SOURCES)
 
 set(APPUTILS_SOURCES
   BacktraceDumper.cpp BacktraceDumper.h

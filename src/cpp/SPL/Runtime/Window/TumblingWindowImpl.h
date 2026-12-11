@@ -27,13 +27,13 @@ class TumblingWindowImpl : public WindowImpl<T, G, D, S>
 {
   public:
 #include "TumblingTypedefs.h"
-    typedef typename std::tr1::unordered_map<PartitionType, SummarizerType*>::const_iterator
+    typedef typename std::unordered_map<PartitionType, SummarizerType*>::const_iterator
       SummarizerMapConstIterator;
-    typedef typename std::tr1::unordered_map<PartitionType, SummarizerType*>::iterator
+    typedef typename std::unordered_map<PartitionType, SummarizerType*>::iterator
       SummarizerMapIterator;
     typedef
-      typename std::tr1::unordered_map<PartitionType, uint32_t>::iterator CurrentSizesMapIterator;
-    typedef typename std::tr1::unordered_map<PartitionType, uint32_t>::const_iterator
+      typename std::unordered_map<PartitionType, uint32_t>::iterator CurrentSizesMapIterator;
+    typedef typename std::unordered_map<PartitionType, uint32_t>::const_iterator
       CurrentSizesMapConstIterator;
 
     TumblingWindowImpl(WindowType& window)
@@ -131,15 +131,15 @@ class TumblingWindowImpl : public WindowImpl<T, G, D, S>
     virtual size_t hash() const
     {
         size_t result = WindowImpl<T, G, D, S>::hash();
-        result ^= std::tr1::hash<size_t>()(summarizers_.size());
+        result ^= std::hash<size_t>()(summarizers_.size());
 
         for (SummarizerMapConstIterator it = summarizers_.begin(); it != summarizers_.end(); ++it) {
-            result ^= std::tr1::hash<PartitionType>()(it->first);
+            result ^= std::hash<PartitionType>()(it->first);
         }
 
         for (CurrentSizesMapConstIterator it = currentSizes_.begin(); it != currentSizes_.end();
              ++it) {
-            result ^= std::tr1::hash<PartitionType>()(it->first);
+            result ^= std::hash<PartitionType>()(it->first);
             result ^= static_cast<size_t>(it->second);
             result *= static_cast<size_t>(1099511628211ULL);
         }
@@ -302,9 +302,9 @@ class TumblingWindowImpl : public WindowImpl<T, G, D, S>
     void eraseTupleCount(PartitionType const& partition) { currentSizes_.erase(partition); }
 
   private:
-    std::tr1::unordered_map<PartitionType, uint32_t> currentSizes_;
+    std::unordered_map<PartitionType, uint32_t> currentSizes_;
 
-    std::tr1::unordered_map<PartitionType, SummarizerType*> summarizers_;
+    std::unordered_map<PartitionType, SummarizerType*> summarizers_;
 
     SummarizerType* insertSummarizer(PartitionType const& partition)
     {

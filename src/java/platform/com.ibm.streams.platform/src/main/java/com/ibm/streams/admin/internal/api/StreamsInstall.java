@@ -40,12 +40,12 @@ import java.nio.file.attribute.UserPrincipal;
 import java.security.MessageDigest;
 import java.util.ArrayList;
 import java.util.HashSet;
+import java.util.HexFormat;
 import java.util.List;
 import java.util.Properties;
 import java.util.Set;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
-import javax.xml.bind.DatatypeConverter;
 
 /**
  * StreamsInstall represents a physical Streams installation. It can be used to retrieve information
@@ -674,7 +674,7 @@ public class StreamsInstall {
       byte[] lBytes =
           Files.readAllBytes(Paths.get(installHome + "/java/jre/lib/security/local_policy.jar"));
       byte[] lHash = MessageDigest.getInstance("MD5").digest(lBytes);
-      String lChecksum = DatatypeConverter.printHexBinary(lHash);
+      String lChecksum = HexFormat.of().withUpperCase().formatHex(lHash);
       if (lChecksum.equals(localPolicyChecksum)) {
         localInstalled = true;
       }
@@ -689,7 +689,7 @@ public class StreamsInstall {
           Files.readAllBytes(
               Paths.get(installHome + "/java/jre/lib/security/US_export_policy.jar"));
       byte[] usHash = MessageDigest.getInstance("MD5").digest(usBytes);
-      String usChecksum = DatatypeConverter.printHexBinary(usHash);
+      String usChecksum = HexFormat.of().withUpperCase().formatHex(usHash);
       if (usChecksum.equals(usExportPolicyChecksum)) {
         usInstalled = true;
       }

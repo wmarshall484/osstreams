@@ -25,6 +25,7 @@ import static com.ibm.streams.controller.crds.ICustomResourceCommons.STREAMS_CRD
 import static com.ibm.streams.controller.crds.ICustomResourceCommons.STREAMS_GENERATION_LABEL_KEY;
 import static com.ibm.streams.controller.crds.ICustomResourceCommons.STREAMS_JOB_LABEL_KEY;
 
+import com.ibm.streams.controller.crds.CustomResourceContexts;
 import com.ibm.streams.controller.crds.jobs.Job;
 import com.ibm.streams.controller.utils.CommonEnvironment;
 import com.ibm.streams.controller.utils.ObjectUtils;
@@ -34,7 +35,6 @@ import io.fabric8.kubernetes.client.KubernetesClient;
 import io.fabric8.kubernetes.client.dsl.base.CustomResourceDefinitionContext;
 import java.util.Collections;
 import java.util.HashMap;
-import lombok.var;
 
 public class ConsistentRegionOperatorFactory {
 
@@ -52,12 +52,7 @@ public class ConsistentRegionOperatorFactory {
     /*
      * Look for the ConsistentRegionOperator CRD.
      */
-    this.context =
-        client.customResourceDefinitions().list().getItems().stream()
-            .filter(e -> e.getMetadata().getName().equals(STREAMS_CRO_CRD_NAME))
-            .findFirst()
-            .map(CustomResourceDefinitionContext::fromCrd)
-            .orElseThrow(RuntimeException::new);
+    this.context = CustomResourceContexts.lookup(client, STREAMS_CRO_CRD_NAME);
   }
 
   public CustomResourceDefinitionContext getContext() {
@@ -121,13 +116,10 @@ public class ConsistentRegionOperatorFactory {
      * Create the ConsistentRegionOperator.
      */
     client
-        .customResources(
-            this.getContext(),
-            ConsistentRegionOperator.class,
-            ConsistentRegionOperatorList.class,
-            DoneableConsistentRegionOperator.class)
+        .resources(ConsistentRegionOperator.class, ConsistentRegionOperatorList.class)
         .inNamespace(job.getMetadata().getNamespace())
-        .create(cro);
+        .resource(cro)
+        .create();
   }
 
   public void updateConsistentRegionOperator(ConsistentRegionOperator cro, boolean hasStarted) {
@@ -145,11 +137,7 @@ public class ConsistentRegionOperatorFactory {
                * Update the new CRO.
                */
               client
-                  .customResources(
-                      this.context,
-                      ConsistentRegionOperator.class,
-                      ConsistentRegionOperatorList.class,
-                      DoneableConsistentRegionOperator.class)
+                  .resources(ConsistentRegionOperator.class, ConsistentRegionOperatorList.class)
                   .inNamespace(cro.getMetadata().getNamespace())
                   .withName(cro.getMetadata().getName())
                   .patch(target);

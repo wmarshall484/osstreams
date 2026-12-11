@@ -88,6 +88,11 @@ namespace SPL
         ConstValueHandle(ConstValueHandle const & o)
             : value_(o.value_), type_(o.type_), tpid_(o.tpid_) {}
 
+        /// Assignment operator
+        /// @param o other value handle
+        /// @return this
+        ConstValueHandle & operator=(ConstValueHandle const & o) = default;
+
         /// Default constructor (creates a constant value handle with invalid type)
         ///
         ConstValueHandle()
@@ -377,6 +382,11 @@ namespace SPL
         /// @param o other value handle
         ValueHandle(ValueHandle & o)
             : value_(o.value_), type_(o.type_), tpid_(o.tpid_) {}
+
+        /// Assignment operator
+        /// @param o other value handle
+        /// @return this
+        ValueHandle & operator=(const ValueHandle & o) = default;
 
         /// Convert to a constant value handle
         ///

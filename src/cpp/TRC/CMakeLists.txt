@@ -20,7 +20,7 @@ include_directories(${XercesC_INCLUDE_DIR})
 file(GLOB SOURCES RELATIVE ${CMAKE_CURRENT_SOURCE_DIR} *.cpp *.h)
 
 add_format_target(trc_format SOURCES)
-add_lint_target(trc_lint gnu++03 SOURCES)
+add_lint_target(trc_lint gnu++17 SOURCES)
 
 set(APPUTILS_SOURCES DistilleryDebug.cpp DistilleryDebug.h)
 add_library(trc_apputils OBJECT ${APPUTILS_SOURCES})

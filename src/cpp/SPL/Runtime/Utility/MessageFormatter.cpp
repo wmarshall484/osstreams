@@ -37,6 +37,12 @@ namespace bf = boost::filesystem;
 using namespace std;
 using namespace Distillery;
 using namespace UTILS_NAMESPACE;
+using icu::FieldPosition;
+using icu::Formattable;
+using icu::Locale;
+using icu::MessageFormat;
+using icu::ResourceBundle;
+using icu::UnicodeString;
 
 namespace SPL {
 
@@ -106,8 +112,8 @@ class MessageFormatterImpl
     string bundleName_;
     Locale defaultLocale_;
     bool useDefaultText_;
-    typedef tr1::unordered_map<std::string, BundleWrapper> BundleMap;
-    typedef tr1::unordered_map<std::string, std::string> ToolkitMap;
+    typedef std::unordered_map<std::string, BundleWrapper> BundleMap;
+    typedef std::unordered_map<std::string, std::string> ToolkitMap;
     BundleMap bundleMap_;
     ToolkitMap toolkitMap_;
     Mutex mutex_;

@@ -23,7 +23,6 @@
 
 using namespace SPL;
 using namespace std;
-using namespace std::tr1;
 
 template class Singleton<OptimizeControl>; // Explicitly instatiate the singleton code here
 

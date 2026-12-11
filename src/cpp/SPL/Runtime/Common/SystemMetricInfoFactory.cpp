@@ -19,7 +19,6 @@
 #include <SPL/Runtime/Common/RuntimeException.h>
 
 using namespace std;
-using namespace std::tr1;
 using namespace SPL;
 
 SystemMetricInfoFactory::SystemMetricInfoFactory()

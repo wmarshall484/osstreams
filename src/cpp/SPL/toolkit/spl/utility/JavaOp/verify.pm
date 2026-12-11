@@ -144,8 +144,10 @@ sub verify($)
   my $streamsJvmCache = $ENV{'STREAMS_JVM_CACHE'};
   $streamsJvmCache = lc $streamsJvmCache;
 
+  # IBM J9 / OpenJ9 (which take -Xquickstart and -Xshareclasses) have
+  # $JAVA_HOME/lib/j9vm; HotSpot's java launcher rejects those options.
   my $isIBMJava = 0;
-  if ($javaHome =~ m/.*ibm.*/ || $javaHome =~ m/^$streamsInstall/) {
+  if (-d "$javaHome/lib/j9vm") {
     $isIBMJava = 1;
   }
 

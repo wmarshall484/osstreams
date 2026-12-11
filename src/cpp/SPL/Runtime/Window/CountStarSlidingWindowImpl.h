@@ -47,6 +47,10 @@ class CountStarSlidingWindowImpl : public virtual SlidingWindowImpl<T, G, D, S>
         }
     }
 
+    // Keep the insert(Punctuation const&) override visible next to this
+    // helper, which would otherwise hide it.
+    using SlidingWindowImpl<T, G, D, S>::insert;
+
     void insert(DataType& gdata, TupleType const& tuple, PartitionType const& partition)
     {
         if (wsize_ > 0) {

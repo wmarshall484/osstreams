@@ -27,7 +27,7 @@
 #include <SPL/Runtime/Utility/Visibility.h>
 #include <boost/noncopyable.hpp>
 #include <string>
-#include <tr1/unordered_set>
+#include <unordered_set>
 
 namespace SPL {
 /// Forward declarations
@@ -75,7 +75,7 @@ class DLL_PUBLIC DataStoreAdapter : private boost::noncopyable
     /// @param names return a set of matching Data Store Entry names
     /// @throws DataStoreException if the names cannot be obtained due to error
     virtual void getDataStoreEntryNames(const std::string& prefix,
-                                        std::tr1::unordered_set<std::string>& names) = 0;
+                                        std::unordered_set<std::string>& names) = 0;
 
     /// Remove all Data Store Entries which prefix-match the given prefix
     /// @param prefix the prefix to match with

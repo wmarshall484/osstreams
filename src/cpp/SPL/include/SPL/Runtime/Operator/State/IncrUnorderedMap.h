@@ -26,7 +26,7 @@
 #endif
 #include <SPL/Runtime/Operator/State/IncrementalCheckpointType.h>
 #include <SPL/Runtime/Operator/State/DataStoreException.h>
-#include <tr1/unordered_map>
+#include <unordered_map>
 #include <utility>
 #include <assert.h>
 
@@ -65,7 +65,7 @@ namespace SPL
         /// @param key the key to erase
         void logErase(Key const & key)
         {
-            typename std::tr1::unordered_map<Key, uint8_t>::iterator iter = mapLog_.find(key);
+            typename std::unordered_map<Key, uint8_t>::iterator iter = mapLog_.find(key);
             if (iter != mapLog_.end()) {
                 if (iter->second != INSERT_INDEX && iter->second != FIND2_INDEX) {
                     iter->second = ERASE_INDEX;
@@ -88,7 +88,7 @@ namespace SPL
         /// @param key the key to find
         void logFind(Key const & key)
         {
-            typename std::tr1::unordered_map<Key, uint8_t>::iterator iter = mapLog_.find(key);
+            typename std::unordered_map<Key, uint8_t>::iterator iter = mapLog_.find(key);
             if (iter != mapLog_.end()) {
                 if (iter->second == INSERT_INDEX || iter->second == FIND2_INDEX) {
                     iter->second = FIND2_INDEX;
@@ -129,14 +129,14 @@ namespace SPL
             IncrUnorderedMap<Key, T> * origMap = static_cast<IncrUnorderedMap<Key, T> *>(data);
             ckpt << cleared_;
             ckpt.addUInt64(mapLog_.size());
-            typename std::tr1::unordered_map<Key, uint8_t>::iterator iter = mapLog_.begin();
+            typename std::unordered_map<Key, uint8_t>::iterator iter = mapLog_.begin();
 
             for (; iter != mapLog_.end(); ++ iter) {
                 uint8_t index = iter->second;
                 ckpt << index; // i.e., type of update record
                 ckpt << iter->first; // key
                 if (index == INSERT_INDEX || index == FIND_INDEX || index == FIND2_INDEX) { // insert or find (in-place update)
-                    typename std::tr1::unordered_map<Key, T>::iterator origIter = origMap->getHandle().find(iter->first);
+                    typename std::unordered_map<Key, T>::iterator origIter = origMap->getHandle().find(iter->first);
                     assert(origIter != origMap->end());
                     ckpt << origIter->second; // inserted or updated value
                 }
@@ -183,7 +183,7 @@ namespace SPL
         static const uint8_t FIND2_INDEX;
 
     private:
-        std::tr1::unordered_map<Key, uint8_t> mapLog_;
+        std::unordered_map<Key, uint8_t> mapLog_;
         bool cleared_;
     };
 
@@ -201,10 +201,10 @@ namespace SPL
     class IncrUnorderedMap : public IncrementalCheckpointType<IncrUnorderedMapLog<Key, T> >
     {
     public:
-        typedef typename std::tr1::unordered_map<Key, T>::value_type value_type;
-        typedef typename std::tr1::unordered_map<Key, T>::iterator iterator;
-        typedef typename std::tr1::unordered_map<Key, T>::const_iterator const_iterator;
-        typedef typename std::tr1::unordered_map<Key, T>::size_type size_type;
+        typedef typename std::unordered_map<Key, T>::value_type value_type;
+        typedef typename std::unordered_map<Key, T>::iterator iterator;
+        typedef typename std::unordered_map<Key, T>::const_iterator const_iterator;
+        typedef typename std::unordered_map<Key, T>::size_type size_type;
 
         /// Constructor
         IncrUnorderedMap() : IncrementalCheckpointType<IncrUnorderedMapLog<Key, T> >(NULL) { }
@@ -294,7 +294,7 @@ namespace SPL
 
         /// Get internal deque handle
         /// @return internal deque handle
-        std::tr1::unordered_map<Key, T> & getHandle()
+        std::unordered_map<Key, T> & getHandle()
         {
             return map_;
         }
@@ -305,7 +305,7 @@ namespace SPL
         void serializeBase(Checkpoint & ckpt)
         {
             ckpt.addUInt64(static_cast<uint64_t>(map_.size()));
-            for(typename std::tr1::unordered_map<Key, T>::iterator it = map_.begin();
+            for(typename std::unordered_map<Key, T>::iterator it = map_.begin();
                 it != map_.end(); ++ it) {
                 ckpt << it->first;
                 ckpt << it->second;
@@ -326,7 +326,7 @@ namespace SPL
             }
         }
 
-        std::tr1::unordered_map<Key, T> map_; // internal unordered map handle
+        std::unordered_map<Key, T> map_; // internal unordered map handle
     };
 } // namespace SPL
 POP_DLL_PUBLIC

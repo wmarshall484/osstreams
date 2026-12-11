@@ -1455,7 +1455,7 @@ void SymbolTable::checkForMissingSymbol(ParserContext const& pCtx,
 {
     // See if we know about this operator somewhere
     const std::string& name = errorSym.name();
-    std::tr1::unordered_set<std::string> wildCardUses;
+    std::unordered_set<std::string> wildCardUses;
     CompilationUnitSym const* cu = compilationUnit();
     if (NULL != cu) {
         wildCardUses.insert(cu->wildcardUses().begin(), cu->wildcardUses().end());
@@ -1463,10 +1463,10 @@ void SymbolTable::checkForMissingSymbol(ParserContext const& pCtx,
     wildCardUses.insert(CompilationUnitSym::implicitUses().begin(),
                         CompilationUnitSym::implicitUses().end());
     PathSearch& pathSearch = PathSearch::instance();
-    const std::tr1::unordered_set<std::string>& allToolkitNamespaces =
+    const std::unordered_set<std::string>& allToolkitNamespaces =
       pathSearch.toolkitNamespaces();
-    std::tr1::unordered_set<std::string> foundInNamespace;
-    for (std::tr1::unordered_set<std::string>::const_iterator it = allToolkitNamespaces.begin();
+    std::unordered_set<std::string> foundInNamespace;
+    for (std::unordered_set<std::string>::const_iterator it = allToolkitNamespaces.begin();
          it != allToolkitNamespaces.end(); it++) {
         if (it->empty()) {
             continue; // skip default namespace
@@ -1483,7 +1483,7 @@ void SymbolTable::checkForMissingSymbol(ParserContext const& pCtx,
     }
 
     SourceLocation const& loc = SourceLocationFactory::instance().create(pCtx, ast);
-    for (std::tr1::unordered_set<std::string>::const_iterator it = foundInNamespace.begin();
+    for (std::unordered_set<std::string>::const_iterator it = foundInNamespace.begin();
          it != foundInNamespace.end(); it++) {
         SysOut::detailsErrorln(SPL_FRONT_END_CALL_MISSING_USE_NAMESPACE(name, *it), loc);
     }

@@ -48,7 +48,6 @@ namespace bf = boost::filesystem;
 #include <ostream>
 
 using namespace std;
-using namespace std::tr1;
 using namespace SPL;
 
 #define LINSERT(R, _, T)                                                                           \
@@ -1105,7 +1104,7 @@ void BinaryExpression::generate(ostream& s,
                     s << ")";
                     break;
                 default:
-                    assert(FALSE);
+                    assert(false);
                     break;
             }
             break;
@@ -1187,6 +1186,7 @@ void BinaryExpression::generate(ostream& s,
                     // Need to prevent C type promotions
                     s << TypeGenerator::instance().getCppType(_type);
                     parens = true;
+                    [[fallthrough]];
                 case MetaType::RSTRING:
                 case MetaType::USTRING:
                 // FALLTHROUGH

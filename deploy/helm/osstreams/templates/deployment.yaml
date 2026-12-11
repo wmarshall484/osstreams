@@ -1,0 +1,170 @@
+{{- /* SPDX-License-Identifier: Apache-2.0 */ -}}
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ include "osstreams.fullname" . }}
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "osstreams.labels" . | nindent 4 }}
+    app.kubernetes.io/component: controller
+spec:
+  # The controller is a singleton: two instances would both act on every job.
+  replicas: 1
+  strategy:
+    type: Recreate
+  selector:
+    matchLabels:
+      {{- include "osstreams.controllerSelectorLabels" . | nindent 6 }}
+  template:
+    metadata:
+      labels:
+        {{- include "osstreams.controllerSelectorLabels" . | nindent 8 }}
+        {{- with .Values.controller.podLabels }}
+        {{- toYaml . | nindent 8 }}
+        {{- end }}
+      {{- with .Values.controller.podAnnotations }}
+      annotations:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+    spec:
+      serviceAccountName: {{ include "osstreams.serviceAccountName" . }}
+      {{- with .Values.imagePullSecrets }}
+      imagePullSecrets:
+        {{- range . }}
+        - name: {{ . }}
+        {{- end }}
+      {{- end }}
+      {{- with .Values.controller.priorityClassName }}
+      priorityClassName: {{ . }}
+      {{- end }}
+      securityContext:
+        {{- toYaml .Values.controller.podSecurityContext | nindent 8 }}
+      containers:
+        # The controller finds its own start time from the status of the
+        # container named "controller".
+        - name: controller
+          image: {{ include "osstreams.image" (dict "root" . "override" .Values.controller.image) | quote }}
+          imagePullPolicy: {{ include "osstreams.pullPolicy" (dict "root" . "override" .Values.controller.image) }}
+          command:
+            - java
+            - -cp
+            - /usr/local/streams/system/impl/lib/com.ibm.streams.controller.jar
+            - com.ibm.streams.controller.instance.Main
+          env:
+            - name: MY_POD_NAME
+              valueFrom:
+                fieldRef:
+                  fieldPath: metadata.name
+            - name: MY_POD_NAMESPACE
+              valueFrom:
+                fieldRef:
+                  fieldPath: metadata.namespace
+            - name: STREAMS_SERVICE_ACCOUNT
+              valueFrom:
+                fieldRef:
+                  fieldPath: spec.serviceAccountName
+            - name: STREAMS_LOG_LEVEL
+              value: {{ .Values.controller.logLevel | quote }}
+            - name: STREAMS_RUNTIME_IMAGE
+              value: {{ include "osstreams.image" (dict "root" . "override" .Values.processingElements.image) | quote }}
+            - name: STREAMS_IMAGE_PULL_POLICY
+              value: {{ .Values.processingElements.imagePullPolicy | quote }}
+            {{- with .Values.controller.checkpointHostPath }}
+            - name: STREAMS_CHECKPOINT_PATH
+              value: {{ . | quote }}
+            {{- end }}
+            {{- with .Values.controller.dataHostPath }}
+            - name: STREAMS_DATA_PATH
+              value: {{ . | quote }}
+            {{- end }}
+            {{- with .Values.controller.javaOptions }}
+            - name: JDK_JAVA_OPTIONS
+              value: {{ . | quote }}
+            {{- end }}
+            {{- with .Values.controller.extraEnv }}
+            {{- toYaml . | nindent 12 }}
+            {{- end }}
+          ports:
+            - name: api
+              containerPort: 10000
+              protocol: TCP
+          startupProbe:
+            tcpSocket:
+              port: api
+            periodSeconds: 5
+            failureThreshold: 60
+          readinessProbe:
+            tcpSocket:
+              port: api
+            periodSeconds: 10
+          livenessProbe:
+            tcpSocket:
+              port: api
+            periodSeconds: 20
+            failureThreshold: 3
+          resources:
+            {{- toYaml .Values.controller.resources | nindent 12 }}
+          securityContext:
+            {{- toYaml .Values.controller.securityContext | nindent 12 }}
+          volumeMounts:
+            # Bundles are unpacked here to read their ADL; the JVM keeps its
+            # performance data files here too.
+            - name: tmp
+              mountPath: /tmp
+        # The bundle repository; see `repository` in values.yaml.
+        - name: repository
+          image: {{ include "osstreams.image" (dict "root" . "override" .Values.repository.image) | quote }}
+          imagePullPolicy: {{ include "osstreams.pullPolicy" (dict "root" . "override" .Values.repository.image) }}
+          command:
+            - redis-server
+            - --port
+            - "6379"
+            - --protected-mode
+            - "no"
+            - --dir
+            - /data
+            - --save
+            - ""
+            - --appendonly
+            - {{ ternary "yes" "no" .Values.repository.persistence.enabled | quote }}
+          ports:
+            - name: redis
+              containerPort: 6379
+              protocol: TCP
+          readinessProbe:
+            exec:
+              command: ["redis-cli", "ping"]
+            periodSeconds: 10
+          livenessProbe:
+            tcpSocket:
+              port: redis
+            periodSeconds: 20
+          resources:
+            {{- toYaml .Values.repository.resources | nindent 12 }}
+          securityContext:
+            {{- toYaml .Values.repository.securityContext | nindent 12 }}
+          volumeMounts:
+            - name: repository
+              mountPath: /data
+      volumes:
+        - name: tmp
+          emptyDir: {}
+        - name: repository
+          {{- if .Values.repository.persistence.enabled }}
+          persistentVolumeClaim:
+            claimName: {{ default (printf "%s-repository" (include "osstreams.fullname" .)) .Values.repository.persistence.existingClaim }}
+          {{- else }}
+          emptyDir: {}
+          {{- end }}
+      {{- with .Values.controller.nodeSelector }}
+      nodeSelector:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with .Values.controller.affinity }}
+      affinity:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with .Values.controller.tolerations }}
+      tolerations:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}

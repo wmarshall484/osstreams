@@ -247,7 +247,7 @@ namespace SPL
         void adopt(void *buffer)
         {
             if (deallocate_) {
-                delete [] info_;
+                delete info_; // allocated by initialize() with new Data
             }
             info_ = reinterpret_cast<Data*>(buffer);
             deallocate_ = false;
@@ -313,7 +313,7 @@ namespace SPL
         ~bstring()
         {
             if (deallocate_) {
-                delete [] info_;
+                delete info_; // allocated by initialize() with new Data
             }
         }
 
@@ -1325,13 +1325,11 @@ namespace std {
 
 // Hashability requirements
 namespace std {
-    namespace tr1 {
         template<int32_t n>
         struct hash<SPL::bstring<n> > {
             inline size_t operator()(const SPL::bstring<n> & s) const
             { return s.hashCode(); }
         };
-    }
 }
 #endif /* DOXYGEN_SKIP_FOR_USERS */
 

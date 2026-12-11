@@ -33,7 +33,6 @@
 using namespace SPL;
 using namespace SPL::Operator;
 using namespace std;
-using namespace std::tr1;
 
 PunctuationSemanticChecker::PunctuationSemanticChecker()
   : _path(PathSearch::instance())

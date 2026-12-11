@@ -39,7 +39,7 @@
 #endif
 
 #include <string>
-#include <tr1/unordered_map>
+#include <unordered_map>
 #include <vector>
 #ifndef DOXYGEN_SKIP_FOR_USERS
 
@@ -101,7 +101,7 @@ class XMLHelper : public Singleton<XMLHelper>
     typedef uint64_t TimeType;
     typedef std::pair<XMLHelperImpl*, TimeType> TimestampedXMLHelper;
     typedef std::list<TimestampedXMLHelper> UseOrderedXMLHelpers;
-    typedef std::tr1::unordered_map<std::string, UseOrderedXMLHelpers::iterator> HelperMap;
+    typedef std::unordered_map<std::string, UseOrderedXMLHelpers::iterator> HelperMap;
     XMLHelperImpl* getHelper(const std::string& schema, std::vector<std::string>& errors);
 
     UseOrderedXMLHelpers _helperList;

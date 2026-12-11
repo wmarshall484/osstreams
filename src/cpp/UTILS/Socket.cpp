@@ -327,8 +327,8 @@ void SecureInetSocket::createContext(const Security::Type sec, const bool server
             break;
         }
         case Security::SSLv3: {
-            method = server ? SSLv3_server_method() : SSLv3_client_method();
-            flags = SSL_OP_NO_SSLv2 | SSL_OP_NO_TLSv1 | SSL_OP_NO_TLSv1_1 | SSL_OP_NO_TLSv1_2;
+            // OpenSSL 1.1 and later are normally built without SSLv3 (Ubuntu's
+            // OpenSSL 3 is): reject it as an invalid method below.
             break;
         }
         case Security::TLSv1: {

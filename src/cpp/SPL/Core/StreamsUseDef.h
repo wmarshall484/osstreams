@@ -29,13 +29,11 @@ struct StreamUseDefLocation;
 }
 
 namespace std {
-namespace tr1 {
 template<>
 struct hash<SPL::StreamUseDefLocation>
 {
     size_t operator()(SPL::StreamUseDefLocation const&) const;
 };
-}
 }
 
 namespace SPL {
@@ -73,7 +71,7 @@ class StreamUseDefLocation
 class StreamsUseDef : public Singleton<StreamsUseDef>
 {
   public:
-    typedef std::tr1::unordered_set<StreamUseDefLocation> Locations;
+    typedef std::unordered_set<StreamUseDefLocation> Locations;
 
     /// Constructor
     StreamsUseDef();
@@ -120,7 +118,7 @@ class StreamsUseDef : public Singleton<StreamsUseDef>
         Locations _defs; // size() <= 1 at all times
     };
     // Map map
-    std::tr1::unordered_map<std::string, UseDefs> _streams;
+    std::unordered_map<std::string, UseDefs> _streams;
 };
 
 inline std::ostream& operator<<(std::ostream& str, const StreamsUseDef& s)

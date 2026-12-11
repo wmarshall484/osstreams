@@ -33,7 +33,6 @@
 #include <stack>
 
 using namespace std;
-using namespace std::tr1;
 
 namespace SPL {
 void RelativeNameUseFinder::run(ParserContext& pCtx, AstNode& ast)
@@ -565,7 +564,7 @@ void RelativeNameUseFinder::visitAnnotationT(AstNode& ast)
     } else if (sym.is<ViewAnnotationSym>()) {
         ViewAnnotationSym& vSym = sym.as<ViewAnnotationSym>();
         const SourceLocation& loc = vSym.sourceLocation();
-        tr1::unordered_map<string, AstNode*> portMap;
+        std::unordered_map<string, AstNode*> portMap;
         {
             Scope& portScope = vSym.portScope();
             // Create an enum for all the output port names
@@ -609,7 +608,7 @@ void RelativeNameUseFinder::visitAnnotationT(AstNode& ast)
         {
             Scope& attributesScope = vSym.attributesScope();
             string portName = astText(port);
-            tr1::unordered_map<string, AstNode*>::const_iterator it1 = portMap.find(portName);
+            std::unordered_map<string, AstNode*>::const_iterator it1 = portMap.find(portName);
             if (it1 != portMap.end()) {
                 AstNode* opOutput = it1->second;
                 AstNode& streamType = AST::opOutput::streamType(*opOutput);

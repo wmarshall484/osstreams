@@ -23,9 +23,10 @@ import com.ibm.streams.controller.instance.rest.StreamsResourceConfig;
 import com.ibm.streams.controller.k8s.utils.TimeUtils;
 import com.ibm.streams.controller.utils.KubernetesEnvironment;
 import io.fabric8.kubernetes.api.model.ConfigMap;
-import io.fabric8.kubernetes.client.DefaultKubernetesClient;
 import io.fabric8.kubernetes.client.KubernetesClient;
+import io.fabric8.kubernetes.client.KubernetesClientBuilder;
 import io.fabric8.kubernetes.client.KubernetesClientException;
+import io.fabric8.kubernetes.client.dsl.NonDeletingOperation;
 import java.io.IOException;
 import java.time.Instant;
 import java.util.Map;
@@ -35,7 +36,6 @@ import java.util.concurrent.locks.Condition;
 import java.util.concurrent.locks.Lock;
 import java.util.concurrent.locks.ReentrantLock;
 import javax.ws.rs.core.UriBuilder;
-import lombok.var;
 import org.apache.log4j.Level;
 import org.apache.log4j.LogManager;
 import org.apache.log4j.Logger;
@@ -72,7 +72,11 @@ public class Main {
           ConfigMap newCM = new ConfigMap();
           newCM.setMetadata(cm.getMetadata());
           newCM.setData(data);
-          client.configMaps().inNamespace(myNs).createOrReplace(newCM);
+          client
+              .configMaps()
+              .inNamespace(myNs)
+              .resource(newCM)
+              .createOr(NonDeletingOperation::update);
         }
       } else {
         executor =
@@ -167,7 +171,7 @@ public class Main {
       /*
        * Grab a new Kube client.
        */
-      var client = new DefaultKubernetesClient();
+      var client = new KubernetesClientBuilder().build();
       /*
        * Create the environment.
        */

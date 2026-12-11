@@ -181,11 +181,11 @@ SPL::rstring formatNumber(const SPL::float64 value)
 SPL::int32 parseNumber(SPL::int64& number, SPL::ustring const& text)
 {
     UErrorCode status = U_ZERO_ERROR;
-    auto_ptr<NumberFormat> fmt(NumberFormat::createInstance(status));
+    auto_ptr<icu::NumberFormat> fmt(icu::NumberFormat::createInstance(status));
     fmt->setParseIntegerOnly(true);
     assert(U_SUCCESS(status));
-    Formattable result;
-    ParsePosition pos(0);
+    icu::Formattable result;
+    icu::ParsePosition pos(0);
     fmt->parse(text.impl(), result, pos);
     if (pos.getIndex() == 0) {
         return -1;
@@ -222,10 +222,10 @@ SPL::int32 parseNumber(SPL::int64& number, SPL::rstring const& text, SPL::int32 
 SPL::int32 parseNumber(SPL::float64& number, SPL::ustring const& text)
 {
     UErrorCode status = U_ZERO_ERROR;
-    auto_ptr<NumberFormat> fmt(NumberFormat::createInstance(status));
+    auto_ptr<icu::NumberFormat> fmt(icu::NumberFormat::createInstance(status));
     assert(U_SUCCESS(status));
-    Formattable result;
-    ParsePosition pos(0);
+    icu::Formattable result;
+    icu::ParsePosition pos(0);
     fmt->parse(text.impl(), result, pos);
     if (pos.getIndex() == 0) {
         return -1;
@@ -628,7 +628,7 @@ SPL::boolean evalPredicate(const SPL::rstring& splExpr, const Tuple& tuple, SPL:
     // tuple that comes to an operator. We cache the results of FilterExpression::fromString()
     // and FilterClause::create() because the difference in performance is close to 30x for
     // what we assume is a common use.
-    typedef std::tr1::unordered_map<SPL::rstring, Filter::FilterClause*> ExpressionCache;
+    typedef std::unordered_map<SPL::rstring, Filter::FilterClause*> ExpressionCache;
     static __thread ExpressionCache* expCache = NULL;
     if (expCache == NULL) {
         expCache = new ExpressionCache;
@@ -929,7 +929,7 @@ SPL::int32 setOutputPortExportProperties(const List& properties, uint32 port)
     }
 
     // detect name clashes
-    tr1::unordered_set<rstring> names;
+    std::unordered_set<rstring> names;
 
     // Walk the list
     ConstListIterator it = properties.getBeginIterator();
@@ -2952,7 +2952,7 @@ class QueryCache
 
   private:
     typedef std::list<XQQuery*> UseOrderedXQQueries;
-    typedef std::tr1::unordered_map<ustring, UseOrderedXQQueries::iterator> QueryMap;
+    typedef std::unordered_map<ustring, UseOrderedXQQueries::iterator> QueryMap;
 
     UseOrderedXQQueries _queryList;
     QueryMap _queries;

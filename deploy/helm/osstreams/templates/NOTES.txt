@@ -1,0 +1,28 @@
+OSStreams instance operator {{ .Chart.AppVersion }} is installed in namespace {{ .Release.Namespace }}.
+It runs the Streams jobs (kind: Job, apiVersion: streams.ibm.com/v1) of this
+namespace. Their processing elements run {{ include "osstreams.image" (dict "root" . "override" .Values.processingElements.image) }}.
+
+1. Wait for the controller:
+
+   kubectl -n {{ .Release.Namespace }} rollout status deployment/{{ include "osstreams.fullname" . }}
+
+2. Put an application bundle in the repository (or give its URL in the job's
+   spec.bundle.url):
+
+   kubectl -n {{ .Release.Namespace }} exec -i deployment/{{ include "osstreams.fullname" . }} -c repository -- \
+     redis-cli -x HSET apps MyApp.sab < output/MyApp.sab
+
+3. Submit it:
+
+   kubectl -n {{ .Release.Namespace }} apply -f - <<'JOB'
+   apiVersion: streams.ibm.com/v1
+   kind: Job
+   metadata:
+     name: myapp
+   spec:
+     bundle:
+       name: MyApp.sab
+   JOB
+   kubectl -n {{ .Release.Namespace }} get streamsjobs,streamspes,pods
+
+See docs/modernization/KUBERNETES.md in the OSStreams sources.

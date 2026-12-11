@@ -38,7 +38,6 @@
 #include <iostream>
 
 using namespace std;
-using namespace std::tr1;
 using namespace SPL;
 using namespace Enumeration_;
 using namespace Tuple_;

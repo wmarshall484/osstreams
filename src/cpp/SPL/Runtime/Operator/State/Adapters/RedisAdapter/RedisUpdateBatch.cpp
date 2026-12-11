@@ -294,7 +294,7 @@ void RedisUpdateBatch::cleanup()
     }
     cmds_.clear();
     cmdSetInfo_.clear();
-    for (std::tr1::unordered_map<RedisServer*, RedisAsyncConnection*>::iterator it =
+    for (std::unordered_map<RedisServer*, RedisAsyncConnection*>::iterator it =
            connections_.begin();
          it != connections_.end(); ++it) {
         delete it->second;

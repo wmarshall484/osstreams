@@ -58,7 +58,7 @@ class DLL_PUBLIC ObjectStorageDataStoreAdapter : public DataStoreAdapter
 
     /// @copydoc DataStoreAdapter#getDataStoreEntryNames()
     void getDataStoreEntryNames(const std::string& prefix,
-                                std::tr1::unordered_set<std::string>& names);
+                                std::unordered_set<std::string>& names);
 
     /// @copydoc DataStoreAdapter#removeDataStoreEntries()
     void removeDataStoreEntries(const std::string& prefix);

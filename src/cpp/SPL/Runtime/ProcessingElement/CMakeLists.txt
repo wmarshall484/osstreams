@@ -19,7 +19,7 @@ set(CMAKE_POSITION_INDEPENDENT_CODE 1)
 file(GLOB SOURCES RELATIVE ${CMAKE_CURRENT_SOURCE_DIR} *.cpp *.h)
 
 add_format_target(spl_runtime_pe_format SOURCES)
-add_lint_target(spl_runtime_pe_lint gnu++03 SOURCES)
+add_lint_target(spl_runtime_pe_lint gnu++17 SOURCES)
 
 set(NRGDB_SOURCES PEInit.cpp)
 add_library(spl_runtime_pe_nrgdb OBJECT ${NRGDB_SOURCES})

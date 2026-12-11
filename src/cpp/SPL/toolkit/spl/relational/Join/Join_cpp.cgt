@@ -207,7 +207,7 @@ void MY_OPERATOR::evictLHS (WindowLHSTupleType & tuple)
 {
     <%if ($algorithm eq "outer" || $algorithm eq "leftOuter") {%>
         // Did it match?
-        std::tr1::unordered_set<WindowLHSTupleType>::iterator it = _MatchedLHS.find(tuple);
+        std::unordered_set<WindowLHSTupleType>::iterator it = _MatchedLHS.find(tuple);
         if (it != _MatchedLHS.end())
             _MatchedLHS.erase(it);
         else {
@@ -273,7 +273,7 @@ void MY_OPERATOR::evictRHS (WindowRHSTupleType & tuple)
 {
     <%if ($algorithm eq "outer" || $algorithm eq "rightOuter") {%>
         // Did it match?
-        std::tr1::unordered_set<WindowRHSTupleType>::iterator it = _MatchedRHS.find(tuple);
+        std::unordered_set<WindowRHSTupleType>::iterator it = _MatchedRHS.find(tuple);
         if (it != _MatchedRHS.end())
             _MatchedRHS.erase(it);
         else {
@@ -712,14 +712,14 @@ void MY_OPERATOR::deserialize (SPL::Checkpoint & ckpt, std::deque<T> & value, st
 
 
 template <typename T>
-void MY_OPERATOR::serialize (SPL::Checkpoint & ckpt, std::deque<T> const & value, std::tr1::unordered_map<T, uint64_t> const & tupleMap) {
+void MY_OPERATOR::serialize (SPL::Checkpoint & ckpt, std::deque<T> const & value, std::unordered_map<T, uint64_t> const & tupleMap) {
     typename std::deque<T>::size_type size = value.size();;
     ckpt << size;
     for (typename std::deque<T>::const_iterator valueIt = value.begin();
          valueIt != value.end();
          ++valueIt) {
 
-        typename std::tr1::unordered_map<T, uint64_t>::const_iterator found = tupleMap.find(*valueIt);
+        typename std::unordered_map<T, uint64_t>::const_iterator found = tupleMap.find(*valueIt);
 	if (found == tupleMap.end()) {
 	  throw std::out_of_range("Value not found in Join::serialize");
 	}
@@ -728,7 +728,7 @@ void MY_OPERATOR::serialize (SPL::Checkpoint & ckpt, std::deque<T> const & value
 }
 
 template <typename Key, typename Value, typename T>
-void MY_OPERATOR::deserialize (SPL::Checkpoint & ckpt, std::tr1::unordered_map<Key, Value> & map, std::vector<T> const & tupleVector) {
+void MY_OPERATOR::deserialize (SPL::Checkpoint & ckpt, std::unordered_map<Key, Value> & map, std::vector<T> const & tupleVector) {
     map.clear ();
     typename Value::size_type size = 0;
     ckpt >> size;
@@ -742,9 +742,9 @@ void MY_OPERATOR::deserialize (SPL::Checkpoint & ckpt, std::tr1::unordered_map<K
 }
 
 template <typename Key, typename Value, typename T>
-void MY_OPERATOR::serialize (SPL::Checkpoint & ckpt, std::tr1::unordered_map<Key, Value> const & map, std::tr1::unordered_map<T, uint64_t> const & tupleMap) {
+void MY_OPERATOR::serialize (SPL::Checkpoint & ckpt, std::unordered_map<Key, Value> const & map, std::unordered_map<T, uint64_t> const & tupleMap) {
     ckpt << map.size();
-    for (typename std::tr1::unordered_map<Key, Value>::const_iterator it = map.begin();
+    for (typename std::unordered_map<Key, Value>::const_iterator it = map.begin();
          it != map.end();
          ++it) {
         Key key = it->first;
@@ -755,10 +755,10 @@ void MY_OPERATOR::serialize (SPL::Checkpoint & ckpt, std::tr1::unordered_map<Key
 }
 
 template <typename T>
-void MY_OPERATOR::deserializeMatches (SPL::Checkpoint& ckpt, std::tr1::unordered_set<T> & matches, std::vector<T> const & tupleVector) {
-    typename std::tr1::unordered_set<T>::size_type size = 0;
+void MY_OPERATOR::deserializeMatches (SPL::Checkpoint& ckpt, std::unordered_set<T> & matches, std::vector<T> const & tupleVector) {
+    typename std::unordered_set<T>::size_type size = 0;
     ckpt >> size;
-    for (typename std::tr1::unordered_set<T>::size_type index = 0; index != size; ++index) {
+    for (typename std::unordered_set<T>::size_type index = 0; index != size; ++index) {
         uint64_t tupleIndex = 0;
         ckpt >> tupleIndex;
         T const & tuple = tupleVector.at(tupleIndex);
@@ -767,10 +767,10 @@ void MY_OPERATOR::deserializeMatches (SPL::Checkpoint& ckpt, std::tr1::unordered
 }
 
 template <typename T>
-void MY_OPERATOR::serializeMatches (SPL::Checkpoint& ckpt, std::tr1::unordered_set<T> const & matches, std::tr1::unordered_map<T, uint64_t> const & tupleMap) {
+void MY_OPERATOR::serializeMatches (SPL::Checkpoint& ckpt, std::unordered_set<T> const & matches, std::unordered_map<T, uint64_t> const & tupleMap) {
     ckpt << matches.size();
-    for (typename std::tr1::unordered_set<T>::const_iterator matchIt = matches.begin(); matchIt != matches.end(); ++matchIt) {
-        typename std::tr1::unordered_map<T, uint64_t>::const_iterator tuple = tupleMap.find(*matchIt);
+    for (typename std::unordered_set<T>::const_iterator matchIt = matches.begin(); matchIt != matches.end(); ++matchIt) {
+        typename std::unordered_map<T, uint64_t>::const_iterator tuple = tupleMap.find(*matchIt);
         if (tuple == tupleMap.end()) {
             throw std::out_of_range("Value not found in Join::serializeMatches");
         }
@@ -779,7 +779,7 @@ void MY_OPERATOR::serializeMatches (SPL::Checkpoint& ckpt, std::tr1::unordered_s
 }
 
 template<typename T, typename G, typename D, typename S>
-void MY_OPERATOR::populateTupleMap (SPL::Window<T,G,D,S> & window, std::tr1::unordered_map<T, uint64_t> & tupleMap) {
+void MY_OPERATOR::populateTupleMap (SPL::Window<T,G,D,S> & window, std::unordered_map<T, uint64_t> & tupleMap) {
     SPL::AutoWindowDataAcquirer<T,G,D,S> dataAcquirer(window);
     typename SPL::Window<T,G,D,S>::StorageType const & storage = dataAcquirer.getWindowStorage();
 

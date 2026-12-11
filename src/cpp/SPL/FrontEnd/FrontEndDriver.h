@@ -42,7 +42,7 @@ class UsedSPLFunctions;
 class DLL_PUBLIC FrontEndDriver : public Singleton<FrontEndDriver>
 {
   public:
-    typedef std::tr1::unordered_map<std::string, RootTyp const*> TypeMap;
+    typedef std::unordered_map<std::string, RootTyp const*> TypeMap;
 
     /// Constructor
     FrontEndDriver();

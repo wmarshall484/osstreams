@@ -115,7 +115,7 @@ void MakeToolkit::mySigIntHandler(int /*signum*/)
         return;
     ostringstream ostr;
     ostr << "\n" << SPL_CORE_INTERRUPTED << "\n";
-    async_safe_printf(1, ostr.str().c_str());
+    async_safe_printf(1, "%s", ostr.str().c_str());
     exit(EXIT_FAILURE);
 }
 
@@ -557,38 +557,30 @@ static bf::path getJavaLibPath(CompilerConfiguration& config)
 {
     // Always use the internal java for indexing purposes.
     bf::path result = config.getStringValue(CompilerConfiguration::JavaHome);
-    result /= "jre/lib";
-    bf::directory_iterator dir_end;
-    for (bf::directory_iterator iArch(result); iArch != dir_end; iArch++) {
-        bf::path arch = *iArch;
-        if (bf::is_directory(arch)) {
-            for (bf::directory_iterator iVmType(arch); iVmType != dir_end; iVmType++) {
-                bf::path vmType = *iVmType;
-                if (vmType.leaf() == "j9vm" || vmType.leaf() == "server") {
-                    result = vmType;
-                    goto archLoopDone;
-                }
-            }
-        }
+    // Java 9 and later: $JAVA_HOME/lib/server (HotSpot) or $JAVA_HOME/lib/j9vm
+    // (OpenJ9). Java 8 had jre/lib/<arch>/<vm>.
+    result /= "lib";
+    if (!bf::exists(result / "server/libjvm.so") && bf::exists(result / "j9vm/libjvm.so")) {
+        return result / "j9vm/libjvm.so";
     }
-archLoopDone:
-    result /= "libjvm.so";
-    return result;
+    return result / "server/libjvm.so";
 }
 
 void MakeToolkit::runJavaIndexer(const bf::path& tkdir)
 {
     JavaVMInitArgs vm_args;
     vm_args.version = JNI_VERSION_1_4;
-    vm_args.nOptions = 2;
+    vm_args.nOptions = 3;
     vm_args.ignoreUnrecognized = JNI_TRUE;
 
-    auto_ptr<JavaVMOption> options(new JavaVMOption[vm_args.nOptions]);
+    boost::scoped_array<JavaVMOption> options(new JavaVMOption[vm_args.nOptions]);
     JavaVMOption* pOption = options.get();
     std::string classPath = std::string("-Djava.class.path=") + getJavaClassPath(*_config.get());
     pOption->optionString = (char*)classPath.c_str();
     ++pOption;
-    pOption->optionString = (char*)"-Dcom.ibm.tools.attach.enable=no";
+    pOption->optionString = (char*)"-Dcom.ibm.tools.attach.enable=no"; // J9/OpenJ9
+    ++pOption;
+    pOption->optionString = (char*)"-XX:+DisableAttachMechanism"; // HotSpot
     ++pOption;
 
     vm_args.options = options.get();

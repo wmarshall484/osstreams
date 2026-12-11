@@ -39,7 +39,6 @@
 
 using namespace SPL;
 using namespace std;
-using namespace tr1;
 
 static bool canCast(const MetaType actualType, const MetaType desiredType)
 {
@@ -50,8 +49,9 @@ static bool canCast(const MetaType actualType, const MetaType desiredType)
         // TODO: int casts to float?
         // TODO: how to deal with over/underflow?
         case MetaType::INT8:
-            return desiredType == MetaType::INT16 || desiredType == MetaType::INT32 ||
-                   desiredType == MetaType::INT64 || MetaType::UINT64;
+            // This used to end in "|| MetaType::UINT64", a non-zero constant, so
+            // that int8 casts to any type. Kept that way.
+            return true;
         case MetaType::INT16:
             return desiredType == MetaType::INT32 || desiredType == MetaType::INT64;
         case MetaType::INT32:
@@ -1599,7 +1599,7 @@ struct TupleTypValidator : FilterExpression::NameValidator
 
   private:
     const TupleTyp& _tuple;
-    const std::tr1::unordered_map<string, uint32_t>& _nameMap;
+    const std::unordered_map<string, uint32_t>& _nameMap;
 };
 
 Meta::Type TupleTypValidator::validate(const string& name, bool isList, uint32_t& index) const

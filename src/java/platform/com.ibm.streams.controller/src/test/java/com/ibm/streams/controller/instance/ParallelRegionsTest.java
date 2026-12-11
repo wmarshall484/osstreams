@@ -23,6 +23,7 @@ import com.ibm.streams.controller.crds.jobs.Job;
 import com.ibm.streams.controller.crds.prs.ParallelRegion;
 import com.ibm.streams.controller.instance.utils.JobUtils;
 import com.ibm.streams.mock.instance.MockResource;
+import io.fabric8.kubernetes.client.dsl.NonDeletingOperation;
 import java.math.BigInteger;
 import java.util.AbstractMap;
 import java.util.HashMap;
@@ -31,7 +32,6 @@ import java.util.Optional;
 import java.util.Properties;
 import java.util.stream.Collectors;
 import java.util.stream.IntStream;
-import lombok.var;
 import org.junit.Assert;
 import org.junit.Rule;
 import org.junit.Test;
@@ -56,7 +56,7 @@ public class ParallelRegionsTest {
         };
 
     Job job = JobUtils.makeJob(jobName, JobUtils.parallelSab, 1, props);
-    mock.getJobClient().createOrReplace(job);
+    mock.getJobClient().resource(job).createOr(NonDeletingOperation::update);
     mock.assertJobSubmitted(jobName, TIMEOUT);
     mock.assertParallelRegionSize(3);
     /*
@@ -80,7 +80,7 @@ public class ParallelRegionsTest {
           }
         };
     Job job = JobUtils.makeJob(jobName, JobUtils.parallelSab, 20, new Properties(), widths);
-    mock.getJobClient().createOrReplace(job);
+    mock.getJobClient().resource(job).createOr(NonDeletingOperation::update);
     mock.assertJobSubmitted(jobName, TIMEOUT);
     mock.assertPeSize(20);
     mock.assertPodSize(20);
@@ -102,7 +102,7 @@ public class ParallelRegionsTest {
           }
         };
     Job job = JobUtils.makeJob(jobName, JobUtils.parallelSab, 15, new Properties(), widths);
-    mock.getJobClient().createOrReplace(job);
+    mock.getJobClient().resource(job).createOr(NonDeletingOperation::update);
     mock.assertJobSubmitted(jobName, TIMEOUT);
     mock.assertPeSize(15);
     mock.assertPodSize(15);
@@ -128,7 +128,7 @@ public class ParallelRegionsTest {
           }
         };
     Job job = JobUtils.makeJob(jobName, JobUtils.parallelSab, 1, props, widths);
-    mock.getJobClient().createOrReplace(job);
+    mock.getJobClient().resource(job).createOr(NonDeletingOperation::update);
     mock.assertJobSubmitted(jobName, TIMEOUT);
     mock.assertParallelRegionSize(3);
     mock.assertParallelRegionWidth(jobName, "Result.Region1", 3);
@@ -140,7 +140,7 @@ public class ParallelRegionsTest {
   public void parallelRegionDynamicWidthIncreaseOnePe() {
     final String jobName = "dynamicWidthIncreaseOnePe";
     Job job = JobUtils.makeJob(jobName, JobUtils.parallelSab, 1);
-    mock.getJobClient().createOrReplace(job);
+    mock.getJobClient().resource(job).createOr(NonDeletingOperation::update);
     mock.assertJobSubmitted(jobName, BigInteger.ZERO, TIMEOUT);
     mock.assertJobSize(1);
     mock.assertPeSize(1);
@@ -237,7 +237,7 @@ public class ParallelRegionsTest {
      * Initial job submission.
      */
     Job job = JobUtils.makeJobLegacy(jobName, JobUtils.parallelSab, widths);
-    mock.getJobClient().createOrReplace(job);
+    mock.getJobClient().resource(job).createOr(NonDeletingOperation::update);
     mock.assertJobSubmitted(jobName, BigInteger.ZERO, TIMEOUT);
     mock.assertJobSize(1);
     mock.assertPeSize(region1 + region2 + region3 + source + sink);
@@ -332,7 +332,7 @@ public class ParallelRegionsTest {
     final int source = 1;
     final int sink = 1;
     Job job = JobUtils.makeJobLegacy(jobName, JobUtils.parallelSab);
-    mock.getJobClient().createOrReplace(job);
+    mock.getJobClient().resource(job).createOr(NonDeletingOperation::update);
 
     BigInteger jobId = BigInteger.ZERO;
     mock.assertJobSubmitted(jobName, jobId, TIMEOUT);
@@ -405,7 +405,7 @@ public class ParallelRegionsTest {
      * Initial job submission.
      */
     Job job = JobUtils.makeJobLegacy(jobName, JobUtils.parallelSab, widths);
-    mock.getJobClient().createOrReplace(job);
+    mock.getJobClient().resource(job).createOr(NonDeletingOperation::update);
     mock.assertJobSubmitted(jobName, BigInteger.ZERO, TIMEOUT);
     mock.assertJobSize(1);
     mock.assertPeSize(region1 + region2 + region3 + source + sink);

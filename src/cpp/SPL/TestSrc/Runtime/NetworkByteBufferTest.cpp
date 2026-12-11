@@ -29,7 +29,6 @@
 
 using namespace icu;
 using namespace std;
-using namespace std::tr1;
 
 UTILS_NAMESPACE_USE
 using namespace SPL;
@@ -178,7 +177,7 @@ class netbuftest : public DistilleryApplication
         cout << endl;
         NetworkByteBuffer tmp5;
         char char_val = 'A', char_val_r;
-        UChar UChar_val = 4, UChar_val_r;
+        uint16_t UChar_val = 4, UChar_val_r; // UChar was uint16_t before ICU 59
         bool bool_val = true, bool_val_r;
         int8_t int8_t_val = -10, int8_t_val_r;
         int16_t int16_t_val = -40, int16_t_val_r;

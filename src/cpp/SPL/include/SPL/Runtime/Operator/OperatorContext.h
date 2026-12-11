@@ -26,7 +26,7 @@
 #endif /*DOXYGEN_SKIP_FOR_USERS*/
 
 #include <stdint.h>
-#include <tr1/unordered_map>
+#include <unordered_map>
 #include <SPL/Runtime/Operator/State/StateHandler.h>
 #include <SPL/Runtime/Operator/OptionalContext.h>
 

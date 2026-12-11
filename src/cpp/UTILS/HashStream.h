@@ -28,12 +28,14 @@ UTILS_NAMESPACE_BEGIN
 class HashStream
 {
   protected:
-    EVP_MD_CTX _mdctx;
+    EVP_MD_CTX* _mdctx; // opaque since OpenSSL 1.1
 
   public:
     HashStream(const std::string& algo);
     HashStream(const EVP_MD* md);
     virtual ~HashStream();
+    HashStream(const HashStream&) = delete;
+    HashStream& operator=(const HashStream&) = delete;
 
     virtual void add(const void* d, size_t cnt);
     virtual std::string toString();

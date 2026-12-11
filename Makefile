@@ -23,76 +23,101 @@ DOCKER_REGISTRY ?= docker.io
 
 IMAGE_BUILD = $(shell echo "$(BUILD_TYPE)" | tr '[:upper:]' '[:lower:]')
 
-.PHONY: all info platform runtime test format lint image clean
+#
+# Builder container settings, used by every target that runs in the builder.
+#
+#  BUILDER_IMAGE    image the build runs in. Default: MODERN_BUILDER_IMAGE,
+#                   the Ubuntu 24.04 / gcc 13 / Java 17 toolchain. The legacy
+#                   CentOS 7 / gcc 4.8 toolchain image, LEGACY_BUILDER_IMAGE,
+#                   stays selectable: make BUILDER_IMAGE=<legacy image> ...
+#  DOCKER_RUN_ARGS  extra `docker run` arguments: proxy variables, extra mounts,
+#                   `--network host`, ... Quote values that contain spaces, e.g.
+#                   DOCKER_RUN_ARGS='-e JAVA_TOOL_OPTIONS="-Da=1 -Db=2"'.
+#                   Newlines are allowed; whitespace runs collapse to a space.
+#  DOCKER_TTY       terminal flags for `docker run`: `-it` when stdin is a
+#                   terminal, empty otherwise (CI, pipes, cron).
+#  AS_UID, AS_GID   identity the build runs as (default: the caller). The
+#                   image's `doas` maps it to a `builder` user so that files in
+#                   the source tree stay owned by the caller; uid 0 runs the
+#                   command directly as root instead.
+#  M2_DIR           host Maven cache shared with the container.
+#  CMD              shell command line run by the `shell` target.
+#
+MODERN_BUILDER_IMAGE := $(DOCKER_REGISTRY)/$(DOCKER_NAMESPACE)/streams-builder-modern:7.$(shell uname -m)
+LEGACY_BUILDER_IMAGE := $(DOCKER_REGISTRY)/$(DOCKER_NAMESPACE)/streams-builder:6.$(shell uname -m)
+BUILDER_IMAGE ?= $(MODERN_BUILDER_IMAGE)
+DOCKER_RUN_ARGS ?=
+DOCKER_TTY ?= $(shell test -t 0 && echo -it)
+AS_UID ?= $(shell id -u)
+AS_GID ?= $(shell id -g)
+M2_DIR ?= $(HOME)/.m2
+
+ifeq ($(AS_UID),0)
+BUILDER_HOME := /root
+BUILDER_ENTRY := bash -c
+else
+BUILDER_HOME := /home/builder
+BUILDER_ENTRY = doas $(AS_UID) $(AS_GID) $(PWD)
+endif
+
+# Variables passed to the in-container make. NPROC is only passed when set
+# explicitly so that the container's defaults (Maven test fork count) are kept.
+BUILD_ARGS := BUILD_TYPE=$(BUILD_TYPE)
+ifneq ($(origin NPROC),file)
+BUILD_ARGS += NPROC=$(NPROC)
+endif
+
+# Quote $(1) as a single shell word.
+shell_quote = '$(subst ','\'',$(1))'
+
+# $(call in_builder,COMMAND LINE): run a shell command line in the builder
+# container, from the source tree, with the in-container targets selected.
+in_builder = docker run --rm $(DOCKER_TTY) \
+	-e DOCKER=1 -e SOURCE_PATH=$(PWD) -w $(PWD) \
+	-v $(PWD):$(PWD):rw \
+	-v $(M2_DIR):$(BUILDER_HOME)/.m2:rw \
+	$(strip $(DOCKER_RUN_ARGS)) \
+	$(BUILDER_IMAGE) $(BUILDER_ENTRY) $(call shell_quote,$(1))
+
+BUILDER_TARGETS := platform platform-test runtime runtime-doc runtime-test format lint
+
+.PHONY: all info prepare builder builder-legacy $(BUILDER_TARGETS) shell \
+	interactive clean test image
 
 all: info platform runtime
 
+# Build the modern builder image locally (push it with
+# `make -C docker builder-modern-push`).
 builder:
+	@make -C docker \
+		DOCKER_NAMESPACE=$(DOCKER_NAMESPACE) \
+		DOCKER_REGISTRY=$(DOCKER_REGISTRY) \
+		builder-modern
+
+# Build the legacy builder image and the package images it is made of, and
+# push them all.
+builder-legacy:
 	@make -C docker builder
 
 info:
 	@echo "Building using ${NPROC} processors"
 
 prepare:
-	@([ ! -d $(HOME)/.m2 ] && mkdir -p $(HOME)/.m2) || true
+	@mkdir -p $(M2_DIR)
 
 ifeq ($(DOCKER),)
 
-platform: prepare
-	@docker run -it --rm \
-		-v $(PWD):$(PWD):rw \
-		-v $(HOME)/.m2:/home/builder/.m2:rw \
-		$(DOCKER_REGISTRY)/$(DOCKER_NAMESPACE)/streams-builder:6.$(shell uname -m) \
-		doas $(shell id -u) $(shell id -g) $(PWD) \
-	  make platform
+$(BUILDER_TARGETS): prepare
+	@$(call in_builder,make $(BUILD_ARGS) $@)
 
-platform-test: prepare
-	@docker run -it --rm \
-		-v $(PWD):$(PWD):rw \
-		-v $(HOME)/.m2:/home/builder/.m2:rw \
-		$(DOCKER_REGISTRY)/$(DOCKER_NAMESPACE)/streams-builder:6.$(shell uname -m) \
-		doas $(shell id -u) $(shell id -g) $(PWD) \
-		make platform-test
+# Run CMD in the builder, e.g. `make shell CMD='gcc --version && mvn -v'`;
+# without CMD, open a shell (same as `interactive`). CMD reaches the container
+# shell verbatim, so `$VAR` there refers to the container environment.
+shell: prepare
+	@$(call in_builder,$(or $(value CMD),bash))
 
-runtime: prepare
-	@docker run -it --rm \
-		-v $(PWD):$(PWD):rw \
-		-v $(HOME)/.m2:/home/builder/.m2:rw \
-		$(DOCKER_REGISTRY)/$(DOCKER_NAMESPACE)/streams-builder:6.$(shell uname -m) \
-		doas $(shell id -u) $(shell id -g) $(PWD) \
-		make BUILD_TYPE=$(BUILD_TYPE) runtime
-
-runtime-doc: prepare
-	@docker run -it --rm \
-		-v $(PWD):$(PWD):rw \
-		-v $(HOME)/.m2:/home/builder/.m2:rw \
-		$(DOCKER_REGISTRY)/$(DOCKER_NAMESPACE)/streams-builder:6.$(shell uname -m) \
-		doas $(shell id -u) $(shell id -g) $(PWD) \
-		make BUILD_TYPE=$(BUILD_TYPE) runtime-doc
-
-runtime-test: prepare
-	@docker run -it --rm \
-		-v $(PWD):$(PWD):rw \
-		-v $(HOME)/.m2:/home/builder/.m2:rw \
-		$(DOCKER_REGISTRY)/$(DOCKER_NAMESPACE)/streams-builder:6.$(shell uname -m) \
-		doas $(shell id -u) $(shell id -g) $(PWD) \
-		make BUILD_TYPE=$(BUILD_TYPE) runtime-test
-
-format: prepare
-	@docker run -it --rm \
-		-v $(PWD):$(PWD):rw \
-		-v $(HOME)/.m2:/home/builder/.m2:rw \
-		$(DOCKER_REGISTRY)/$(DOCKER_NAMESPACE)/streams-builder:6.$(shell uname -m) \
-		doas $(shell id -u) $(shell id -g) $(PWD) \
-		make BUILD_TYPE=$(BUILD_TYPE) format
-
-lint: prepare
-	@docker run -it --rm \
-		-v $(PWD):$(PWD):rw \
-		-v $(HOME)/.m2:/home/builder/.m2:rw \
-		$(DOCKER_REGISTRY)/$(DOCKER_NAMESPACE)/streams-builder:6.$(shell uname -m) \
-		doas $(shell id -u) $(shell id -g) $(PWD) \
-		make BUILD_TYPE=$(BUILD_TYPE) lint
+interactive: prepare
+	@$(call in_builder,bash)
 
 else
 
@@ -106,7 +131,7 @@ runtime:
 	@make -C src -f Makefile NPROC=$(NPROC) BUILD_TYPE=$(BUILD_TYPE)
 
 runtime-doc:
-	@make -C src -f Makefile NPROC=$(NPROC) BUILD_TYPE=$(BUILD_TYPE) spl_doc_generate
+	@make -C src -f Makefile NPROC=$(NPROC) BUILD_TYPE=$(BUILD_TYPE) doc
 
 runtime-test:
 	@make -C src -f Makefile BUILD_TYPE=$(BUILD_TYPE) test
@@ -117,75 +142,87 @@ format:
 lint:
 	@make -C src -f Makefile BUILD_TYPE=$(BUILD_TYPE) lint
 
+shell:
+	@bash -c $(call shell_quote,$(or $(value CMD),bash))
+
+interactive:
+	@bash
+
 endif
 
 clean:
 	@rm -rf build
 
 #
-# Docker environment
+# Runtime images, from the install tree of the last `make runtime` (modern
+# toolchain). Built locally; the push targets publish them.
 #
-
-interactive: prepare
-	@docker run -it --rm \
-		-v $(PWD):$(PWD):rw \
-		-v $(HOME)/.m2:/home/builder/.m2:rw \
-		$(DOCKER_REGISTRY)/$(DOCKER_NAMESPACE)/streams-builder:6.$(shell uname -m) \
-		doas $(shell id -u) $(shell id -g) $(PWD) bash
-
+#  runtime-image-*         streams-runtime:7.<arch>.<build type>: what the
+#                          Kubernetes controller and processing elements run
+#                          (deploy/helm/osstreams)
+#  runtime-modern-image-*  streams-runtime-modern:7.<arch>.<build type>: the
+#                          runtime and the SPL compiler (sc)
 #
-# Image build
+# The legacy (CentOS 7) runtime image is `make -C docker runtime`.
+#
+# DOCKER_BUILD_ARGS passes extra `docker build` arguments, e.g. --network host.
 #
 
 runtime-image-build:
 	@make -C docker \
 		DOCKER_NAMESPACE=$(DOCKER_NAMESPACE) \
 		DOCKER_REGISTRY=$(DOCKER_REGISTRY) \
-		runtime-img-build
+		BUILD_TYPE=$(BUILD_TYPE) \
+		runtime-k8s
 
 image-build: runtime-image-build
-
-#
-# Image push
-#
 
 runtime-image-push:
 	@make -C docker \
 		DOCKER_NAMESPACE=$(DOCKER_NAMESPACE) \
 		DOCKER_REGISTRY=$(DOCKER_REGISTRY) \
-		runtime-img-push
+		BUILD_TYPE=$(BUILD_TYPE) \
+		runtime-k8s-push
 
 image-push: runtime-image-push
 
+runtime-modern-image-build:
+	@make -C docker \
+		DOCKER_NAMESPACE=$(DOCKER_NAMESPACE) \
+		DOCKER_REGISTRY=$(DOCKER_REGISTRY) \
+		BUILD_TYPE=$(BUILD_TYPE) \
+		runtime-modern
+
+runtime-modern-image-push:
+	@make -C docker \
+		DOCKER_NAMESPACE=$(DOCKER_NAMESPACE) \
+		DOCKER_REGISTRY=$(DOCKER_REGISTRY) \
+		BUILD_TYPE=$(BUILD_TYPE) \
+		runtime-modern-push
+
 #
-# Image manifest build - x86 only (for testing)
+# Multi-architecture manifest of the runtime image, streams-runtime:7.<build
+# type>, the controller's default processing element image when
+# STREAMS_RUNTIME_IMAGE is not set. Push the per-architecture images first.
 #
 
 runtime-manifest-build-x86:
 	@docker manifest create --amend --insecure \
-		$(DOCKER_REGISTRY)/$(DOCKER_NAMESPACE)/streams-runtime:6.${IMAGE_BUILD} \
-		$(DOCKER_REGISTRY)/$(DOCKER_NAMESPACE)/streams-runtime:6.x86_64.${IMAGE_BUILD}
+		$(DOCKER_REGISTRY)/$(DOCKER_NAMESPACE)/streams-runtime:7.${IMAGE_BUILD} \
+		$(DOCKER_REGISTRY)/$(DOCKER_NAMESPACE)/streams-runtime:7.x86_64.${IMAGE_BUILD}
 
 manifest-build-x86: runtime-manifest-build-x86
 
-#
-# Image manifest build - x86 and POWER
-#
-
 runtime-manifest-build:
 	@docker manifest create --amend --insecure \
-		$(DOCKER_REGISTRY)/$(DOCKER_NAMESPACE)/streams-runtime:6.${IMAGE_BUILD} \
-		$(DOCKER_REGISTRY)/$(DOCKER_NAMESPACE)/streams-runtime:6.ppc64le.${IMAGE_BUILD} \
-		$(DOCKER_REGISTRY)/$(DOCKER_NAMESPACE)/streams-runtime:6.x86_64.${IMAGE_BUILD}
+		$(DOCKER_REGISTRY)/$(DOCKER_NAMESPACE)/streams-runtime:7.${IMAGE_BUILD} \
+		$(DOCKER_REGISTRY)/$(DOCKER_NAMESPACE)/streams-runtime:7.ppc64le.${IMAGE_BUILD} \
+		$(DOCKER_REGISTRY)/$(DOCKER_NAMESPACE)/streams-runtime:7.x86_64.${IMAGE_BUILD}
 
 manifest-build: runtime-manifest-build
 
-#
-# Image manifest push
-#
-
 runtime-manifest-push:
 	@docker manifest push --purge --insecure \
-		$(DOCKER_REGISTRY)/$(DOCKER_NAMESPACE)/streams-runtime:6.${IMAGE_BUILD}
+		$(DOCKER_REGISTRY)/$(DOCKER_NAMESPACE)/streams-runtime:7.${IMAGE_BUILD}
 
 manifest-push: runtime-manifest-push

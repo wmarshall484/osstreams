@@ -54,7 +54,6 @@ struct ProvisionedLibrary
 };
 
 namespace std {
-namespace tr1 {
 template<>
 struct hash<SPL::ProvisionedLibrary>
 {
@@ -64,7 +63,6 @@ struct hash<SPL::ProvisionedLibrary>
         return myhash(pl._description + pl._name + pl._version);
     }
 };
-}
 }
 
 namespace SPL {
@@ -109,30 +107,30 @@ class FunctionInformation
 
     /// Return the provisioned libraries
     /// @return set of provisioned libs
-    const std::tr1::unordered_set<ProvisionedLibrary>& getProvisionedLibs() const
+    const std::unordered_set<ProvisionedLibrary>& getProvisionedLibs() const
     {
         return _fcnProvs;
     }
 
     /// Compute include names from types
     /// @param types set of types referenced by fcns
-    void typeIncludes(const std::tr1::unordered_set<const RootTyp*>& types);
+    void typeIncludes(const std::unordered_set<const RootTyp*>& types);
 
     /// Return the includes generated from types
     /// @return collected set of type includes
-    const std::tr1::unordered_set<std::string>& typeIncludes() const { return _typeIncludes; }
+    const std::unordered_set<std::string>& typeIncludes() const { return _typeIncludes; }
 
     /// Compute include names from functions
     /// @param fcns set of functions being called
-    void functionIncludes(const std::tr1::unordered_set<const FunctionHeadSym*>& fcns);
+    void functionIncludes(const std::unordered_set<const FunctionHeadSym*>& fcns);
 
     /// Return the includes generated from functions
     /// @return collected set of function includes
-    const std::tr1::unordered_set<std::string>& functionIncludes() const { return _fcnIncludes; }
+    const std::unordered_set<std::string>& functionIncludes() const { return _fcnIncludes; }
 
     /// Return the native file includes generated from functions
     /// @return collected set of native file function includes
-    const std::tr1::unordered_set<std::string>& nativeFunctionIncludes() const
+    const std::unordered_set<std::string>& nativeFunctionIncludes() const
     {
         return _fcnNativeIncludes;
     }
@@ -147,14 +145,14 @@ class FunctionInformation
 
     /// Return the include paths generated from functions
     /// @return collected set of function include paths
-    const std::tr1::unordered_set<std::string>& functionIncludePaths() const
+    const std::unordered_set<std::string>& functionIncludePaths() const
     {
         return _fcnIncludePaths;
     }
 
     /// Return the library paths generated from functions
     /// @return collected set of function library paths
-    const std::tr1::unordered_set<std::string>& functionLibraryPaths() const
+    const std::unordered_set<std::string>& functionLibraryPaths() const
     {
         return _fcnLibPaths;
     }
@@ -167,25 +165,25 @@ class FunctionInformation
     std::string _rootFileName;
 
     //!< includes needed for enums/tuples
-    std::tr1::unordered_set<std::string> _typeIncludes;
+    std::unordered_set<std::string> _typeIncludes;
 
     //!< includes needed for referenced fcns
-    std::tr1::unordered_set<std::string> _fcnIncludes;
+    std::unordered_set<std::string> _fcnIncludes;
 
     //!< includes from native functions needed for referenced fcns
-    std::tr1::unordered_set<std::string> _fcnNativeIncludes;
+    std::unordered_set<std::string> _fcnNativeIncludes;
 
     //!< -I includes for compiling
-    std::tr1::unordered_set<std::string> _fcnIncludePaths;
+    std::unordered_set<std::string> _fcnIncludePaths;
 
     //!< -L libpaths for linking
-    std::tr1::unordered_set<std::string> _fcnLibPaths;
+    std::unordered_set<std::string> _fcnLibPaths;
 
     //!< -l libs for linking
-    std::tr1::unordered_set<std::string> _fcnLibs;
+    std::unordered_set<std::string> _fcnLibs;
 
     //!< Provtool description/name/version
-    std::tr1::unordered_set<ProvisionedLibrary> _fcnProvs;
+    std::unordered_set<ProvisionedLibrary> _fcnProvs;
 };
 };
 

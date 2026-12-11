@@ -858,7 +858,7 @@ BLIST_SPECIALIZATION(boolean)
         size_t hashCode() const
         {
             size_t r = 17;
-            std::tr1::hash<T> hs;
+            SPL::hash<T> hs;
             for (size_type i = 0; i < *usedsz_; ++i) {
                 r = 37 * r + hs(this->operator[](i));
             }
@@ -1253,7 +1253,6 @@ namespace std
 
 // Hashability requirements
 namespace std {
-    namespace tr1 {
         template <class T, int32_t n>
         struct hash<SPL::blist<T,n> >
         {
@@ -1262,7 +1261,6 @@ namespace std {
                 return l.hashCode();
             }
         };
-    }
 }
 #endif /* DOXYGEN_SKIP_FOR_USERS */
 POP_DLL_PUBLIC

@@ -220,6 +220,7 @@ FilterClause& FilterClause::create(FilterExpression& expn)
                     break;
             }
         }
+            [[fallthrough]];
         default:
             // This should be unreachable
             return *new TrueClause;

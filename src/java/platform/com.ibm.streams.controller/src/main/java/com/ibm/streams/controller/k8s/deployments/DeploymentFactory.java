@@ -26,6 +26,7 @@ import static com.ibm.streams.controller.crds.ICustomResourceCommons.STREAMS_SVC
 import static com.ibm.streams.controller.crds.ICustomResourceCommons.STREAMS_SVC_LABEL_KEY;
 
 import com.ibm.streams.controller.crds.cros.ConsistentRegionOperator;
+import com.ibm.streams.controller.k8s.utils.SecurityContexts;
 import com.ibm.streams.controller.utils.CommonEnvironment;
 import io.fabric8.kubernetes.api.model.Container;
 import io.fabric8.kubernetes.api.model.EnvVar;
@@ -41,8 +42,8 @@ import io.fabric8.kubernetes.client.KubernetesClient;
 import java.util.Arrays;
 import java.util.Collections;
 import java.util.HashMap;
+import java.util.Optional;
 import java.util.stream.Collectors;
-import lombok.var;
 
 public class DeploymentFactory {
 
@@ -86,14 +87,13 @@ public class DeploymentFactory {
     /*
      * Build the container definition.
      */
-    var type = env.getBuildType().toLowerCase();
     var c0 = new Container();
     c0.setName("consistent-region-operator");
-    c0.setImage(
-        String.format(
-            "%s/%s/streams-runtime:6.%s", env.getRegistry(), env.getRegistryNameSpace(), type));
-    c0.setImagePullPolicy(cro.getSpec().getImagePullPolicy());
+    c0.setImage(env.getRuntimeImage(env.getBuildType()));
+    c0.setImagePullPolicy(
+        Optional.ofNullable(cro.getSpec().getImagePullPolicy()).orElseGet(env::getImagePullPolicy));
     c0.setEnv(containerEnv);
+    c0.setSecurityContext(SecurityContexts.container());
     c0.setArgs(
         Arrays.asList(
             "java",
@@ -105,6 +105,11 @@ public class DeploymentFactory {
      */
     var spec = new PodSpec();
     spec.setContainers(Collections.singletonList(c0));
+    spec.setSecurityContext(SecurityContexts.pod(false));
+    /*
+     * The operator watches the job's resources: run it as the controller's service account.
+     */
+    env.getServiceAccountName().ifPresent(spec::setServiceAccountName);
     /*
      * Image pull secret.
      */
@@ -184,6 +189,11 @@ public class DeploymentFactory {
     /*
      * Create the pod.
      */
-    client.apps().deployments().inNamespace(cro.getMetadata().getNamespace()).create(dep);
+    client
+        .apps()
+        .deployments()
+        .inNamespace(cro.getMetadata().getNamespace())
+        .resource(dep)
+        .create();
   }
 }

@@ -16,7 +16,6 @@
 
 package com.ibm.streams.controller.crds.prs;
 
-import static com.ibm.streams.controller.crds.ICustomResourceCommons.STREAMS_API_VERSION;
 import static com.ibm.streams.controller.crds.ICustomResourceCommons.STREAMS_APP_LABEL_KEY;
 import static com.ibm.streams.controller.crds.ICustomResourceCommons.STREAMS_APP_LABEL_VALUE;
 import static com.ibm.streams.controller.crds.ICustomResourceCommons.STREAMS_APP_NAME_ANNOTATION_KEY;
@@ -26,18 +25,18 @@ import static com.ibm.streams.controller.crds.ICustomResourceCommons.STREAMS_CRD
 import static com.ibm.streams.controller.crds.ICustomResourceCommons.STREAMS_GENERATION_LABEL_KEY;
 import static com.ibm.streams.controller.crds.ICustomResourceCommons.STREAMS_JOB_LABEL_KEY;
 
+import com.ibm.streams.controller.crds.CustomResourceContexts;
 import com.ibm.streams.controller.crds.jobs.Job;
 import com.ibm.streams.controller.utils.ObjectUtils;
 import io.fabric8.kubernetes.api.model.DeletionPropagation;
 import io.fabric8.kubernetes.api.model.ObjectMeta;
 import io.fabric8.kubernetes.api.model.OwnerReference;
 import io.fabric8.kubernetes.client.KubernetesClient;
+import io.fabric8.kubernetes.client.dsl.NonDeletingOperation;
 import io.fabric8.kubernetes.client.dsl.base.CustomResourceDefinitionContext;
-import io.fabric8.kubernetes.internal.KubernetesDeserializer;
 import java.math.BigInteger;
 import java.util.Collections;
 import java.util.HashMap;
-import lombok.var;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
@@ -55,21 +54,9 @@ public class ParallelRegionFactory {
      */
     this.client = client;
     /*
-     * Pre-register our CRD signature with the embedded JSON deserializer. This is a required step.
-     *
-     * See: fabric8io/kubernetes-client#1099
-     */
-    KubernetesDeserializer.registerCustomKind(
-        STREAMS_API_VERSION, "ParallelRegion", ParallelRegion.class);
-    /*
      * Look for the ParallelRegion CRD.
      */
-    this.context =
-        client.customResourceDefinitions().list().getItems().stream()
-            .filter(e -> e.getMetadata().getName().equals(STREAMS_HOSTPOOL_CRD_NAME))
-            .findFirst()
-            .map(CustomResourceDefinitionContext::fromCrd)
-            .orElseThrow(RuntimeException::new);
+    this.context = CustomResourceContexts.lookup(client, STREAMS_HOSTPOOL_CRD_NAME);
   }
 
   public CustomResourceDefinitionContext getContext() {
@@ -137,29 +124,22 @@ public class ParallelRegionFactory {
      */
     LOGGER.debug("ADD {}", pr.getMetadata().getName());
     client
-        .customResources(
-            context, ParallelRegion.class, ParallelRegionList.class, DoneableParallelRegion.class)
+        .resources(ParallelRegion.class, ParallelRegionList.class)
         .inNamespace(job.getMetadata().getNamespace())
-        .createOrReplace(pr);
+        .resource(pr)
+        .createOr(NonDeletingOperation::update);
   }
 
   public void deleteParallelRegion(ParallelRegion pr) {
     LOGGER.debug("DEL {}", pr.getMetadata().getName());
-    client
-        .customResources(
-            context, ParallelRegion.class, ParallelRegionList.class, DoneableParallelRegion.class)
-        .delete(pr);
+    client.resources(ParallelRegion.class, ParallelRegionList.class).delete(pr);
   }
 
   public void deleteParallelRegions(Job job) {
     /* FIXME(regression) https://github.com/fabric8io/kubernetes-client/issues/2745 */
     var list =
         client
-            .customResources(
-                context,
-                ParallelRegion.class,
-                ParallelRegionList.class,
-                DoneableParallelRegion.class)
+            .resources(ParallelRegion.class, ParallelRegionList.class)
             .inNamespace(job.getMetadata().getNamespace())
             .withLabel(STREAMS_JOB_LABEL_KEY, job.getMetadata().getName())
             .list();
@@ -186,11 +166,7 @@ public class ParallelRegionFactory {
                */
               LOGGER.debug("UPD {}", pr.getMetadata().getName());
               client
-                  .customResources(
-                      context,
-                      ParallelRegion.class,
-                      ParallelRegionList.class,
-                      DoneableParallelRegion.class)
+                  .resources(ParallelRegion.class, ParallelRegionList.class)
                   .inNamespace(pr.getMetadata().getNamespace())
                   .withName(pr.getMetadata().getName())
                   .patch(target);
@@ -216,11 +192,7 @@ public class ParallelRegionFactory {
                */
               LOGGER.debug("UPD {}", pr.getMetadata().getName());
               client
-                  .customResources(
-                      context,
-                      ParallelRegion.class,
-                      ParallelRegionList.class,
-                      DoneableParallelRegion.class)
+                  .resources(ParallelRegion.class, ParallelRegionList.class)
                   .inNamespace(pr.getMetadata().getNamespace())
                   .withName(pr.getMetadata().getName())
                   .patch(target);

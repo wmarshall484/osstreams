@@ -417,7 +417,7 @@ public class V4000SPLLogicalModel extends SPLLogicalModel {
       if (checkpointing != null) {
         Double period = null;
         if (checkpointing.getPeriod() != null) {
-          period = new Double(checkpointing.getPeriod());
+          period = Double.valueOf(checkpointing.getPeriod());
         }
         Checkpointing ckp =
             new Checkpointing(CheckpointPolicy.valueOf(checkpointing.getPolicy().name()), period);

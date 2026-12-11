@@ -60,6 +60,10 @@ class DeltaStarSlidingWindowImpl : public virtual SlidingWindowImpl<T, G, D, S>
         }
     }
 
+    // Keep the insert(Punctuation const&) override visible next to this
+    // helper, which would otherwise hide it.
+    using SlidingWindowImpl<T, G, D, S>::insert;
+
     void insert(DataType& gdata, TupleType const& tuple, PartitionType const& partition)
     {
         // Perform any actions necessary before inserting a tuple
@@ -71,7 +75,7 @@ class DeltaStarSlidingWindowImpl : public virtual SlidingWindowImpl<T, G, D, S>
     }
 
 #ifndef NDEBUG
-    size_t hash() const { return std::tr1::hash<size_t>()(static_cast<size_t>(this->monotonic_)); }
+    size_t hash() const { return std::hash<size_t>()(static_cast<size_t>(this->monotonic_)); }
 #endif
 
   protected:

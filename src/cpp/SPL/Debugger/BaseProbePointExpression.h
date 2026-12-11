@@ -30,8 +30,8 @@ class BaseProbePointExpression
 {
 
   public:
-    typedef std::tr1::unordered_map<std::string, const Meta::BaseType*> ContextDefinition;
-    typedef std::tr1::unordered_map<std::string, ConstValueHandle> ContextEvaluation;
+    typedef std::unordered_map<std::string, const Meta::BaseType*> ContextDefinition;
+    typedef std::unordered_map<std::string, ConstValueHandle> ContextEvaluation;
 
     /// Destructor
     virtual ~BaseProbePointExpression() {}

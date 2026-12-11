@@ -29,7 +29,6 @@ import java.util.Properties;
 import java.util.stream.Collectors;
 import lombok.Getter;
 import lombok.Setter;
-import lombok.var;
 
 @JsonDeserialize
 public class JobSpec implements KubernetesResource {
@@ -53,7 +52,7 @@ public class JobSpec implements KubernetesResource {
   public JobSpec() {
     this.bundle = new BundleSpec();
     this.fusion = new FusionSpec();
-    this.imagePullPolicy = "IfNotPresent";
+    this.imagePullPolicy = null; // the instance default (STREAMS_IMAGE_PULL_POLICY)
     this.parallelRegions = new ArrayList<>();
     this.processingElement = new ProcessingElementSpec();
     this.statistics = new JobStatisticsSpec();
@@ -93,7 +92,8 @@ public class JobSpec implements KubernetesResource {
     this.threadingModel = new ThreadingModelSpec(spec.threadingModel);
     if (spec.resources != null) {
       this.resources =
-          new ResourceRequirements(spec.resources.getLimits(), spec.resources.getRequests());
+          new ResourceRequirements(
+              new ArrayList<>(), spec.resources.getLimits(), spec.resources.getRequests());
     }
   }
 }

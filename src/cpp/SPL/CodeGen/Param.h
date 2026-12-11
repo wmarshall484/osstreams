@@ -85,8 +85,8 @@ class Param
     /// @param types   if non-NULL, named types will be added
     /// @param fcns    if non-NULL, referenced functions will be added
     /// @param inFcns  if true, walk into references functions
-    void collectTypeAndFunctions(std::tr1::unordered_set<const RootTyp*>* types,
-                                 std::tr1::unordered_set<const FunctionHeadSym*>* fcns,
+    void collectTypeAndFunctions(std::unordered_set<const RootTyp*>* types,
+                                 std::unordered_set<const FunctionHeadSym*>* fcns,
                                  bool inFcns) const;
 
   private:
@@ -96,7 +96,7 @@ class Param
     std::string _id;
     const SourceLocation& _loc;
     std::vector<const Expression*>* _expnList;
-    mutable std::tr1::unordered_set<std::string> _simplifiedStrings;
+    mutable std::unordered_set<std::string> _simplifiedStrings;
 };
 }
 #endif // SPL_CODE_GEN_PARAM_H

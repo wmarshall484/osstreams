@@ -1,0 +1,30 @@
+#!/bin/sh
+# SPDX-License-Identifier: Apache-2.0
+
+#
+# with-build-ca COMMAND [ARG...]
+#
+# Run COMMAND trusting an extra CA certificate when the BuildKit secret
+# "build_ca" is mounted (RUN --mount=type=secret,id=build_ca ...). This is for
+# builds behind a TLS-intercepting proxy. The combined bundle lives in a
+# temporary file that is removed before the RUN step ends, so the certificate
+# never lands in an image layer. Without the secret, COMMAND runs unchanged.
+#
+
+set -eu
+
+SECRET=/run/secrets/build_ca
+
+if [ ! -s "${SECRET}" ]; then
+  exec "$@"
+fi
+
+BUNDLE=$(mktemp)
+trap 'rm -f "${BUNDLE}"' EXIT INT TERM
+cat /etc/ssl/certs/ca-certificates.crt "${SECRET}" > "${BUNDLE}"
+
+export CURL_CA_BUNDLE="${BUNDLE}"
+export GIT_SSL_CAINFO="${BUNDLE}"
+export SSL_CERT_FILE="${BUNDLE}"
+
+"$@"

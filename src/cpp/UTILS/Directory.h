@@ -278,6 +278,10 @@ typedef Directory::iterator DirEntryIterator;
 
 DECL_EXCEPTION(UTILS_NAMESPACE, Directory, Utils);
 
+// Namespace-scope declarations of the friend operators defined in the .cpp file
+// with a qualified name.
+std::ostream& operator<<(std::ostream& o, const DirEntry& de);
+
 UTILS_NAMESPACE_END
 
 #endif

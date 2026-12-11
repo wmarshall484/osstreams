@@ -80,23 +80,16 @@ static bf::path getJVMLibDirPath()
     }
 
     APPTRC(L_INFO, "Using Java VM from " << result, SPL_JAVART_DBG);
-    result /= "jre/lib";
-
-    bf::directory_iterator dir_end;
-    for (bf::directory_iterator iArch(result); iArch != dir_end; iArch++) {
-        bf::path arch = *iArch;
-        if (bf::is_directory(arch)) {
-            for (bf::directory_iterator iVmType(arch); iVmType != dir_end; iVmType++) {
-                bf::path vmType = *iVmType;
-                if (vmType.leaf() == "j9vm" || vmType.leaf() == "server") {
-                    result = vmType;
-                    goto archLoopDone;
-                }
-            }
-        }
+    // Java 9 and later: $JAVA_HOME/lib/server (HotSpot) or $JAVA_HOME/lib/j9vm
+    // (OpenJ9). Java 8 had jre/lib/<arch>/<vm>.
+    result /= "lib";
+    if (bf::exists(result / "server/libjvm.so")) {
+        return result / "server";
     }
-archLoopDone:
-    return result;
+    if (bf::exists(result / "j9vm/libjvm.so")) {
+        return result / "j9vm";
+    }
+    return result / "server"; // loading fails with a message naming this path
 }
 
 JVMEnv::JVMEnv(bool doDetach)
@@ -139,10 +132,15 @@ bool JVMEnv::useJvmCache()
 
 bool JVMEnv::isIBMJVM()
 {
+    // IBM J9 / OpenJ9 VMs (which take -Xquickstart and -Xshareclasses) have
+    // $JAVA_HOME/lib/j9vm; HotSpot does not, and its java launcher rejects
+    // those options. Formerly guessed from the JAVA_HOME path.
     std::string javaHome = Distillery::get_environment_variable("JAVA_HOME", "");
-    std::string streamsInstall = Distillery::get_environment_variable("STREAMS_INSTALL", "");
-    return ((Distillery::tolowercase(javaHome).find("ibm") != std::string::npos) ||
-            (streamsInstall.size() > 0 && (javaHome.find(streamsInstall) == 0)));
+    if (javaHome.empty()) {
+        return false;
+    }
+    boost::system::error_code ec;
+    return bf::is_directory(bf::path(javaHome) / "lib/j9vm", ec);
 }
 
 JVMFactory::JVMFactory(string const& streamsInstallPath, vector<string>* const vmargs)
@@ -187,7 +185,7 @@ JavaVM* JVMFactory::launchJVM()
 {
     JavaVMInitArgs vm_args;
     vm_args.version = JNI_VERSION_1_4;
-    vm_args.nOptions = 5 + (javaVMArgs_ == NULL ? 0 : javaVMArgs_->size());
+    vm_args.nOptions = 6 + (javaVMArgs_ == NULL ? 0 : javaVMArgs_->size());
     vm_args.ignoreUnrecognized = JNI_TRUE;
 
     boost::scoped_array<JavaVMOption> options(new JavaVMOption[vm_args.nOptions]);
@@ -200,7 +198,9 @@ JavaVM* JVMFactory::launchJVM()
     // Disable Java Attach api to stop PEs creating code in other PEs.
     // The Attach api may be enabled in the future once a secure
     // solution has been found.
-    pOption->optionString = const_cast<char*>("-Dcom.ibm.tools.attach.enable=no");
+    pOption->optionString = const_cast<char*>("-Dcom.ibm.tools.attach.enable=no"); // J9/OpenJ9
+    ++pOption;
+    pOption->optionString = const_cast<char*>("-XX:+DisableAttachMechanism"); // HotSpot
     ++pOption;
     pOption->optionString = const_cast<char*>("-Djava.awt.headless=true");
     ++pOption;

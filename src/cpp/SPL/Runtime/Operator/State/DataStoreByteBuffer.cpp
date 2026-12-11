@@ -343,7 +343,7 @@ char* DataStoreByteBuffer::getNTStr()
             delete[] result;
         }
         THROW_NESTED(DataStore, "getNTStr() failed", e);
-    } catch (std::exception const e) {
+    } catch (std::exception const& e) {
         if (result) {
             delete[] result;
         }
@@ -446,7 +446,7 @@ void DataStoreByteBuffer::addUnicodeString(USTRING_BB_TYPE const& ustr)
     uint32_t stlen = ustr.length();
     serializeLength(stlen);
     if (stlen > 0) {
-        const uint16_t* ptr = ustr.getBuffer();
+        const UChar* ptr = ustr.getBuffer();
         addInternal(reinterpret_cast<const char*>(ptr), stlen * sizeof(uint16_t));
     }
 }
@@ -457,7 +457,7 @@ DataStoreByteBuffer::getUnicodeString()
     ASSERT_READ_MODE(getUnicodeString);
     try {
         uint32_t stlen = deserializeLength();
-        boost::scoped_array<uint16_t> uch(new uint16_t[stlen]);
+        boost::scoped_array<UChar> uch(new UChar[stlen]);
         getInternal(reinterpret_cast<char*>(uch.get()), stlen * sizeof(uint16_t));
         USTRING_BB_TYPE retStr(uch.get(), stlen);
         return retStr;

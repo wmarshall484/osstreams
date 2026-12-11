@@ -38,7 +38,6 @@
 using namespace SPL::Operator;
 
 using namespace std;
-using namespace std::tr1;
 using namespace SPL;
 
 class TupleMutatorVisitorContext
@@ -189,6 +188,7 @@ bool DepthFirstVisitor<TupleMutatorVisitorContext>::visit(TupleMutatorVisitorCon
                 break;
             }
         }
+            [[fallthrough]];
 
         default:
             assert(!"Unexpected operator type");
@@ -533,7 +533,7 @@ void IRValidator::validateAssignmentPortScope(Expression const& irExpr,
 {
     // Check that, if there is a port scope associated with this port, any attributes that appear in the expression are
     // from ports that appear in the port scope
-    std::tr1::unordered_set<unsigned> const& portScopes = omPort.getOutputAssignmentPortScope();
+    std::unordered_set<unsigned> const& portScopes = omPort.getOutputAssignmentPortScope();
     if (portScopes.size() == 0) {
         SPLDBG("Output assignment " << irExpr << " has no port scope specified",
                Debug::TracePortScopeVisitor);
@@ -935,7 +935,7 @@ void IRValidator::synthesizeAssignment(PrimitiveOperatorInstance const& ir,
             if (bt == attrType || isUnderlyingType) {
                 // We found a match in type and name
                 // Make sure that the attribute we found is in an allowable port if port scope was specified.
-                std::tr1::unordered_set<unsigned> const& portScopes =
+                std::unordered_set<unsigned> const& portScopes =
                   omPort.getOutputAssignmentPortScope();
                 // If there is a port scope see if this port is in it.
                 // If not, keep track of the fact we fond one but could not match due to port scopes.

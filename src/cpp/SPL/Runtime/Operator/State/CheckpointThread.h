@@ -28,7 +28,7 @@
 #include <UTILS/WorkerThread.h>
 #include <stdint.h>
 #include <string>
-#include <tr1/unordered_map>
+#include <unordered_map>
 
 namespace SPL {
 /// Thread local state
@@ -56,7 +56,7 @@ struct DLL_PUBLIC CheckpointThreadState
     };
 
     /// Map from consistent region ID to region state
-    std::tr1::unordered_map<int32_t, CheckpointThreadState::CRegionState> regionState_;
+    std::unordered_map<int32_t, CheckpointThreadState::CRegionState> regionState_;
 
     /// Constructor
     CheckpointThreadState();

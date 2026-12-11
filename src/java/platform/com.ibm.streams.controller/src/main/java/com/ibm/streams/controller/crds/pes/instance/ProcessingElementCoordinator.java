@@ -28,7 +28,6 @@ import com.ibm.streams.controller.crds.pes.ProcessingElementStore;
 import com.ibm.streams.controller.sync.Command;
 import com.ibm.streams.controller.sync.Coordinator;
 import java.math.BigInteger;
-import lombok.var;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 

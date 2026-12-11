@@ -25,7 +25,7 @@ add_format_target(spl_runtime_window_format SOURCES)
 # choke on it. If anyone address this situation, please uncomment the line
 # below:
 #
-# add_lint_target(spl_runtime_window_lint gnu++03 SOURCES)
+# add_lint_target(spl_runtime_window_lint gnu++17 SOURCES)
 #
 
 add_library(spl_runtime_window OBJECT ${SOURCES})

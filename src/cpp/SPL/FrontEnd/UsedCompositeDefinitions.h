@@ -69,7 +69,7 @@ class UsedCompositeDefinitions : public Singleton<UsedCompositeDefinitions>
 
   private:
     std::vector<const CompositeDefinition*> _composites;
-    std::tr1::unordered_map<std::string, const CompositeDefinition*> _index;
+    std::unordered_map<std::string, const CompositeDefinition*> _index;
 };
 };
 

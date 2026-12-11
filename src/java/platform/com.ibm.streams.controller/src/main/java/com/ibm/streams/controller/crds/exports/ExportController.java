@@ -24,7 +24,6 @@ import com.ibm.streams.controller.events.GenericEventQueueConsumer;
 import com.ibm.streams.controller.k8s.utils.ResourceUtils;
 import io.fabric8.kubernetes.client.KubernetesClient;
 import java.io.IOException;
-import lombok.var;
 import org.microbean.kubernetes.controller.AbstractEvent;
 import org.microbean.kubernetes.controller.Controller;
 import org.slf4j.Logger;
@@ -54,12 +53,7 @@ public class ExportController extends GenericEventQueueConsumer<Export> {
      * Create the controller.
      */
     controller =
-        new Controller<>(
-            client
-                .customResources(
-                    factory.getContext(), Export.class, ExportList.class, DoneableExport.class)
-                .inNamespace(ns),
-            this);
+        new Controller<>(client.resources(Export.class, ExportList.class).inNamespace(ns), this);
   }
 
   @Override

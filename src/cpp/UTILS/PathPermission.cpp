@@ -84,18 +84,18 @@ string PathPermission::getPw(const string& user)
         }
 
         // Using UnicodeString to get first and last char
-        StringPiece spUser(user);
-        UnicodeString usUser = UnicodeString::fromUTF8(spUser);
+        icu::StringPiece spUser(user);
+        icu::UnicodeString usUser = icu::UnicodeString::fromUTF8(spUser);
         SPCDBG(L_TRACE,
                "User " << user << ", length " << user.length() << "; unicodestring " << usUser
                        << ", length " << usUser.length() << ", total " << total,
                CORE_UTILS);
         UChar ucFirst = usUser[0];
-        UnicodeString firstCharUniStr(ucFirst);
+        icu::UnicodeString firstCharUniStr(ucFirst);
         string firstChar;
         firstCharUniStr.toUTF8String(firstChar);
         UChar ucLast = usUser[usUser.length() - 1];
-        UnicodeString lastCharUniStr(ucLast);
+        icu::UnicodeString lastCharUniStr(ucLast);
         string lastChar;
         lastCharUniStr.toUTF8String(lastChar);
 
