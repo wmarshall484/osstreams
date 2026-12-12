@@ -95,7 +95,8 @@ in_builder = docker run --rm $(DOCKER_TTY) \
 	$(strip $(DOCKER_RUN_ARGS)) \
 	$(BUILDER_IMAGE) $(BUILDER_ENTRY) $(call shell_quote,$(1))
 
-BUILDER_TARGETS := platform platform-test runtime runtime-doc runtime-test format lint
+BUILDER_TARGETS := platform platform-test runtime runtime-doc runtime-test format lint \
+	python-toolkit python-test
 # Targets that run in FUZZ_IMAGE instead of BUILDER_IMAGE.
 FUZZ_TARGETS_IN_IMAGE := fuzz-build fuzz-run
 
@@ -172,6 +173,14 @@ format:
 lint:
 	@make -C src -f Makefile BUILD_TYPE=$(BUILD_TYPE) lint
 
+# Python applications (contrib/streamsx.topology): build the toolkit into the
+# install tree, and compile and run the sample application standalone.
+python-toolkit:
+	@STREAMS_INSTALL=$(shell tools/build-info --installdir) contrib/streamsx.topology/build.sh
+
+python-test:
+	@STREAMS_INSTALL=$(shell tools/build-info --installdir) contrib/streamsx.topology/tests/standalone.sh
+
 # libFuzzer builds of the fuzz targets, against the runtime built by
 # `make runtime` (docs/modernization/FUZZING.md).
 fuzz-build:
@@ -192,34 +201,37 @@ clean:
 	@rm -rf build
 
 #
-# Image build
+# Runtime images, from the install tree of the last `make runtime` (modern
+# toolchain). Built locally; the push targets publish them.
+#
+#  runtime-image-*         streams-runtime:7.<arch>.<build type>: what the
+#                          Kubernetes controller and processing elements run
+#                          (deploy/helm/osstreams)
+#  runtime-modern-image-*  streams-runtime-modern:7.<arch>.<build type>: the
+#                          runtime and the SPL compiler (sc)
+#
+# The legacy (CentOS 7) runtime image is `make -C docker runtime`.
+#
+# DOCKER_BUILD_ARGS passes extra `docker build` arguments, e.g. --network host.
 #
 
 runtime-image-build:
 	@make -C docker \
 		DOCKER_NAMESPACE=$(DOCKER_NAMESPACE) \
 		DOCKER_REGISTRY=$(DOCKER_REGISTRY) \
-		runtime-img-build
+		BUILD_TYPE=$(BUILD_TYPE) \
+		runtime-k8s
 
 image-build: runtime-image-build
-
-#
-# Image push
-#
 
 runtime-image-push:
 	@make -C docker \
 		DOCKER_NAMESPACE=$(DOCKER_NAMESPACE) \
 		DOCKER_REGISTRY=$(DOCKER_REGISTRY) \
-		runtime-img-push
+		BUILD_TYPE=$(BUILD_TYPE) \
+		runtime-k8s-push
 
 image-push: runtime-image-push
-
-#
-# Runtime image of the modern toolchain (streams-runtime-modern), from the
-# install tree of the last `make runtime`. The targets above package a legacy
-# build.
-#
 
 runtime-modern-image-build:
 	@make -C docker \
@@ -236,34 +248,28 @@ runtime-modern-image-push:
 		runtime-modern-push
 
 #
-# Image manifest build - x86 only (for testing)
+# Multi-architecture manifest of the runtime image, streams-runtime:7.<build
+# type>, the controller's default processing element image when
+# STREAMS_RUNTIME_IMAGE is not set. Push the per-architecture images first.
 #
 
 runtime-manifest-build-x86:
 	@docker manifest create --amend --insecure \
-		$(DOCKER_REGISTRY)/$(DOCKER_NAMESPACE)/streams-runtime:6.${IMAGE_BUILD} \
-		$(DOCKER_REGISTRY)/$(DOCKER_NAMESPACE)/streams-runtime:6.x86_64.${IMAGE_BUILD}
+		$(DOCKER_REGISTRY)/$(DOCKER_NAMESPACE)/streams-runtime:7.${IMAGE_BUILD} \
+		$(DOCKER_REGISTRY)/$(DOCKER_NAMESPACE)/streams-runtime:7.x86_64.${IMAGE_BUILD}
 
 manifest-build-x86: runtime-manifest-build-x86
 
-#
-# Image manifest build - x86 and POWER
-#
-
 runtime-manifest-build:
 	@docker manifest create --amend --insecure \
-		$(DOCKER_REGISTRY)/$(DOCKER_NAMESPACE)/streams-runtime:6.${IMAGE_BUILD} \
-		$(DOCKER_REGISTRY)/$(DOCKER_NAMESPACE)/streams-runtime:6.ppc64le.${IMAGE_BUILD} \
-		$(DOCKER_REGISTRY)/$(DOCKER_NAMESPACE)/streams-runtime:6.x86_64.${IMAGE_BUILD}
+		$(DOCKER_REGISTRY)/$(DOCKER_NAMESPACE)/streams-runtime:7.${IMAGE_BUILD} \
+		$(DOCKER_REGISTRY)/$(DOCKER_NAMESPACE)/streams-runtime:7.ppc64le.${IMAGE_BUILD} \
+		$(DOCKER_REGISTRY)/$(DOCKER_NAMESPACE)/streams-runtime:7.x86_64.${IMAGE_BUILD}
 
 manifest-build: runtime-manifest-build
 
-#
-# Image manifest push
-#
-
 runtime-manifest-push:
 	@docker manifest push --purge --insecure \
-		$(DOCKER_REGISTRY)/$(DOCKER_NAMESPACE)/streams-runtime:6.${IMAGE_BUILD}
+		$(DOCKER_REGISTRY)/$(DOCKER_NAMESPACE)/streams-runtime:7.${IMAGE_BUILD}
 
 manifest-push: runtime-manifest-push

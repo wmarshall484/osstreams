@@ -33,7 +33,7 @@ public class ConsistentRegionOperatorSpec implements KubernetesResource {
   @Getter @Setter private String jobId;
 
   public ConsistentRegionOperatorSpec() {
-    this.imagePullPolicy = "Always";
+    this.imagePullPolicy = null; // the instance default (STREAMS_IMAGE_PULL_POLICY)
     this.hasStarted = false;
   }
 

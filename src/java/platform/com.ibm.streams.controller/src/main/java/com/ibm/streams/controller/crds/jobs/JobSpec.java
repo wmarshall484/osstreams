@@ -52,7 +52,7 @@ public class JobSpec implements KubernetesResource {
   public JobSpec() {
     this.bundle = new BundleSpec();
     this.fusion = new FusionSpec();
-    this.imagePullPolicy = "IfNotPresent";
+    this.imagePullPolicy = null; // the instance default (STREAMS_IMAGE_PULL_POLICY)
     this.parallelRegions = new ArrayList<>();
     this.processingElement = new ProcessingElementSpec();
     this.statistics = new JobStatisticsSpec();
