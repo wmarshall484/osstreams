@@ -82,7 +82,11 @@ void HiredisPatch::redisSetErrorInternal(redisContext* c, int type, const char* 
     } else {
         /* Only REDIS_ERR_IO may lack a description! */
         assert(type == REDIS_ERR_IO);
-        strerror_r(errno, c->errstr, sizeof(c->errstr));
+        /* GNU strerror_r returns the message, which need not be in errstr. */
+        const char* msg = strerror_r(errno, c->errstr, sizeof(c->errstr));
+        if (msg != c->errstr) {
+            snprintf(c->errstr, sizeof(c->errstr), "%s", msg);
+        }
     }
 }
 
@@ -93,8 +97,13 @@ void HiredisPatch::redisSetErrorFromErrnoInternal(redisContext* c, int type, con
 
     if (prefix != NULL) {
         len = snprintf(buf, sizeof(buf), "%s: ", prefix);
+        len = len < sizeof(buf) - 1 ? len : sizeof(buf) - 1;
     }
-    strerror_r(errno, buf + len, sizeof(buf) - len);
+    /* GNU strerror_r returns the message, which need not be in buf + len. */
+    const char* msg = strerror_r(errno, buf + len, sizeof(buf) - len);
+    if (msg != buf + len) {
+        snprintf(buf + len, sizeof(buf) - len, "%s", msg);
+    }
     redisSetErrorInternal(c, type, buf);
 }
 
