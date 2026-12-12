@@ -188,6 +188,17 @@ jobs:
           make shell CMD='STREAMS_INSTALL=$(tools/build-info --installdir) tools/hardening/run.sh && tools/hardening/check-levels' \
             2>&1 | tee "$LOG_DIR/hardening.log"
 
+      # The quick start of README.md: compile samples/hello with sc and run
+      # it standalone; it prints five tuples.
+      - name: Run the hello sample
+        if: ${{ !cancelled() && steps.runtime.outcome == 'success' }}
+        timeout-minutes: 10
+        run: |
+          make shell CMD='export STREAMS_INSTALL=$(tools/build-info --installdir);
+            cd samples/hello && $STREAMS_INSTALL/bin/sc -M hello::Main -a &&
+            output/bin/standalone' 2>&1 | tee "$LOG_DIR/hello.log"
+          [ "$(grep -c '^Hello, OSStreams #' "$LOG_DIR/hello.log")" -eq 5 ]
+
       # Toolkit message sets: index tests/toolkits/messageset with the
       # install's spl-make-toolkit (spl-make-resource, ICU genrb/pkgdata)
       # and check the generated header, Perl module and bundle.
