@@ -78,7 +78,7 @@ class WindowTestEventTime1 : public WindowTestBase
 
     void runTests()
     {
-        Operator& oper = *((Operator*)NULL);
+        Operator& oper = BaseWindow::noOperator();
 
         {
             // Time values represent number of milliseconds

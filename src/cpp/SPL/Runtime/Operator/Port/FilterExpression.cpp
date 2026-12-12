@@ -1668,7 +1668,11 @@ struct FilterParserState
         // on by the bit not operator. Otherwise, it is a boolean symbol
         // to be evaluated on its own.
         if (!bitNotStack.empty() && bitNotStack.back()) {
-            handle_bit_not();
+            // The bit not belongs to the enclosing prefix expression, as in
+            // "~(a)".  Apply it here and mark it as applied: the enclosing
+            // prefix expression still pops its own entry when it completes.
+            bitNotStack.back() = false;
+            push_bit_not_operation();
         } else {
             currentLiteral = FilterExpression::Literal(static_cast<boolean>(true));
             currentOperator = FilterExpression::None;
@@ -1718,7 +1722,9 @@ struct FilterParserState
         currentSymbol.clear();
         hasSubscript = false;
         hasNot = false;
-        bitNotStack.clear();
+        // Do not clear bitNotStack here.  Its entries belong to prefix
+        // expressions that are still open, as in "(a > 1) && (b < 2)", and
+        // each one pops its own entry when it completes.
         currentOperator = FilterExpression::None;
         currentArithmeticOperator = FilterExpression::NoArithmeticOp;
         arithmeticOperations.clear();
@@ -1787,15 +1793,26 @@ struct FilterParserState
 
     void handle_bit_not()
     {
+        // Every prefix expression pushes exactly one entry before parsing
+        // its primary expression, so the stack is not empty here.  Guard
+        // anyway: back() on an empty vector reads before its buffer.
+        if (bitNotStack.empty()) {
+            return;
+        }
         bool hasBitNot = bitNotStack.back();
         bitNotStack.pop_back();
         if (hasBitNot) {
-            // This is a unary operation.  We put it into the
-            // operations vector with a dummy operand.
-            FilterExpression::ArithmeticOperation operation = FilterExpression::ArithmeticOperation(
-              FilterExpression::BNot, FilterExpression::Literal());
-            arithmeticOperations.push_back(operation);
+            push_bit_not_operation();
         }
+    }
+
+    void push_bit_not_operation()
+    {
+        // This is a unary operation.  We put it into the
+        // operations vector with a dummy operand.
+        FilterExpression::ArithmeticOperation operation = FilterExpression::ArithmeticOperation(
+          FilterExpression::BNot, FilterExpression::Literal());
+        arithmeticOperations.push_back(operation);
     }
 
     void do_recurse(const char)

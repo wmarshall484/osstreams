@@ -2153,11 +2153,8 @@ inline SPL::list<T> reverse(const SPL::list<T>& values)
 {
     SPL::list<T> res;
     res.reserve(values.size());
-    for (size_t i = values.size() - 1;; --i) {
-        res.push_back(values[i]);
-        if (i == 0) {
-            break;
-        }
+    for (size_t i = values.size(); i > 0; --i) {
+        res.push_back(values[i - 1]);
     }
     return res;
 }
@@ -2169,11 +2166,8 @@ template<class T, int32_t N>
 inline SPL::blist<T, N> reverse(const SPL::blist<T, N>& values)
 {
     SPL::blist<T, N> res;
-    for (size_t i = values.size() - 1;; --i) {
-        res.push_back(values[i]);
-        if (i == 0) {
-            break;
-        }
+    for (size_t i = values.size(); i > 0; --i) {
+        res.push_back(values[i - 1]);
     }
     return res;
 }
