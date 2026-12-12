@@ -56,6 +56,40 @@ namespace SPL
       return s;
   }
 
+  /// Deserialize a complex number as printed, "(re,im)", reading nan and inf
+  /// in either part as for float32 and float64 (std::complex's operator>>,
+  /// which the generic deserializeWithNanAndInfs uses, reads neither); like
+  /// that operator, also accept "(re)" and "re"
+  /// @param s input stream
+  /// @param v value
+  template <class T>
+  inline void deserializeWithNanAndInfs(std::istream & s, std::complex<T> & v,
+                                        bool /*withSuffix*/ = false)
+  {
+      T re = T(), im = T();
+      char c = 0;
+      if (!(s >> c)) {
+          return;
+      }
+      if (c == '(') {
+          deserializeWithNanAndInfs(s, re);
+          if (s >> c && c == ',') {
+              deserializeWithNanAndInfs(s, im);
+              s >> c;
+          }
+          if (!s || c != ')') {
+              s.setstate(std::ios_base::failbit);
+              return;
+          }
+      } else {
+          s.putback(c);
+          deserializeWithNanAndInfs(s, re);
+      }
+      if (s) {
+          v = std::complex<T>(re, im);
+      }
+  }
+
   template <class Buffer, class T>
   inline void extractIntoComplex(Buffer& buf, std::complex<T>& x)
   {

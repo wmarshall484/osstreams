@@ -793,7 +793,15 @@ BLIST_SPECIALIZATION(boolean)
         /// @param buf serialization buffer to use
         void deserialize(VirtualByteBuffer & buf)
         {
-            buf >> *usedsz_;
+            size_type usedsz;
+            buf >> usedsz;
+            // Unlike the byte buffers below, which carry tuples between PEs, a
+            // VirtualByteBuffer may read untrusted bytes (StreamByteBuffer reads
+            // files and sockets): the used size must be within the bound.
+            if (static_cast<uint32_t>(usedsz) > static_cast<uint32_t>(msize)) {
+                THROW_CHAR(SPLRuntimeDeserialization, "bounded list longer than its bound");
+            }
+            *usedsz_ = usedsz;
             for (size_type i = 0; i < msize; ++i) {
                 buf >> data_[i];
             }

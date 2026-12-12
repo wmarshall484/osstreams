@@ -637,7 +637,12 @@ SPL::boolean evalPredicate(const SPL::rstring& splExpr, const Tuple& tuple, SPL:
 
     ExpressionCache::iterator it = expCache->find(splExpr);
     if (it == expCache->end()) {
-        FilterExpressionPtr exp = FilterExpression::fromString(tuple, splExpr);
+        FilterExpressionPtr exp;
+        try {
+            exp = FilterExpression::fromString(tuple, splExpr);
+        } catch (const SPLRuntimeFilterException&) {
+            // Syntax errors throw; invalid expressions return null.
+        }
         if (exp.get() == NULL) {
             error = 1;
             return false;
@@ -1103,7 +1108,12 @@ SPL::int32 setInputPortImportSubscription(const SPL::rstring& subscription, uint
     if (ip.getImportType() != OperatorInputPort::BySubscription) {
         return 1; // bad port
     }
-    SubscriptionExpressionPtr se = SubscriptionExpression::fromString(subscription);
+    SubscriptionExpressionPtr se;
+    try {
+        se = SubscriptionExpression::fromString(subscription);
+    } catch (const SPLRuntimeSubscriptionException&) {
+        // Some invalid expressions throw (a modulus of 0), others return null.
+    }
     if (se.get() == NULL) {
         return 2; // invalid subscription
     }
@@ -1162,7 +1172,12 @@ SPL::int32 setInputPortImportFilterExpression(const SPL::rstring& filter, uint32
 
     // Need the tuple for the filter expression
     unique_ptr<Tuple> tuple = ip.createTuple();
-    FilterExpressionPtr fe = FilterExpression::fromString(*tuple, filter);
+    FilterExpressionPtr fe;
+    try {
+        fe = FilterExpression::fromString(*tuple, filter);
+    } catch (const SPLRuntimeFilterException&) {
+        // Syntax errors throw; invalid expressions return null.
+    }
     if (fe.get() == NULL) {
         return 2; // invalid filter
     }

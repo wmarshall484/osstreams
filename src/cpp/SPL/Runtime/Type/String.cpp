@@ -430,6 +430,7 @@ string SPL::makeRStringLiteral(const rstring& str, bool outAscii, bool throwOnIl
                 bool utf8 = ch & 0x80;
                 uint32_t l = 1;      // number of bytes in character
                 wchar_t wc;          // wide character representation
+                bool decoded = true; // whether wc holds the character
                 char rc[4] = { ch }; // bytes in character
                 if (utf8) {
                     // sets utf8 to false if invalid
@@ -438,15 +439,19 @@ string SPL::makeRStringLiteral(const rstring& str, bool outAscii, bool throwOnIl
                     for (uint32_t j = 1; j < l; ++j) {
                         rc[j] = str[i + j];
                     }
+                    i += (l - 1);
                     if (!valid) {
                         // This was an invalid UTF-8 character - just copy to output
+                        // (interpretRStringLiteral copies the same bytes back)
                         ostr.write(rc, l);
                         continue;
                     }
-                    mbstowcs(&wc, rc, 1);
-                    i += (l - 1);
+                    // Fails in a locale that is not UTF-8, such as "C", and
+                    // for what UTF-8 does not allow (surrogates, overlong
+                    // forms): copy the bytes then.
+                    decoded = mbstowcs(&wc, rc, 1) == 1;
                 }
-                bool printable = utf8 ? iswprint(wc) : isprint(ch);
+                bool printable = utf8 ? !decoded || iswprint(wc) : isprint(ch);
                 if (printable && (!outAscii || !utf8)) {
                     ostr.write(rc, l);
                 } else { // !printable || (outAscii && utf8)

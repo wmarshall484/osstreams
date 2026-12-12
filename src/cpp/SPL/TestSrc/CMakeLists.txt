@@ -17,6 +17,7 @@
 add_subdirectory(CodeGen)
 add_subdirectory(Core)
 add_subdirectory(FrontEnd)
+add_subdirectory(Fuzz)
 add_subdirectory(Runtime)
 add_subdirectory(Utility)
 
@@ -24,6 +25,7 @@ add_custom_target(spl_testsrc_format
   DEPENDS
   spl_testsrc_core_format
   spl_testsrc_frontend_format
+  spl_testsrc_fuzz_format
   spl_testsrc_runtime_format
   spl_testsrc_utility_format)
 
