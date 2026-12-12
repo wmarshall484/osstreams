@@ -68,8 +68,10 @@ import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 import java.util.Properties;
 import java.util.Set;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.function.Function;
 import java.util.stream.Collectors;
 import org.apache.commons.codec.digest.DigestUtils;
@@ -103,6 +105,7 @@ public class JobLauncher {
   private final JobBridge jobBridge;
   private final IExecutor executor;
   private final Map<String, JobModelContext> transitionalContexts;
+  private final Map<String, Map<String, BigInteger>> appliedWidths;
   private final CommonEnvironment env;
 
   private KeyPairGenerator keygen;
@@ -151,7 +154,8 @@ public class JobLauncher {
     this.svcStore = svcStore;
     this.svcCoordinator = svcCoordinator;
     this.executor = executor;
-    this.transitionalContexts = new HashMap<>();
+    this.transitionalContexts = new ConcurrentHashMap<>();
+    this.appliedWidths = new ConcurrentHashMap<>();
     /*
      * Grab settings from our environment. Our environment object knows if we are in test or not.
      */
@@ -311,9 +315,14 @@ public class JobLauncher {
             v -> addParallelRegion(job, v, context.getParallelRegionWidths().get(v.getName())));
   }
 
+  /*
+   * A parallel region that exists already, from the job's previous generation, only moves to the
+   * new generation: its spec.width is the width asked for, which may have changed again since this
+   * generation was built.
+   */
   private void addParallelRegion(
       Job job, com.ibm.streams.instance.sam.model.topology.ParallelRegion pr, BigInteger width) {
-    var old = this.prStore.getParallelRegionWithJobAndAlias(job, pr.getName());
+    var old = this.prStore.getParallelRegionOfJob(job, pr.getName());
     if (old.isPresent()) {
       this.prCoordinator.updateParallelRegion(job, old.get());
     } else {
@@ -504,9 +513,13 @@ public class JobLauncher {
       JobModelContext context)
       throws Exception {
     /*
-     * Create the transitional context.
+     * Create the transitional context. It stays until the job is submitted with this generation:
+     * width changes asked for meanwhile wait for that.
      */
-    transitionalContexts.put(job.getMetadata().getName(), context);
+    var jobName = job.getMetadata().getName();
+    var previousWidths = appliedWidths.get(jobName);
+    transitionalContexts.put(jobName, context);
+    appliedWidths.put(jobName, Map.copyOf(context.getParallelRegionWidths()));
     /*
      * Initialize the job's statistics.
      */
@@ -521,19 +534,29 @@ public class JobLauncher {
     jobStat.setServiceCount(
         context.getAadls().size() + (context.getConsistentRegions().size() > 0 ? 1 : 0));
     /*
-     * Update the job.
+     * Update the job. If that fails, the job keeps running the generation it had.
      */
-    executor.execute(
-        EExecutionCommand.UPDATE_JOB,
-        () ->
-            jobFactory.updateJob(
-                job,
-                jobId,
-                generationId,
-                jobStatus,
-                jobStat,
-                context.getApplicationName(),
-                context.getApplicationScope()));
+    try {
+      executor.execute(
+          EExecutionCommand.UPDATE_JOB,
+          () ->
+              jobFactory.updateJob(
+                  job,
+                  jobId,
+                  generationId,
+                  jobStatus,
+                  jobStat,
+                  context.getApplicationName(),
+                  context.getApplicationScope()));
+    } catch (RuntimeException e) {
+      transitionalContexts.remove(jobName);
+      if (previousWidths != null) {
+        appliedWidths.put(jobName, previousWidths);
+      } else {
+        appliedWidths.remove(jobName);
+      }
+      throw e;
+    }
   }
 
   public void addResources(Job job) {
@@ -573,8 +596,27 @@ public class JobLauncher {
     executor.execute(EExecutionCommand.DELETE_CONFIGMAPS, () -> cmFactory.deleteConfigMaps(job));
   }
 
-  public void removeJobFromTransitionalContext(String jobName) {
-    transitionalContexts.remove(jobName);
+  /*
+   * Called when the job is submitted: returns the context of the generation it was submitted with.
+   */
+  public Optional<JobModelContext> removeJobFromTransitionalContext(String jobName) {
+    return Optional.ofNullable(transitionalContexts.remove(jobName));
+  }
+
+  /*
+   * True while a generation of the job is being submitted: from launch() or updateParallelWidth()
+   * until the job's status is Submitted.
+   */
+  public boolean isSubmitting(String jobName) {
+    return transitionalContexts.containsKey(jobName);
+  }
+
+  /*
+   * Parallel region alias -> width of the last generation of the job launched by this controller,
+   * if it launched one.
+   */
+  public Optional<Map<String, BigInteger>> getAppliedWidths(String jobName) {
+    return Optional.ofNullable(appliedWidths.get(jobName));
   }
 
   public void launch(Job job, BigInteger jobId) throws Exception {
@@ -592,8 +634,11 @@ public class JobLauncher {
   }
 
   /*
-   * TODO: reject a parallel width change if the parallel region contains
-   * a consistent region.
+   * Resubmit the job with a new width for one of its parallel regions: priorWidths are the widths
+   * the job runs with, currWidths the same with the new width of regionName.
+   *
+   * Jobs with consistent regions are refused: their resubmission would create the consistent
+   * region operator a second time and reset the regions' state.
    */
   public void updateParallelWidth(
       Job job,
@@ -604,6 +649,19 @@ public class JobLauncher {
       throws Exception {
     var jobName = job.getMetadata().getName();
     var jobNamespace = job.getMetadata().getNamespace();
+    var width = currWidths.get(regionName);
+    if (width == null || width.signum() <= 0) {
+      throw new IllegalArgumentException(
+          "invalid width " + width + " for parallel region " + regionName + ": the minimum is 1");
+    }
+    var stats = job.getSpec().getStatistics();
+    if (stats != null && stats.getConsistentRegionCount() > 0) {
+      throw new UnsupportedOperationException(
+          "job "
+              + jobName
+              + " has consistent regions: the width of its parallel regions cannot change while"
+              + " it runs");
+    }
 
     var context =
         jobBridge.updateParallelWidth(
@@ -625,8 +683,16 @@ public class JobLauncher {
   }
 
   public void delete(Job job) {
-    transitionalContexts.remove(job.getMetadata().getName());
+    forget(job.getMetadata().getName());
     jobFactory.deleteJob(job);
+  }
+
+  /*
+   * Called when a job is deleted.
+   */
+  public void forget(String jobName) {
+    transitionalContexts.remove(jobName);
+    appliedWidths.remove(jobName);
   }
 
   public void close() {

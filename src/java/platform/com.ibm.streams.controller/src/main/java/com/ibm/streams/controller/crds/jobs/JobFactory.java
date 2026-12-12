@@ -34,6 +34,8 @@ import io.fabric8.kubernetes.api.model.DeletionPropagation;
 import io.fabric8.kubernetes.client.KubernetesClient;
 import io.fabric8.kubernetes.client.KubernetesClientException;
 import io.fabric8.kubernetes.client.dsl.base.CustomResourceDefinitionContext;
+import io.fabric8.kubernetes.client.dsl.base.PatchContext;
+import io.fabric8.kubernetes.client.dsl.base.PatchType;
 import java.math.BigInteger;
 import java.net.HttpURLConnection;
 import java.util.HashMap;
@@ -45,6 +47,7 @@ public class JobFactory {
 
   private static final Logger LOGGER = LoggerFactory.getLogger(JobFactory.class);
   private static final int MAX_REPLACE_ATTEMPTS = 10;
+  private static final int HTTP_UNPROCESSABLE_ENTITY = 422;
 
   private static final String STREAMS_JOB_PLURAL_NAME = "streamsjobs";
   public static final String STREAMS_JOB_CRD_NAME =
@@ -97,27 +100,36 @@ public class JobFactory {
    * Update Job, called from the Job launcher and the Job state machine.
    */
 
+  /*
+   * Set the status of the Job's generation. A JSON patch of that one field, applied only if the Job
+   * still has the generation: a patch of a copy of the whole Job carries its resource version, and
+   * fails with a conflict whenever the Job changed since the copy was taken.
+   */
   public void updateJob(Job job, EJobSubmissionStatus status) {
-    /*
-     * Duplicate the Job.
-     */
-    ObjectUtils.deepCopy(job, Job.class)
-        .ifPresent(
-            target -> {
-              /*
-               * Update the width.
-               */
-              target.getSpec().setStatus(status);
-              /*
-               * Patch the Job.
-               */
-              LOGGER.debug("UPD {}", job.getMetadata().getName());
-              client
-                  .resources(Job.class, JobList.class)
-                  .inNamespace(job.getMetadata().getNamespace())
-                  .withName(job.getMetadata().getName())
-                  .patch(target);
-            });
+    LOGGER.debug("UPD {} {}", job.getMetadata().getName(), status);
+    var patch =
+        "[{\"op\":\"test\",\"path\":\"/spec/generationId\",\"value\":"
+            + job.getSpec().getGenerationId()
+            + "},{\"op\":\"add\",\"path\":\"/spec/status\",\"value\":\""
+            + status.name()
+            + "\"}]";
+    try {
+      client
+          .resources(Job.class, JobList.class)
+          .inNamespace(job.getMetadata().getNamespace())
+          .withName(job.getMetadata().getName())
+          .patch(PatchContext.of(PatchType.JSON), patch);
+    } catch (KubernetesClientException e) {
+      if (e.getCode() == HTTP_UNPROCESSABLE_ENTITY) {
+        LOGGER.info(
+            "Job {} has a generation other than {}: status {} not set",
+            job.getMetadata().getName(),
+            job.getSpec().getGenerationId(),
+            status);
+        return;
+      }
+      throw e;
+    }
   }
 
   public void updateJob(

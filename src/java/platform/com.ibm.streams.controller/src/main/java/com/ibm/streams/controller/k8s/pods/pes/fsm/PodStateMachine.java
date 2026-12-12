@@ -178,6 +178,12 @@ public class PodStateMachine implements Runnable, IEventConsumerDelegate<HasMeta
           handle((ConfigMap) resource);
         }
       } catch (InterruptedException | OperationInProgressException ignored) {
+      } catch (RuntimeException e) {
+        /*
+         * As in the job state machine: an error must not end the thread, or no pod would be
+         * created anymore.
+         */
+        LOGGER.error("Pod state machine error", e);
       }
     }
   }

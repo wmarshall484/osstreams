@@ -17,7 +17,10 @@
 package com.ibm.streams.mock.server;
 
 import com.fasterxml.jackson.core.JsonProcessingException;
+import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.fasterxml.jackson.databind.node.MissingNode;
+import com.fasterxml.jackson.databind.node.ObjectNode;
 import com.sun.net.httpserver.HttpExchange;
 import com.sun.net.httpserver.HttpHandler;
 import com.sun.net.httpserver.HttpServer;
@@ -29,11 +32,13 @@ import io.fabric8.kubernetes.client.ConfigBuilder;
 import io.fabric8.kubernetes.client.KubernetesClient;
 import io.fabric8.kubernetes.client.KubernetesClientBuilder;
 import io.fabric8.mockwebserver.crud.AttributeSet;
+import io.fabric8.zjsonpatch.JsonPatch;
 import java.io.BufferedReader;
 import java.io.IOException;
 import java.io.InputStreamReader;
 import java.net.HttpURLConnection;
 import java.net.InetSocketAddress;
+import java.net.URI;
 import java.util.Comparator;
 import java.util.HashMap;
 import java.util.List;
@@ -48,6 +53,7 @@ import java.util.concurrent.Executors;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
+import java.util.regex.Pattern;
 import java.util.stream.Collectors;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -57,6 +63,12 @@ public class KubernetesServer implements HttpHandler {
   private static final Logger LOGGER = LoggerFactory.getLogger(KubernetesServer.class);
   private static final long WATCH_HOLD_MS = 5000;
   private static final long WATCH_POLL_MS = 10;
+  /*
+   * A request for the status or scale subresource of a named resource.
+   */
+  private static final Pattern SUBRESOURCE =
+      Pattern.compile(
+          "^/(api/[^/]+|apis/[^/]+/[^/]+)(/namespaces/[^/]+)?/[^/]+/[^/]+/(status|scale)$");
 
   /*
    * The DeletionBroken class handles resource deletion transition steps.
@@ -360,13 +372,25 @@ public class KubernetesServer implements HttpHandler {
             handleDelete(ex);
             break;
           case "GET":
-            handleGet(ex);
+            if ("scale".equals(getSubresource(path))) {
+              handleGetScale(ex);
+            } else {
+              handleGet(ex);
+            }
             break;
           case "PATCH":
-            handlePatch(ex);
+            if ("scale".equals(getSubresource(path))) {
+              ex.sendResponseHeaders(HttpURLConnection.HTTP_BAD_METHOD, -1);
+            } else {
+              handlePatch(ex);
+            }
             break;
           case "PUT":
-            handleUpdate(ex);
+            if ("scale".equals(getSubresource(path))) {
+              handleUpdateScale(ex);
+            } else {
+              handleUpdate(ex);
+            }
             break;
           case "POST":
             handleCreate(ex);
@@ -408,6 +432,16 @@ public class KubernetesServer implements HttpHandler {
       status.setPhase("Pending");
       pod.setStatus(status);
       rsrc = mapper.writeValueAsString(pod);
+    }
+    /*
+     * As an API server: the status of a resource with the status subresource is not created with
+     * it, and its generation starts at 1.
+     */
+    if (hasStatusSubresource(getCustomResourceVersion(mapper.readTree(rsrc)))) {
+      var tree = (ObjectNode) mapper.readTree(rsrc);
+      tree.remove("status");
+      ((ObjectNode) tree.get("metadata")).put("generation", 1);
+      rsrc = mapper.writeValueAsString(tree);
     }
     /*
      * Build the log for the resource.
@@ -481,7 +515,16 @@ public class KubernetesServer implements HttpHandler {
        */
       var version = getNextResourceVersion(log.getKind());
       LOGGER.debug("Patch resource {} to version {}", log.getUuid(), version);
-      log.patch(version, feats, payload);
+      var subresource = getSubresource(path);
+      var current = mapper.readTree(content);
+      var crd = getCustomResourceVersion(current);
+      if (subresource == null && !hasStatusSubresource(crd)) {
+        log.patch(version, feats, payload);
+      } else {
+        var patched = JsonPatch.apply(mapper.readTree(payload), current);
+        var result = applySubresourceRules(subresource, crd, current, patched);
+        log.update(version, feats, mapper.writeValueAsString(result));
+      }
       ex.sendResponseHeaders(HttpURLConnection.HTTP_OK, log.getContent().length());
       var os = ex.getResponseBody();
       os.write(log.getContent().getBytes());
@@ -532,6 +575,13 @@ public class KubernetesServer implements HttpHandler {
       /*
        * Update the resource.
        */
+      var subresource = getSubresource(path);
+      var current = mapper.readTree(content);
+      var crd = getCustomResourceVersion(current);
+      if (subresource != null || hasStatusSubresource(crd)) {
+        var result = applySubresourceRules(subresource, crd, current, mapper.readTree(payload));
+        payload = mapper.writeValueAsString(result);
+      }
       var version = getNextResourceVersion(log.getKind());
       LOGGER.debug("Update resource {} to version {}", log.getUuid(), version);
       log.update(version, feats, payload);
@@ -543,6 +593,187 @@ public class KubernetesServer implements HttpHandler {
       e.printStackTrace();
       throw new RuntimeException(e);
     }
+  }
+
+  /*
+   * Subresources, as an API server serves them for custom resources whose definition declares
+   * them: a write of the resource keeps its status, a write of its status changes nothing else, and
+   * the scale subresource reads and writes the replica count at the paths the definition gives.
+   * metadata.generation counts the changes of everything but the metadata and the status.
+   */
+
+  private static String getSubresource(String path) {
+    var m = SUBRESOURCE.matcher(URI.create(path).getRawPath());
+    return m.matches() ? m.group(3) : null;
+  }
+
+  /*
+   * The storage version of the CustomResourceDefinition of a resource, or a missing node.
+   */
+  private JsonNode getCustomResourceVersion(JsonNode resource) {
+    var apiVersion = resource.path("apiVersion").asText();
+    var kind = resource.path("kind").asText();
+    if (!apiVersion.contains("/")) {
+      return MissingNode.getInstance();
+    }
+    var group = apiVersion.substring(0, apiVersion.indexOf('/'));
+    for (var log : resources.values()) {
+      if (!log.getKind().equals("CustomResourceDefinition")
+          || log.getAction() == EResourceAction.DELETION) {
+        continue;
+      }
+      var spec = log.getContentAsTree().path("spec");
+      if (!spec.path("group").asText().equals(group)
+          || !spec.path("names").path("kind").asText().equals(kind)) {
+        continue;
+      }
+      for (var version : spec.path("versions")) {
+        if (version.path("storage").asBoolean()) {
+          return version;
+        }
+      }
+    }
+    return MissingNode.getInstance();
+  }
+
+  private static boolean hasStatusSubresource(JsonNode crdVersion) {
+    return !crdVersion.path("subresources").path("status").isMissingNode();
+  }
+
+  private static JsonNode applySubresourceRules(
+      String subresource, JsonNode crdVersion, JsonNode current, JsonNode next) {
+    if (!hasStatusSubresource(crdVersion)) {
+      return next;
+    }
+    var result = ((ObjectNode) current).deepCopy();
+    if ("status".equals(subresource)) {
+      if (next.has("status")) {
+        result.set("status", next.get("status"));
+      } else {
+        result.remove("status");
+      }
+      return result;
+    }
+    result = ((ObjectNode) next).deepCopy();
+    if (current.has("status")) {
+      result.set("status", current.get("status"));
+    } else {
+      result.remove("status");
+    }
+    bumpGeneration(current, result);
+    return result;
+  }
+
+  private static void bumpGeneration(JsonNode current, ObjectNode next) {
+    var before = ((ObjectNode) current).deepCopy();
+    var after = next.deepCopy();
+    for (var node : new ObjectNode[] {before, after}) {
+      node.remove("metadata");
+      node.remove("status");
+    }
+    var generation = current.path("metadata").path("generation").asLong(1);
+    if (!before.equals(after)) {
+      generation += 1;
+    }
+    ((ObjectNode) next.get("metadata")).put("generation", generation);
+  }
+
+  private static String[] fieldPath(String jsonPath) {
+    return jsonPath.replaceFirst("^\\.", "").split("\\.");
+  }
+
+  private static JsonNode getField(JsonNode node, String jsonPath) {
+    for (var name : fieldPath(jsonPath)) {
+      node = node.path(name);
+    }
+    return node;
+  }
+
+  private ObjectNode toScale(JsonNode resource, JsonNode scale) {
+    var result = mapper.createObjectNode();
+    result.put("apiVersion", "autoscaling/v1");
+    result.put("kind", "Scale");
+    var meta = result.putObject("metadata");
+    var resourceMeta = resource.path("metadata");
+    for (var field : new String[] {"name", "namespace", "uid", "resourceVersion"}) {
+      if (resourceMeta.has(field)) {
+        meta.set(field, resourceMeta.get(field));
+      }
+    }
+    result
+        .putObject("spec")
+        .put("replicas", getField(resource, scale.path("specReplicasPath").asText()).asInt(0));
+    var status = result.putObject("status");
+    status.put("replicas", getField(resource, scale.path("statusReplicasPath").asText()).asInt(0));
+    if (scale.has("labelSelectorPath")) {
+      var selector = getField(resource, scale.path("labelSelectorPath").asText());
+      if (selector.isTextual()) {
+        status.put("selector", selector.asText());
+      }
+    }
+    return result;
+  }
+
+  private void sendJson(HttpExchange ex, int code, String body) throws IOException {
+    ex.getResponseHeaders().set("Content-Type", "application/json");
+    ex.sendResponseHeaders(code, body.length());
+    var os = ex.getResponseBody();
+    os.write(body.getBytes());
+    os.close();
+  }
+
+  private void handleGetScale(HttpExchange ex) throws IOException {
+    var path = ex.getRequestURI().toString();
+    var items = doGet(attributesExtractor.extract(path));
+    if (items.isEmpty()) {
+      ex.sendResponseHeaders(HttpURLConnection.HTTP_NOT_FOUND, -1);
+      return;
+    }
+    var resource = mapper.readTree(items.get(0).getContent());
+    var scale = getCustomResourceVersion(resource).path("subresources").path("scale");
+    if (scale.isMissingNode()) {
+      ex.sendResponseHeaders(HttpURLConnection.HTTP_NOT_FOUND, -1);
+      return;
+    }
+    sendJson(ex, HttpURLConnection.HTTP_OK, mapper.writeValueAsString(toScale(resource, scale)));
+  }
+
+  private void handleUpdateScale(HttpExchange ex) throws IOException {
+    var path = ex.getRequestURI().toString();
+    var payload = mapper.readTree(getBody(ex));
+    var items = doGet(attributesExtractor.extract(path));
+    if (items.isEmpty()) {
+      ex.sendResponseHeaders(HttpURLConnection.HTTP_NOT_FOUND, -1);
+      return;
+    }
+    var log = items.get(0);
+    var current = mapper.readTree(log.getContent());
+    var crd = getCustomResourceVersion(current);
+    var scale = crd.path("subresources").path("scale");
+    if (scale.isMissingNode()) {
+      ex.sendResponseHeaders(HttpURLConnection.HTTP_NOT_FOUND, -1);
+      return;
+    }
+    /*
+     * Set the replica count at specReplicasPath.
+     */
+    var next = ((ObjectNode) current).deepCopy();
+    var names = fieldPath(scale.path("specReplicasPath").asText());
+    ObjectNode parent = next;
+    for (int i = 0; i < names.length - 1; i++) {
+      parent =
+          parent.has(names[i]) ? (ObjectNode) parent.get(names[i]) : parent.putObject(names[i]);
+    }
+    parent.put(names[names.length - 1], payload.path("spec").path("replicas").asInt());
+    var result = applySubresourceRules(null, crd, current, next);
+    var feats =
+        AttributeSet.merge(
+            attributesExtractor.fromPath(path), attributesExtractor.fromResource(log.getContent()));
+    var version = getNextResourceVersion(log.getKind());
+    LOGGER.debug("Scale resource {} to version {}", log.getUuid(), version);
+    log.update(version, feats, mapper.writeValueAsString(result));
+    var updated = mapper.readTree(log.getContent());
+    sendJson(ex, HttpURLConnection.HTTP_OK, mapper.writeValueAsString(toScale(updated, scale)));
   }
 
   private void handleGet(HttpExchange ex) throws IOException {

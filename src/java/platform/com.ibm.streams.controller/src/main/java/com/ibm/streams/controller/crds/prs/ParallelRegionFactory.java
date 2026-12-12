@@ -25,28 +25,36 @@ import static com.ibm.streams.controller.crds.ICustomResourceCommons.STREAMS_CRD
 import static com.ibm.streams.controller.crds.ICustomResourceCommons.STREAMS_GENERATION_LABEL_KEY;
 import static com.ibm.streams.controller.crds.ICustomResourceCommons.STREAMS_JOB_LABEL_KEY;
 
+import com.fasterxml.jackson.core.JsonProcessingException;
+import com.fasterxml.jackson.databind.ObjectMapper;
 import com.ibm.streams.controller.crds.CustomResourceContexts;
 import com.ibm.streams.controller.crds.jobs.Job;
-import com.ibm.streams.controller.utils.ObjectUtils;
 import io.fabric8.kubernetes.api.model.DeletionPropagation;
 import io.fabric8.kubernetes.api.model.ObjectMeta;
 import io.fabric8.kubernetes.api.model.OwnerReference;
 import io.fabric8.kubernetes.client.KubernetesClient;
-import io.fabric8.kubernetes.client.dsl.NonDeletingOperation;
+import io.fabric8.kubernetes.client.KubernetesClientException;
 import io.fabric8.kubernetes.client.dsl.base.CustomResourceDefinitionContext;
+import io.fabric8.kubernetes.client.dsl.base.PatchContext;
+import io.fabric8.kubernetes.client.dsl.base.PatchType;
 import java.math.BigInteger;
+import java.net.HttpURLConnection;
 import java.util.Collections;
 import java.util.HashMap;
+import java.util.List;
+import java.util.Map;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
 public class ParallelRegionFactory {
 
-  public static final String STREAMS_HOSTPOOL_CRD_NAME = "streamsprs." + STREAMS_CRD_GROUP;
+  public static final String STREAMS_PARALLEL_REGION_CRD_NAME = "streamsprs." + STREAMS_CRD_GROUP;
   private static final Logger LOGGER = LoggerFactory.getLogger(ParallelRegionFactory.class);
+  private static final ObjectMapper MAPPER = new ObjectMapper();
 
   private final KubernetesClient client;
   private final CustomResourceDefinitionContext context;
+  private final boolean hasStatusSubresource;
 
   public ParallelRegionFactory(KubernetesClient client) {
     /*
@@ -56,7 +64,21 @@ public class ParallelRegionFactory {
     /*
      * Look for the ParallelRegion CRD.
      */
-    this.context = CustomResourceContexts.lookup(client, STREAMS_HOSTPOOL_CRD_NAME);
+    this.context = CustomResourceContexts.lookup(client, STREAMS_PARALLEL_REGION_CRD_NAME);
+    /*
+     * Helm installs the CRDs but never upgrades them: the CRD may predate the status and scale
+     * subresources. Width changes still work then (through spec.width), but the status is written
+     * with the resource itself, and `kubectl scale` and autoscalers cannot drive the width.
+     */
+    this.hasStatusSubresource =
+        CustomResourceContexts.hasStatusSubresource(client, STREAMS_PARALLEL_REGION_CRD_NAME);
+    if (!hasStatusSubresource) {
+      LOGGER.warn(
+          "The {} CRD has no status and scale subresources: update the CRDs"
+              + " (kubectl apply -f deploy/helm/osstreams/crds/) to scale parallel regions with"
+              + " kubectl scale or an autoscaler",
+          STREAMS_PARALLEL_REGION_CRD_NAME);
+    }
   }
 
   public CustomResourceDefinitionContext getContext() {
@@ -76,7 +98,7 @@ public class ParallelRegionFactory {
     addParallelRegion(job, job.getMetadata().getName() + "-" + pr.getRegionIndex(), spec);
   }
 
-  void addParallelRegion(Job job, String name, ParallelRegionSpec spec) {
+  ParallelRegion addParallelRegion(Job job, String name, ParallelRegionSpec spec) {
     /*
      * Build owner reference.
      */
@@ -123,11 +145,41 @@ public class ParallelRegionFactory {
      * Create the parallel region.
      */
     LOGGER.debug("ADD {}", pr.getMetadata().getName());
-    client
-        .resources(ParallelRegion.class, ParallelRegionList.class)
-        .inNamespace(job.getMetadata().getNamespace())
-        .resource(pr)
-        .createOr(NonDeletingOperation::update);
+    var op =
+        client
+            .resources(ParallelRegion.class, ParallelRegionList.class)
+            .inNamespace(job.getMetadata().getNamespace());
+    try {
+      return op.resource(pr).create();
+    } catch (KubernetesClientException e) {
+      if (e.getCode() != HttpURLConnection.HTTP_CONFLICT) {
+        throw e;
+      }
+    }
+    /*
+     * It exists already. If it is the job's, only move it to the job's generation: its spec.width
+     * is what the user (or an autoscaler) asks for, and must not be overwritten. If it is a
+     * leftover of an earlier job of the same name, take it over.
+     */
+    var existing = op.withName(name).get();
+    var jobUid = job.getMetadata().getUid();
+    if (existing != null
+        && existing.getMetadata().getOwnerReferences().stream()
+            .anyMatch(r -> r.getUid().equals(jobUid))) {
+      return op.withName(name).patch(PatchContext.of(PatchType.JSON), generationPatch(job));
+    }
+    return op.resource(pr).update();
+  }
+
+  /*
+   * Recreate a parallel region that was deleted while its job runs, with its spec and status.
+   */
+  void restoreParallelRegion(Job job, ParallelRegion deleted) {
+    var spec = new ParallelRegionSpec(deleted.getSpec());
+    var created = addParallelRegion(job, deleted.getMetadata().getName(), spec);
+    if (deleted.getStatus() != null && created != null) {
+      updateParallelRegionStatus(created, new ParallelRegionStatus(deleted.getStatus()));
+    }
   }
 
   public void deleteParallelRegion(ParallelRegion pr) {
@@ -147,55 +199,79 @@ public class ParallelRegionFactory {
   }
 
   /*
-   * Update ParallelRegion, called by the ParallelRegion coordinator.
+   * Update ParallelRegion, called by the ParallelRegion coordinator. Both are JSON patches of the one
+   * field they change, without a resource version: a patch of a whole copy of the resource from the
+   * store would undo whatever changed since, a width asked for by kubectl scale for instance.
    */
 
   void updateParallelRegion(ParallelRegion pr, BigInteger width) {
-    /*
-     * Duplicate the PR.
-     */
-    ObjectUtils.deepCopy(pr, ParallelRegion.class)
-        .ifPresent(
-            target -> {
-              /*
-               * Update the width.
-               */
-              target.getSpec().setWidth(width);
-              /*
-               * Patch the PR.
-               */
-              LOGGER.debug("UPD {}", pr.getMetadata().getName());
-              client
-                  .resources(ParallelRegion.class, ParallelRegionList.class)
-                  .inNamespace(pr.getMetadata().getNamespace())
-                  .withName(pr.getMetadata().getName())
-                  .patch(target);
-            });
+    LOGGER.debug("UPD {} width {}", pr.getMetadata().getName(), width);
+    patch(pr, List.of(Map.of("op", "add", "path", "/spec/width", "value", width)));
   }
 
   void updateParallelRegion(Job job, ParallelRegion pr) {
+    LOGGER.debug(
+        "UPD {} generation {}", pr.getMetadata().getName(), job.getSpec().getGenerationId());
+    client
+        .resources(ParallelRegion.class, ParallelRegionList.class)
+        .inNamespace(pr.getMetadata().getNamespace())
+        .withName(pr.getMetadata().getName())
+        .patch(PatchContext.of(PatchType.JSON), generationPatch(job));
+  }
+
+  /*
+   * Write the status of a parallel region, through the status subresource where the CRD has it.
+   * Returns false if the parallel region is gone.
+   */
+  public boolean updateParallelRegionStatus(ParallelRegion pr, ParallelRegionStatus status) {
+    LOGGER.debug("UPD {} status {}", pr.getMetadata().getName(), status);
+    var ops = List.of(Map.of("op", "add", "path", "/status", "value", status));
+    var resource =
+        client
+            .resources(ParallelRegion.class, ParallelRegionList.class)
+            .inNamespace(pr.getMetadata().getNamespace())
+            .withName(pr.getMetadata().getName());
+    try {
+      if (hasStatusSubresource) {
+        resource.subresource("status").patch(PatchContext.of(PatchType.JSON), toJson(ops));
+      } else {
+        resource.patch(PatchContext.of(PatchType.JSON), toJson(ops));
+      }
+      return true;
+    } catch (KubernetesClientException e) {
+      if (e.getCode() == HttpURLConnection.HTTP_NOT_FOUND) {
+        LOGGER.debug("ParallelRegion {} is gone", pr.getMetadata().getName());
+        return false;
+      }
+      throw e;
+    }
+  }
+
+  private void patch(ParallelRegion pr, List<?> ops) {
+    client
+        .resources(ParallelRegion.class, ParallelRegionList.class)
+        .inNamespace(pr.getMetadata().getNamespace())
+        .withName(pr.getMetadata().getName())
+        .patch(PatchContext.of(PatchType.JSON), toJson(ops));
+  }
+
+  private static String generationPatch(Job job) {
     /*
-     * Duplicate the PR.
+     * JSON pointer: "/" in the label key is written "~1".
      */
-    ObjectUtils.deepCopy(pr, ParallelRegion.class)
-        .ifPresent(
-            target -> {
-              /*
-               * Update the generation ID.
-               */
-              target
-                  .getMetadata()
-                  .getLabels()
-                  .put(STREAMS_GENERATION_LABEL_KEY, job.getSpec().getGenerationId().toString());
-              /*
-               * Patch the PR.
-               */
-              LOGGER.debug("UPD {}", pr.getMetadata().getName());
-              client
-                  .resources(ParallelRegion.class, ParallelRegionList.class)
-                  .inNamespace(pr.getMetadata().getNamespace())
-                  .withName(pr.getMetadata().getName())
-                  .patch(target);
-            });
+    var path =
+        "/metadata/labels/" + STREAMS_GENERATION_LABEL_KEY.replace("~", "~0").replace("/", "~1");
+    return toJson(
+        List.of(
+            Map.of(
+                "op", "add", "path", path, "value", job.getSpec().getGenerationId().toString())));
+  }
+
+  private static String toJson(Object value) {
+    try {
+      return MAPPER.writeValueAsString(value);
+    } catch (JsonProcessingException e) {
+      throw new IllegalStateException(e);
+    }
   }
 }
