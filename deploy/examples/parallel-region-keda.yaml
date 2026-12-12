@@ -21,11 +21,10 @@ spec:
     apiVersion: streams.ibm.com/v1
     kind: ParallelRegion
     name: apps-parallel-autoscaled-0
-  # At least 1: the ParallelRegion CRD refuses width 0, so no scaling to zero.
+  # At least 1: the ParallelRegion CRD refuses width 0, so no scaling to zero
+  # (and cooldownPeriod, which only applies to it, is not set).
   minReplicaCount: 1
   maxReplicaCount: 8
-  pollingInterval: 30
-  cooldownPeriod: 600
   advanced:
     horizontalPodAutoscalerConfig:
       behavior:

@@ -343,18 +343,18 @@ The controller's REST API sets it too: `PUT /api/state/job/<job>/pr/<alias>/widt
 
 ### What a width change does
 
-The controller resubmits the job as its next generation (`spec.generationId`
-+ 1, status `Submitting`):
+The controller resubmits the job as its next generation (status
+`Submitting`, `spec.generationId` one more):
 
 1. It loads the bundle again from the bundle repository (it must still be
    there, see [Bundle sources](#bundle-sources)), builds the application's
    model with the new width and fuses it again, keeping every operator in the
    PE it runs in: PE IDs do not change.
-2. It creates the PEs of new channels, and restarts (a new pod, launch count
-   + 1) the PEs whose AADL changed: the region's channels, which know the
-   width, and the PEs connected to the region, upstream (the split is in their
-   output port) and downstream (the merge is in their input port). PEs whose
-   AADL did not change keep running.
+2. It creates the PEs of new channels, and restarts (a new pod, the launch
+   count goes up) the PEs whose AADL changed: the region's channels, which
+   know the width, and the PEs connected to the region, upstream (the split
+   is in their output port) and downstream (the merge is in their input
+   port). PEs whose AADL did not change keep running.
 3. Once the pods of the new generation run, it deletes the PEs of removed
    channels and the services and config maps of the previous generation, and
    the job is `Submitted` again. The region's `status.width` becomes the new
@@ -365,7 +365,7 @@ In the end-to-end test on kind each change takes a few seconds.
 - **Tuples in flight.** Without a consistent region, the tuples queued in
   the PEs that restart, and in their connections, are lost, and the restarted
   operators start over without their state (a Beacon counts from 0 again).
-  The PEs that keep running lose nothing.
+  The PEs that keep running keep their state.
 - **Consistent regions.** Jobs with consistent regions refuse width changes
   (`status.message`, a `ParallelRegionWidthChangeFailure` warning on the
   job): resubmitting them would create their consistent region operator a
@@ -446,12 +446,22 @@ Both need Prometheus scraping the PEs: the chart's
 `metrics.serviceMonitor.enabled` (its ServiceMonitor keeps the PEs' `job`
 label: `honorLabels`). Every width change restarts the region's channels and
 their neighbours and loses the tuples in flight there: keep the scale-up and
-scale-down stabilization windows (KEDA: `cooldownPeriod`) at minutes, and the
-minimum at 1 (KEDA cannot scale a region to zero). The end-to-end test drives
-the width with `kubectl scale`, a patch and a HorizontalPodAutoscaler (within
-its bounds, without metrics); Prometheus, prometheus-adapter and KEDA are not
-part of it, and the two example manifests are only checked against their
-schemas (`tests/helm/validate.sh`).
+scale-down stabilization windows (with KEDA, in
+`advanced.horizontalPodAutoscalerConfig.behavior`) at minutes, and the
+minimum at 1 (KEDA cannot scale a region to zero).
+
+The end-to-end test drives the width with `kubectl scale`, a patch and a
+HorizontalPodAutoscaler (within its bounds, without metrics); Prometheus,
+prometheus-adapter and KEDA are not part of it, and CI only checks the two
+example manifests against their schemas (`tests/helm/validate.sh`). Both
+approaches were run once by hand on kind with the job of the end-to-end test
+(Prometheus 3.5 scraping the PE services as the ServiceMonitor does, KEDA
+2.21.1, prometheus-adapter 0.12.0 with the rule of the HPA example, short
+stabilization windows): KEDA scaled the region from 2 to 3 channels when the
+rate was above its threshold and to 1 when it was below; the
+HorizontalPodAutoscaler, averaging the metric over the channel pods only,
+from 1 to 3 and back to 1. Each time the job was resubmitted and the PE pods
+followed.
 
 ## Helm chart
 
