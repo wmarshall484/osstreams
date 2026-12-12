@@ -38,7 +38,7 @@ class WindowTest13 : public WindowTestBase
   private:
     void runTests()
     {
-        Operator& oper = *((Operator*)NULL);
+        Operator& oper = BaseWindow::noOperator();
 
         // Window policies
         // punctuation based

@@ -11,7 +11,7 @@ generated typed tuples, adaptive threading) and modernize everything around it.
 Performance is the project's moat: no change may knowingly slow the runtime hot
 path.
 
-How to build today: [BUILDING.md](BUILDING.md).
+How to build today: [BUILDING.md](BUILDING.md). Picking up the work: [HANDOFF.md](HANDOFF.md).
 
 ## Roadmap
 
@@ -95,7 +95,12 @@ around them.
 | C++ port | 0 | done (merged) | The C++ runtime and compiler build with gcc 13 / C++17 and `-Werror` on the modern image; same test results as the baseline (128 Java tests, 0 failed, 2 skipped; 42/42 ctest), hash values and parallel-region partitioning unchanged; +18% to +51% throughput on every benchmark from the compiler upgrade alone. See [PORT.md](PORT.md) and [BENCHMARKS.md](BENCHMARKS.md). |
 | Java 17 port | 0 | done (merged) | Maven reactor builds and tests on OpenJDK 17 (`--release 17`) with the same totals as the Java 8 baseline. See [JAVA17.md](JAVA17.md). |
 | Java dependencies | 0 | done | Controller on fabric8 kubernetes-client 7.9 and Kubernetes RBAC/apiextensions v1; dependencies without known critical or high advisories; no deprecated-for-removal API use; see [JAVA-DEPS.md](JAVA-DEPS.md). |
-| Kubernetes packaging | 1 | in review | Helm chart `deploy/helm/osstreams` (CRDs, least-privilege RBAC, controller and bundle repository), runtime image `streams-runtime:7` (`make runtime-image-build`), kind end-to-end test of an SPL job and CI workflow `e2e-kind`; see [KUBERNETES.md](KUBERNETES.md). |
+| Kubernetes packaging | 1 | done (merged) | Helm chart `deploy/helm/osstreams` (CRDs, least-privilege RBAC, controller and bundle repository), runtime image `streams-runtime:7` (`make runtime-image-build`), kind end-to-end test of an SPL job and CI workflow `e2e-kind`; see [KUBERNETES.md](KUBERNETES.md). |
+| Python applications | 2 | done (merged) | IBM `streamsx.topology` (v2.2.0, archived) vendored and trimmed in `contrib/streamsx.topology`, ported to Python 3.12, Java 17 and C++17: Python applications compile to bundles and run standalone and on Kubernetes (`make python-toolkit python-test`, `tests/e2e/python.sh`, CI); see [PYTHON.md](PYTHON.md). |
+| Toolkit message sets | 0 | done (merged) | `spl-make-resource` (run by `spl-make-toolkit` for a toolkit's `<messageSet>`) failed on every toolkit: wrong converter jar and class name, ICU tools looked for in `/usr/local/bin`, XLIFF schemas not installed. Fixed, with a test toolkit in English and German checked in CI (`make messages-test`). |
+| Compiler hardening | 0 | in progress | Audit of what the binaries get (PIE, RELRO, stack protector, fortify, CET), explicit flags with a CMake option, cost measured with the A/B/A gate, on `mod/hardening`. |
 | NDEBUG runtime experiment | 0 | done (not adopted) | Building the runtime with `-DNDEBUG` (asserts off, forced inlining of the submit path) gave no measurable gain; the runtime keeps its asserts. The fixes the experiment needed stay; see [BENCHMARKS.md](BENCHMARKS.md#result-runtime-built-with-ndebug-not-adopted). |
-| auto_ptr/Boost migration | 0 | planned | Replace `std::auto_ptr` (839 uses) and Boost thread/smart-pointer/bind/function uses with `std`. |
-| Sanitizer CI | 0 | planned | ASan/UBSan/TSan builds and tests in CI. |
+| auto_ptr/Boost migration | 0 | in progress (performance gate) | `std::auto_ptr` → `std::unique_ptr`, Boost smart pointers, `bind` and atomics → `std` on `mod/cxx-modernize`: tests, generated code and hash values unchanged, but one benchmark is slower; under investigation (code layout). |
+| Sanitizer CI | 0 | done (merged) | ASan+UBSan and TSan builds of the runtime and its tests (`SANITIZE=`), run by the `sanitizers` workflow on every push and weekly; the memory errors they found are fixed (filter-expression parser, list serialization, empty `reverse()`, windows without an operator, empty buffers). See [SANITIZERS.md](SANITIZERS.md). |
+| Fuzzing | 0 | in progress | libFuzzer harnesses for filter and subscription expressions, tuple deserialization and the SPL parser on `mod/fuzzing`, with corpora replayed under ctest. |
+| Java follow-ups | 0 | in progress | commons-lang3, the operator runtime's `log4j.properties`, unused Eclipse platform jars, on `mod/java-followups`. |

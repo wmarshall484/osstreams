@@ -1,0 +1,8 @@
+# ThreadSanitizer suppressions for the runtime unit tests (TSAN_OPTIONS=suppressions=...).
+# Each entry is a known finding recorded in docs/modernization/SANITIZERS.md.
+#
+# The SPL compiler's handlers for fatal signals and SIGINT format a localized message
+# (allocating) and call exit() while the process is already failing. That is not
+# async-signal-safe, but it only runs on the way down; see SANITIZERS.md.
+signal:SPL::CompilerApp::iceHandler
+signal:SPL::CompilerApp::mySigIntHandler

@@ -1,0 +1,21 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+  A toolkit with a message set, indexed in CI to test spl-make-resource
+  (spl-make-toolkit builds the message set's resource bundle).
+-->
+<toolkitInfoModel xmlns="http://www.ibm.com/xmlns/prod/streams/spl/toolkitInfo"
+                  xmlns:common="http://www.ibm.com/xmlns/prod/streams/spl/common">
+  <identity>
+    <name>osstreams.test.messageset</name>
+    <description>Test toolkit with a message set in two languages.</description>
+    <version>1.0.0</version>
+    <requiredProductVersion>4.0.0.0</requiredProductVersion>
+  </identity>
+  <dependencies/>
+  <resources>
+    <messageSet name="TestMessages">
+      <lang default="true">en_US/TestMessages.xlf</lang>
+      <lang>de_DE/TestMessages.xlf</lang>
+    </messageSet>
+  </resources>
+</toolkitInfoModel>

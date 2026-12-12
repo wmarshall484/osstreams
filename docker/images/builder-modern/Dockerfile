@@ -366,6 +366,14 @@ RUN mkdir -p /usr/local/share/streams-builder \
       echo "dita-ot=${DITA_OT_VERSION}"; \
     } > /usr/local/share/streams-builder/versions
 
+# Python applications (contrib/streamsx.topology): the Python 3.12 headers to
+# compile the operators that embed CPython, and dill, which the streamsx
+# package uses to serialize the application's functions. The runtime image
+# installs the same distribution dill so that both ends agree.
+RUN apt-get update \
+ && apt-get install -y --no-install-recommends python3-dev python3-dill \
+ && rm -rf /var/lib/apt/lists/*
+
 LABEL org.opencontainers.image.title="streams-builder-modern" \
       org.opencontainers.image.description="OSStreams builder: Ubuntu 24.04, gcc 13, Boost 1.83, ICU 74, OpenJDK 17" \
       org.opencontainers.image.licenses="Apache-2.0"
