@@ -55,7 +55,7 @@ fi
 # purpose (FUZZING.md). Every other report stops the target. An allocation
 # that cannot be made throws std::bad_alloc, as without ASan.
 export ASAN_OPTIONS=${ASAN_OPTIONS:-detect_leaks=0:abort_on_error=1:symbolize=1:allocator_may_return_null=1}
-export UBSAN_OPTIONS=${UBSAN_OPTIONS:-print_stacktrace=1:halt_on_error=1:suppressions=$FUZZ_DIR/ubsan.supp}
+export UBSAN_OPTIONS=${UBSAN_OPTIONS:-print_stacktrace=1:halt_on_error=1}
 # Some runtime messages are looked up in the install tree.
 if [ -z "${STREAMS_INSTALL:-}" ]; then
   STREAMS_INSTALL=$("$ROOT/tools/build-info" --installdir 2>/dev/null || true)

@@ -1,6 +1,0 @@
-# UBSan suppressions for the fuzz targets (tools/fuzz/run.sh).
-#
-# decNumber++ (docker/packages/decnumber, built into the builder image)
-# accumulates a decimal's exponent in an int when reading text, and long
-# exponents overflow it (decIO.h, _GetExponent). See FUZZING.md, Findings.
-signed-integer-overflow:decNumber++/decIO.h
