@@ -26,7 +26,7 @@
 #include <UTILS/Security.h>
 
 #include <boost/noncopyable.hpp>
-#include <boost/shared_ptr.hpp>
+#include <memory>
 
 #include <limits>
 #include <vector>
@@ -45,7 +45,7 @@ class TCPSender;
 class TCPInstance : private boost::noncopyable
 {
   public:
-    typedef boost::shared_ptr<TCPInstance> shared_ptr;
+    typedef std::shared_ptr<TCPInstance> shared_ptr;
 
     /**
      * The instance Id
@@ -249,7 +249,7 @@ class TCPInstance : private boost::noncopyable
     };
 
     static Mutex& getMutex();
-    static boost::shared_ptr<TCPInstance>& getInstancePtr();
+    static std::shared_ptr<TCPInstance>& getInstancePtr();
 };
 
 std::ostream& operator<<(std::ostream& s, const TCPInstance::Id& id);

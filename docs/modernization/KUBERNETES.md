@@ -232,8 +232,9 @@ and `restricted` forbid.
 `make runtime-image-build BUILD_TYPE=Release` builds
 `openstreams/streams-runtime:7.<arch>.<build type>` from the install tree of
 the last `make runtime` (target `runtime` of
-`docker/images/runtime-modern/Dockerfile`): Ubuntu 24.04, OpenJDK 17
-(headless JDK: the bootstrap runs `jar`), the runtime's shared libraries and
+`docker/images/runtime-modern/Dockerfile`): Ubuntu 24.04, the OpenJDK 17
+headless Java runtime (not the JDK: the bootstrap unpacks bundles with
+`unzip`), the runtime's shared libraries and
 those built from source in the builder image, `redis-server` and
 `redis-cli`, and the install tree. No compiler; runs as `streams`
 (2098:2015). `make runtime-image-push` pushes it. Nothing publishes it yet.

@@ -18,7 +18,7 @@
 #define PATHINFO_H_
 
 #include <UTILS/UTILSTypes.h>
-#include <boost/shared_ptr.hpp>
+#include <memory>
 #include <string>
 
 UTILS_NAMESPACE_BEGIN
@@ -128,7 +128,7 @@ class PathInfo
     int32_t _numChildren;
 };
 
-typedef boost::shared_ptr<PathInfo> PathInfoPtr;
+typedef std::shared_ptr<PathInfo> PathInfoPtr;
 
 UTILS_NAMESPACE_END
 

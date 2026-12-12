@@ -75,10 +75,10 @@ namespace bf = boost::filesystem;
 
 using namespace SPL;
 
-auto_ptr<splAnnotationType> ADLGenerator::createSPLAnnotation(const SPLSimpleAnnotation& annotation)
+unique_ptr<splAnnotationType> ADLGenerator::createSPLAnnotation(const SPLSimpleAnnotation& annotation)
 {
     const string& tag = annotation.tag();
-    auto_ptr<splAnnotationType> an(new splAnnotationType(tag));
+    unique_ptr<splAnnotationType> an(new splAnnotationType(tag));
     if (tag == "logicClause" || tag == "consistentRegionEntry" || tag == "consistentRegion" ||
         tag == "eventTimeContext") {
         an->internal() = true;
@@ -87,7 +87,7 @@ auto_ptr<splAnnotationType> ADLGenerator::createSPLAnnotation(const SPLSimpleAnn
     const vector<SPLSimpleAnnotation::KeyValuePair*>& values = annotation.values();
     vector<SPLSimpleAnnotation::KeyValuePair*>::const_iterator it2;
     for (it2 = values.begin(); it2 != values.end(); ++it2) {
-        auto_ptr<splAnnotationValueType> value(new splAnnotationValueType);
+        unique_ptr<splAnnotationValueType> value(new splAnnotationValueType);
         const SPLSimpleAnnotation::KeyValuePair& kvp = **it2;
         value->key(kvp.key());
         const RootTyp& typ = kvp.type();
@@ -117,7 +117,7 @@ auto_ptr<splAnnotationType> ADLGenerator::createSPLAnnotation(const SPLSimpleAnn
             int32_t index = getSubmissionTimeIndex(rtc);
             value->submissionTimeValueIndex(index);
         }
-        an->value().push_back(value);
+        an->value().push_back(std::move(value));
     }
     return an;
 }
@@ -189,7 +189,7 @@ void ADLGenerator::populateSourceUris(urisType& sourceUris)
     const SourceLocation::Int2String& fileMap = SourceLocation::allFileNames();
 
     for (uint32_t i = 0, iu = _uriOrder.size(); i < iu; i++) {
-        auto_ptr<uriType> uri(new uriType());
+        unique_ptr<uriType> uri(new uriType());
         uri->index(i);
         bf::path fname(fileMap[_uriOrder[i]]);
         if (!fname.is_complete()) {
@@ -199,7 +199,7 @@ void ADLGenerator::populateSourceUris(urisType& sourceUris)
         string fullURI = "file://";
         fullURI += Utility::uriEncode(fname.string());
         uri->path(fullURI);
-        sourceUris.uri().push_back(uri);
+        sourceUris.uri().push_back(std::move(uri));
     }
 }
 
@@ -391,7 +391,7 @@ static string findAndUpdateByReplica(const string& originalCoLoc,
 void ADLGenerator::populateOperatorInstancePlacement(const OperatorGraphNode& operNode,
                                                      primitiveOperInstanceType& primitive)
 {
-    auto_ptr<partitionsType> partitions(new partitionsType());
+    unique_ptr<partitionsType> partitions(new partitionsType());
     bool partitionsNeeded = false;
     const PlacementConstraint& pc = operNode.getPlacement();
     const vector<string>* locs =
@@ -401,12 +401,12 @@ void ADLGenerator::populateOperatorInstancePlacement(const OperatorGraphNode& op
         partitionsNeeded = true;
     }
     for (uint32_t i = 0; i < numLocs; i++) {
-        auto_ptr<coLocationType> loc(new coLocationType);
+        unique_ptr<coLocationType> loc(new coLocationType);
         string coLoc =
           findAndUpdateByChannel((*locs)[i], operNode, PlacementConstraint::PartitionColocation);
         coLoc = findAndUpdateByReplica(coLoc, operNode, PlacementConstraint::PartitionColocation);
         loc->colocId(coLoc);
-        partitions->coLocation().push_back(loc);
+        partitions->coLocation().push_back(std::move(loc));
     }
 
     locs = &pc.getPlacementConstraint(PlacementConstraint::PartitionExlocation);
@@ -415,12 +415,12 @@ void ADLGenerator::populateOperatorInstancePlacement(const OperatorGraphNode& op
         partitionsNeeded = true;
     }
     for (uint32_t i = 0; i < numLocs; i++) {
-        auto_ptr<exLocationType> loc(new exLocationType);
+        unique_ptr<exLocationType> loc(new exLocationType);
         string exLoc =
           findAndUpdateByChannel((*locs)[i], operNode, PlacementConstraint::PartitionExlocation);
         exLoc = findAndUpdateByReplica(exLoc, operNode, PlacementConstraint::PartitionExlocation);
         loc->exlocId(exLoc);
-        partitions->exLocation().push_back(loc);
+        partitions->exLocation().push_back(std::move(loc));
     }
 
     // Isolated?
@@ -429,7 +429,7 @@ void ADLGenerator::populateOperatorInstancePlacement(const OperatorGraphNode& op
         partitionsNeeded = true;
     }
     if (partitionsNeeded) {
-        primitive.partitions(partitions);
+        primitive.partitions(std::move(partitions));
     }
 }
 
@@ -441,21 +441,21 @@ void ADLGenerator::populatePrimitiveOperatorInputPorts(const PrimitiveOperatorIn
     }
 
     StreamsUseDef& sud = StreamsUseDef::instance();
-    auto_ptr<primitiveOperInstanceInputPortsType> iports(new primitiveOperInstanceInputPortsType);
+    unique_ptr<primitiveOperInstanceInputPortsType> iports(new primitiveOperInstanceInputPortsType);
     for (uint32_t i = 0, n = oper.numInputPorts(); i < n; i++) {
-        auto_ptr<primitiveOperInstanceInputPortType> iport(new primitiveOperInstanceInputPortType);
+        unique_ptr<primitiveOperInstanceInputPortType> iport(new primitiveOperInstanceInputPortType);
 
         // Some operators (Import and Export) do not have
         // graph nodes.  They will not be part of the event-time
         // region so they can be ignored.
         string operKind = oper.getKind();
 
-        auto_ptr<operInstancePortConnectionsType> input(new operInstancePortConnectionsType);
+        unique_ptr<operInstancePortConnectionsType> input(new operInstancePortConnectionsType);
         PrimitiveOperatorInstance::Port const& portIR = oper.getInputPort(i);
         for (uint32_t j = 0, m = portIR.getNumActualStreams(); j < m; j++) {
             const StreamUseDefLocation* def = sud.getDef(portIR.getActualStreamName(j));
             assert(def != NULL);
-            auto_ptr<operInstancePortConnectionType> conn(new operInstancePortConnectionType);
+            unique_ptr<operInstancePortConnectionType> conn(new operInstancePortConnectionType);
             const string& n1 = def->getOperator();
             conn->operName(n1);
             conn->operIndex(getOperatorInstanceIndex(n1, false));
@@ -467,10 +467,10 @@ void ADLGenerator::populatePrimitiveOperatorInputPorts(const PrimitiveOperatorIn
                 assert(isUnderSameCompositeInstance(oper.getNames()[0], def->getOperator()));
                 conn->portKind(portKindType::output);
             }
-            input->connection().push_back(conn);
+            input->connection().push_back(std::move(conn));
         }
         if (!input->connection().empty()) {
-            iport->connections(input);
+            iport->connections(std::move(input));
         }
 
         iport->index(i);
@@ -493,7 +493,7 @@ void ADLGenerator::populatePrimitiveOperatorInputPorts(const PrimitiveOperatorIn
             // Do we have a threaded port?
             if (portIR.getIsQueue()) {
                 // It is implemented with a queue.  Was a size specified?
-                auto_ptr<threadedPortType> threaded(new threadedPortType());
+                unique_ptr<threadedPortType> threaded(new threadedPortType());
                 if (portIR.getQueueSize() > 0) {
                     threaded->queueSize(portIR.getQueueSize());
                 }
@@ -514,7 +514,7 @@ void ADLGenerator::populatePrimitiveOperatorInputPorts(const PrimitiveOperatorIn
                         assert(!"cannot happen");
                 }
                 threaded->congestionPolicy(adlCpol);
-                iport->threadedPort(threaded);
+                iport->threadedPort(std::move(threaded));
             }
         }
         string transp = Config::transportKindNames[transportKind];
@@ -524,9 +524,9 @@ void ADLGenerator::populatePrimitiveOperatorInputPorts(const PrimitiveOperatorIn
         if (isControl) {
             iport->isControl(isControl);
         }
-        iports->port().push_back(iport);
+        iports->port().push_back(std::move(iport));
     }
-    primitive.inputPorts(iports);
+    primitive.inputPorts(std::move(iports));
 }
 
 void ADLGenerator::populatePrimitiveOperatorOutputPorts(const PrimitiveOperatorInstance& oper,
@@ -537,9 +537,9 @@ void ADLGenerator::populatePrimitiveOperatorOutputPorts(const PrimitiveOperatorI
     }
 
     StreamsUseDef& sud = StreamsUseDef::instance();
-    auto_ptr<primitiveOperInstanceOutputPortsType> oports(new primitiveOperInstanceOutputPortsType);
+    unique_ptr<primitiveOperInstanceOutputPortsType> oports(new primitiveOperInstanceOutputPortsType);
     for (uint32_t i = 0, n = oper.numOutputPorts(); i < n; i++) {
-        auto_ptr<primitiveOperInstanceOutputPortType> oport(
+        unique_ptr<primitiveOperInstanceOutputPortType> oport(
           new primitiveOperInstanceOutputPortType);
 
         // Some operators (Import and Export) do not have
@@ -547,7 +547,7 @@ void ADLGenerator::populatePrimitiveOperatorOutputPorts(const PrimitiveOperatorI
         // region so they can be ignored.
         string operKind = oper.getKind();
 
-        auto_ptr<operInstancePortConnectionsType> output(new operInstancePortConnectionsType);
+        unique_ptr<operInstancePortConnectionsType> output(new operInstancePortConnectionsType);
         PrimitiveOperatorInstance::Port const& portIR = oper.getOutputPort(i);
         const string& outgoing = portIR.getActualStreamName(0);
         const StreamsUseDef::Locations& uses = sud.getUses(outgoing);
@@ -561,7 +561,7 @@ void ADLGenerator::populatePrimitiveOperatorOutputPorts(const PrimitiveOperatorI
         for (std::list<std::pair<uint32_t, const StreamUseDefLocation*> >::const_iterator it1 =
                useList.begin();
              it1 != useList.end(); it1++) {
-            auto_ptr<operInstancePortConnectionType> conn(new operInstancePortConnectionType);
+            unique_ptr<operInstancePortConnectionType> conn(new operInstancePortConnectionType);
             const string& n1 = it1->second->getOperator();
             conn->operName(n1);
             conn->operIndex(it1->first);
@@ -575,10 +575,10 @@ void ADLGenerator::populatePrimitiveOperatorOutputPorts(const PrimitiveOperatorI
                   isUnderSameCompositeInstance(oper.getNames()[0], it1->second->getOperator()));
                 conn->portKind(portKindType::input);
             }
-            output->connection().push_back(conn);
+            output->connection().push_back(std::move(conn));
         }
         if (!output->connection().empty()) {
-            oport->connections(output);
+            oport->connections(std::move(output));
         }
         oport->index(i);
         const TupleTyp* tuple = portIR.getTuple();
@@ -603,9 +603,9 @@ void ADLGenerator::populatePrimitiveOperatorOutputPorts(const PrimitiveOperatorI
 
         oport->name(portIR.getName());
         oport->streamName(portIR.getStreamName());
-        oports->port().push_back(oport);
+        oports->port().push_back(std::move(oport));
     }
-    primitive.outputPorts(oports);
+    primitive.outputPorts(std::move(oports));
 }
 
 void ADLGenerator::populatePrimitiveOperatorInstanceBase(const PrimitiveOperatorInstance& oper,
@@ -630,16 +630,16 @@ void ADLGenerator::populatePrimitiveOperatorInstanceBase(const PrimitiveOperator
         const SPLAnnotation& annotation = **it1;
         if (annotation.is<SPLSimpleAnnotation>()) {
             const SPLSimpleAnnotation& simpleAnnot = annotation.as<SPLSimpleAnnotation>();
-            auto_ptr<splAnnotationType> an = createSPLAnnotation(simpleAnnot);
-            primitive.splAnnotation().push_back(an);
+            unique_ptr<splAnnotationType> an = createSPLAnnotation(simpleAnnot);
+            primitive.splAnnotation().push_back(std::move(an));
         } else if (annotation.is<SPLViewAnnotation>()) {
             const SPLViewAnnotation& viewAnnot = annotation.as<SPLViewAnnotation>();
-            auto_ptr<splAnnotationType> an = createSPLAnnotation(viewAnnot);
-            primitive.splAnnotation().push_back(an);
+            unique_ptr<splAnnotationType> an = createSPLAnnotation(viewAnnot);
+            primitive.splAnnotation().push_back(std::move(an));
         } else if (annotation.is<SPLEventTimeAnnotation>()) {
             const SPLEventTimeAnnotation& etAnnot = annotation.as<SPLEventTimeAnnotation>();
-            auto_ptr<splAnnotationType> an = createSPLAnnotation(etAnnot);
-            primitive.splAnnotation().push_back(an);
+            unique_ptr<splAnnotationType> an = createSPLAnnotation(etAnnot);
+            primitive.splAnnotation().push_back(std::move(an));
         }
     }
 
@@ -673,16 +673,16 @@ void ADLGenerator::populatePrimitiveImportOperatorInstance(
     assert(importSpec != NULL);
     const string& appScope = importSpec->getAppScope();
     if (importSpec->isNameBased()) {
-        auto_ptr<nameBasedImportType> nameBasedImport(new nameBasedImportType());
+        unique_ptr<nameBasedImportType> nameBasedImport(new nameBasedImportType());
         nameBasedImport->applicationName(importSpec->getAppName());
         nameBasedImport->streamName(importSpec->getStreamName());
         nameBasedImport->streamName(importSpec->getStreamName());
         if (!appScope.empty()) {
             nameBasedImport->applicationScope().set(appScope);
         }
-        primitive.nameBasedImport(nameBasedImport);
+        primitive.nameBasedImport(std::move(nameBasedImport));
     } else {
-        auto_ptr<propertyBasedImportType> propBasedImport(new propertyBasedImportType());
+        unique_ptr<propertyBasedImportType> propBasedImport(new propertyBasedImportType());
         if (importSpec->isEmpty()) {
             propBasedImport->subscription("");
         } else {
@@ -693,7 +693,7 @@ void ADLGenerator::populatePrimitiveImportOperatorInstance(
         if (!appScope.empty()) {
             propBasedImport->applicationScope().set(appScope);
         }
-        primitive.propertyBasedImport(propBasedImport);
+        primitive.propertyBasedImport(std::move(propBasedImport));
     }
     const Expression* filter = importSpec->getFilter();
     if (filter) {
@@ -720,10 +720,10 @@ void ADLGenerator::populatePrimitiveExportOperatorInstance(
         primitive.streamName().set(exportSpec->getStreamId());
     } else {
         const vector<ExportSpec::Property>& exportExpns = exportSpec->getStreamProperties();
-        auto_ptr<streamPropertiesType> props(new streamPropertiesType());
+        unique_ptr<streamPropertiesType> props(new streamPropertiesType());
         for (uint32_t i = 0, iu = exportExpns.size(); i < iu; ++i) {
             const ExportSpec::Property& oneProp = exportExpns[i];
-            auto_ptr<streamPropertyType> prop(new streamPropertyType());
+            unique_ptr<streamPropertyType> prop(new streamPropertyType());
             prop->name(oneProp.first);
             const Literal& lit = oneProp.second;
             const RootTyp& base = lit.getType();
@@ -748,9 +748,9 @@ void ADLGenerator::populatePrimitiveExportOperatorInstance(
                     getPropValue(*prop.get(), ev, true);
                 }
             }
-            props->property().push_back(prop);
+            props->property().push_back(std::move(prop));
         }
-        primitive.properties().set(props);
+        primitive.properties().set(std::move(props));
     }
 }
 
@@ -829,15 +829,15 @@ void ADLGenerator::populatePrimitiveOperatorInstance(const PrimitiveOperatorInst
 
     string javaHome = config.getStringValue(CompilerConfiguration::JavaHome);
     bool javaIsDefault = config.getBooleanValue(CompilerConfiguration::JavaHomeIsInstall);
-    auto_ptr<envVarsType> envVars(new envVarsType());
+    unique_ptr<envVarsType> envVars(new envVarsType());
     if (!javaHome.empty() && !javaIsDefault) {
-        auto_ptr<envVarType> envVar(new envVarType("JAVA_HOME", javaHome));
-        envVars->envVar().push_back(envVar);
+        unique_ptr<envVarType> envVar(new envVarType("JAVA_HOME", javaHome));
+        envVars->envVar().push_back(std::move(envVar));
     }
-    primitive.envVars(envVars);
+    primitive.envVars(std::move(envVars));
 
-    auto_ptr<resourcesType> resources(new resourcesType());
-    auto_ptr<runtimeConstantsType> runtConsts(new runtimeConstantsType());
+    unique_ptr<resourcesType> resources(new resourcesType());
+    unique_ptr<runtimeConstantsType> runtConsts(new runtimeConstantsType());
     // resources
     populateOperatorInstanceResources(node, *resources.get());
 
@@ -847,7 +847,7 @@ void ADLGenerator::populatePrimitiveOperatorInstance(const PrimitiveOperatorInst
     uint32_t numConstants = constants.size();
 
     for (uint32_t i = 0; i < numConstants; i++) {
-        auto_ptr<runtimeConstantType> runtConst(new runtimeConstantType());
+        unique_ptr<runtimeConstantType> runtConst(new runtimeConstantType());
         const Operator::Instance::RuntimeConstant& rc = *constants[i];
         const string& rcName = rc.getName();
         const string& value = rc.getValue();
@@ -859,27 +859,27 @@ void ADLGenerator::populatePrimitiveOperatorInstance(const PrimitiveOperatorInst
             }
             runtConst->submissionTimeValueIndex(getSubmissionTimeIndex(rc));
         }
-        runtConsts->runtimeConstant().push_back(runtConst);
+        runtConsts->runtimeConstant().push_back(std::move(runtConst));
     }
-    primitive.resources(resources);
-    primitive.runtimeConstants(runtConsts);
+    primitive.resources(std::move(resources));
+    primitive.runtimeConstants(std::move(runtConsts));
 
     const Config* checkpoint = oper.findConfig(Config::Checkpoint);
     if (checkpoint) {
-        auto_ptr<checkpointingType> checkpointing(new checkpointingType());
+        unique_ptr<checkpointingType> checkpointing(new checkpointingType());
         if (checkpoint->hasPeriodicCheckpoint()) {
             checkpointing->policy(checkpointPolicyType::periodic);
             checkpointing->period(checkpoint->getPeriod());
         } else {
             checkpointing->policy(checkpointPolicyType::operatorDriven);
         }
-        primitive.checkpointing(checkpointing);
+        primitive.checkpointing(std::move(checkpointing));
     }
 
     bool singleThreadedOnOutputs = true;
     // Find out if this is a java operator, or if this operator calls a java
     // function and, if so, populate the arguments
-    auto_ptr<jvmArgumentsType> jvmArguments;
+    unique_ptr<jvmArgumentsType> jvmArguments;
     if (om.isJavaOperator() || oper.getKind() == "spl.utility::JavaOp") {
         vector<string> jvmArgs;
         typedef Operator::Instance::ParameterPtr ParameterPtr;
@@ -923,8 +923,8 @@ void ADLGenerator::populatePrimitiveOperatorInstance(const PrimitiveOperatorInst
         jvmArguments.reset(new jvmArgumentsType());
         for (vector<string>::const_iterator it = jvmArgs.begin(), itEnd = jvmArgs.end();
              it != itEnd; ++it) {
-            auto_ptr<jvmArgumentType> jvmArgument(new jvmArgumentType(*it));
-            jvmArguments->jvmArgument().push_back(jvmArgument);
+            unique_ptr<jvmArgumentType> jvmArgument(new jvmArgumentType(*it));
+            jvmArguments->jvmArgument().push_back(std::move(jvmArgument));
         }
     } else {
         // Not a java operator. Does it call a java function?
@@ -938,7 +938,7 @@ void ADLGenerator::populatePrimitiveOperatorInstance(const PrimitiveOperatorInst
         }
     }
     if (NULL != jvmArguments.get()) {
-        primitive.jvmArguments(jvmArguments);
+        primitive.jvmArguments(std::move(jvmArguments));
     }
     // Propagate any placement constraints
     populateOperatorInstancePlacement(node, primitive);
@@ -951,7 +951,7 @@ void ADLGenerator::populatePrimitiveOperatorInstance(const PrimitiveOperatorInst
     primitive.singleThreadedOnOutputs(singleThreadedOnOutputs);
 
     { // executable
-        auto_ptr<sharedObjectType> executable(new sharedObjectType());
+        unique_ptr<sharedObjectType> executable(new sharedObjectType());
         executable->class_(class_);
         const Config* c = oper.findConfig(Config::Wrapper);
         if (c) {
@@ -968,12 +968,12 @@ void ADLGenerator::populatePrimitiveOperatorInstance(const PrimitiveOperatorInst
             rtc.getCompositeName() = "streams::pe";
             rtc.submissionTimeArgRequired() = false;
 
-            auto_ptr<runtimeConstantType> runtConst(new runtimeConstantType());
+            unique_ptr<runtimeConstantType> runtConst(new runtimeConstantType());
             runtConst->name(rtc.getName());
             runtConst->value(rtc.getValue());
             runtConst->submissionTimeValueIndex(getSubmissionTimeIndex(rtc));
 
-            primitive.display(runtConst);
+            primitive.display(std::move(runtConst));
         } else {
             executable->wrapper("none");
         }
@@ -985,7 +985,7 @@ void ADLGenerator::populatePrimitiveOperatorInstance(const PrimitiveOperatorInst
         Utility::makeRelativePath(urid, outd, nup);
         string uri = urid.string();
         executable->uri(uri);
-        primitive.sharedObject(executable);
+        primitive.sharedObject(std::move(executable));
     }
 
     // config logLevel is deprecated. If both logLevel and tracing are set,
@@ -1007,7 +1007,7 @@ void ADLGenerator::populatePrimitiveOperatorInstance(const PrimitiveOperatorInst
     // Do we need to inject any annotations?
     const PrimitiveOperatorInstance::Logic& logic = oper.getLogic();
     if (logic.hasLogic()) {
-        auto_ptr<splAnnotationType> an(new splAnnotationType("logicClause"));
+        unique_ptr<splAnnotationType> an(new splAnnotationType("logicClause"));
         an->internal() = true;
         populateLogicClauseAnnotation("hasState", logic.getState() != NULL, *an.get());
         populateLogicClauseAnnotation("hasOnProcess", logic.getProcess() != NULL, *an.get());
@@ -1015,17 +1015,17 @@ void ADLGenerator::populatePrimitiveOperatorInstance(const PrimitiveOperatorInst
         populateLogicClauseAnnotation("hasOnPunct", logic.getPunctPorts().size() > 0, *an.get());
         // STREAMS_SPL_EVENTTIME_CUSTOM_SUPPORT
         // TODO onWatermark?
-        primitive.splAnnotation().push_back(an);
+        primitive.splAnnotation().push_back(std::move(an));
     }
 }
 
 void ADLGenerator::populateLogicClauseAnnotation(const string key, bool val, splAnnotationType& an)
 {
-    auto_ptr<splAnnotationValueType> value(new splAnnotationValueType);
+    unique_ptr<splAnnotationValueType> value(new splAnnotationValueType);
     value->key(key);
     value->type("boolean");
     static_cast<xml_schema::string*>(value.get())->operator=(val ? "true" : "false");
-    an.value().push_back(value);
+    an.value().push_back(std::move(value));
 }
 
 void ADLGenerator::populateCompositeOperatorInstance(
@@ -1067,17 +1067,17 @@ void ADLGenerator::populateCompositeOperatorInstance(
     const string name = compOperInstanceIR.getInstanceName();
     SPLDBG("Composite\n" << compOperInstanceIR, Debug::ShowStreams);
     if (cDef.getNumInputs()) {
-        auto_ptr<compositeOperInstancePortsType> iports(new compositeOperInstancePortsType);
+        unique_ptr<compositeOperInstancePortsType> iports(new compositeOperInstancePortsType);
         for (uint32_t i = 0, n = cDef.getNumInputs(); i < n; i++) {
-            auto_ptr<compositeOperInstancePortType> iport(new compositeOperInstancePortType);
+            unique_ptr<compositeOperInstancePortType> iport(new compositeOperInstancePortType);
 
             // First the incoming connections (from outside)
-            auto_ptr<operInstancePortConnectionsType> input(new operInstancePortConnectionsType);
+            unique_ptr<operInstancePortConnectionsType> input(new operInstancePortConnectionsType);
             const vector<string>& inStreams = compOperInstanceIR.getInputPortActualStreams(i);
             for (uint32_t j = 0, m = inStreams.size(); j < m; j++) {
                 const StreamUseDefLocation* def = sud.getDef(inStreams[j]);
                 assert(def != NULL);
-                auto_ptr<operInstancePortConnectionType> conn(new operInstancePortConnectionType);
+                unique_ptr<operInstancePortConnectionType> conn(new operInstancePortConnectionType);
                 const string& n1 = def->getOperator();
                 conn->operName(n1);
                 conn->operIndex(getOperatorInstanceIndex(n1, false));
@@ -1089,49 +1089,49 @@ void ADLGenerator::populateCompositeOperatorInstance(
                     assert(isUnderSameCompositeInstance(name, def->getOperator()));
                     conn->portKind(portKindType::output);
                 }
-                input->connection().push_back(conn);
+                input->connection().push_back(std::move(conn));
             }
 
             // Now the outgoing connections (to the composite inside)
-            auto_ptr<operInstancePortConnectionsType> output(new operInstancePortConnectionsType);
+            unique_ptr<operInstancePortConnectionsType> output(new operInstancePortConnectionsType);
             const StreamsUseDef::Locations& uses =
               sud.getUses(compOperInstanceIR.getInputPortFormalStream(i));
             StreamsUseDef::Locations::const_iterator it;
             for (it = uses.begin(); it != uses.end(); it++) {
                 // We only want uses within the composite
-                auto_ptr<operInstancePortConnectionType> conn(new operInstancePortConnectionType);
+                unique_ptr<operInstancePortConnectionType> conn(new operInstancePortConnectionType);
                 const string& name1 = it->getOperator();
                 conn->operName(name1);
                 conn->operIndex(getOperatorInstanceIndex(name1, false));
                 conn->portIndex(it->getPort());
                 assert(it->getPortType() == StreamUseDefLocation::input);
                 conn->portKind(portKindType::input);
-                output->connection().push_back(conn);
+                output->connection().push_back(std::move(conn));
             }
             if (!input->connection().empty()) {
-                iport->incomingConnections(input);
+                iport->incomingConnections(std::move(input));
             }
             if (!output->connection().empty()) {
-                iport->outgoingConnections(output);
+                iport->outgoingConnections(std::move(output));
             }
             iport->index(i);
-            iports->port().push_back(iport);
+            iports->port().push_back(std::move(iport));
         }
-        instance.inputPorts(iports);
+        instance.inputPorts(std::move(iports));
     }
 
     if (cDef.getNumOutputs()) {
-        auto_ptr<compositeOperInstancePortsType> oports(new compositeOperInstancePortsType);
+        unique_ptr<compositeOperInstancePortsType> oports(new compositeOperInstancePortsType);
         for (uint32_t i = 0, n = cDef.getNumOutputs(); i < n; i++) {
-            auto_ptr<compositeOperInstancePortType> oport(new compositeOperInstancePortType);
+            unique_ptr<compositeOperInstancePortType> oport(new compositeOperInstancePortType);
 
             // First, who consumes out outputs?
-            auto_ptr<operInstancePortConnectionsType> output(new operInstancePortConnectionsType);
+            unique_ptr<operInstancePortConnectionsType> output(new operInstancePortConnectionsType);
             const string& outgoing = compOperInstanceIR.getOutputPortActualStream(i);
             const StreamsUseDef::Locations& uses = sud.getUses(outgoing);
             StreamsUseDef::Locations::const_iterator it;
             for (it = uses.begin(); it != uses.end(); it++) {
-                auto_ptr<operInstancePortConnectionType> conn(new operInstancePortConnectionType);
+                unique_ptr<operInstancePortConnectionType> conn(new operInstancePortConnectionType);
                 const string& n1 = it->getOperator();
                 conn->operName(n1);
                 conn->operIndex(getOperatorInstanceIndex(n1, false));
@@ -1143,33 +1143,33 @@ void ADLGenerator::populateCompositeOperatorInstance(
                     assert(isUnderSameCompositeInstance(name, it->getOperator()));
                     conn->portKind(portKindType::input);
                 }
-                output->connection().push_back(conn);
+                output->connection().push_back(std::move(conn));
             }
 
             // Now, who produces those outputs?  Only the ones within...
-            auto_ptr<operInstancePortConnectionsType> input(new operInstancePortConnectionsType);
+            unique_ptr<operInstancePortConnectionsType> input(new operInstancePortConnectionsType);
             const string& insideName = compOperInstanceIR.getOutputPortFormalStream(i);
             const StreamUseDefLocation* def = sud.getDef(insideName);
             assert(def != NULL);
-            auto_ptr<operInstancePortConnectionType> conn(new operInstancePortConnectionType);
+            unique_ptr<operInstancePortConnectionType> conn(new operInstancePortConnectionType);
             const string& name1 = def->getOperator();
             conn->operName(def->getOperator());
             conn->operIndex(getOperatorInstanceIndex(name1, false));
             conn->portIndex(def->getPort());
             assert(def->getPortType() == StreamUseDefLocation::output);
             conn->portKind(portKindType::output);
-            input->connection().push_back(conn);
+            input->connection().push_back(std::move(conn));
 
             if (!input->connection().empty()) {
-                oport->incomingConnections(input);
+                oport->incomingConnections(std::move(input));
             }
             if (!output->connection().empty()) {
-                oport->outgoingConnections(output);
+                oport->outgoingConnections(std::move(output));
             }
             oport->index(i);
-            oports->port().push_back(oport);
+            oports->port().push_back(std::move(oport));
         }
-        instance.outputPorts(oports);
+        instance.outputPorts(std::move(oports));
     }
 
     // Handle nested composites
@@ -1177,9 +1177,9 @@ void ADLGenerator::populateCompositeOperatorInstance(
       compOperInstanceIR.getCompositeInstances();
     uint32_t numComposites = compositesContained.size();
     for (uint32_t i = 0; i < numComposites; i++) {
-        auto_ptr<compositeOperInstanceType> nestedinst(new compositeOperInstanceType);
+        unique_ptr<compositeOperInstanceType> nestedinst(new compositeOperInstanceType);
         populateCompositeOperatorInstance(*compositesContained[i], *nestedinst.get());
-        instance.compositeOperInstance().push_back(nestedinst);
+        instance.compositeOperInstance().push_back(std::move(nestedinst));
     }
 
     // Now my primitives
@@ -1189,19 +1189,19 @@ void ADLGenerator::populateCompositeOperatorInstance(
     for (uint32_t i = 0; i < numPrims; ++i) {
         const PrimitiveOperatorInstance& op = *primitives[i];
         if (op.getKind() == "spl.adapter::Import") {
-            auto_ptr<primitiveImportOperInstanceType> primitive(
+            unique_ptr<primitiveImportOperInstanceType> primitive(
               new primitiveImportOperInstanceType());
             populatePrimitiveImportOperatorInstance(op, *primitive.get());
-            instance.primitiveImportOperInstance().push_back(primitive);
+            instance.primitiveImportOperInstance().push_back(std::move(primitive));
         } else if (op.getKind() == "spl.adapter::Export") {
-            auto_ptr<primitiveExportOperInstanceType> primitive(
+            unique_ptr<primitiveExportOperInstanceType> primitive(
               new primitiveExportOperInstanceType());
             populatePrimitiveExportOperatorInstance(op, *primitive.get());
-            instance.primitiveExportOperInstance().push_back(primitive);
+            instance.primitiveExportOperInstance().push_back(std::move(primitive));
         } else {
-            auto_ptr<primitiveOperInstanceType> primitive(new primitiveOperInstanceType());
+            unique_ptr<primitiveOperInstanceType> primitive(new primitiveOperInstanceType());
             populatePrimitiveOperatorInstance(op, *primitive.get());
-            instance.primitiveOperInstance().push_back(primitive);
+            instance.primitiveOperInstance().push_back(std::move(primitive));
         }
     }
 
@@ -1212,16 +1212,16 @@ void ADLGenerator::populateCompositeOperatorInstance(
         const SPLAnnotation& annotation = **it;
         if (annotation.is<SPLSimpleAnnotation>()) {
             const SPLSimpleAnnotation& simpleAnnot = annotation.as<SPLSimpleAnnotation>();
-            auto_ptr<splAnnotationType> an = createSPLAnnotation(simpleAnnot);
-            instance.splAnnotation().push_back(an);
+            unique_ptr<splAnnotationType> an = createSPLAnnotation(simpleAnnot);
+            instance.splAnnotation().push_back(std::move(an));
         } else if (annotation.is<SPLThreadingAnnotation>()) {
             const SPLThreadingAnnotation& annot = annotation.as<SPLThreadingAnnotation>();
-            auto_ptr<splAnnotationType> an = createSPLAnnotation(annot);
-            instance.splAnnotation().push_back(an);
+            unique_ptr<splAnnotationType> an = createSPLAnnotation(annot);
+            instance.splAnnotation().push_back(std::move(an));
         } else if (annotation.is<SPLViewAnnotation>()) {
             const SPLViewAnnotation& viewAnnot = annotation.as<SPLViewAnnotation>();
-            auto_ptr<splAnnotationType> an = createSPLAnnotation(viewAnnot);
-            instance.splAnnotation().push_back(an);
+            unique_ptr<splAnnotationType> an = createSPLAnnotation(viewAnnot);
+            instance.splAnnotation().push_back(std::move(an));
         }
     }
 }
@@ -1235,9 +1235,9 @@ void ADLGenerator::populateCompositeOperatorInstances(compositeOperInstancesType
     }
     CompositeOperatorInstance const* compOperInstanceIR = mainComposite->getImplicitInstance();
     assert(compOperInstanceIR != NULL);
-    auto_ptr<compositeOperInstanceType> inst(new compositeOperInstanceType());
+    unique_ptr<compositeOperInstanceType> inst(new compositeOperInstanceType());
     populateCompositeOperatorInstance(*compOperInstanceIR, *inst.get());
-    instances.compositeOperInstance().push_back(inst);
+    instances.compositeOperInstance().push_back(std::move(inst));
 }
 
 void ADLGenerator::populateCompositeOperatorDefinitions(compositeOperDefinitionsType& definitions)
@@ -1246,7 +1246,7 @@ void ADLGenerator::populateCompositeOperatorDefinitions(compositeOperDefinitions
     uint32_t numComposites = comps.numComposites();
     for (uint32_t i = 0; i < numComposites; i++) {
         const CompositeDefinition& comp = comps[i];
-        auto_ptr<compositeOperDefinitionType> composite(new compositeOperDefinitionType());
+        unique_ptr<compositeOperDefinitionType> composite(new compositeOperDefinitionType());
         const SourceLocation& start = comp.getStartLocation();
         const SourceLocation& end = comp.getEndLocation();
         composite->sourceIndex(rememberSourceIndex(start.fileNameIdx()));
@@ -1269,36 +1269,36 @@ void ADLGenerator::populateCompositeOperatorDefinitions(compositeOperDefinitions
             const SPLAnnotation& annotation = **it;
             if (annotation.is<SPLSimpleAnnotation>()) {
                 const SPLSimpleAnnotation& simpleAnnot = annotation.as<SPLSimpleAnnotation>();
-                auto_ptr<splAnnotationType> an = createSPLAnnotation(simpleAnnot);
-                composite->splAnnotation().push_back(an);
+                unique_ptr<splAnnotationType> an = createSPLAnnotation(simpleAnnot);
+                composite->splAnnotation().push_back(std::move(an));
             } else if (annotation.is<SPLThreadingAnnotation>()) {
                 const SPLThreadingAnnotation& annot = annotation.as<SPLThreadingAnnotation>();
-                auto_ptr<splAnnotationType> an = createSPLAnnotation(annot);
-                composite->splAnnotation().push_back(an);
+                unique_ptr<splAnnotationType> an = createSPLAnnotation(annot);
+                composite->splAnnotation().push_back(std::move(an));
             } else if (annotation.is<SPLViewAnnotation>()) {
                 const SPLViewAnnotation& viewAnnot = annotation.as<SPLViewAnnotation>();
-                auto_ptr<splAnnotationType> an = createSPLAnnotation(viewAnnot);
-                composite->splAnnotation().push_back(an);
+                unique_ptr<splAnnotationType> an = createSPLAnnotation(viewAnnot);
+                composite->splAnnotation().push_back(std::move(an));
             }
         }
-        definitions.compositeOperDefinition().push_back(composite);
+        definitions.compositeOperDefinition().push_back(std::move(composite));
     }
 }
 
 void ADLGenerator::populateComposites(compositesType& composites)
 {
-    auto_ptr<compositeOperDefinitionsType> definitions(new compositeOperDefinitionsType());
+    unique_ptr<compositeOperDefinitionsType> definitions(new compositeOperDefinitionsType());
     populateCompositeOperatorDefinitions(*definitions.get());
-    composites.compositeOperDefinitions(definitions);
+    composites.compositeOperDefinitions(std::move(definitions));
 
-    auto_ptr<compositeOperInstancesType> instances(new compositeOperInstancesType());
+    unique_ptr<compositeOperInstancesType> instances(new compositeOperInstancesType());
     populateCompositeOperatorInstances(*instances.get());
-    composites.compositeOperInstances(instances);
+    composites.compositeOperInstances(std::move(instances));
 
     // Do sources last so we only need the referenced ones
-    auto_ptr<urisType> sourceUris(new urisType());
+    unique_ptr<urisType> sourceUris(new urisType());
     populateSourceUris(*sourceUris.get());
-    composites.sourceUris(sourceUris);
+    composites.sourceUris(std::move(sourceUris));
 }
 
 tracingLevelType ADLGenerator::getTraceLevel(Config::TracingKind lk)
@@ -1460,25 +1460,25 @@ void ADLGenerator::populateOperatorInstanceResources(const OperatorGraphNode& op
     switch (hp.kind) {
         case PlacementConstraint::HostNotSet: {
             // Put it into the default pool
-            auto_ptr<poolLocationType> poolLoc(new poolLocationType);
+            unique_ptr<poolLocationType> poolLoc(new poolLocationType);
             poolLoc->poolIndex(getHostpoolIndex(PoolCollection::defaultPoolIndex));
-            resources.poolLocation().set(poolLoc);
+            resources.poolLocation().set(std::move(poolLoc));
             break;
         }
         case PlacementConstraint::Host: {
-            auto_ptr<hostLocationType> hostLoc(new hostLocationType);
+            unique_ptr<hostLocationType> hostLoc(new hostLocationType);
             hostLoc->hostname(hp.hostName);
-            resources.hostLocation().set(hostLoc);
+            resources.hostLocation().set(std::move(hostLoc));
             break;
         }
         case PlacementConstraint::Pool:
         case PlacementConstraint::PoolExpn: {
-            auto_ptr<poolLocationType> poolLoc(new poolLocationType);
+            unique_ptr<poolLocationType> poolLoc(new poolLocationType);
             poolLoc->poolIndex(getHostpoolIndex(hp.poolIndex));
             if (hp.kind == PlacementConstraint::PoolExpn) {
                 poolLoc->inpoolIndex(hp.poolExpn);
             }
-            resources.poolLocation().set(poolLoc);
+            resources.poolLocation().set(std::move(poolLoc));
             break;
         }
     }
@@ -1487,24 +1487,24 @@ void ADLGenerator::populateOperatorInstanceResources(const OperatorGraphNode& op
     const vector<string>* locs = &pc.getPlacementConstraint(PlacementConstraint::HostColocation);
     uint32_t numLocs = locs->size();
     for (uint32_t i = 0; i < numLocs; i++) {
-        auto_ptr<coLocationType> loc(new coLocationType);
+        unique_ptr<coLocationType> loc(new coLocationType);
         string coLoc =
           findAndUpdateByChannel((*locs)[i], operNode, PlacementConstraint::HostColocation);
         coLoc = findAndUpdateByReplica(coLoc, operNode, PlacementConstraint::HostColocation);
         loc->colocId(coLoc);
-        resources.coLocation().push_back(loc);
+        resources.coLocation().push_back(std::move(loc));
     }
 
     // And exLocation
     locs = &pc.getPlacementConstraint(PlacementConstraint::HostExlocation);
     numLocs = locs->size();
     for (uint32_t i = 0; i < numLocs; i++) {
-        auto_ptr<exLocationType> loc(new exLocationType);
+        unique_ptr<exLocationType> loc(new exLocationType);
         string exLoc =
           findAndUpdateByChannel((*locs)[i], operNode, PlacementConstraint::HostExlocation);
         exLoc = findAndUpdateByReplica(exLoc, operNode, PlacementConstraint::HostExlocation);
         loc->exlocId(exLoc);
-        resources.exLocation().push_back(loc);
+        resources.exLocation().push_back(std::move(loc));
     }
 
     // Isolated?
@@ -1518,18 +1518,18 @@ void ADLGenerator::populateTupleTypes(tupleTypesType& tupleTypes)
     unordered_map<const TupleTyp*, uint32_t>::const_iterator it;
     // Put into order to make runtime happy
     for (size_t i = 0, iu = _tupleMap.size(); i < iu; ++i) {
-        auto_ptr<tupleTypeType> tuple(new tupleTypeType());
+        unique_ptr<tupleTypeType> tuple(new tupleTypeType());
         tuple->index(i);
-        tupleTypes.tupleType().push_back(tuple);
+        tupleTypes.tupleType().push_back(std::move(tuple));
     }
     for (it = _tupleMap.begin(); it != _tupleMap.end(); it++) {
         const TupleTyp& tt = *it->first;
         tupleTypeType& tuple = tupleTypes.tupleType()[it->second];
         for (uint32_t j = 0, n = tt.getNumberOfAttributes(); j < n; j++) {
-            auto_ptr<attributeType> attribute(new attributeType());
+            unique_ptr<attributeType> attribute(new attributeType());
             attribute->name(tt.getAttributeName(j));
             attribute->type(tt.getAttributeType(j).getName());
-            tuple.attribute().push_back(attribute);
+            tuple.attribute().push_back(std::move(attribute));
         }
         TupleType::TupleTypeModel ttm(tt);
         tuple.tuple(ttm.toXsdInstance());
@@ -1557,7 +1557,7 @@ void ADLGenerator::populateHostpools(hostpoolsType& hostpools)
     for (uint32_t i = 0, iu = _hostpoolReverseMap.size(); i < iu; i++) {
         const PoolCollection::OnePool& p = pools.getPool(_hostpoolReverseMap[i]);
         const vector<string>& hosts = p.getHosts();
-        auto_ptr<hostpoolType> hostpool(new hostpoolType());
+        unique_ptr<hostpoolType> hostpool(new hostpoolType());
 
         hostpool->name(p.getName());
         hostpool->index(i);
@@ -1569,9 +1569,9 @@ void ADLGenerator::populateHostpools(hostpoolsType& hostpools)
             uint32_t hSize = hosts.size();
             if (p.getKind() == PoolCollection::ExplicitPool) {
                 for (uint32_t j = 0; j < hSize; j++) {
-                    auto_ptr<hostType> host(new hostType());
+                    unique_ptr<hostType> host(new hostType());
                     host->hostname(hosts[j]);
-                    hostpool->host().push_back(host);
+                    hostpool->host().push_back(std::move(host));
                 }
             }
         }
@@ -1579,13 +1579,13 @@ void ADLGenerator::populateHostpools(hostpoolsType& hostpools)
         // Tags
         const vector<string>& tags = p.getTags();
         for (uint32_t j = 0, ju = tags.size(); j < ju; j++) {
-            auto_ptr<tagType> tag(new tagType());
+            unique_ptr<tagType> tag(new tagType());
             tag->name(tags[j]);
-            hostpool->tag().push_back(tag);
+            hostpool->tag().push_back(std::move(tag));
         }
 
         // All done
-        hostpools.hostpool().push_back(hostpool);
+        hostpools.hostpool().push_back(std::move(hostpool));
     }
 }
 
@@ -1596,7 +1596,7 @@ void ADLGenerator::populateSubmissionValuesTable(submissionTimeValuesType& submi
     unordered_map<LiteralReplacer::ArgInfo, uint32_t>::const_iterator it;
     for (it = _submissionTimeValueMap.begin(); it != _submissionTimeValueMap.end(); it++) {
         const LiteralReplacer::ArgInfo& a = it->first;
-        auto_ptr<submissionTimeValueType> subValue(new submissionTimeValueType());
+        unique_ptr<submissionTimeValueType> subValue(new submissionTimeValueType());
         subValue->index(it->second);
         subValue->kind(a.getKind());
         subValue->compositeName(a.getCompositeName());
@@ -1611,7 +1611,7 @@ void ADLGenerator::populateSubmissionValuesTable(submissionTimeValuesType& submi
                 subValue->defaultValue(it2->second.first);
             }
         }
-        submissionValues.submissionTimeValue().push_back(subValue);
+        submissionValues.submissionTimeValue().push_back(std::move(subValue));
     }
 }
 
@@ -1622,7 +1622,7 @@ void ADLGenerator::populateOperDefinitions(primitiveOperDefinitionsType& defs)
     for (uint32_t k = 0, uk = _operDefinitionOrder.size(); k < uk; k++) {
         const PrimitiveOperatorInstance& oper = *_operDefinitionOrder[k];
         const string& kind = oper.getKind();
-        auto_ptr<primitiveOperDefinitionType> d(new primitiveOperDefinitionType());
+        unique_ptr<primitiveOperDefinitionType> d(new primitiveOperDefinitionType());
         d->kind(kind);
         d->index(k);
         d->toolkitIndex(oper.getToolkitIndex());
@@ -1644,7 +1644,7 @@ void ADLGenerator::populateOperDefinitions(primitiveOperDefinitionsType& defs)
         }
 
         if (metrics.size()) {
-            auto_ptr<customMetricIndiciesType> indicies(new customMetricIndiciesType());
+            unique_ptr<customMetricIndiciesType> indicies(new customMetricIndiciesType());
             for (uint32_t i = 0, n = metrics.size(); i < n; i++) {
                 const Operator::Metric& m = metrics[i];
                 uint32_t index;
@@ -1658,7 +1658,7 @@ void ADLGenerator::populateOperDefinitions(primitiveOperDefinitionsType& defs)
                 }
                 indicies->customMetricIndex().push_back(index);
             }
-            d->customMetricIndicies(indicies);
+            d->customMetricIndicies(std::move(indicies));
         }
         // Find capabilities
         const vector<string>& capabilites = om.getContext().getCapabilities();
@@ -1666,7 +1666,7 @@ void ADLGenerator::populateOperDefinitions(primitiveOperDefinitionsType& defs)
              it2 != it2End; ++it2) {
             d->capability().push_back(*it2);
         }
-        defs.primitiveOperDefinition().push_back(d);
+        defs.primitiveOperDefinition().push_back(std::move(d));
     }
 }
 
@@ -1678,12 +1678,12 @@ void ADLGenerator::populateMetrics(customMetricsType& metrics)
         it = _metricMap.find(_metricOrder[i]);
         assert(it != _metricMap.end());
         const Operator::Metric& m = it->first;
-        auto_ptr<customMetricType> mt(new customMetricType);
+        unique_ptr<customMetricType> mt(new customMetricType);
         mt->index(i);
         mt->name(m.name());
         mt->description(m.description());
         mt->kind(m.kind());
-        metrics.customMetric().push_back(mt);
+        metrics.customMetric().push_back(std::move(mt));
     }
 }
 
@@ -1691,7 +1691,7 @@ void ADLGenerator::populateToolkits(toolkitsType& toolkits)
 {
     const vector<const Toolkit*>& tks = PathSearch::instance().toolkits();
     for (uint32_t i = 0, iu = tks.size(); i < iu; i++) {
-        auto_ptr<toolkitType> toolkit(new toolkitType());
+        unique_ptr<toolkitType> toolkit(new toolkitType());
         toolkit->index(i);
         const Toolkit::ToolkitModel& tk = tks[i]->model();
         bf::path fname(tks[i]->file());
@@ -1705,7 +1705,7 @@ void ADLGenerator::populateToolkits(toolkitsType& toolkits)
             toolkit->uri(fullURI);
             toolkit->name(tk.name());
             toolkit->version(tk.version());
-            toolkits.toolkit().push_back(toolkit);
+            toolkits.toolkit().push_back(std::move(toolkit));
         }
     }
 }
@@ -1777,17 +1777,17 @@ void ADLGenerator::populateApplication(const string& appname,
 {
     findParallelRegions();
 
-    auto_ptr<librariesType> libraries(new librariesType());
+    unique_ptr<librariesType> libraries(new librariesType());
     populateLibraries(*libraries.get());
-    app.libraries(libraries);
+    app.libraries(std::move(libraries));
 
-    auto_ptr<compositesType> composites(new compositesType());
+    unique_ptr<compositesType> composites(new compositesType());
     populateComposites(*composites.get());
-    app.composites(composites);
+    app.composites(std::move(composites));
 
-    auto_ptr<tupleTypesType> tupleTypes(new tupleTypesType());
+    unique_ptr<tupleTypesType> tupleTypes(new tupleTypesType());
     populateTupleTypes(*tupleTypes.get());
-    app.tupleTypes(tupleTypes);
+    app.tupleTypes(std::move(tupleTypes));
 
     const CompilerConfiguration& config = CompilerConfiguration::instance();
     app.name(appname);
@@ -1830,34 +1830,34 @@ void ADLGenerator::populateApplication(const string& appname,
     }
 
     // Do this late, after we have seen the operators
-    auto_ptr<toolkitsType> toolkits(new toolkitsType());
+    unique_ptr<toolkitsType> toolkits(new toolkitsType());
     populateToolkits(*toolkits.get());
-    app.toolkits(toolkits);
+    app.toolkits(std::move(toolkits));
 
-    auto_ptr<primitiveOperDefinitionsType> operDefs(new primitiveOperDefinitionsType());
+    unique_ptr<primitiveOperDefinitionsType> operDefs(new primitiveOperDefinitionsType());
     populateOperDefinitions(*operDefs.get());
-    app.primitiveOperDefinitions(operDefs);
+    app.primitiveOperDefinitions(std::move(operDefs));
 
-    auto_ptr<hostpoolsType> hostpools(new hostpoolsType());
+    unique_ptr<hostpoolsType> hostpools(new hostpoolsType());
     populateHostpools(*hostpools.get());
-    app.hostpools(hostpools);
+    app.hostpools(std::move(hostpools));
 
     if (_metricMap.size()) {
-        auto_ptr<customMetricsType> metrics(new customMetricsType());
+        unique_ptr<customMetricsType> metrics(new customMetricsType());
         populateMetrics(*metrics.get());
-        app.customMetrics(metrics);
+        app.customMetrics(std::move(metrics));
     }
 
     if (!_parallelRegions.empty()) {
-        auto_ptr<parallelRegionsType> parallelRegions(new parallelRegionsType());
+        unique_ptr<parallelRegionsType> parallelRegions(new parallelRegionsType());
         populateParallelRegions(*parallelRegions.get());
-        app.parallelRegions(parallelRegions);
+        app.parallelRegions(std::move(parallelRegions));
     }
 
     if (_submissionTimeValueMap.size()) {
-        auto_ptr<submissionTimeValuesType> submissionValues(new submissionTimeValuesType());
+        unique_ptr<submissionTimeValuesType> submissionValues(new submissionTimeValuesType());
         populateSubmissionValuesTable(*submissionValues.get());
-        app.submissionTimeValues(submissionValues);
+        app.submissionTimeValues(std::move(submissionValues));
     }
 
     app.avoidRuntimeYield(aryMap(config.getARYMode()));
@@ -1868,7 +1868,7 @@ void ADLGenerator::populateParallelRegions(parallelRegionsType& parallelRegions)
     for (vector<ParallelRegionInfo>::const_iterator it = _parallelRegions.begin();
          it != _parallelRegions.end(); ++it) {
         const ParallelRegionInfo& parallelInfo = *it;
-        auto_ptr<parallelOperatorType> parallelOperator(new parallelOperatorType());
+        unique_ptr<parallelOperatorType> parallelOperator(new parallelOperatorType());
         if (NULL != parallelInfo._primitive) {
             string name = parallelInfo._primitive->getNames()[0];
             parallelOperator->operIndex(getOperatorInstanceIndex(name, false));
@@ -1921,27 +1921,27 @@ void ADLGenerator::populateParallelRegions(parallelRegionsType& parallelRegions)
                         }
                     }
                 }
-                auto_ptr<parallelRegionSplitterType> splitter(new parallelRegionSplitterType());
+                unique_ptr<parallelRegionSplitterType> splitter(new parallelRegionSplitterType());
                 splitter->iportIndex(i);
                 if (!portSelector.empty()) {
                     splitter->portSelector(portSelector);
                 }
                 if (!attributes.empty()) {
                     splitter->kind("Hash");
-                    auto_ptr<partitioningAttributesType> attrs(new partitioningAttributesType());
+                    unique_ptr<partitioningAttributesType> attrs(new partitioningAttributesType());
                     for (vector<string>::const_iterator it1 = attributes.begin();
                          it1 != attributes.end(); ++it1) {
-                        auto_ptr<partitioningAttributeType> attr(
+                        unique_ptr<partitioningAttributeType> attr(
                           new partitioningAttributeType(*it1));
-                        attrs->attribute().push_back(attr);
+                        attrs->attribute().push_back(std::move(attr));
                     }
-                    splitter->attributes(attrs);
+                    splitter->attributes(std::move(attrs));
                 } else if (broadcast) {
                     splitter->kind("Broadcast");
                 } else {
                     splitter->kind("RoundRobin");
                 }
-                parallelOperator->splitter().push_back(splitter);
+                parallelOperator->splitter().push_back(std::move(splitter));
             }
             for (std::map<std::string, boolean>::iterator bfit = broadcastsFound.begin();
                  bfit != broadcastsFound.end(); ++bfit) {
@@ -2005,27 +2005,27 @@ void ADLGenerator::populateParallelRegions(parallelRegionsType& parallelRegions)
                         }
                     }
                 }
-                auto_ptr<parallelRegionSplitterType> splitter(new parallelRegionSplitterType());
+                unique_ptr<parallelRegionSplitterType> splitter(new parallelRegionSplitterType());
                 splitter->iportIndex(i);
                 if (!portSelector.empty()) {
                     splitter->portSelector(portSelector);
                 }
                 if (!attributes.empty()) {
                     splitter->kind("Hash");
-                    auto_ptr<partitioningAttributesType> attrs(new partitioningAttributesType());
+                    unique_ptr<partitioningAttributesType> attrs(new partitioningAttributesType());
                     for (vector<string>::const_iterator it1 = attributes.begin();
                          it1 != attributes.end(); ++it1) {
-                        auto_ptr<partitioningAttributeType> attr(
+                        unique_ptr<partitioningAttributeType> attr(
                           new partitioningAttributeType(*it1));
-                        attrs->attribute().push_back(attr);
+                        attrs->attribute().push_back(std::move(attr));
                     }
-                    splitter->attributes(attrs);
+                    splitter->attributes(std::move(attrs));
                 } else if (broadcast) {
                     splitter->kind("Broadcast");
                 } else {
                     splitter->kind("RoundRobin");
                 }
-                parallelOperator->splitter().push_back(splitter);
+                parallelOperator->splitter().push_back(std::move(splitter));
             }
             for (std::map<std::string, boolean>::iterator bfit = broadcastsFound.begin();
                  bfit != broadcastsFound.end(); ++bfit) {
@@ -2035,7 +2035,7 @@ void ADLGenerator::populateParallelRegions(parallelRegionsType& parallelRegions)
                 }
             }
         }
-        auto_ptr<parallelWidthType> parallelWidth(new parallelWidthType());
+        unique_ptr<parallelWidthType> parallelWidth(new parallelWidthType());
         const SPLParallelAnnotation& annot = *parallelInfo._annot;
         if (annot.submissionTimeName().empty()) {
             parallelWidth->constantWidth(annot.width());
@@ -2054,18 +2054,19 @@ void ADLGenerator::populateParallelRegions(parallelRegionsType& parallelRegions)
             int32_t index = getSubmissionTimeIndex(rtc);
             parallelWidth->submissionTimeParameterIndexForWidth(index);
         }
-        auto_ptr<parallelRegionType> parallelRegion(new parallelRegionType(
-          parallelOperator, parallelWidth, parallelInfo._name, parallelInfo._index));
+        unique_ptr<parallelRegionType> parallelRegion(
+          new parallelRegionType(std::move(parallelOperator), std::move(parallelWidth),
+                                 parallelInfo._name, parallelInfo._index));
         const vector<string>& hostTags = annot.hostTags();
         if (!hostTags.empty()) {
             for (vector<string>::const_iterator it1 = hostTags.begin(); it1 != hostTags.end();
                  ++it1) {
-                auto_ptr<tagType> tag(new tagType(*it1));
-                parallelRegion->replicateHostTag().push_back(tag);
+                unique_ptr<tagType> tag(new tagType(*it1));
+                parallelRegion->replicateHostTag().push_back(std::move(tag));
             }
         }
 
-        parallelRegions.parallelRegion().push_back(parallelRegion);
+        parallelRegions.parallelRegion().push_back(std::move(parallelRegion));
     }
 }
 
@@ -2075,7 +2076,7 @@ void ADLGenerator::populateApplicationSet(const CompositeDefinition& main,
 {
     const string appname = main.getKind();
     appset.description().set(appname + " application set");
-    auto_ptr<applicationType> app(new applicationType());
+    unique_ptr<applicationType> app(new applicationType());
 
     string appscope(Distillery::SystemStatics::get_STREAMS_DEFAULT_APPLICATION_SCOPE());
     const Config* c = main.find(Config::ApplicationScope);
@@ -2084,7 +2085,7 @@ void ADLGenerator::populateApplicationSet(const CompositeDefinition& main,
     }
 
     populateApplication(appname, adlRootName, appscope, *app.get());
-    appset.splApplication().push_back(app);
+    appset.splApplication().push_back(std::move(app));
     appset.name(appname + ".appset");
 }
 
@@ -2109,8 +2110,8 @@ std::string ADLGenerator::generate()
     string adlBaseName = adlRootName + ".adl";
     string adlName = (outputDir / adlBaseName).string();
 
-    auto_ptr<ostringstream> adl(new ostringstream());
-    auto_ptr<applicationSetType> appmodel;
+    unique_ptr<ostringstream> adl(new ostringstream());
+    unique_ptr<applicationSetType> appmodel;
     try {
         appmodel.reset(new applicationSetType());
         populateApplicationSet(*main, *appmodel.get(), adlRootName);

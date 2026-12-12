@@ -21,7 +21,7 @@
 #include <UTILS/SpinLock.h>
 #include <UTILS/ThreadTimingInfo.h>
 
-#include <boost/atomic/atomic.hpp>
+#include <atomic>
 #include <cassert>
 
 namespace SPL {
@@ -66,33 +66,33 @@ class MetricImpl : public Metric
 
     /// Set the metric value (this is an atomic operation)
     /// @param v metric value
-    void setValue(int64_t v) { value_.store(v, boost::memory_order_relaxed); }
+    void setValue(int64_t v) { value_.store(v, std::memory_order_relaxed); }
 
     /// Set the metric value (without locking)
     /// @param v metric value
-    void setValueNoLock(int64_t v) { value_.store(v, boost::memory_order_relaxed); }
+    void setValueNoLock(int64_t v) { value_.store(v, std::memory_order_relaxed); }
 
     /// Get the metric value (this is an atomic operation)
     /// @return metric value
-    int64_t getValue() const { return value_.load(boost::memory_order_relaxed); }
+    int64_t getValue() const { return value_.load(std::memory_order_relaxed); }
 
     /// Get the metric value (without locking)
     /// @return metric value
-    int64_t getValueNoLock() const { return value_.load(boost::memory_order_relaxed); }
+    int64_t getValueNoLock() const { return value_.load(std::memory_order_relaxed); }
 
     /// Increment the metric value (this is an atomic operation)
     /// @param increment increment
     void incrementValue(int64_t increment = 1)
     {
-        value_.fetch_add(increment, boost::memory_order_relaxed);
+        value_.fetch_add(increment, std::memory_order_relaxed);
     }
 
     /// Increment the metric value (without locking)
     /// @param increment increment
     void incrementValueNoLock(int64_t increment = 1)
     {
-        value_.store(value_.load(boost::memory_order_relaxed) + increment,
-                     boost::memory_order_relaxed);
+        value_.store(value_.load(std::memory_order_relaxed) + increment,
+                     std::memory_order_relaxed);
     }
 
     /// Destructor
@@ -104,7 +104,7 @@ class MetricImpl : public Metric
     std::string longName_;
     Kind kind_;
     static const std::string kindMap_[];
-    boost::atomic<int64_t> value_;
+    std::atomic<int64_t> value_;
 };
 
 /// Class that represents a read-only system metric object
@@ -119,7 +119,7 @@ class SystemMetricImpl : public Metric
     SystemMetricImpl(std::string const& myName,
                      std::string const& myLongName,
                      Kind kind,
-                     boost::atomic<int64_t>* myValue)
+                     std::atomic<int64_t>* myValue)
       : name_(myName)
       , longName_(myLongName)
       , kind_(kind)
@@ -155,11 +155,11 @@ class SystemMetricImpl : public Metric
 
     /// Get the metric value (this is an atomic operation)
     /// @return metric value
-    int64_t getValue() const { return value_->load(boost::memory_order_relaxed); }
+    int64_t getValue() const { return value_->load(std::memory_order_relaxed); }
 
     /// Get the metric value (without locking)
     /// @return metric value
-    int64_t getValueNoLock() const { return value_->load(boost::memory_order_relaxed); }
+    int64_t getValueNoLock() const { return value_->load(std::memory_order_relaxed); }
 
     /// Increment the metric value (this is an atomic operation)
     /// @param increment increment
@@ -173,31 +173,31 @@ class SystemMetricImpl : public Metric
     /// @param increment increment
     virtual void incrementValueInternal()
     {
-        value_->fetch_add((int64_t)1, boost::memory_order_relaxed);
+        value_->fetch_add((int64_t)1, std::memory_order_relaxed);
     }
 
     /// Decrement the metric value (this is an atomic operation)
     /// @param increment increment
     virtual void decrementValueInternal()
     {
-        value_->fetch_add((int64_t)-1, boost::memory_order_relaxed);
+        value_->fetch_add((int64_t)-1, std::memory_order_relaxed);
     }
 
     /// Set the metric value (this is an atomic operation)
     /// @param v metric value
-    virtual void setValueInternal(int64_t v) { value_->store(v, boost::memory_order_relaxed); }
+    virtual void setValueInternal(int64_t v) { value_->store(v, std::memory_order_relaxed); }
 
     /// Set the metric to a new maximum value (an atomic operation)
     /// @param v metric value
     virtual void setMaxValueInternal(int64_t v)
     {
         int64_t currentValue, oldValue, newValue;
-        currentValue = value_->load(boost::memory_order_relaxed);
+        currentValue = value_->load(std::memory_order_relaxed);
         newValue = v;
         while (newValue > currentValue) {
             // allow for concurrent updates
             // this will not be unbounded provided max has a ceiling
-            oldValue = value_->exchange(newValue, boost::memory_order_relaxed);
+            oldValue = value_->exchange(newValue, std::memory_order_relaxed);
             currentValue = newValue;
             newValue = oldValue;
         }
@@ -207,7 +207,7 @@ class SystemMetricImpl : public Metric
     std::string name_;
     std::string longName_;
     Kind kind_;
-    boost::atomic<int64_t>* value_;
+    std::atomic<int64_t>* value_;
 };
 
 /// Class that represents a read-only system metric object
@@ -228,9 +228,9 @@ class ItemsQueuedSystemMetricImpl : public SystemMetricImpl
     ItemsQueuedSystemMetricImpl(std::string const& myName,
                                 std::string const& myLongName,
                                 Kind kind,
-                                boost::atomic<int64_t>* valueEn,
-                                boost::atomic<int64_t>* valueDe,
-                                boost::atomic<int64_t>* valueMx)
+                                std::atomic<int64_t>* valueEn,
+                                std::atomic<int64_t>* valueDe,
+                                std::atomic<int64_t>* valueMx)
       : SystemMetricImpl(myName, myLongName, kind, valueEn)
       , valueDe_(valueDe)
       , valueMx_(valueMx)
@@ -247,11 +247,11 @@ class ItemsQueuedSystemMetricImpl : public SystemMetricImpl
         // Ensure metric remains in bounds if there are concurrent
         // enqueues and dequeues changing the counters.
         int64_t value =
-          value_->load(boost::memory_order_relaxed) - valueDe_->load(boost::memory_order_relaxed);
+          value_->load(std::memory_order_relaxed) - valueDe_->load(std::memory_order_relaxed);
         if (value < 0) {
             value = 0;
         } else {
-            int64_t maxValue = valueMx_->load(boost::memory_order_relaxed);
+            int64_t maxValue = valueMx_->load(std::memory_order_relaxed);
             if (value > maxValue) {
                 value = maxValue;
             }
@@ -265,15 +265,15 @@ class ItemsQueuedSystemMetricImpl : public SystemMetricImpl
 
     /// Increment the metric value (this is an atomic operation)
     /// @param increment increment
-    void incrementValueInternal() { value_->fetch_add((int64_t)1, boost::memory_order_relaxed); }
+    void incrementValueInternal() { value_->fetch_add((int64_t)1, std::memory_order_relaxed); }
 
     /// Decrement the metric value (this is an atomic operation)
     /// @param increment increment
-    void decrementValueInternal() { valueDe_->fetch_add((int64_t)1, boost::memory_order_relaxed); }
+    void decrementValueInternal() { valueDe_->fetch_add((int64_t)1, std::memory_order_relaxed); }
 
   private:
-    boost::atomic<int64_t>* valueDe_;
-    boost::atomic<int64_t>* valueMx_;
+    std::atomic<int64_t>* valueDe_;
+    std::atomic<int64_t>* valueMx_;
 };
 
 /// Class that represents a read-only system metric object
@@ -293,7 +293,7 @@ class RecentMaxItemsQueuedSystemMetricImpl : public SystemMetricImpl
     RecentMaxItemsQueuedSystemMetricImpl(std::string const& myName,
                                          std::string const& myLongName,
                                          Kind kind,
-                                         boost::atomic<int64_t>* valueCur,
+                                         std::atomic<int64_t>* valueCur,
                                          int64_t* valuePrv)
       : SystemMetricImpl(myName, myLongName, kind, valueCur)
       , valuePrv_(valuePrv)
@@ -307,7 +307,7 @@ class RecentMaxItemsQueuedSystemMetricImpl : public SystemMetricImpl
     int64_t getValue() const
     {
         // Return max of current and previous interval.
-        int64_t value = value_->load(boost::memory_order_relaxed);
+        int64_t value = value_->load(std::memory_order_relaxed);
         if (value < *valuePrv_) {
             value = *valuePrv_;
         }

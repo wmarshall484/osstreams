@@ -206,7 +206,7 @@ FilterExpressionPtr parse(const Tuple& tuple, const std::string& text)
 
 bool evaluate(const Tuple& tuple, FilterExpression& expn, const std::string& text)
 {
-    std::auto_ptr<FilterClause> clause;
+    std::unique_ptr<FilterClause> clause;
     try {
         clause.reset(&FilterClause::create(expn));
     } catch (const SPLRuntimeException& e) {

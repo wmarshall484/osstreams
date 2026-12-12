@@ -166,8 +166,8 @@ bool TransportStats::loadStats()
 
     SPLDBG("After opening xml file" << stat_path.string().c_str(), Debug::TraceTransportStatRead);
 
-    std::auto_ptr<xmlns::prod::streams::spl::transportStat::transportStatModelType> xmlStatModel;
-    std::auto_ptr<TransportStatModel> statModel;
+    std::unique_ptr<xmlns::prod::streams::spl::transportStat::transportStatModelType> xmlStatModel;
+    std::unique_ptr<TransportStatModel> statModel;
     try {
         xmlStatModel = transportStatModel(transportStatStr, xsd::cxx::tree::flags::dont_validate);
         SPLDBG("After reading model", Debug::TraceTransportStatRead);

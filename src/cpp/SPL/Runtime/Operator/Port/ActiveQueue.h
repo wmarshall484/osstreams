@@ -128,15 +128,15 @@ class ActiveQueue
                 operMetric_.incrementQueueCounterNoLock(index_, OperatorMetrics::nEnqueueWaits);
                 timespec delay = { 0, 100000000 }; // 0.1 sec timeout
                 Distillery::AutoMutex am(mutexProd_);
-                prodWait_.store(true, boost::memory_order_relaxed);
+                prodWait_.store(true, std::memory_order_relaxed);
                 while (queueLF_->full(&queueLength)) {
-                    if (UNLIKELY(isShutdown_.load(boost::memory_order_acquire))) {
-                        prodWait_.store(false, boost::memory_order_relaxed);
+                    if (UNLIKELY(isShutdown_.load(std::memory_order_acquire))) {
+                        prodWait_.store(false, std::memory_order_relaxed);
                         return;
                     }
                     prodCV_.waitFor(mutexProd_, delay);
                 }
-                prodWait_.store(false, boost::memory_order_relaxed);
+                prodWait_.store(false, std::memory_order_relaxed);
             }
         } else if (queueLF_->full(&queueLength)) { // DropLast and full (and isTuple())
             operMetric_.incrementQueueCounterNoLock(index_, OperatorMetrics::nTuplesDropped);
@@ -206,8 +206,8 @@ class ActiveQueue
                 if (ns < 10000000) {
                     ns *= 10;
                 }
-                if (UNLIKELY(isShutdown_.load(boost::memory_order_acquire) ||
-                             isDraining_.load(boost::memory_order_acquire))) {
+                if (UNLIKELY(isShutdown_.load(std::memory_order_acquire) ||
+                             isDraining_.load(std::memory_order_acquire))) {
                     return false;
                 }
             }
@@ -227,7 +227,7 @@ class ActiveQueue
 
         size_t len;
         if (queueLF_->empty(&len) ||
-            (prodWait_.load(boost::memory_order_relaxed) && len < maxSize_ / 2)) {
+            (prodWait_.load(std::memory_order_relaxed) && len < maxSize_ / 2)) {
             Distillery::AutoMutex am(mutexProd_);
             prodCV_.signal();
         }
@@ -276,9 +276,9 @@ class ActiveQueue
     uint32_t const maxSize_;
     bool const singleThreadedOnInput_;
     uint32_t currentSize_;
-    boost::atomic<bool> prodWait_;
-    boost::atomic<bool> isShutdown_;
-    boost::atomic<bool> isDraining_;
+    std::atomic<bool> prodWait_;
+    std::atomic<bool> isShutdown_;
+    std::atomic<bool> isDraining_;
     std::list<Data> queue_;
     CircularQueue<Data>* queueLF_; // lock-free
     ProcessSignal* signal_;

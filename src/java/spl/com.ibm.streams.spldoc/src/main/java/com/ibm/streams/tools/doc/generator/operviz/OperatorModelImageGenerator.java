@@ -16,6 +16,8 @@
 
 package com.ibm.streams.tools.doc.generator.operviz;
 
+import static com.ibm.streams.tools.doc.utilities.Constants.PATH_SEPARATOR;
+
 import com.ibm.streams.spl.messages.doc.StreamsSPLDOCMessagesKey.Key;
 import com.ibm.streams.tools.doc.utilities.FileOutput;
 import com.ibm.streams.tools.doc.utilities.InputParameters;
@@ -29,7 +31,6 @@ import java.io.IOException;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.Map;
-import org.eclipse.core.runtime.Path;
 
 public class OperatorModelImageGenerator {
 
@@ -75,7 +76,7 @@ public class OperatorModelImageGenerator {
   		String fqProject = argv[0];
   		// Use the default directory for spldoc output
   		FileOutput.setDefaultOutputDirectory(fqProject);
-  		String toolkitPath = fqProject + Path.SEPARATOR + "toolkit.xml";
+  		String toolkitPath = fqProject + PATH_SEPARATOR + "toolkit.xml";
   		toolkitModel = LoadModel.loadToolkitModel(toolkitPath);
 
   		// Generate documentation for compilation units (SPL files)
@@ -102,7 +103,7 @@ public class OperatorModelImageGenerator {
       OperatorModelType opModel,
       PrimitiveToolkitOperatorType primOp) {
 
-    String opModelPath = toolkit.getToolkitPath() + Path.SEPARATOR + opModelFile;
+    String opModelPath = toolkit.getToolkitPath() + PATH_SEPARATOR + opModelFile;
     String opKind = primOp.getName();
     File opModelPathFile = new File(opModelPath);
     String opModelDir = opModelPathFile.getParentFile().getAbsolutePath();

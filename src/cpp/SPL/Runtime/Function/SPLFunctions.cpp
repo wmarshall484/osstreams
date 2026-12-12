@@ -63,8 +63,7 @@
 #include <boost/iostreams/stream.hpp>
 #include <boost/iostreams/stream_buffer.hpp>
 #include <boost/numeric/ublas/matrix.hpp>
-#include <boost/scoped_array.hpp>
-#include <boost/shared_ptr.hpp>
+#include <memory>
 
 #include <unicode/numfmt.h>
 #include <unicode/parseerr.h>
@@ -181,7 +180,7 @@ SPL::rstring formatNumber(const SPL::float64 value)
 SPL::int32 parseNumber(SPL::int64& number, SPL::ustring const& text)
 {
     UErrorCode status = U_ZERO_ERROR;
-    auto_ptr<icu::NumberFormat> fmt(icu::NumberFormat::createInstance(status));
+    unique_ptr<icu::NumberFormat> fmt(icu::NumberFormat::createInstance(status));
     fmt->setParseIntegerOnly(true);
     assert(U_SUCCESS(status));
     icu::Formattable result;
@@ -222,7 +221,7 @@ SPL::int32 parseNumber(SPL::int64& number, SPL::rstring const& text, SPL::int32 
 SPL::int32 parseNumber(SPL::float64& number, SPL::ustring const& text)
 {
     UErrorCode status = U_ZERO_ERROR;
-    auto_ptr<icu::NumberFormat> fmt(icu::NumberFormat::createInstance(status));
+    unique_ptr<icu::NumberFormat> fmt(icu::NumberFormat::createInstance(status));
     assert(U_SUCCESS(status));
     icu::Formattable result;
     icu::ParsePosition pos(0);
@@ -809,7 +808,7 @@ SPL::rstring getHostName()
         hnsz = 1024;
     }
 
-    boost::scoped_array<char> hn(new char[hnsz]);
+    std::unique_ptr<char[]> hn(new char[hnsz]);
     // We want the real hostname here, not HostInfo::THIS_HOST
     int rc = gethostname(hn.get(), hnsz);
     if (rc) {
@@ -1172,7 +1171,7 @@ SPL::int32 setInputPortImportFilterExpression(const SPL::rstring& filter, uint32
     }
 
     // Need the tuple for the filter expression
-    auto_ptr<Tuple> tuple = ip.createTuple();
+    unique_ptr<Tuple> tuple = ip.createTuple();
     FilterExpressionPtr fe;
     try {
         fe = FilterExpression::fromString(*tuple, filter);
@@ -2101,7 +2100,7 @@ SPL::rstring convertToUtf8(const SPL::list<SPL::uint8>& val, const SPL::rstring&
 {
     icu::UnicodeString ustr((char*)&val[0], val.size(), enc.c_str());
     unsigned bs = 4 * ustr.countChar32() + 1;
-    boost::scoped_array<char> rc(new char[bs]);
+    std::unique_ptr<char[]> rc(new char[bs]);
     ustr.extract(0, ustr.length(), rc.get(), bs, "UTF-8");
     return SPL::rstring(rc.get());
 }
@@ -2110,7 +2109,7 @@ SPL::rstring convertToUtf8(const SPL::rstring& val, const SPL::rstring& enc)
 {
     icu::UnicodeString ustr(val.c_str(), val.size(), enc.c_str());
     unsigned bs = 4 * ustr.countChar32() + 1;
-    boost::scoped_array<char> rc(new char[bs]);
+    std::unique_ptr<char[]> rc(new char[bs]);
     ustr.extract(0, ustr.length(), rc.get(), bs, "UTF-8");
     return SPL::rstring(rc.get());
 }
@@ -2119,7 +2118,7 @@ SPL::list<SPL::uint8> convertFromUtf8(const SPL::rstring& str, const SPL::rstrin
 {
     icu::UnicodeString ustr(str.data(), str.size(), "UTF-8");
     unsigned bs = 4 * ustr.countChar32() + 1;
-    boost::scoped_array<char> rc(new char[bs]);
+    std::unique_ptr<char[]> rc(new char[bs]);
     int32_t len = ustr.extract(0, ustr.length(), rc.get(), bs, enc.c_str());
     SPL::list<SPL::uint8> res;
     res.reserve(len);
@@ -2131,7 +2130,7 @@ SPL::rstring convertToUtf8(char* data, uint32_t size, const SPL::rstring& enc)
 {
     icu::UnicodeString ustr(data, size, "UTF-8");
     unsigned bs = 4 * ustr.countChar32() + 1;
-    boost::scoped_array<char> rc(new char[bs]);
+    std::unique_ptr<char[]> rc(new char[bs]);
     ustr.extract(0, ustr.length(), rc.get(), bs, enc.c_str());
     return SPL::rstring(rc.get());
 }
@@ -2140,7 +2139,7 @@ SPL::rstring convertFromUtf8ToString(const SPL::rstring& str, const SPL::rstring
 {
     icu::UnicodeString ustr(str.data(), str.size(), "UTF-8");
     unsigned bs = 4 * ustr.countChar32() + 1;
-    boost::scoped_array<char> rc(new char[bs]);
+    std::unique_ptr<char[]> rc(new char[bs]);
     int32_t len = ustr.extract(0, ustr.length(), rc.get(), bs, enc.c_str());
     return SPL::rstring(rc.get(), len);
 }
@@ -3042,7 +3041,7 @@ static list<rstring> executeQuery(const string& q,
                                   int32* error)
 {
     // Create a context object
-    auto_ptr<DynamicContext> context(query.createDynamicContext());
+    unique_ptr<DynamicContext> context(query.createDynamicContext());
     context->setContextItem(XMLHelper::instance().xconfig().createNode(&doc, context.get()));
 
     if (xqueryVars) {
@@ -3087,7 +3086,7 @@ static list<ustring> executeUstringQuery(const ustring& q,
                                          int32* error)
 {
     // Create a context object
-    auto_ptr<DynamicContext> context(query.createDynamicContext());
+    unique_ptr<DynamicContext> context(query.createDynamicContext());
     context->setContextItem(XMLHelper::instance().xconfig().createNode(&doc, context.get()));
 
     if (xqueryVars) {

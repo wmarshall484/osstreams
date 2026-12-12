@@ -18,8 +18,6 @@
 #include <SPL/Runtime/ProcessingElement/ElasticThreadAdapter.h>
 #include <TRC/DistilleryDebug.h>
 
-#include <boost/thread/thread.hpp>
-
 #include <cmath>
 #include <fstream>
 

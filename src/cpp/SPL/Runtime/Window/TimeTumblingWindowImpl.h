@@ -239,7 +239,7 @@ class TimeTumblingWindowImpl
     double size_;
     OperatorImpl& oper_;
     mutable Distillery::Mutex mutex_;
-    std::auto_ptr<WindowTriggerThread> evictThread_;
+    std::unique_ptr<WindowTriggerThread> evictThread_;
 };
 };
 

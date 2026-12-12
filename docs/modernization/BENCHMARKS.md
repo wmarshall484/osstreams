@@ -357,6 +357,99 @@ follows the application's flags, not the runtime's.
 The first gate run of this experiment also failed `latency_fused` p99 for A2 against
 A (+348%). That metric is noise, which is why `latency_fused` now gates p90 (see above).
 
+## Result: auto_ptr/Boost migration and code layout
+
+`mod/cxx-modernize` replaces `std::auto_ptr` with `std::unique_ptr`, and Boost smart pointers,
+`bind` and atomics with `std` (see [API-CHANGES.md](API-CHANGES.md)). It does not change the
+C++ that `sc` generates. Its first A/B/A gate still measured it 4-10% slower on three
+throughput benchmarks. Only `fused_pipeline_strings` was consistently slower, and that
+is caused by code placement, not added work. With both runtimes built so that function
+and loop alignment no longer depends on the code before them, its difference is gone.
+
+Same-boot A/B/A runs, pinned to CPUs 1-3, 5 runs per install (7 for the aligned runs).
+Throughput medians in M tuples/s; "B vs A, A2" is B against the mean of A and A2. Absolute
+numbers differ between boots, because the VM landed on different hosts. The gate and the
+aligned runs ran on a 2.30 GHz Xeon, the base runs on a 2.10 GHz one. So the unaligned gap
+and its absence with aligned runtimes were both seen on the same kind of host.
+
+| run | A | B | `fused_pipeline_strings` A / B / A2 | B vs A, A2 |
+|---|---|---|---|---:|
+| gate, 2026-12-10 | `c9daf49` | `77a5fbe` | 4.436 / 4.124 / 4.459 | -7.3% |
+| base, 2026-12-10 | `f109b20` | `77a5fbe` | 3.735 / 3.479 / 3.714 | -6.6% |
+| base, idle re-run, 2026-12-11 | `f109b20` | `77a5fbe` | 3.688 / 3.528 / 3.972 | -7.9% |
+| aligned, 2026-12-12 | `f109b20` aligned | `77a5fbe` aligned | 3.964 / 4.124 / 4.261 | +0.3% |
+| aligned, re-run, 2026-12-12 | `f109b20` aligned | `77a5fbe` aligned | 4.322 / 4.275 / 4.326 | -1.1% |
+
+| run | `windowed_aggregate` A / B / A2 | B vs A, A2 | `fused_pipeline_nofacade` A / B / A2 | B vs A, A2 |
+|---|---|---:|---|---:|
+| gate | 4.727 / 4.277 / 4.827 | -10.5% | 11.912 / 11.440 / 12.122 | -4.8% |
+| base | 4.121 / 3.881 / 4.006 | -4.5% | 10.003 / 9.850 / 10.283 | -2.9% |
+| base, idle re-run | 4.210 / 4.084 / 4.052 | -1.1% | 10.103 / 10.377 / 10.279 | +1.8% |
+| aligned | 3.858 / 3.635 / 4.473 | -12.7% | 10.873 / 10.862 / 10.869 | -0.1% |
+| aligned, re-run | 4.507 / 4.441 / 4.591 | -2.4% | not run | |
+
+- `c9daf49` is the install that was current at the gate; `f109b20` is the branch's merge
+  base. B is the branch's merge commit `77a5fbe`; nothing in `src/cpp` changed after it.
+  The base and aligned installs were built in worktrees whose paths have the same length
+  as the branch's, because `__FILE__` strings end up in the code (the gate's A path was
+  4 characters shorter).
+- "Aligned" runtimes were built with `-falign-functions=64 -falign-loops=32`
+  (`CXXFLAGS`/`CFLAGS` set for the first CMake configure of a fresh build directory). That
+  grows `libstreams-spl-runtime.so` by 2.2%. Applications were compiled by `sc` as usual.
+- `fused_pipeline_strings` is the only benchmark that was clearly slower: in all three
+  unaligned runs, by 6.6-7.9%, with B below both A and A2 in every run. With aligned
+  runtimes the difference is +0.3% and -1.1%.
+- `windowed_aggregate` and `fused_pipeline_nofacade` scatter by about as much as the
+  differences. Over the five runs, B against A and A2 ranges from -12.7% to -1.1% for
+  `windowed_aggregate` and from -4.8% to +1.8% for `fused_pipeline_nofacade`. CVs reached
+  10-27% in the gate and in the first aligned run (activity of other agents on the
+  machine). In the two `windowed_aggregate` runs where B's CV is under 3%, B is 4.5% below
+  (unaligned; drift -2.8%) and 2.4% below (aligned; drift +1.8%). Cachegrind finds the same
+  instructions per tuple (below). That is at the limit of what these runs resolve, and
+  not a consistent loss like the one in `fused_pipeline_strings`.
+
+Raw results: unaligned base run [A](benchmark-results/20261210-cxxmod-ab-base.json),
+[B](benchmark-results/20261210-cxxmod-ab-branch.json),
+[A2](benchmark-results/20261210-cxxmod-ab-base-2.json); aligned re-run
+[A](benchmark-results/20261212-cxxmod-aligned-ab-base.json),
+[B](benchmark-results/20261212-cxxmod-aligned-ab-branch.json),
+[A2](benchmark-results/20261212-cxxmod-aligned-ab-base-2.json).
+
+The VM exposes no hardware performance counters ("no PMU driver"), so the following
+evidence comes from Cachegrind. It ran the native PE of each benchmark application under
+Valgrind, twice per install with different tuple counts; the difference divided by the
+count difference gives per-tuple numbers. The functions of the embedded JVM (JIT, GC) are
+excluded: they vary from run to run.
+
+- **Same work.** For all three benchmarks, every function of the runtime, the operators,
+  libc and libstdc++ executes the same number of instructions per tuple, with two
+  exceptions. `Operator::submit(Tuple&)` goes from 228 to 224 instructions, and
+  `Operator::submit(Punctuation const&)` from 33 to 31. The branch drops the null check
+  that `boost::shared_ptr::operator->` asserts, because the runtime is built without
+  `NDEBUG`. In `fused_pipeline_strings` that is 2862 against 2858 instructions per tuple
+  (`memcpy`/`memset` excluded, which the JVM uses too). Apart from that check and block
+  order, the runtime's submit path is the same code. The compiled operators are
+  byte-identical apart from path strings and the build ID, with one exception:
+  `windowed_aggregate`'s Aggregate, whose window code comes from runtime headers. There
+  only window construction, destruction, printing, checkpoint/reset and time-based
+  eviction code changed. The per-tuple insert and aggregate code is the same.
+- **Different placement.** With the cache and branch simulation on, the branch's
+  unaligned build has 1.7 more simulated L1 instruction cache misses per tuple in
+  `fused_pipeline_strings` (base: 0.0). They all fall in the `process` functions of
+  the generated `Src` and `Mapped` operators. It also has 2.1 more simulated branch
+  mispredictions per tuple (9.0 against 6.9). The operator code is the same, so this is runtime code that
+  now maps to the same cache sets. The L1i set index comes from address bits 6-11, which
+  address space randomization does not change, so every run is hit the same way. With
+  aligned runtimes the extra instruction cache misses are gone (0.0 per tuple on both
+  sides), and the extra mispredictions drop to 0.5 per tuple (6.3 against 5.8).
+
+The NDEBUG experiment above shows the same sensitivity. Removing code made
+`fused_pipeline_strings` 4.0% and `fused_pipeline_nofacade` 5.3% slower. Any change that
+shifts the runtime's hot code can move these fused benchmarks by several percent either
+way. The branch is merged on this evidence. Building the runtime with
+`-falign-functions=64` by default would make such comparisons less sensitive to layout;
+that is a separate change, to be measured on its own.
+
 ## Noise and how to get trustworthy numbers
 
 * **Absolute numbers need dedicated hardware.** On a shared or virtualized machine,

@@ -221,7 +221,7 @@ void MY_OPERATOR::process(uint32_t)
     <%}%>
     try {
         <%if ($sslEnabled) {%>
-            std::auto_ptr<<%=$connectorType%>> pconn;
+            std::unique_ptr<<%=$connectorType%>> pconn;
             pconn.reset(<%=$connectorType%>::createSecureConnection(getPE(),
                     <%=$sslConfigName%>, <%=$sslProtocol%>,
                     <%=$sslCertificateFile%>, <%=$password%>,

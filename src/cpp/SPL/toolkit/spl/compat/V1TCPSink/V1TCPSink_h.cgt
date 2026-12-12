@@ -69,10 +69,10 @@ private:
     void setup (int32_t fd);
     void cleanup();
 
-    std::auto_ptr<boost::iostreams::file_descriptor_sink> _fd_sink;
-    std::auto_ptr<SPL::<%=$TCPconnector%>> _connector;
-    std::auto_ptr<boost::iostreams::filtering_streambuf<boost::iostreams::output> > _filt_str;
-    std::auto_ptr<std::ostream> _fs;
+    std::unique_ptr<boost::iostreams::file_descriptor_sink> _fd_sink;
+    std::unique_ptr<SPL::<%=$TCPconnector%>> _connector;
+    std::unique_ptr<boost::iostreams::filtering_streambuf<boost::iostreams::output> > _filt_str;
+    std::unique_ptr<std::ostream> _fs;
     Mutex _mutex;
     <%print "uint32_t _tuplesUntilFlush;" if $flush > 0;%>
     bool _connected;

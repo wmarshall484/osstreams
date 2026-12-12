@@ -26,7 +26,7 @@ and Boost in place (separate migrations).
 | aws-sdk-cpp 1.11 | Pass the `S3Client` arguments that 1.0 defaulted. | 1 file |
 | C++17 / gcc 13 errors | Dynamic exception specification, `make_pair` with explicit arguments (2), stream-to-bool and stream-to-pointer conversions (2), a narrowing case label, ICU's `FALSE`, checkpointing of `const` shared pointers. | 8 files |
 | JNI, Java 17 | Find `libjvm.so` in `$JAVA_HOME/lib/server` (or `lib/j9vm`); decide J9-only options from the VM instead of the path; also pass HotSpot's `-XX:+DisableAttachMechanism`. | 3 files |
-| Generated applications | `sc` compiles generated code as `-std=gnu++17` (`--c++std` 98/11 still accepted and ignored, as before); `-O3 -DNDEBUG` unchanged; `-Wno-deprecated-declarations` for `auto_ptr`. | 5 files |
+| Generated applications | `sc` compiles generated code as `-std=gnu++17` (`--c++std` 98/11 still accepted and ignored, as before); `-O3 -DNDEBUG` unchanged; `-Wno-deprecated-declarations` for `auto_ptr` (dropped since, see [API-CHANGES.md](API-CHANGES.md)). | 5 files |
 | Perl 5.38 | Escape literal braces in two code-generator regexes. | 1 file |
 | CMake 3.28 | xsd's `.ixx` files are headers, not C++ module units. | 1 file |
 | Lint | clang-tidy runs as C++17 (37 targets asked for C++03). | 37 files |
@@ -156,9 +156,10 @@ ones (`-Wno-deprecated-declarations`, `-Wno-ignored-qualifiers`,
 `-Wno-dangling-reference` (gcc 13+), and the three per-file exceptions above.
 Generated applications are compiled with `-Wall` without `-Werror`, as before;
 the smoke application, the hash check and the benchmarks compile without
-warnings. The code that `TCPSink` generates was re-indented for
-`-Wmisleading-indentation`; other operator templates were not compiled in all
-their variants, so applications may still see a few such warnings.
+warnings. The code that `TCPSink` and `Join` (equality match with partitions)
+generate was re-indented for `-Wmisleading-indentation`; other operator
+templates were not compiled in all their variants, so applications may still
+see a few such warnings.
 
 ## Verification
 
@@ -229,8 +230,8 @@ mounted directory) and the hash check pass.
   values and order, so it needs a decision and a benchmark.
 - **Hardening**: adopt `_FORTIFY_SOURCE`, the stack protector and CET once the
   benchmarks show their cost.
-- **`auto_ptr` and Boost**: the planned migrations, including the `auto_ptr`
-  in `GenerateSourceReadLoop.cgt` and the Boost bind placeholders.
+- **`auto_ptr` and Boost**: done after the port; see
+  [API-CHANGES.md](API-CHANGES.md).
 - **Possible bugs kept as they behaved**: the `ExpressionTypeFinder`
   fall-through, `canCast()` for `int8`, the `Directory::rmdir()` argument, and
   what `AutoErrorTrap` was meant to do. (`reverse()` of an empty `list` or

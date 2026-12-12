@@ -75,8 +75,8 @@
         my $cppTupleType = "IPort0Type*";
         my $cppTupleFullType = $inputPort->getCppTupleType() . "*";
         if ($window->isTimeInterval()) {
-            $cppTupleType = "boost::shared_ptr<IPort0Type> ";
-            $cppTupleFullType = "boost::shared_ptr<" . $inputPort->getCppTupleType() . "> ";
+            $cppTupleType = "std::shared_ptr<IPort0Type> ";
+            $cppTupleFullType = "std::shared_ptr<" . $inputPort->getCppTupleType() . "> ";
         }
         $windowCppType = ($partitionByParam)
             ? SPL::CodeGen::getWindowCppType($window, $cppTupleType, 'PartitionByType')
@@ -96,7 +96,7 @@
     }
     push @includes, "#include <SPL/Runtime/Common/Metric.h>";
     push @includes, "#include <SPL/Runtime/Function/SPLCast.h>";
-    push @includes, "#include <boost/shared_ptr.hpp>";
+    push @includes, "#include <memory>";
 %>
 
 <%SPL::CodeGen::headerPrologue($model, \@includes);%>

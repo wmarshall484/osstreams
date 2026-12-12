@@ -39,11 +39,11 @@ static bool isScalar(const RootTyp& type)
     return true;
 }
 
-static auto_ptr<tupletypemodel::listOrSetType> doListOrSet(const RootTyp& type);
-static auto_ptr<tupletypemodel::typeType> doTypeType(const RootTyp& type);
-static auto_ptr<tupletypemodel::tupleType> doTuple(const TupleTyp& type);
-static auto_ptr<tupletypemodel::mapType> doMap(const RootTyp& type);
-static auto_ptr<tupletypemodel::optionalType> doOptional(const OptionalTyp& type);
+static unique_ptr<tupletypemodel::listOrSetType> doListOrSet(const RootTyp& type);
+static unique_ptr<tupletypemodel::typeType> doTypeType(const RootTyp& type);
+static unique_ptr<tupletypemodel::tupleType> doTuple(const TupleTyp& type);
+static unique_ptr<tupletypemodel::mapType> doMap(const RootTyp& type);
+static unique_ptr<tupletypemodel::optionalType> doOptional(const OptionalTyp& type);
 
 static void doElementType(tupletypemodel::listOrSetType& lst, const RootTyp& type)
 {
@@ -94,9 +94,9 @@ static void doElementType(tupletypemodel::optionalType& ot, const RootTyp& type)
     }
 }
 
-static auto_ptr<tupletypemodel::optionalType> doOptional(const OptionalTyp& type)
+static unique_ptr<tupletypemodel::optionalType> doOptional(const OptionalTyp& type)
 {
-    auto_ptr<tupletypemodel::optionalType> ot(new tupletypemodel::optionalType);
+    unique_ptr<tupletypemodel::optionalType> ot(new tupletypemodel::optionalType);
     const RootTyp& underlyingType = type.getUnderlyingType();
     if (isScalar(underlyingType)) {
         ot->type(underlyingType.getName());
@@ -107,9 +107,9 @@ static auto_ptr<tupletypemodel::optionalType> doOptional(const OptionalTyp& type
     return ot;
 }
 
-static auto_ptr<tupletypemodel::listOrSetType> doListOrSet(const RootTyp& type)
+static unique_ptr<tupletypemodel::listOrSetType> doListOrSet(const RootTyp& type)
 {
-    auto_ptr<tupletypemodel::listOrSetType> ls(new tupletypemodel::listOrSetType);
+    unique_ptr<tupletypemodel::listOrSetType> ls(new tupletypemodel::listOrSetType);
     switch (type.getMetaType()) {
         case MetaType::LIST: {
             const ListTyp& lt = type.as<ListTyp>();
@@ -151,9 +151,9 @@ static auto_ptr<tupletypemodel::listOrSetType> doListOrSet(const RootTyp& type)
     return ls;
 }
 
-static auto_ptr<tupletypemodel::mapType> doMap(const RootTyp& type)
+static unique_ptr<tupletypemodel::mapType> doMap(const RootTyp& type)
 {
-    auto_ptr<tupletypemodel::mapType> m(new tupletypemodel::mapType);
+    unique_ptr<tupletypemodel::mapType> m(new tupletypemodel::mapType);
     if (type.getMetaType() == MetaType::MAP) {
         const MapTyp& mt = type.as<MapTyp>();
         const RootTyp& key = mt.getKeyType();
@@ -208,11 +208,11 @@ static void doElementType(tupletypemodel::attrType& at, const RootTyp& type)
     }
 }
 
-static auto_ptr<tupletypemodel::tupleType> doTuple(const TupleTyp& type)
+static unique_ptr<tupletypemodel::tupleType> doTuple(const TupleTyp& type)
 {
-    auto_ptr<tupletypemodel::tupleType> t(new tupletypemodel::tupleType);
+    unique_ptr<tupletypemodel::tupleType> t(new tupletypemodel::tupleType);
     for (uint32_t i = 0, ui = type.getNumberOfAttributes(); i < ui; i++) {
-        auto_ptr<tupletypemodel::attrType> at(new tupletypemodel::attrType());
+        unique_ptr<tupletypemodel::attrType> at(new tupletypemodel::attrType());
         at->name(type.getAttributeName(i));
         const RootTyp& attrType = type.getAttributeType(i);
         if (isScalar(attrType))
@@ -221,14 +221,14 @@ static auto_ptr<tupletypemodel::tupleType> doTuple(const TupleTyp& type)
             // need to create the subtype
             doElementType(*at, attrType);
         }
-        t->attr().push_back(at);
+        t->attr().push_back(std::move(at));
     }
     return t;
 }
 
-static auto_ptr<tupletypemodel::typeType> doTypeType(const RootTyp& type)
+static unique_ptr<tupletypemodel::typeType> doTypeType(const RootTyp& type)
 {
-    auto_ptr<tupletypemodel::typeType> tt(new tupletypemodel::typeType);
+    unique_ptr<tupletypemodel::typeType> tt(new tupletypemodel::typeType);
     switch (type.getMetaType()) {
         case MetaType::TUPLE:
             tt->tuple(doTuple(type.as<TupleTyp>()));
@@ -253,7 +253,7 @@ static auto_ptr<tupletypemodel::typeType> doTypeType(const RootTyp& type)
     return tt;
 }
 
-auto_ptr<tupletypemodel::tupleType> TupleTypeModel::toXsdInstance() const
+unique_ptr<tupletypemodel::tupleType> TupleTypeModel::toXsdInstance() const
 {
     return doTuple(_tuple);
 }

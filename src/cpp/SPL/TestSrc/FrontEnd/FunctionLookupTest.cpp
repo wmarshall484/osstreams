@@ -64,7 +64,7 @@ class FunctionLookupTest : public DistilleryApplication
         FunctionHeadSym& fh2 = FunctionHeadSym::analyzeFunctionFromToolkitModel(
           namespaceName.str(), input2, fileName.str(), "", 0, 0, "", "", true, NULL, -1, 0, "", "");
         fh2.resolvePrototype();
-        std::auto_ptr<GenericsUnifier const> gu(&GenericsUnifier::unify(fh1, fh2));
+        std::unique_ptr<GenericsUnifier const> gu(&GenericsUnifier::unify(fh1, fh2));
         bool actual = !gu->isFailure();
         if (expected != actual) {
             std::cout << "failure in testOverlappingOverload" << std::endl;

@@ -37,21 +37,21 @@ environment used so far. State as of 2026-12-11 05:00 UTC.
 | `mod/k8s` | Helm chart `deploy/helm/osstreams`, non-root runtime image, kind e2e workflow (passes on Kubernetes 1.29 and 1.37) |
 | `mod/python` | streamsx.topology Python applications on OSStreams (`contrib/streamsx.topology`), standalone and on kind; see [PYTHON.md](PYTHON.md). It found that `spl-make-resource` could not build any toolkit's message set; fixed by `mod/spl-resource`. |
 | `mod/sanitizers` | ASan+UBSan and TSan builds (`SANITIZE=` make/CMake option) and the `sanitizers` workflow (41 runtime tests under each; `expression-evaluator-test` excluded). Fixed what they found: the filter-expression parser's bit-not stack (heap overflow), (de)serialization of empty and unaligned lists, `reverse()` of an empty list, windows bound to a null operator reference, `memcpy`/`memcmp` of empty buffers. See [SANITIZERS.md](SANITIZERS.md). |
+| `mod/cxx-modernize` | `std::auto_ptr` → `std::unique_ptr` (public API change, see [API-CHANGES.md](API-CHANGES.md)), Boost smart pointers/bind/atomic → `std`. Tests, generated code and hash values unchanged; its benchmark gap was code layout (see [BENCHMARKS.md](BENCHMARKS.md#result-auto_ptrboost-migration-and-code-layout)). |
+| `mod/java-followups` | commons-lang 2.4 → commons-lang3 3.20 / commons-text 1.15; the operator runtime's `log4j.properties` packaged and PE log4j appenders that reload4j can create; 11 unused Eclipse platform jars removed (EMF stays); `sc` no longer fails with CDISP0118E on annotated Java primitive operators (JAXB class loader). OSV: no advisories. See [JAVA-DEPS.md](JAVA-DEPS.md). |
+| `mod/runtime-jre` | Runtime image on `openjdk-17-jre-headless`; the PE bootstrap unpacks bundles with `unzip` (falls back to `jar`); the sdk image adds the JDK (`javac` for Java operators, `jar` for bundles). |
+| `mod/join-indent` | `Join_cpp.cgt`: braces for the equality-map inserts (a partitioned equality `Join` compiled with 4 `-Wmisleading-indentation` warnings, now none). |
 | `mod/spl-resource` | `spl-make-resource` finds the XLIFF converter (`icu4j-tools` jar, right class name), the ICU tools on the `PATH` and the XLIFF schemas the install now carries (`ext/etc/xliff`); `make messages-test` (CI) indexes `tests/toolkits/messageset` (English, German) and checks the header, Perl module and ICU bundle. |
 
 Test baselines on the modern toolchain:
-- `make platform-test`: 128 Java tests, 0 failed, 2 skipped.
+- `make platform-test`: 131 Java tests, 0 failed, 2 skipped (128 before the Kubernetes merge added 3 controller tests).
 - `make runtime-test`: 42/42 ctest.
 
 ## Open branches and the next step for each
 
 | Branch | Head | State | Next step |
 |---|---|---|---|
-| `mod/cxx-modernize` | `da8c0f6` | `std::auto_ptr` → `std::unique_ptr`, Boost smart pointers/bind/atomic → `std`. 0 warnings; test results unchanged; generated code and hash values byte-identical. **Not merged:** `fused_pipeline_strings` is 6–8% slower than its base in three A/B/A runs. Cachegrind shows the branch runs 4–6 *fewer* instructions per tuple, but has more simulated I-cache misses in the generated operators' `process`, which points to code layout. | Finish the layout test: rebuild base (`f109b20`) and branch (`77a5fbe` tree) runtimes with `-falign-functions=64 -falign-loops=32`, then A/B/A them. If the gap disappears, record the evidence in `BENCHMARKS.md` and merge. If not, bisect its parts (`57ba5bd` = auto_ptr, `e083598` = smart pointers/bind, `b4645cf` = atomics) with `BENCH=fused_pipeline_strings,windowed_aggregate`. |
-| `mod/java-followups` | `d66d06b` | 7 commits: commons-lang 2.4 → commons-lang3 / commons-text (clears CVE-2025-48924); packages the operator runtime's `log4j.properties` (Java operators had no log4j appender); drops unused Eclipse platform jars from spldoc (CVE-2023-4218); PE log4j appenders created through loadable classes. Stopped mid-way on a JAXB fix and a package build. | Rebuild and test (`platform-test` must still be 128/0/2), run the OSV scan described in `JAVA-DEPS.md`, update `JAVA-DEPS.md`, get CI green, then merge. |
 | `mod/fuzzing` | `5f3ca08` | Just started, branched from `mod/sanitizers`. libFuzzer harnesses for the filter and subscription expression parsers, tuple deserialization and, if separable, the SPL parser. The builder image has clang 18 but no compiler-rt, so it needs a small separate image with `libclang-rt-18-dev`. | Harnesses with checked-in seed corpora, replayed under ctest in the normal and sanitizer builds; `FUZZING.md`; fix or document every crash. Gate any hot-path fix with the benchmarks. |
-| `mod/join-indent` | `eb48418` | `Join_cpp.cgt`: braces for the equality-map inserts; a partitioned equality `Join` compiled with 4 `-Wmisleading-indentation` warnings, now none. | `build` green, then merge. |
-| `mod/runtime-jre` | `209bd83` | Runtime image on `openjdk-17-jre-headless`; the PE bootstrap unpacks bundles with `unzip` (falls back to `jar`); the sdk image adds the JDK (`javac` for Java operators, `jar` for bundles). | `e2e-kind` (dispatched with `gh workflow run e2e-kind.yml --ref mod/runtime-jre`) green for the SPL and Python jobs, then merge. |
 | `mod/hardening` | | Started: audit of hardening in the binaries (Ubuntu's gcc enables several features by default), explicit flags behind a CMake option, cost measured with the A/B/A gate, `HARDENING.md`. | Agent writes `READY_TO_MERGE`; review, CI, merge. |
 | `mod/eclipse-deps` | `f76a84c` | Old: pins the Eclipse platform bundle ranges for the legacy build. Superseded by the baseline patches. | Nothing. |
 
@@ -70,7 +70,12 @@ head.
      `5% + noise_k * sqrt(cvA² + cvB²)`.
    - Latency benchmarks are gated on p90, not p99, whose tail is too noisy.
    - A "pass" is not enough when B is consistently slower than A and A2 across runs:
-     investigate before merging. That is why `mod/cxx-modernize` waits.
+     investigate before merging. Example: `mod/cxx-modernize` was held until
+     cachegrind and aligned builds showed its gap was code layout.
+   - Fused benchmarks move several percent with any shift of hot runtime code.
+     When B executes no more instructions per tuple than A (cachegrind) but is
+     slower, rebuild both with `-falign-functions=64 -falign-loops=32` and run
+     the A/B/A again before concluding.
 3. Merge with `git merge --no-ff` into `modernization`, push, and update the status
    table in `docs/modernization/README.md`.
 
@@ -135,13 +140,11 @@ See [BUILDING.md](BUILDING.md). In short:
 
 - **Phase 0:**
   - Reformat once with clang-format 18, in its own commit, after the open C++ branches merge.
-  - Enable hardening flags (`_FORTIFY_SOURCE`, stack protector, CET) if the benchmarks allow.
+  - Measure building the runtime with `-falign-functions=64` by default (+2.2% library size): fused benchmarks move several percent with any shift of hot runtime code, which makes A/B gates noisy.
   - Decide whether `SPL::hash` and `SPL::map`/`set` move to `std` (this changes user-visible values and order).
-  - Fix the `Join_cpp.cgt` `-Wmisleading-indentation`.
   - Remaining Java items in `JAVA17.md` / `JAVA-DEPS.md`: JUnit 4.13, Jersey/HK2, Prometheus operator.
 - **Phase 1:**
   - Publish the builder and runtime images (outward-facing: needs the owner).
-  - JRE instead of JDK in the runtime image.
   - OCI bundles instead of Redis.
   - OpenTelemetry.
   - Autoscaling of parallel regions.

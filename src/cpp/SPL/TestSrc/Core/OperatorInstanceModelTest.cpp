@@ -36,7 +36,7 @@ class OperatorInstanceModelTest : public UTILS_NAMESPACE::DistilleryApplication
     {
         OperatorInstanceModel model;
         populateModel(model);
-        auto_ptr<operatorInstanceModelType> modelXml = model.toXsdInstance();
+        unique_ptr<operatorInstanceModelType> modelXml = model.toXsdInstance();
         xml_schema::namespace_infomap map;
         map[""].name = "http://www.ibm.com/xmlns/prod/streams/spl/operator/instance";
         map["xsi"].name = "http://www.w3.org/2001/XMLSchema-instance";

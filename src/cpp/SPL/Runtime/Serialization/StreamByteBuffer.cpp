@@ -26,7 +26,7 @@
 #include <sstream>
 #include <unistd.h>
 
-#include <boost/scoped_array.hpp>
+#include <memory>
 
 using namespace std;
 using namespace SPL;
@@ -356,7 +356,7 @@ std::string StreamByteBuffer::getSTLString()
     char buffer[2 * 1048];
     if (stlen > sizeof(buffer)) {
         char* x = new char[stlen];
-        boost::scoped_array<char> p(x);
+        std::unique_ptr<char[]> p(x);
         _stream.read(x, stlen);
         if (!_stream) {
             THROW_CHAR(SPLRuntimeSerialization, "get failed in getSTLStr");
@@ -392,7 +392,7 @@ StreamByteBuffer::getSPLString()
     char buffer[2 * 1048];
     if (stlen > sizeof(buffer)) {
         char* x = new char[stlen];
-        boost::scoped_array<char> p(x);
+        std::unique_ptr<char[]> p(x);
         _stream.read(x, stlen);
         if (!_stream) {
             THROW_CHAR(SPLRuntimeSerialization, "get failed in getSTLStr");
@@ -425,7 +425,7 @@ USTRING_BB_TYPE
 StreamByteBuffer::getUnicodeString()
 {
     uint32_t stlen = deserializeLength(*this);
-    boost::scoped_array<UChar> uch(new UChar[stlen]);
+    std::unique_ptr<UChar[]> uch(new UChar[stlen]);
     for (uint32_t i = 0; i < stlen; ++i) {
         uch[i] = getUInt16();
     }
