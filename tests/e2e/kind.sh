@@ -39,6 +39,10 @@
 #                  (default e2e.Main.sab)
 #   SINK_PATTERN   extended regular expression of a line the sink prints
 #                  per tuple (default ^E2E received tuple)
+# or, for another SPL application that sc compiles (tests/e2e/parallel.sh):
+#   APP_DIR        its sources (default tests/e2e/app)
+#   MAIN_COMPOSITE its main composite (default e2e::Main)
+#   APP_OUT        where it is compiled (default build/e2e/app)
 #
 # Sourced, it only defines its functions and settings: tests/e2e/oci.sh runs
 # the steps itself, with the bundle in an OCI registry.
@@ -67,6 +71,9 @@ JOB=${JOB:-e2e}
 JOB_MANIFEST=$(realpath -m "${JOB_MANIFEST:-$ROOT/tests/e2e/manifests/job.yaml}")
 SAB_NAME=${SAB_NAME:-e2e.Main.sab}
 SINK_PATTERN=${SINK_PATTERN:-^E2E received tuple}
+APP_DIR=$(realpath -m "${APP_DIR:-$ROOT/tests/e2e/app}")
+MAIN_COMPOSITE=${MAIN_COMPOSITE:-e2e::Main}
+APP_OUT=$(realpath -m "${APP_OUT:-$ROOT/build/e2e/app}")
 PE_SELECTOR="app=streams,svc=pe,streams.ibm.com/job=$JOB"
 CREATED_CLUSTER=0
 
@@ -99,7 +106,8 @@ diagnostics() {
   k get nodes -o wide > "$dir/nodes.txt" 2>&1 || true
   kn get all,configmaps,streamsjobs,streamspes,streamshostpools,streamsprs,streamsimports,streamsexports,streamscrs,streamscros \
     -o wide > "$dir/resources.txt" 2>&1 || true
-  kn get streamsjobs,streamspes -o yaml > "$dir/streams-resources.yaml" 2>&1 || true
+  kn get streamsjobs,streamspes,streamsprs -o yaml > "$dir/streams-resources.yaml" 2>&1 || true
+  kn get horizontalpodautoscalers -o yaml > "$dir/hpas.yaml" 2>&1 || true
   kn describe pods > "$dir/pods-describe.txt" 2>&1 || true
   kn get events --sort-by=.lastTimestamp > "$dir/events.txt" 2>&1 || true
   k get events -A --sort-by=.lastTimestamp > "$dir/events-all.txt" 2>&1 || true
@@ -155,14 +163,14 @@ build_sab() {
   log "Compiling the application with sc (install tree $install)"
   # Under the source tree: the builder container only sees that. sc writes
   # toolkit.xml next to the application, so it compiles a copy.
-  local out=$ROOT/build/e2e/app
+  local out=$APP_OUT
   rm -rf "$out"
   mkdir -p "$out"
-  cp -R "$ROOT/tests/e2e/app" "$out/src"
+  cp -R "$APP_DIR" "$out/src"
   make -C "$ROOT" --no-print-directory shell CMD="set -e; \
     export STREAMS_INSTALL=$install PATH=$install/bin:\$PATH; \
     cd $out/src; \
-    sc -M e2e::Main -a -j 2 --output-directory $out/output --data-directory $out/data \
+    sc -M $MAIN_COMPOSITE -a -j 2 --output-directory $out/output --data-directory $out/data \
       > $out/sc.log 2>&1 || { tail -n 50 $out/sc.log; exit 1; }"
   SAB=$out/output/$SAB_NAME
   [ -f "$SAB" ] || fail "sc did not produce $SAB"

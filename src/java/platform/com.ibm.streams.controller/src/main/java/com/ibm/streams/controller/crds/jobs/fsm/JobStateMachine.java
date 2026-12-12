@@ -183,6 +183,12 @@ public class JobStateMachine implements Runnable, IEventConsumerDelegate<HasMeta
          */
         process(job.get(), resource);
       } catch (InterruptedException | OperationInProgressException ignored) {
+      } catch (RuntimeException e) {
+        /*
+         * A failed request to the API server must not end the state machine: every job would
+         * then stay in the Submitting state.
+         */
+        LOGGER.error("Job state machine error", e);
       }
     }
   }

@@ -73,7 +73,7 @@ public class ParallelRegionCoordinator
         return Action.Remove;
       }
       /*
-       * Find the Export.
+       * Find the parallel region.
        */
       var pr = parallelRegionStore.getParallelRegionWithName(parallelRegionName);
       if (!pr.isPresent()) {
@@ -95,10 +95,17 @@ public class ParallelRegionCoordinator
       return Action.Wait;
     }
 
+    /*
+     * The parallel region changes for other reasons too (its status, its generation label, another
+     * width asked for by kubectl scale or an autoscaler): only the width this command patched
+     * completes it. The coordinator runs the command again on other modifications.
+     */
     @Override
     public boolean check(ParallelRegion pre, ParallelRegion cur) {
-      var result = cur.getSpec().getWidth().equals(width);
-      set(result ? ParallelRegionCommandStatus.Success : ParallelRegionCommandStatus.Failure);
+      var result = width.equals(cur.getSpec().getWidth());
+      if (result) {
+        set(ParallelRegionCommandStatus.Success);
+      }
       return result;
     }
   }
@@ -129,7 +136,7 @@ public class ParallelRegionCoordinator
         return Action.Remove;
       }
       /*
-       * Find the Export.
+       * Find the parallel region.
        */
       var pr = parallelRegionStore.getParallelRegionWithName(parallelRegionName);
       if (!pr.isPresent()) {
@@ -138,18 +145,34 @@ public class ParallelRegionCoordinator
         return Action.Remove;
       }
       /*
-       * Update the width.
+       * Nothing to wait for if the parallel region has the generation already.
+       */
+      if (hasGeneration(pr.get())) {
+        set(ParallelRegionCommandStatus.NoChangeNeeded);
+        return Action.Remove;
+      }
+      /*
+       * Update the generation.
        */
       parallelRegionFactory.updateParallelRegion(job.get(), pr.get());
       return Action.Wait;
     }
 
+    private boolean hasGeneration(ParallelRegion pr) {
+      var label = pr.getMetadata().getLabels().get(STREAMS_GENERATION_LABEL_KEY);
+      return label != null && new BigInteger(label).equals(jobGenerationId);
+    }
+
+    /*
+     * As above: other modifications of the parallel region (a width asked for meanwhile, its
+     * status) do not fail the command.
+     */
     @Override
     public boolean check(ParallelRegion pre, ParallelRegion cur) {
-      var curGenId =
-          new BigInteger(cur.getMetadata().getLabels().get(STREAMS_GENERATION_LABEL_KEY));
-      var result = curGenId.equals(jobGenerationId);
-      set(result ? ParallelRegionCommandStatus.Success : ParallelRegionCommandStatus.Failure);
+      var result = hasGeneration(cur);
+      if (result) {
+        set(ParallelRegionCommandStatus.Success);
+      }
       return result;
     }
   }
@@ -161,7 +184,7 @@ public class ParallelRegionCoordinator
       case JobNotFound:
         throw new IllegalArgumentException("Job not found");
       case ParallelRegionNotFound:
-        throw new IllegalArgumentException("ParallelRegionNotFound not found");
+        throw new IllegalArgumentException("ParallelRegion not found");
       case NoChangeNeeded:
       case Success:
         break;

@@ -1,0 +1,74 @@
+# SPDX-License-Identifier: Apache-2.0
+#
+# Autoscale the width of a parallel region with a HorizontalPodAutoscaler, on
+# the throughput of its channels: one channel per 5000 tuples per second.
+#
+# The job runs with legacy fusion, so that every channel of a parallel region
+# runs in its own processing element (PE) pod. Its parallel region Result.Region1
+# (index 0) is the ParallelRegion apps-parallel-autoscaled-0, whose scale
+# subresource gives the autoscaler the width (spec.width) and the label
+# selector of the channels' pods (status.selector).
+#
+# The metric streams_tuples_processed_per_second comes from Prometheus,
+# scraping the PEs (the chart's metrics.serviceMonitor.enabled=true), through
+# prometheus-adapter with this rule (values of its Helm chart,
+# prometheus-community/prometheus-adapter):
+#
+#   rules:
+#     custom:
+#       - seriesQuery: 'op_input_n_tuples_processed{namespace!="",pod!=""}'
+#         resources:
+#           overrides:
+#             namespace: {resource: namespace}
+#             pod: {resource: pod}
+#         name:
+#           matches: "^op_input_n_tuples_processed$"
+#           as: "streams_tuples_processed_per_second"
+#         metricsQuery: 'sum(rate(<<.Series>>{<<.LabelMatchers>>}[1m])) by (<<.GroupBy>>)'
+#
+# Every width change resubmits the job: the channels and the PEs connected to
+# the region restart. The behavior below keeps the autoscaler from changing the
+# width more than once every few minutes.
+apiVersion: streams.ibm.com/v1
+kind: Job
+metadata:
+  name: apps-parallel-autoscaled
+spec:
+  bundle:
+    name: apps.parallel.Parallel.sab
+  fusion:
+    legacy: true
+---
+apiVersion: autoscaling/v2
+kind: HorizontalPodAutoscaler
+metadata:
+  name: apps-parallel-autoscaled-0
+spec:
+  scaleTargetRef:
+    apiVersion: streams.ibm.com/v1
+    kind: ParallelRegion
+    name: apps-parallel-autoscaled-0
+  # A parallel region has at least one channel.
+  minReplicas: 1
+  maxReplicas: 8
+  metrics:
+    - type: Pods
+      pods:
+        metric:
+          name: streams_tuples_processed_per_second
+        target:
+          type: AverageValue
+          averageValue: "5000"
+  behavior:
+    scaleUp:
+      stabilizationWindowSeconds: 120
+      policies:
+        - type: Pods
+          value: 2
+          periodSeconds: 180
+    scaleDown:
+      stabilizationWindowSeconds: 600
+      policies:
+        - type: Pods
+          value: 1
+          periodSeconds: 300
