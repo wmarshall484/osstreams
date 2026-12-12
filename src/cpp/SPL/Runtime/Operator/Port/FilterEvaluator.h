@@ -21,6 +21,8 @@
  * \file FilterEvaluator.h \brief Class to evaluate Filter Expressions when exporting
  */
 #include <functional>
+#include <limits>
+#include <type_traits>
 #include <typeinfo>
 
 #include <SPL/Runtime/Operator/Port/FilterExpression.h>
@@ -72,6 +74,49 @@ struct AppliedRelativeOp
     static inline bool lte(LeftType const& lhs, RightType const& rhs) { return lhs <= rhs; };
     static inline bool gt(LeftType const& lhs, RightType const& rhs) { return lhs > rhs; }
     static inline bool gte(LeftType const& lhs, RightType const& rhs) { return lhs >= rhs; }
+};
+
+/// Integer arithmetic of filter expressions, without undefined behaviour:
+/// the operands are promoted as in C++ (int8 to int, and so on), addition,
+/// subtraction, multiplication and left shifts wrap around in two's
+/// complement, and a shift count is taken modulo the width of the promoted
+/// type. That is what the plain C++ operators did on x86-64 in practice;
+/// these compile to the same instructions. Division and modulus by -1
+/// cannot overflow (INT_MIN / -1, which traps). Division and modulus by 0
+/// are rejected when the filter is parsed (FilterExpression::createPredicate).
+template<typename T>
+struct FilterIntArithmetic
+{
+    typedef decltype(+T()) Promoted;
+    typedef typename std::make_unsigned<Promoted>::type Unsigned;
+    static const unsigned shiftMask = std::numeric_limits<Unsigned>::digits - 1;
+
+    static Promoted add(Promoted l, Promoted r)
+    {
+        return static_cast<Promoted>(static_cast<Unsigned>(l) + static_cast<Unsigned>(r));
+    }
+    static Promoted sub(Promoted l, Promoted r)
+    {
+        return static_cast<Promoted>(static_cast<Unsigned>(l) - static_cast<Unsigned>(r));
+    }
+    static Promoted mul(Promoted l, Promoted r)
+    {
+        return static_cast<Promoted>(static_cast<Unsigned>(l) * static_cast<Unsigned>(r));
+    }
+    static Promoted leftShift(Promoted l, Promoted r)
+    {
+        return static_cast<Promoted>(static_cast<Unsigned>(l) << (r & shiftMask));
+    }
+    static Promoted rightShift(Promoted l, Promoted r) { return l >> (r & shiftMask); }
+    static Promoted div(Promoted l, Promoted r)
+    {
+        return (std::is_signed<Promoted>::value && r == static_cast<Promoted>(-1)) ? sub(0, l)
+                                                                                   : l / r;
+    }
+    static Promoted mod(Promoted l, Promoted r)
+    {
+        return (std::is_signed<Promoted>::value && r == static_cast<Promoted>(-1)) ? 0 : l % r;
+    }
 };
 
 /// AppliedArithmeticOp applies a unary or binary arithmetic operation.
@@ -136,34 +181,41 @@ struct AppliedArithmeticOp
     }
     static inline FilterExpression::Literal leftShift(LeftType const& lhs, RightType const& rhs)
     {
-        return FilterExpression::Literal(static_cast<ResultType>(lhs << rhs));
+        return FilterExpression::Literal(
+          static_cast<ResultType>(FilterIntArithmetic<LeftType>::leftShift(lhs, rhs)));
     }
     static inline FilterExpression::Literal rightShift(LeftType const& lhs, RightType const& rhs)
     {
-        return FilterExpression::Literal(static_cast<ResultType>(lhs >> rhs));
+        return FilterExpression::Literal(
+          static_cast<ResultType>(FilterIntArithmetic<LeftType>::rightShift(lhs, rhs)));
     }
 
     // Binary arithmetic operations.  May be used with integer and
     // floating point values
     static inline FilterExpression::Literal add(LeftType const& lhs, RightType const& rhs)
     {
-        return FilterExpression::Literal(static_cast<ResultType>(lhs + rhs));
+        return FilterExpression::Literal(
+          static_cast<ResultType>(FilterIntArithmetic<LeftType>::add(lhs, rhs)));
     }
     static inline FilterExpression::Literal sub(LeftType const& lhs, RightType const& rhs)
     {
-        return FilterExpression::Literal(static_cast<ResultType>(lhs - rhs));
+        return FilterExpression::Literal(
+          static_cast<ResultType>(FilterIntArithmetic<LeftType>::sub(lhs, rhs)));
     }
     static inline FilterExpression::Literal mod(LeftType const& lhs, RightType const& rhs)
     {
-        return FilterExpression::Literal(static_cast<ResultType>(lhs % rhs));
+        return FilterExpression::Literal(
+          static_cast<ResultType>(FilterIntArithmetic<LeftType>::mod(lhs, rhs)));
     }
     static inline FilterExpression::Literal mul(LeftType const& lhs, RightType const& rhs)
     {
-        return FilterExpression::Literal(static_cast<ResultType>(lhs * rhs));
+        return FilterExpression::Literal(
+          static_cast<ResultType>(FilterIntArithmetic<LeftType>::mul(lhs, rhs)));
     }
     static inline FilterExpression::Literal div(LeftType const& lhs, RightType const& rhs)
     {
-        return FilterExpression::Literal(static_cast<ResultType>(lhs / rhs));
+        return FilterExpression::Literal(
+          static_cast<ResultType>(FilterIntArithmetic<LeftType>::div(lhs, rhs)));
     }
 
     // Unary bitwise operation.  May be used with integer values only

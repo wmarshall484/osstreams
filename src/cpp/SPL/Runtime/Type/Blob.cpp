@@ -417,7 +417,9 @@ void blob::deserialize(istream& istr)
     }
     size_ = temp.size();
     data_ = new unsigned char[size_];
-    memcpy(data_, &temp[0], size_);
+    if (size_ != 0) {
+        memcpy(data_, temp.data(), size_);
+    }
 }
 
 size_t blob::hashCode() const

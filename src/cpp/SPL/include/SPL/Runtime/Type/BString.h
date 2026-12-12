@@ -1126,8 +1126,16 @@ namespace SPL
         /// @param buf serialization buffer to use
         void deserialize(VirtualByteBuffer & buf)
         {
-            buf >> info_->usedsz_;
+            size_type usedsz;
+            buf >> usedsz;
+            // Unlike the byte buffers below, which carry tuples between PEs, a
+            // VirtualByteBuffer may read untrusted bytes (StreamByteBuffer reads
+            // files and sockets): the used size must be within the bound.
+            if (static_cast<uint32_t>(usedsz) > static_cast<uint32_t>(msize)) {
+                THROW_CHAR(SPLRuntimeDeserialization, "bounded string longer than its bound");
+            }
             buf.getFixedCharSequence(info_->data_, msize+1);
+            info_->usedsz_ = usedsz;
             info_->data_[info_->usedsz_] = '\0';
         }
 

@@ -43,10 +43,22 @@ using namespace xmlns::prod::streams::application;
 
 #define MATCH_PRINT(ret) (ret ? "yes" : "no")
 
+// Parse a subscription expression; fromString returns null if it does not
+// parse.
+static SubscriptionExpressionPtr parseSubscription(const string& expr)
+{
+    SubscriptionExpressionPtr p = SubscriptionExpression::fromString(expr);
+    if (p.get() == NULL) {
+        THROW(SPLRuntimeSubscription,
+              "The '" << expr << "' subscription expression cannot be parsed.");
+    }
+    return p;
+}
+
 const bool SubsExpressionEvaluator::evaluate(const string& expr,
                                              const StreamPropertyCollection& spcol)
 {
-    return evaluate(*SubscriptionExpression::fromString(expr), spcol);
+    return evaluate(*parseSubscription(expr), spcol);
 }
 
 const bool SubsExpressionEvaluator::evaluate(const string& expressionStr,
@@ -57,7 +69,7 @@ const bool SubsExpressionEvaluator::evaluate(const string& expressionStr,
     StreamPropertyCollection spcol;
     fromXML(*props, spcol);
 
-    return evaluate(*SubscriptionExpression::fromString(expressionStr), spcol);
+    return evaluate(*parseSubscription(expressionStr), spcol);
 }
 
 const bool SubsExpressionEvaluator::evaluate(const SubscriptionExpression& expr,
@@ -274,7 +286,9 @@ const bool SubsExpressionEvaluator::evaluate(const SubscriptionExpression& expr,
 
 static inline void doMod(SPL::int64& val, SPL::int64 divisor)
 {
-    val %= divisor;
+    // The divisor is never 0 (createModuloPredicate rejects it). x % -1 is
+    // 0, but INT64_MIN % -1 overflows (and traps on x86).
+    val = (divisor == -1) ? 0 : val % divisor;
 }
 
 static inline void doMod(double& val, SPL::int64 divisor) {}

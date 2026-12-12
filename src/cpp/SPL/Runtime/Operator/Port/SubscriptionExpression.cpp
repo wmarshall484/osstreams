@@ -28,6 +28,8 @@
 #include <boost/algorithm/string/trim.hpp>
 #include <boost/spirit/include/classic.hpp>
 
+#include <cmath>
+
 using namespace std;
 using namespace SPL;
 
@@ -57,6 +59,11 @@ SubscriptionExpression::Literal::Literal(const Literal& rhs)
 SubscriptionExpression::Literal& SubscriptionExpression::Literal::operator=(const Literal& rhs)
 {
     if (this != &rhs) {
+        // Copy first: if that throws, this literal is unchanged.
+        rstring* str = (rhs._kind == RString) ? new rstring(*rhs._rstring) : NULL;
+        if (_kind == RString) {
+            delete _rstring;
+        }
         _kind = rhs._kind;
         switch (_kind) {
             case Int64:
@@ -66,7 +73,7 @@ SubscriptionExpression::Literal& SubscriptionExpression::Literal::operator=(cons
                 _float64 = rhs._float64;
                 break;
             case RString:
-                _rstring = new rstring(*rhs._rstring);
+                _rstring = str;
                 break;
         }
     }
@@ -599,11 +606,30 @@ struct ParserState
 
     void do_int(const char* f) { currentLiteral = SubscriptionExpression::Literal(currentInt); }
 
-    void do_real(double v) { currentLiteral = SubscriptionExpression::Literal(v); }
+    void do_real(double v)
+    {
+        // A literal beyond the range of float64 reads as infinity, which
+        // prints as "inf", and that does not parse.
+        if (!std::isfinite(v)) {
+            THROW_CHAR(SPLRuntimeSubscriptionInvalidLiteral,
+                       "A real literal is beyond the range of float64.");
+        }
+        currentLiteral = SubscriptionExpression::Literal(v);
+    }
 
     void do_string(const char* f, const char* l)
     {
-        currentLiteral = SubscriptionExpression::Literal(interpretRStringLiteral(string(f, l)));
+        rstring value;
+        try {
+            value = interpretRStringLiteral(string(f, l));
+            // An escaped byte ("\\" and a byte) is taken as it is, unchecked;
+            // the value must be UTF-8 too, or its printed form does not parse.
+            makeRStringLiteral(value, false, true);
+        } catch (const SPLRuntimeInvalidArgumentException& e) {
+            // Not UTF-8, or an escape that rstring literals do not have.
+            THROW_STRING(SPLRuntimeSubscriptionInvalidLiteral, e.getExplanation());
+        }
+        currentLiteral = SubscriptionExpression::Literal(value);
     }
 
     void do_op(const char* f, const char* l)
@@ -794,10 +820,17 @@ SubscriptionExpressionPtr SubscriptionExpression::fromString(const string& str)
     if (!parser_) {
         allocateParser();
     }
-    parse_info<> info = parse(s.c_str(), *parser_, space_p);
+    parse_info<> info;
+    try {
+        info = parse(s.c_str(), *parser_, space_p);
+    } catch (...) {
+        // A semantic action rejected the expression (a modulus of 0, for
+        // one). The parser state outlives this parse: reset it for the next.
+        parser_->state.clear();
+        throw;
+    }
     SubscriptionExpressionPtr result;
-    if (info.full) { // worked
-        assert(parser_->state.expressions.size() == 1);
+    if (info.full && parser_->state.expressions.size() == 1) { // worked
         result = parser_->state.expressions[0];
     }
     parser_->state.clear();
