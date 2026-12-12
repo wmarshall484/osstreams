@@ -60,12 +60,14 @@ void StreamByteBuffer::addBool(const bool b)
 
 bool StreamByteBuffer::getBool()
 {
-    bool ch;
+    // Read the byte as a byte: a bool may only hold 0 or 1, and the input
+    // may hold anything.
+    unsigned char ch;
     _stream.read((char*)&ch, sizeof(ch));
     if (!_stream) {
         THROW_CHAR(SPLRuntimeSerialization, "get failed in getBool");
     }
-    return ch;
+    return ch != 0;
 }
 
 void StreamByteBuffer::addUInt8(const uint8_t i)
@@ -285,7 +287,7 @@ char* StreamByteBuffer::getNTStr(char* buffer, uint32_t bsize)
         malloced = true;
     }
     uint32_t size = 0;
-    while (!_stream && !_stream.eof()) {
+    for (;;) {
         // will the next character fit?
         if (size == bsize) {
             // grow it
@@ -293,13 +295,21 @@ char* StreamByteBuffer::getNTStr(char* buffer, uint32_t bsize)
                 buffer = (char*)realloc(buffer, bsize * 2);
                 bsize *= 2;
             } else {
+                // Move out of the caller's buffer, keeping what was read.
                 bsize = bsize > 1024 ? (2 * bsize) : 2048;
                 malloced = true;
-                buffer = (char*)malloc(bsize);
+                char* grown = (char*)malloc(bsize);
+                memcpy(grown, buffer, size);
+                buffer = grown;
             }
         }
         char ch;
-        _stream >> ch;
+        if (!_stream.get(ch)) {
+            if (malloced) {
+                free(buffer);
+            }
+            THROW_CHAR(SPLRuntimeSerialization, "get failed in getNTStr");
+        }
         buffer[size++] = ch;
         if (ch == '\0') {
             break; // aha! end of string
