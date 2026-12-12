@@ -143,6 +143,20 @@ jobs:
         timeout-minutes: 180
         run: make runtime 2>&1 | tee "$LOG_DIR/runtime.log"
 
+      # The sources the format targets cover must be formatted (clang-format
+      # 18, .clang-format): make format must change nothing.
+      - name: Check formatting
+        if: ${{ !cancelled() && steps.runtime.outcome == 'success' }}
+        timeout-minutes: 10
+        run: |
+          make format > "$LOG_DIR/format.log" 2>&1
+          if ! git diff --quiet -- src; then
+            echo "::error::make format changes these files; run it and commit the result:"
+            git diff --stat -- src
+            git diff -- src | head -200
+            exit 1
+          fi
+
       - name: Report disk usage after build
         run: |
           df -h /
