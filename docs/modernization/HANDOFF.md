@@ -2,13 +2,13 @@
 
 This file lets another engineer or agent pick up the modernization work: where each
 branch of this fork stands, how changes are gated, and how to build in the
-environment used so far. State as of 2026-12-11 05:00 UTC.
+environment used so far. State as of 2026-12-12 22:30 UTC.
 
 ## Where things are
 
 - **`modernization`** is the integration branch. Every workstream merges into it
   only when CI is green, and changes that touch the runtime also need the
-  benchmark gate (below). Its head is `b228459`. Pull request #1
+  benchmark gate (below). Every workstream branch so far is merged into it. Pull request #1
   (`modernization` → `main`) was opened by the repository owner; leave it to them.
 - **Documentation lives in this directory** (`docs/modernization/`):
   - `README.md`: roadmap (phases 0–3), decisions, status table.
@@ -19,6 +19,8 @@ environment used so far. State as of 2026-12-11 05:00 UTC.
   - `KUBERNETES.md`: Helm chart, runtime image, kind end-to-end tests, parallel region widths and autoscaling.
   - `SANITIZERS.md`: sanitizer builds and CI, the bugs they found.
   - `PYTHON.md`: Python applications (streamsx.topology).
+  - `FUZZING.md`, `HARDENING.md`: fuzzing harnesses and findings; hardening levels and their cost.
+  - `API-CHANGES.md`: user-visible C++ API changes (`std::unique_ptr` instead of `std::auto_ptr`).
 
   Read [README.md](README.md) first.
 - **Guiding rule:** performance is the project's moat. No change may knowingly slow
@@ -40,6 +42,7 @@ environment used so far. State as of 2026-12-11 05:00 UTC.
 | `mod/cxx-modernize` | `std::auto_ptr` → `std::unique_ptr` (public API change, see [API-CHANGES.md](API-CHANGES.md)), Boost smart pointers/bind/atomic → `std`. Tests, generated code and hash values unchanged; its benchmark gap was code layout (see [BENCHMARKS.md](BENCHMARKS.md#result-auto_ptrboost-migration-and-code-layout)). |
 | `mod/java-followups` | commons-lang 2.4 → commons-lang3 3.20 / commons-text 1.15; the operator runtime's `log4j.properties` packaged and PE log4j appenders that reload4j can create; 11 unused Eclipse platform jars removed (EMF stays); `sc` no longer fails with CDISP0118E on annotated Java primitive operators (JAXB class loader). OSV: no advisories. See [JAVA-DEPS.md](JAVA-DEPS.md). |
 | `mod/fuzzing` | libFuzzer harnesses (filter and subscription expressions, tuple deserialization, SPL front end) in a small clang fuzz image; corpora with every crash input replayed under ctest in the gcc build and under ASan+UBSan. Fixed a stack overflow in decNumber++ text input, an out-of-bounds write and unchecked sizes reading bounded types from untrusted bytes, undefined filter arithmetic, and more; see [FUZZING.md](FUZZING.md). The `fuzz` workflow can only be dispatched or scheduled from the default branch (`main`), which stays upstream: the corpora replay in `build` and `sanitizers` instead. |
+| `mod/hardening` | Hardening levels (`HARDENING=OFF|ON|FULL`, runtime and sc-compiled applications). `ON`, the default, is free per tuple (cachegrind): fortify, PIE, full RELRO, NX stack. `FULL` adds stack protector, stack-clash protection and CET at ~7.5% instructions per tuple on the fused path, so it is opt-in. Fixed `strerror_r`, `snprintf` overruns, unchecked syscalls. See [HARDENING.md](HARDENING.md). |
 | `mod/oci-bundles` | `spec.bundle.url: oci://...`: the controller pulls the bundle from an OCI registry (anonymous or `dockerconfigjson` secret, digest-checked, HTTPS unless allow-listed) into the bundle repository; 55 unit tests on a fake registry; e2e-kind scenario with a local registry. See [KUBERNETES.md](KUBERNETES.md). |
 | `mod/pr-scaling` | Width changes of parallel regions on Kubernetes applied one job generation at a time (fixes the job state machine dying on concurrent changes), widths below 1 and width changes of consistent-region jobs refused; `ParallelRegion` status and scale subresources, so `kubectl scale`, HPA and KEDA drive the width; kind e2e `tests/e2e/parallel.sh`; HPA/KEDA examples. See [KUBERNETES.md](KUBERNETES.md). |
 | `mod/runtime-jre` | Runtime image on `openjdk-17-jre-headless`; the PE bootstrap unpacks bundles with `unzip` (falls back to `jar`); the sdk image adds the JDK (`javac` for Java operators, `jar` for bundles). |
@@ -54,7 +57,6 @@ Test baselines on the modern toolchain:
 
 | Branch | Head | State | Next step |
 |---|---|---|---|
-| `mod/hardening` | | Started: audit of hardening in the binaries (Ubuntu's gcc enables several features by default), explicit flags behind a CMake option, cost measured with the A/B/A gate, `HARDENING.md`. | Agent writes `READY_TO_MERGE`; review, CI, merge. |
 | `mod/eclipse-deps` | `f76a84c` | Old: pins the Eclipse platform bundle ranges for the legacy build. Superseded by the baseline patches. | Nothing. |
 
 
@@ -135,10 +137,11 @@ See [BUILDING.md](BUILDING.md). In short:
 - Treat a report as unverified until you check it yourself (CI run, test counts,
   benchmark tables).
 
-## Backlog after the open branches
+## Backlog
 
 - **Phase 0:**
-  - Reformat once with clang-format 18, in its own commit, after the open C++ branches merge.
+  - Reformat once with clang-format 18, in its own commit (no C++ branch is open now).
+  - `HARDENING=FULL` by default once its per-tuple cost is gone: move the cold `APPTRC` branches out of `Operator::submit`, `PortSignal::submit`, `updateReceiveCounters` and `OperatorTracker` so they need no stack protector, then measure (see `HARDENING.md`).
   - Fuzzing, documented and not fixed (see `FUZZING.md`): float64 values next to the maximum print in a form that does not read back; real literals in subscriptions may differ in the last bits after print and reparse; bounded map/set slot invariants unchecked when read from bytes; `blob` sizes truncated to 32 bits in `serialize(VirtualByteBuffer&)`.
   - Measure building the runtime with `-falign-functions=64` by default (+2.2% library size): fused benchmarks move several percent with any shift of hot runtime code, which makes A/B gates noisy.
   - Remaining Java items in `JAVA17.md` / `JAVA-DEPS.md`: JUnit 4.13, Jersey/HK2, Prometheus operator.
