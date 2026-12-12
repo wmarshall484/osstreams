@@ -71,7 +71,9 @@ rm -rf "$OUT"
 benchmarks/run.sh --image none --streams-install "$INSTALL" --install-commit pgo-generate \
   --label pgo-training --out "$OUT" --bench "$TRAIN" --scale "$SCALE" --reps "$REPS" --max-load 1000
 n=$(find "$PGO_DIR" -name '*.gcda' | wc -l)
-[ "$n" -gt 0 ] || { echo "no profiles written to $PGO_DIR" >&2; exit 1; }
+# The processing elements write the profiles of the runtime when they exit.
+[ -n "$(find "$PGO_DIR" -name '*PortSignal.cpp.gcda')" ] ||
+  { echo "the training wrote no profile of the runtime's port code to $PGO_DIR" >&2; exit 1; }
 log "$n profiles written"
 
 log "3/3: optimized build with the profiles"
