@@ -347,6 +347,15 @@ if(LTO)
     endif()
     set(CMAKE_INTERPROCEDURAL_OPTIMIZATION ON)
     set(LTO_STATUS ON)
+    #
+    # With LTO the middle end runs at link time, and inlining across sources
+    # makes GCC 13 report a boost::variant copy (FilterExpression::Literal)
+    # as maybe-uninitialized, a known false positive. Keep the warning, not
+    # as an error.
+    #
+    foreach(KIND EXE SHARED MODULE)
+      set(CMAKE_${KIND}_LINKER_FLAGS "${CMAKE_${KIND}_LINKER_FLAGS} -Wno-error=maybe-uninitialized")
+    endforeach()
   endif()
 endif()
 
