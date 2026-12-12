@@ -46,7 +46,7 @@ class WindowTest : public DistilleryApplication
 
     virtual int run(const std::vector<std::string>& /*remains*/)
     {
-        Operator& oper = *((Operator*)NULL);
+        Operator& oper = BaseWindow::noOperator();
 
         // Partition Eviction policies
         PartitionAgePartitionEvictionPolicy ageEviction(1.3);
