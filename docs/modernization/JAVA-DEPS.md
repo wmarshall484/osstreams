@@ -11,18 +11,22 @@ runs it:
 - `make platform` and `make runtime BUILD_TYPE=Release` pass; the latter
   generates the standard toolkit's SPLDOC, whose 38 operator diagrams Batik
   draws.
-- `make platform-test`: 128 run, 0 failed, 2 skipped (45 in
-  `spl.expressions`, 83 in the controller), as in the
-  [baseline](BASELINE.md).
+- `make platform-test`: 131 run, 0 failed, 2 skipped (45 in
+  `spl.expressions`, 86 in the controller): the 128 of the
+  [baseline](BASELINE.md) and 3 that the Kubernetes work added.
 - `make runtime-test`: 42/42.
-- `sc -T -j3` standalone applications run: Beacon -> Custom without Java, and
+- `sc -T` standalone applications run: Beacon -> Custom without Java;
   Beacon -> `JavaOp` (the `PassThrough` sample) -> `JavaOp` (an operator that
-  logs through log4j, which resolves to `ext/lib/reload4j-1.2.27.jar`) ->
-  Custom.
-- Every `Class-Path` entry of the install tree resolves (640), and no
+  logs through log4j, which resolves to `ext/lib/reload4j-1.2.27.jar`; its
+  messages reach the SPL trace and log) -> Custom, beside a `JavaOp` with the
+  `LoggerUseExample` sample; and an application with an annotated Java
+  primitive operator.
+- `spl-make-doc`, now without the Eclipse platform jars, generates the same
+  SPLDOC as before for the standard toolkit and for a test toolkit.
+- Every `Class-Path` entry of the install tree resolves (618), and no
   Streams jar's class path holds a class twice.
-- No installed dependency has a known critical or high advisory
-  ([Advisories](#advisories)).
+- No installed dependency, and no artifact of `mvn dependency:tree`, has a
+  known advisory ([Advisories](#advisories)).
 - javac reports no deprecated-for-removal API use (77 warnings before).
 - No new `--add-opens`.
 
@@ -129,7 +133,10 @@ build or test time.
 | slf4j | api 1.7.22, slf4j-log4j12 1.7.13, jul-to-slf4j 1.7.13 | 2.0.20, slf4j-reload4j, jul-to-slf4j | |
 | Guava | 24.1.1-jre | 33.8.0-jre | |
 | Gson | 2.3.1 | 2.15.0 | |
-| commons-compress | 1.19 | 1.28.0 | brings commons-lang3 3.18.0 |
+| commons-compress | 1.19 | 1.28.0 | |
+| commons-lang | 2.4 | removed | uses moved to commons-lang3 and commons-text, see [commons-lang 2](#commons-lang-2) |
+| commons-lang3 | (none) | 3.20.0 | managed; commons-compress needs 3.18.0 or later, commons-text 3.20.0 |
+| commons-text | (none) | 1.15.0 | CSV tokenizer and XML escaping |
 | commons-io | 2.4 | 2.22.0 | |
 | commons-codec | 1.10 | 1.23.0 | |
 | commons-beanutils | 1.9.2 | 1.11.0 | via commons-validator |
@@ -142,6 +149,7 @@ build or test time.
 | Batik | 1.7 | 1.20 | spldoc diagrams |
 | xmlgraphics-commons | 1.2 | 2.12 | from Batik |
 | fop, avalon-framework, xalan | 0.94, 4.3.1, 2.6.0 | removed | only Batik 1.7 needed them; XSLT is the JDK's |
+| Eclipse platform: `core.runtime` 3.12.0, `core.contenttype`, `core.jobs`, `core.resources`, `core.expressions`, `core.filesystem`, `equinox.app`, `equinox.common`, `equinox.preferences`, `equinox.registry`, `osgi` | 3.12.0 and companions | removed | unused at run time, see [Eclipse platform jars](#eclipse-platform-jars); EMF 2.12 stays |
 | JUnit | 4.10 | 4.13.2 | test |
 | Netty | 4.1.136 | 4.1.142 | test only (fabric8 mockwebserver) |
 | Ant | 1.10.9 | 1.10.18 | build time only (exception generator) |
@@ -149,6 +157,34 @@ build or test time.
 Code changes for the upgrades: `IOUtils.toInputStream(String, Charset)`
 (commons-io no longer declares `IOException` there). The rest compiled
 unchanged.
+
+### commons-lang 2
+
+commons-lang 2.4 (CVE-2025-48924, no fixed 2.x release) was used by the
+platform model and the controller. Each use moved to the maintained
+library:
+
+| commons-lang 2.4 | Now | Used for |
+|---|---|---|
+| `builder.EqualsBuilder`, `HashCodeBuilder`, `CompareToBuilder` (19 classes) | `org.apache.commons.lang3.builder`, same classes | model `equals`, `hashCode`, `compareTo` |
+| `RandomStringUtils.random(5, true, true)` | `RandomStringUtils.insecure().next(5, true, true)` (lang3) | pod and ConfigMap name suffixes |
+| `text.StrTokenizer.getCSVInstance` | `org.apache.commons.text.StringTokenizer.getCSVInstance` | `SubmissionTimeValue.getValueList` |
+| `StringEscapeUtils.escapeXml` | `ModelDumper.escapeXml`: commons-text `ESCAPE_XML10` plus numeric references from U+007F up | `RuntimeConstant` and `Annotation` model dumps (`toString`) |
+
+lang3 deprecates its own `StrTokenizer` and `StringEscapeUtils` in favor of
+commons-text, and the static `RandomStringUtils` methods in favor of
+`secure()`/`insecure()`; `insecure()` keeps the non-cryptographic generator
+of 2.x. A side-by-side run of both libraries (182 checks) gave identical
+results for the CSV tokenizer (18 inputs, quoting, empty and unterminated
+tokens), for the builders (hash codes of every `append` type the model uses,
+arrays, `null`, `appendSuper`; equals and compare results) and for the
+random alphabet (`[0-9A-Za-z]`, 62 characters). The XML escaping differs in
+four cases: U+007F becomes `&#127;` (2.x wrote it as is); C0 control
+characters other than tab, CR and LF, which 2.x wrote as is, and U+FFFE,
+which it wrote as `&#65534;`, are dropped, since XML 1.0 does not allow them
+(the commons-text documentation says the same of U+FFFF and unpaired
+surrogates); and a supplementary character is one numeric reference
+(`&#128512;`) instead of one per surrogate (`&#55357;&#56832;`).
 
 ## Deprecated-for-removal APIs
 
@@ -172,6 +208,133 @@ tree is assembled) now fails the build when a `Class-Path` entry does not
 resolve to a jar in the install tree, when a jar cannot be read, or when a
 walk fails. It used to print a stack trace, skip the rest of the tree and exit
 0. It reports every problem before exiting with status 1.
+
+## Eclipse platform jars
+
+`org.eclipse.core.runtime` 3.12.0 (CVE-2023-4218, moderate: XXE when
+reading workspace files, fixed in 3.29.0) came with ten companion bundles,
+which only `spl-make-doc` had on its class path. Two ways out were
+evaluated:
+
+- **Move the set to fixed releases.** Current Eclipse bundles depend on
+  each other through exact versions, so the open ranges that BASELINE.md
+  patch 01 pins are gone, and `core.runtime` 3.35.100 and most companions
+  are built for Java 17. But `core.resources` 3.25.0 and `core.filesystem`
+  1.12.0 require Java 25, so these two would stay at 3.24.100 and 1.11.500,
+  and the set brings JNA 5.19.1, `jna-platform` and
+  `org.osgi.service.prefs` into `ext/lib`.
+- **Remove them.** `spl-make-doc` does not run inside OSGi and uses none of
+  them at run time:
+  - its only reference was `org.eclipse.core.runtime.Path.SEPARATOR`, a
+    `char` constant (`'/'`) that javac inlines; it is now
+    `Constants.PATH_SEPARATOR`;
+  - four `BundleActivator` classes, left over from the Eclipse plug-in, were
+    never loaded (the jar has no OSGi headers and nothing referenced them);
+    they are deleted;
+  - EMF (`emf.common` and `emf.ecore` 2.12.0, `emf.ecore.xmi` 2.11.1), for
+    which spldoc's models are generated, runs standalone: its poms declare
+    no dependencies, and it calls the Eclipse platform only when
+    `Platform.isRunning()`.
+
+The eleven jars were removed: `core.runtime`, `core.contenttype`,
+`core.jobs`, `core.resources`, `core.expressions`, `core.filesystem`,
+`equinox.app`, `equinox.common`, `equinox.preferences`, `equinox.registry`
+and `osgi`, from the spldoc module, the root `dependencyManagement` (with
+their Java 8 pins) and `ext/lib`. The legacy reference build is not
+affected: it builds pristine `main`.
+
+Checked with the install trees from before and after, in the builder image:
+
+- OSV: `core.runtime` 3.12.0 and CVE-2023-4218 are gone from both lists
+  ([Advisories](#advisories)).
+- `spl-make-doc` generates the standard toolkit's SPLDOC (128 files, with the
+  command `make runtime` uses) and that of a test toolkit with an SPL type,
+  function and composite and an annotated Java primitive operator
+  (`spl-make-toolkit`, then `spl-make-doc`). The outputs from before and
+  after are byte-identical except `dita.list` and `dita.xml.properties`,
+  which hold a timestamp and the output path.
+- Classes the `spl-make-doc` JVMs load (`-Xlog:class+load`, one log per
+  JVM): before, 384 EMF classes and 7 of the platform (`Platform`,
+  `InternalPlatform`, `NLS` and its helpers, for EMF's
+  `Platform.isRunning()`); after, the same 384 EMF classes and none of the
+  platform.
+- CI generates the standard toolkit's SPLDOC in `make runtime`.
+
+## Operator runtime log4j configuration
+
+The C++ runtime starts the PE JVM with
+`-Dlog4j.configuration=com/ibm/streams/operator/internal/logtrace/log4j/log4j.properties`
+(`JNIUtils.cpp`; `CodeGenHelper.cpp` and the `JavaOp` operator's
+`verify.pm` pass it too). That file routes the root logger to the SPL trace
+appender and `com.ibm.streams.operator.log` to the SPL log, with the
+appender classes taken from system properties that `JNISPLRuntimeBridge`
+sets. The resource entry of `com.ibm.streams.operator.impl/pom.xml` pointed
+at `src/`, where the path does not exist (the file is under
+`src/main/java/`), so no jar had it: log4j found no configuration and Java
+operators' log4j output was dropped ("log4j:WARN No appenders could be
+found"). It now points at `src/main/java/`, and the file is in
+`com.ibm.streams.operator.internal.jar` at that path. The log4j root level
+follows the PE trace level (`logtrace.Setup`), so disabled levels stay
+cheap.
+
+With the file found, log4j could not create the appenders it names
+(`log4j:ERROR Could not instantiate class
+[com.ibm.streams.operator.internal.jni.JNITraceAppender]`,
+`ClassNotFoundException`). The PE loads the operator API,
+`com.ibm.streams.operator.internal.jar` and reload4j through one class
+loader, and the JNI bridge (`com.ibm.streams.operator.internal.javaop.jar`)
+through a child of it, which is the thread's context class loader. log4j
+1.2.17 tried the context class loader first and found the JNI appenders
+there; reload4j 1.2.27 loads appender classes with `Class.forName`, from its
+own loader only. The appenders log4j creates are now
+`RuntimeAppenders.SPLTrace` and `RuntimeAppenders.SPLLog`, in
+`com.ibm.streams.operator.internal.jar` beside `TraceAppender` and
+`LogAppender`. `JNISPLRuntimeBridge` registers the JNI senders they send
+through (`RuntimeAppenders.register`) before it sets up logging, and
+`JNITraceAppender` and `JNILogAppender` are deleted.
+
+The sample operators had the same defect: the resource bundle of
+`LoggerUseExample` (`com/ibm/streams/operator/samples/operators/messages.properties`)
+was not in `com.ibm.streams.operator.samples.jar`, so creating the operator
+failed with `MissingResourceException`. It is packaged now.
+
+Checked:
+
+- `unzip -l`: `log4j.properties` (1437 bytes) is in
+  `system/impl/lib/com.ibm.streams.operator.internal.jar` and
+  `messages.properties` in `lib/com.ibm.streams.operator.samples.jar`;
+  neither jar had them before.
+- A JVM with the operator class path and `-Dlog4j.configuration`: before,
+  the resource is not found and log4j has no appenders; after, reload4j reads
+  the file from the jar, root logger events reach `SPLTRACE`,
+  `com.ibm.streams.operator.log` events reach `SPLLOG`, and of those only the
+  ones at DEBUG or below also reach `SPLLOGTRACE` (the `LevelRangeFilter`).
+  Creating `LoggerUseExample` fails before with `MissingResourceException`
+  and works after.
+- The smoke application (`sc -T`, standalone run) with an operator that logs
+  through log4j at ERROR and DEBUG and, on `com.ibm.streams.operator.log`,
+  at WARN, and a `JavaOp` with `LoggerUseExample`: before, log4j prints
+  three `log4j:WARN` lines, the messages are lost and the PE fails to create
+  `LoggerUseExample`; after, the error is in the SPL trace
+  (`ERROR #splapptrc ... Log4jEcho initialized through log4j`), the warning
+  in the SPL log (`WARN #splapplog ... Log4jEcho log warning through log4j`),
+  DEBUG is below the default trace level, `LoggerUseExample` logs
+  `Example warn message`, all tuples arrive, and log4j prints no warning or
+  error.
+
+## Annotated Java primitive operators in sc
+
+The test toolkit of [Eclipse platform jars](#eclipse-platform-jars) showed
+that `sc` could not compile an application with an annotated Java primitive
+operator; the tree from before this work fails the same way. `sc` runs the
+operator's compile-time check (`OperatorCompileTime.verify`) through JNI,
+here from a thread whose context class loader is null.
+`JAXBContext.newInstance(String)` takes that loader, and the javax.xml.bind
+2.3 API then throws a `NullPointerException`
+(`ModuleUtil.getClassesFromContextPath`), so `sc` stops with `CDISP0118E
+ERROR: Error calling verify method`. The check now passes the class loader
+of the model classes; the application compiles and its standalone run
+prints the expected tuples.
 
 ## Advisories
 
@@ -208,18 +371,23 @@ critical, 37 high, 28 moderate and 1 low.
 | `org.yaml:snakeyaml` | 1.26 |  | 2 | 5 |  | CVE-2022-1471, CVE-2022-25857 |
 | `xalan:xalan` | 2.6.0 |  | 2 |  |  | CVE-2014-0107, CVE-2022-34169 |
 
-After, the install tree (137 third-party jars) has two artifacts with
-advisories, both moderate and without a compatible fix (see
-[Remaining](#remaining)):
+After the dependency upgrades, the install tree (137 third-party jars) had
+two artifacts with advisories, both moderate and without a compatible
+upgrade; `mvn dependency:tree` over the whole reactor (165 third-party
+artifacts in all scopes, test and provided included) reported the same two.
+Both are gone now:
 
-| Artifact | Version | Advisory | Severity | Fixed in |
+| Artifact | Version | Advisory | Severity | Resolved by |
 |---|---|---|---|---|
-| `commons-lang:commons-lang` | 2.4 | CVE-2025-48924 | moderate | no 2.x release; commons-lang3 3.18.0 |
-| `org.eclipse.platform:org.eclipse.core.runtime` | 3.12.0 | CVE-2023-4218 | moderate | 3.29.0 |
+| `commons-lang:commons-lang` | 2.4 | CVE-2025-48924 | moderate | uses moved to commons-lang3 3.20.0 and commons-text 1.15.0 ([commons-lang 2](#commons-lang-2)) |
+| `org.eclipse.platform:org.eclipse.core.runtime` | 3.12.0 | CVE-2023-4218 | moderate | the Eclipse platform jars removed ([Eclipse platform jars](#eclipse-platform-jars)) |
 
-`mvn dependency:tree` over the whole reactor (165 third-party artifacts in
-all scopes, test and provided included) reports the same two and nothing
-else.
+Now neither list has an artifact with a known advisory: the install tree
+holds 126 third-party jars (`icu4j-tools-68.2.jar`, built by this
+repository, has no Maven Central coordinates), and `mvn dependency:tree`
+lists 154 third-party artifacts. Checked on 2026-12-12, in the same run as
+the two lists from before the change, which still give exactly the two
+advisories above.
 
 ## Runtime class path
 
@@ -238,9 +406,9 @@ the `Class-Path` entries of the installed jars (both names of each jar, e.g.
 |---|---|---|
 | `lib/com.ibm.streams.operator.jar`, `lib/com.ibm.streams.operator.samples.jar`, `system/impl/lib/com.ibm.streams.operator.internal.jar`, `system/impl/lib/com.ibm.streams.spl.tools.internal.jar` | `log4j-1.2.17.jar` | `reload4j-1.2.27.jar` |
 | `system/impl/lib/com.ibm.streams.application.models.jar` | `gson-2.3.1.jar` | `gson-2.15.0.jar`, `error_prone_annotations-2.52.0.jar` |
-| `system/impl/lib/com.ibm.streams.platform.jar`, `spl.compiler.impl`, `spl.internal.impl`, `spl-app-info` | Guava 24.1.1 with `animal-sniffer-annotations`, `checker-compat-qual`, `jsr305`, `error_prone_annotations-2.1.3`, `j2objc-annotations-1.1`; `gson-2.3.1`, `commons-io-2.4`, `commons-compress-1.19` | Guava 33.8.0 with `failureaccess`, `listenablefuture`, `jspecify`, `error_prone_annotations-2.52.0`, `j2objc-annotations-3.1`; `gson-2.15.0`, `commons-io-2.22.0`, `commons-compress-1.28.0` with `commons-codec-1.23.0`, `commons-lang3-3.18.0` |
-| `system/impl/lib/com.ibm.streams.spl-make-doc.jar` | Batik 1.7 (23 jars), `fop-0.94`, `avalon-framework-api`/`-impl`, `xalan-2.6.0`, `xmlgraphics-commons-1.2`, `xml-apis-1.3.04`, `commons-io-2.4` | Batik 1.20 (27 jars: the same without `batik-js`, plus `batik-constants`, `batik-i18n`, `batik-shared-resources`, `batik-svgbrowser`, `batik-svgrasterizer`), `xmlgraphics-commons-2.12`, `xml-apis-1.4.01` |
-| `system/impl/lib/com.ibm.streams.controller.jar` | 75 of 103 entries | 71 (99 entries now): the fabric8, Jackson, Jersey, HK2, Bouncy Castle and slf4j changes in the table above |
+| `system/impl/lib/com.ibm.streams.platform.jar`, `spl.compiler.impl`, `spl.internal.impl`, `spl-app-info` | Guava 24.1.1 with `animal-sniffer-annotations`, `checker-compat-qual`, `jsr305`, `error_prone_annotations-2.1.3`, `j2objc-annotations-1.1`; `gson-2.3.1`, `commons-io-2.4`, `commons-compress-1.19`, `commons-lang-2.4` | Guava 33.8.0 with `failureaccess`, `listenablefuture`, `jspecify`, `error_prone_annotations-2.52.0`, `j2objc-annotations-3.1`; `gson-2.15.0`, `commons-io-2.22.0`, `commons-compress-1.28.0` with `commons-codec-1.23.0`, `commons-lang3-3.20.0`, `commons-text-1.15.0` |
+| `system/impl/lib/com.ibm.streams.spl-make-doc.jar` | Batik 1.7 (23 jars), `fop-0.94`, `avalon-framework-api`/`-impl`, `xalan-2.6.0`, `xmlgraphics-commons-1.2`, `xml-apis-1.3.04`, `commons-io-2.4`; the 12 Eclipse platform jars (`org.eclipse.core.*`, `org.eclipse.equinox.*`, `org.eclipse.osgi` 3.10.100 and 3.16.200) | Batik 1.20 (27 jars: the same without `batik-js`, plus `batik-constants`, `batik-i18n`, `batik-shared-resources`, `batik-svgbrowser`, `batik-svgrasterizer`), `xmlgraphics-commons-2.12`, `xml-apis-1.4.01` |
+| `system/impl/lib/com.ibm.streams.controller.jar` | 76 of 103 entries | 72 (99 entries now): the fabric8, Jackson, Jersey, HK2, Bouncy Castle, slf4j and commons-lang changes in the table above |
 
 `samples/spl/feature/JavaOperators/lib/samples.jar` lists bare jar names; its
 `log4j-1.2.17.jar` entry is now `reload4j-1.2.27.jar`.
@@ -252,9 +420,15 @@ Jars that left `ext/lib`: `animal-sniffer-annotations`, `automaton`,
 `jsr305`, `kubernetes-model` (the 4.x aggregate), `kubernetes-model-settings`,
 `log4j`, `logging-interceptor`, `microbean-development-annotations`,
 `microbean-kubernetes-controller`, `okhttp`, `okio`, `openshift-model`,
-`slf4j-log4j12`, `validation-api`, `xalan`. New in `ext/lib`:
+`slf4j-log4j12`, `validation-api`, `xalan`, `commons-lang`,
+`org.eclipse.core.contenttype`, `org.eclipse.core.expressions`,
+`org.eclipse.core.filesystem`, `org.eclipse.core.jobs`,
+`org.eclipse.core.resources`, `org.eclipse.core.runtime`,
+`org.eclipse.equinox.app`, `org.eclipse.equinox.common`,
+`org.eclipse.equinox.preferences`, `org.eclipse.equinox.registry`,
+`org.eclipse.osgi`. New in `ext/lib`:
 `bcpkix-jdk18on`, `bcprov-jdk18on`, `bcutil-jdk18on`, `batik-constants`, `batik-i18n`, `batik-shared-resources`,
-`batik-svgbrowser`, `batik-svgrasterizer`, `commons-lang3`, `failureaccess`,
+`batik-svgbrowser`, `batik-svgrasterizer`, `commons-lang3`, `commons-text`, `failureaccess`,
 `jspecify`, `listenablefuture`, `jakarta.validation-api`, `jakarta.ws.rs-api`,
 `kubernetes-client-api`, `kubernetes-httpclient-jdk`,
 `kubernetes-model-flowcontrol`, `kubernetes-model-gatewayapi`,
@@ -264,7 +438,9 @@ new version.
 
 `bundleInfoModel_v4000Sample.xml` (an example document of the bundle schema)
 still lists `lib/log4j-1.2.17.jar`; it is not read at build or run time.
-`JNIUtils` passes `-Dlog4j.configuration`, which reload4j reads as log4j did.
+`JNIUtils` passes `-Dlog4j.configuration`, which reload4j reads as log4j did;
+the file it names is now packaged ([Operator runtime log4j
+configuration](#operator-runtime-log4j-configuration)).
 
 ## Remaining
 
@@ -272,17 +448,5 @@ still lists `lib/log4j-1.2.17.jar`; it is not read at build or run time.
   CRDs through `apiextensions.k8s.io/v1beta1`, so it cannot start on
   Kubernetes 1.22 or later, and its role lacks `secrets`. It needs a current
   prometheus-operator release; out of scope here.
-- **commons-lang 2.4**: CVE-2025-48924 (moderate). There is no fixed 2.x;
-  the fix is moving the remaining `org.apache.commons.lang` uses to
-  commons-lang3.
-- **Eclipse platform jars** (`org.eclipse.core.runtime` 3.12.0 and its
-  companions, used by the SPL tooling): CVE-2023-4218 (moderate, XXE when
-  reading workspace files), fixed in 3.29.0, which needs the whole Eclipse
-  platform set moved together.
-- The operator runtime starts the PE JVM with
-  `-Dlog4j.configuration=com/ibm/streams/operator/internal/logtrace/log4j/log4j.properties`,
-  but that file sits under `src/main/java` and no jar packages it (before
-  and after this work), so log4j output of Java operators has no appender
-  ("log4j:WARN No appenders could be found"). Unrelated to reload4j.
 - The roadmap replaces the Java controller with a Go controller; the vendored
   microbean code goes with it.
