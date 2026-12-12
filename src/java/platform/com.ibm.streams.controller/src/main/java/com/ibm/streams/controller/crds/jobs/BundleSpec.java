@@ -16,8 +16,10 @@
 
 package com.ibm.streams.controller.crds.jobs;
 
+import com.fasterxml.jackson.annotation.JsonIgnore;
 import com.fasterxml.jackson.databind.annotation.JsonDeserialize;
 import com.ibm.streams.controller.bundle.EBundlePullPolicy;
+import com.ibm.streams.controller.bundle.oci.OciReference;
 import io.fabric8.kubernetes.api.model.KubernetesResource;
 import lombok.Getter;
 import lombok.Setter;
@@ -39,5 +41,22 @@ public class BundleSpec implements KubernetesResource {
     this.url = spec.url;
     this.secret = spec.secret;
     this.pullPolicy = spec.pullPolicy;
+  }
+
+  /*
+   * The name of the bundle in the bundle repository, which the processing elements fetch it by:
+   * the job's spec.bundle.name, or, for an oci:// URL without one, a name derived from the
+   * reference (OciReference.defaultBundleName).
+   */
+  @JsonIgnore
+  public String effectiveName() {
+    if ((name == null || name.isEmpty()) && OciReference.isOci(url)) {
+      try {
+        return OciReference.parse(url).defaultBundleName();
+      } catch (IllegalArgumentException e) {
+        return name;
+      }
+    }
+    return name;
   }
 }
