@@ -19,6 +19,7 @@
 
 #include <SPL/Runtime/Common/RuntimeException.h>
 #include <SPL/Runtime/Serialization/StreamByteBuffer.h>
+#include <SPL/Runtime/Type/String.h>
 #include <UTILS/DistilleryApplication.h>
 #include <UTILS/DistilleryException.h>
 
@@ -91,6 +92,50 @@ class StreamByteBufferTest : public DistilleryApplication
                 assert(false);
             } catch (SPLRuntimeSerializationException& e) {
             }
+        }
+
+        // Length-prefixed strings, shorter and longer than the chunk the reader
+        // grows them by.
+        const string strings[] = { "", "abc", string(200000, 'y') };
+        for (size_t i = 0; i < sizeof(strings) / sizeof(strings[0]); ++i) {
+            stringstream ss;
+            StreamByteBuffer out(ss);
+            out.addSTLString(strings[i]);
+            out.addSPLString(rstring(strings[i]));
+
+            StreamByteBuffer in(ss);
+            string stl("left over");
+            in.getSTLString(stl);
+            assert(stl == strings[i]);
+            rstring spl("left over");
+            in.getSPLString(spl);
+            assert(spl == rstring(strings[i]));
+        }
+
+        // A string whose length claims more bytes than there are: an
+        // exception, without first allocating the claimed 4 GiB.
+        {
+            const string claims4GiB("\x80\xff\xff\xff\xff"
+                                    "abc",
+                                    8);
+            stringstream ss1(claims4GiB);
+            StreamByteBuffer in1(ss1);
+            string stl;
+            try {
+                in1.getSTLString(stl);
+                assert(false);
+            } catch (SPLRuntimeSerializationException& e) {
+            }
+            assert(stl.capacity() < 1024 * 1024);
+            stringstream ss2(claims4GiB);
+            StreamByteBuffer in2(ss2);
+            rstring spl;
+            try {
+                in2.getSPLString(spl);
+                assert(false);
+            } catch (SPLRuntimeSerializationException& e) {
+            }
+            assert(spl.capacity() < 1024 * 1024);
         }
 
         cout << "All StreamByteBuffer tests succeeded" << endl;
