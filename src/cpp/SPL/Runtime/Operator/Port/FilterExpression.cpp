@@ -2202,7 +2202,7 @@ struct filterExpn : public grammar<filterExpn>
 
 static Distillery::Mutex parserMutex_;
 static __thread filterExpn* parser_ = NULL;
-static vector<std::shared_ptr<filterExpn> > parsers_;
+static vector<std::shared_ptr<filterExpn>> parsers_;
 static void allocateParser()
 {
 #ifdef BOOST_SPIRIT_DEBUG

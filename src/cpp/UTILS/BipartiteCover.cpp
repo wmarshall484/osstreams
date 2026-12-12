@@ -89,8 +89,8 @@ void BipartiteCover::GreedySetCover()
 {
 
     // available edges
-    unordered_map<int, unordered_set<int> > lhs_avail_edges;
-    unordered_map<int, unordered_set<int> > rhs_avail_edges;
+    unordered_map<int, unordered_set<int>> lhs_avail_edges;
+    unordered_map<int, unordered_set<int>> rhs_avail_edges;
     // Current implementation copies over lhs_edge,rhs_edge into the map,
     // and removes entries. Could alternatively, map to reference to
     // lhs_edge,rhs_edge and mark removed elements. But this is much more
@@ -150,7 +150,7 @@ void BipartiteCover::GreedySetCover()
         SPCDBG(L_TRACE, "Picking largest cost rhs vertex", CORE_UTILS);
 
         bestcost = -DBL_MAX;
-        for (unordered_map<int, unordered_set<int> >::iterator vertiter = rhs_avail_edges.begin();
+        for (unordered_map<int, unordered_set<int>>::iterator vertiter = rhs_avail_edges.begin();
              vertiter != rhs_avail_edges.end(); vertiter++) {
 
             int currindex = vertiter->first;

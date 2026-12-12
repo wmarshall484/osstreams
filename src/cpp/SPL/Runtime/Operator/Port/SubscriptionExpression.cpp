@@ -795,7 +795,7 @@ struct subscriptExpn : public grammar<subscriptExpn>
 
 static Distillery::Mutex parserMutex_;
 static __thread subscriptExpn* parser_ = NULL;
-static vector<std::shared_ptr<subscriptExpn> > parsers_;
+static vector<std::shared_ptr<subscriptExpn>> parsers_;
 static void allocateParser()
 {
 #ifdef BOOST_SPIRIT_DEBUG

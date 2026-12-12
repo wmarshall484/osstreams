@@ -470,7 +470,7 @@ class ScheduledQueue
     };
 
     std::vector<SPSCEnforcer*> _queues;
-    boost::lockfree::queue<ProcessSignal*, boost::lockfree::fixed_sized<true> >* _freePorts;
+    boost::lockfree::queue<ProcessSignal*, boost::lockfree::fixed_sized<true>>* _freePorts;
     std::vector<ProcessSignal*> _startupFreePorts;
     std::vector<ScheduleThread*> _threads;
     std::list<ScheduleThread*> _suspended;
@@ -501,7 +501,7 @@ class ScheduledQueue
     ElasticPortAdapter* _portAdapter;
     bool _adjustingQueueInProgress;
     bool _shouldValidatePerformance;
-    std::unordered_map<int32_t, std::vector<ProcessSignal*> > operatorSigMap;
+    std::unordered_map<int32_t, std::vector<ProcessSignal*>> operatorSigMap;
     AdjustRec* _lastQueueAdjustment;
     std::map<uint32_t, double> _threadPerfInfo;
     std::map<uint32_t, bool> _threadQueueAdjustInfo;

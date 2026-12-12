@@ -39,7 +39,7 @@ class NodeCPUInfo
 
   private:
     static void init(void);
-    static std::vector<std::map<std::string, std::string> > processors;
+    static std::vector<std::map<std::string, std::string>> processors;
 };
 
 DECL_EXCEPTION(UTILS_NAMESPACE, CPUInfoKeyNotFound, Utils);

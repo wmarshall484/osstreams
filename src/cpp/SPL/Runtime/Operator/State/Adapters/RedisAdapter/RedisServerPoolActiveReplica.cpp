@@ -306,7 +306,7 @@ void RedisServerPoolActiveReplica::get(const std::string& storeName,
 
 void RedisServerPoolActiveReplica::get(const std::string& storeName,
                                        const std::string& key,
-                                       std::vector<std::pair<char*, uint64_t> >& values,
+                                       std::vector<std::pair<char*, uint64_t>>& values,
                                        bool& isExisting,
                                        const uint32_t& shardID,
                                        const uint32_t& server)

@@ -297,7 +297,7 @@ class CompositeOperatorInstance
     mutable const SPLParallelAnnotation* _parallelAnnotation;
     std::vector<const CompositeOperatorInstance*> _nestedCompOperInstances;
     std::vector<const PrimitiveOperatorInstance*> _primitives;
-    std::vector<std::vector<std::string> > _inputStreams;
+    std::vector<std::vector<std::string>> _inputStreams;
     std::vector<std::string> _inputAliases;
     std::vector<std::string> _inputDefinitionStreams;
     std::vector<std::string> _outputDefinitionStreams;

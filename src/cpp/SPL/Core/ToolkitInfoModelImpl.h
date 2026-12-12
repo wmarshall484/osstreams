@@ -50,7 +50,7 @@ class DLL_PUBLIC ToolkitInfoModel
     const std::string getRequiredProductVersion() const { return requiredProductVersion_; }
     const std::vector<DependencyPtr>& getDependencies() const { return dependencies_; }
     const std::vector<MessageSetPtr>& getMessageSets() const { return messageSets_; }
-    const std::vector<std::pair<std::string, RootType> >& includes() const { return includes_; }
+    const std::vector<std::pair<std::string, RootType>>& includes() const { return includes_; }
     const std::vector<std::string>& excludes() const { return excludes_; }
 
   private:
@@ -60,7 +60,7 @@ class DLL_PUBLIC ToolkitInfoModel
     std::string requiredProductVersion_;
     std::vector<DependencyPtr> dependencies_;
     std::vector<MessageSetPtr> messageSets_;
-    std::vector<std::pair<std::string, RootType> > includes_;
+    std::vector<std::pair<std::string, RootType>> includes_;
     std::vector<std::string> excludes_;
 };
 

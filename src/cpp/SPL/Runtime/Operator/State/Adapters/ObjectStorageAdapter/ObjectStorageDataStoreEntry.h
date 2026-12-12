@@ -66,7 +66,7 @@ class DLL_PUBLIC ObjectStorageDataStoreEntry : public DataStoreEntryImpl
     /// @copydoc DataStoreEntryImpl#get(const std::string &,std::vector<std::pair<char *, uint64_t>
     /// > &,bool &)
     void get(const std::string& key,
-             std::vector<std::pair<char*, uint64_t> >& values,
+             std::vector<std::pair<char*, uint64_t>>& values,
              bool& isExisting);
 
     /// @copydoc DataStoreEntryImpl#remove(const std::string &,DataStoreUpdateBatchImpl *)

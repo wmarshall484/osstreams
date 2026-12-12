@@ -418,7 +418,7 @@ static void formatRstring(ostringstream& ostr, const string& str)
 
 #define DISPLAY_VAR_NAME "streams::pe.display"
 
-typedef std::unordered_map<uint32_t, pair<string, const submissionTimeValueType*> > IndexMap;
+typedef std::unordered_map<uint32_t, pair<string, const submissionTimeValueType*>> IndexMap;
 
 void processingParallelRegions(applicationType& adl, const IndexMap* indexToValue)
 {
@@ -659,7 +659,7 @@ void processingSPLAnnotations(applicationType& adl, const IndexMap* indexToValue
 }
 
 void replaceSubmissionTimeValues(ADL::applicationSetType& adl,
-                                 const vector<pair<string, string> >& namedValues,
+                                 const vector<pair<string, string>>& namedValues,
                                  SubmissionTimeErrors& problems,
                                  bool updatePeConstants)
 {
@@ -688,7 +688,7 @@ void replaceSubmissionTimeValues(ADL::applicationSetType& adl,
             const string sName = sit->compositeName() + '.' + sit->name();
             SPCDBG(L_DEBUG, "Looking for " << sName, SAM_ASP);
             bool matchFound = false;
-            vector<pair<string, string> >::const_iterator nit;
+            vector<pair<string, string>>::const_iterator nit;
             for (nit = namedValues.begin(); nit != namedValues.end(); nit++) {
                 const string& n = nit->first;
                 SPCDBG(L_DEBUG, "Comparing " << sName << " and " << n, SAM_ASP);
@@ -718,7 +718,7 @@ void replaceSubmissionTimeValues(ADL::applicationSetType& adl,
             }
         }
         // Check for namedValues that match more than one entry in the submissionTimeValues table
-        vector<pair<string, string> >::const_iterator nit;
+        vector<pair<string, string>>::const_iterator nit;
         IndexMap indexToValue;
         bool ambigFlag = false;
         string displayVar;
@@ -888,10 +888,10 @@ void findSubmissionTimeValues(const ADL::applicationSetType& adl,
     } while (0);
 
 void setSubmissionTimeValues(ADL::applicationSetType& adl,
-                             const vector<pair<string, string> >& namedValues)
+                             const vector<pair<string, string>>& namedValues)
 {
     SPCDBG(L_DEBUG, "setSubmissionTimeValues", SAM_ASP);
-    for (vector<pair<string, string> >::const_iterator i = namedValues.begin();
+    for (vector<pair<string, string>>::const_iterator i = namedValues.begin();
          i != namedValues.end(); ++i) {
         SPCDBG(L_DEBUG, "NV pair=" << i->first << " - " << i->second, SAM_ASP);
     }
@@ -981,7 +981,7 @@ void setSubmissionTimeValues(ADL::applicationSetType& adl,
          i < adl.application().end(); i++) {
         if (i->submissionTimeValues().present()) {
             bool wasDisplayFound = false, wasDisplaySet = false;
-            vector<pair<string, string> >::const_iterator nit;
+            vector<pair<string, string>>::const_iterator nit;
             for (nit = namedValues.begin(); nit != namedValues.end(); nit++) {
                 // find match and write
                 const string& n = nit->first;
@@ -1063,7 +1063,7 @@ void setSubmissionTimeValues(ADL::applicationSetType& adl,
 }
 
 void setSubmissionAppConfigs(ADL::applicationSetType& adl,
-                             const vector<pair<string, string> >& namedValues)
+                             const vector<pair<string, string>>& namedValues)
 {
     SPCDBG(L_DEBUG, "Enter, setSubmissionAppConfigs", SAM_ASP);
     if (!namedValues.empty()) {
@@ -1071,7 +1071,7 @@ void setSubmissionAppConfigs(ADL::applicationSetType& adl,
              i < adl.application().end(); i++) {
             submissionTimeConfigurationType stct;
             ::xsd::cxx::tree::sequence<submissionTimeConfigurationParameterType> stcpts;
-            vector<pair<string, string> >::const_iterator nit;
+            vector<pair<string, string>>::const_iterator nit;
             for (nit = namedValues.begin(); nit != namedValues.end(); nit++) {
                 submissionTimeConfigurationParameterType stcpt(nit->first, nit->second);
                 stcpts.push_back(stcpt);

@@ -548,7 +548,7 @@ class EventTimeRegionPorts
 
 void EventTimeRegionBuilder::synthesizeAnnotations()
 {
-    typedef std::map<std::string, std::shared_ptr<EventTimeRegionPorts> > EventTimeContextMap;
+    typedef std::map<std::string, std::shared_ptr<EventTimeRegionPorts>> EventTimeContextMap;
     EventTimeContextMap map;
 
     // input connections.

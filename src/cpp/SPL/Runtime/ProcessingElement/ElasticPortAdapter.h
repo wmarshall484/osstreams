@@ -129,7 +129,7 @@ class ElasticPortAdapter
   private:
     ScheduledQueue& _sq;
     Adjustment* _curAdjustment;
-    std::vector<std::vector<uint32_t> > _perfGroups;
+    std::vector<std::vector<uint32_t>> _perfGroups;
     std::set<uint32_t> _tmpExcludedSet;
     std::vector<uint32_t> _affectedPorts;
     AdjustDirection _trend;

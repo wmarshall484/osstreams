@@ -481,8 +481,8 @@ void RelativeNameUseFinder::visitAnnotationT(AstNode& ast)
             annotScope->addAll(*etSym.heldScope());
         }
         _symTab.push(&ast, sym);
-        const std::vector<std::pair<AstNode*, AstNode*> >& keyValuePairs = aSym.keyValuePairs();
-        for (std::vector<std::pair<AstNode*, AstNode*> >::const_iterator it = keyValuePairs.begin();
+        const std::vector<std::pair<AstNode*, AstNode*>>& keyValuePairs = aSym.keyValuePairs();
+        for (std::vector<std::pair<AstNode*, AstNode*>>::const_iterator it = keyValuePairs.begin();
              it != keyValuePairs.end(); ++it) {
             AstNode& value = *it->second;
             visitExprUse(value);

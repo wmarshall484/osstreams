@@ -382,8 +382,8 @@ class OperatorMetricsImpl : public OperatorMetrics
 
     // Metric objects
     std::unordered_map<std::string, MetricImpl*> customMetrics_;
-    std::vector<std::vector<SystemMetricImpl*> > inputMetrics_;  // per port
-    std::vector<std::vector<SystemMetricImpl*> > outputMetrics_; // per port
+    std::vector<std::vector<SystemMetricImpl*>> inputMetrics_;  // per port
+    std::vector<std::vector<SystemMetricImpl*>> outputMetrics_; // per port
     std::vector<MetricImpl*> systemMetrics_;
 
 #define PADDING 256

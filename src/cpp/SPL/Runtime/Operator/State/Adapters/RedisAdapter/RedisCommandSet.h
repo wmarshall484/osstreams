@@ -56,7 +56,7 @@ struct RedisCmdStatus
 {
     uint32_t numSuccess; // number of successful replies
     uint32_t numFailure; // number of failed replies
-    std::vector<std::shared_ptr<redisReply> > replies;
+    std::vector<std::shared_ptr<redisReply>> replies;
     // replies (only used for read commands)
 };
 

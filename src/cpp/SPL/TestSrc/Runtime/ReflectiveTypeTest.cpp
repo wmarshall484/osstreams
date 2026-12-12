@@ -235,11 +235,11 @@ class ReflectiveTypeTest : public DistilleryApplication
     {
         {
             using namespace SPL::Meta;
-            list<list<bstring<12> > > l1;
-            list<bstring<12> > il1;
+            list<list<bstring<12>>> l1;
+            list<bstring<12>> il1;
             il1.push_back(bstring<12>("SPL!"));
             l1.push_back(il1);
-            list<bstring<12> > il2;
+            list<bstring<12>> il2;
             il2.push_back(bstring<12>("SPL Rocks!"));
             il2.push_back(bstring<12>("SPL Rules!"));
             l1.push_back(il2);
@@ -274,7 +274,7 @@ class ReflectiveTypeTest : public DistilleryApplication
             ostr_o << l1;
             FASSERT(ostr.str() == ostr_o.str());
 
-            list<list<bstring<12> > > l2;
+            list<list<bstring<12>>> l2;
             l2.push_back(il2);
             l2.push_back(il1);
             ValueHandle vh2(l1);
@@ -306,11 +306,11 @@ class ReflectiveTypeTest : public DistilleryApplication
     {
         {
             using namespace SPL::Meta;
-            blist<list<bstring<12> >, 5> l1;
-            list<bstring<12> > il1;
+            blist<list<bstring<12>>, 5> l1;
+            list<bstring<12>> il1;
             il1.push_back(bstring<12>("SPL!"));
             l1.push_back(il1);
-            list<bstring<12> > il2;
+            list<bstring<12>> il2;
             il2.push_back(bstring<12>("SPL Rocks!"));
             il2.push_back(bstring<12>("SPL Rules!"));
             l1.push_back(il2);
@@ -345,7 +345,7 @@ class ReflectiveTypeTest : public DistilleryApplication
             ostr_o << l1;
             FASSERT(ostr.str() == ostr_o.str());
 
-            blist<list<bstring<12> >, 5> l2;
+            blist<list<bstring<12>>, 5> l2;
             l2.push_back(il2);
             l2.push_back(il1);
             ValueHandle vh2(l1);
@@ -413,11 +413,11 @@ class ReflectiveTypeTest : public DistilleryApplication
     {
         {
             using namespace SPL::Meta;
-            set<list<bstring<12> > > l1;
-            list<bstring<12> > il1;
+            set<list<bstring<12>>> l1;
+            list<bstring<12>> il1;
             il1.push_back(bstring<12>("SPL!"));
             l1.insert(il1);
-            list<bstring<12> > il2;
+            list<bstring<12>> il2;
             il2.push_back(bstring<12>("SPL Rocks!"));
             il2.push_back(bstring<12>("SPL Rules!"));
             l1.insert(il2);
@@ -452,7 +452,7 @@ class ReflectiveTypeTest : public DistilleryApplication
             ostr_o << l1;
             FASSERT(ostr.str() == ostr_o.str());
 
-            set<list<bstring<12> > > l2;
+            set<list<bstring<12>>> l2;
             l2.insert(il2);
             l2.insert(il1);
             ValueHandle vh2(l1);
@@ -473,11 +473,11 @@ class ReflectiveTypeTest : public DistilleryApplication
     {
         {
             using namespace SPL::Meta;
-            bset<list<bstring<12> >, 3> l1;
-            list<bstring<12> > il1;
+            bset<list<bstring<12>>, 3> l1;
+            list<bstring<12>> il1;
             il1.push_back(bstring<12>("SPL!"));
             l1.insert(il1);
-            list<bstring<12> > il2;
+            list<bstring<12>> il2;
             il2.push_back(bstring<12>("SPL Rocks!"));
             il2.push_back(bstring<12>("SPL Rules!"));
             l1.insert(il2);
@@ -512,7 +512,7 @@ class ReflectiveTypeTest : public DistilleryApplication
             ostr_o << l1;
             FASSERT(ostr.str() == ostr_o.str());
 
-            bset<list<bstring<12> >, 5> l2;
+            bset<list<bstring<12>>, 5> l2;
             l2.insert(il2);
             l2.insert(il1);
             ValueHandle vh2(l1);
@@ -570,7 +570,7 @@ class ReflectiveTypeTest : public DistilleryApplication
     {
         {
             using namespace SPL::Meta;
-            map<map<bstring<12>, boolean>, list<complex64> > m1;
+            map<map<bstring<12>, boolean>, list<complex64>> m1;
 
             map<bstring<12>, boolean> k1;
             k1.insert(std::make_pair(bstring<12>("SPL!"), true));
@@ -811,7 +811,7 @@ class ReflectiveTypeTest : public DistilleryApplication
     void testMetaType()
     {
         using namespace SPL::Meta;
-        tuple<map<list<blist<bstring<12>, 4> >, int32> FIELD(some)> m;
+        tuple<map<list<blist<bstring<12>, 4>>, int32> FIELD(some)> m;
         const Meta::BaseType& m_btp = Meta::BaseType::makeType(m);
         const Meta::TupleType* m_ltp = dynamic_cast<const Meta::TupleType*>(&m_btp);
         FASSERT(m_ltp != NULL);

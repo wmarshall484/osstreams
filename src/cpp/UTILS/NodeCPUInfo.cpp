@@ -29,7 +29,7 @@ using namespace std;
 UTILS_NAMESPACE_USE
 DEBUG_NAMESPACE_USE
 
-vector<map<string, string> > NodeCPUInfo::processors;
+vector<map<string, string>> NodeCPUInfo::processors;
 
 void NodeCPUInfo::init(void)
 {
@@ -103,7 +103,7 @@ void NodeCPUInfo::print(ostream& o)
         init();
     }
     unsigned k = 0;
-    for (vector<map<string, string> >::const_iterator i = processors.begin(); i != processors.end();
+    for (vector<map<string, string>>::const_iterator i = processors.begin(); i != processors.end();
          ++i) {
         o << "Processor " << k << endl;
         for (map<string, string>::const_iterator j = i->begin(); j != i->end(); ++j) {

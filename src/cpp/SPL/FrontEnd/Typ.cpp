@@ -45,7 +45,7 @@ using namespace std;
 
 RootTyp const& RootTyp::fromRuntimeRepresentation(Meta::BaseType const& btype)
 {
-    typedef std::unordered_map<uintptr_t, std::shared_ptr<RootTyp const> > Map;
+    typedef std::unordered_map<uintptr_t, std::shared_ptr<RootTyp const>> Map;
     static Map map;
     uintptr_t ptr = reinterpret_cast<uintptr_t>(&btype);
     Map::iterator it = map.find(ptr);
