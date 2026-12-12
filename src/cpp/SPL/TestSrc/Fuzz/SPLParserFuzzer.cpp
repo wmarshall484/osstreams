@@ -18,8 +18,8 @@
 //
 // The input is an SPL source file. It is parsed the way the compiler parses
 // a compilation unit (SPLAst::compilationUnitFromFile, as FrontEndDriver
-// does); a tree without error nodes is then printed, both as a tree and as
-// SPL source.
+// does); a tree without error nodes is then printed as a tree and, if
+// there was no syntax error, as SPL source.
 //
 // Contract: any input either parses or is reported as syntax errors
 // (SysOut::errorln); never a crash, assertion failure or memory error.
@@ -105,8 +105,12 @@ extern "C" int LLVMFuzzerTestOneInput(const uint8_t* data, size_t size)
     if (unit.astPtr() != NULL && !astHasErrorNodes(unit.ast(), &unit.parserContext())) {
         std::ostringstream tree;
         tree << unit.ast();
-        std::ostringstream source;
-        prettyPrint(source, unit.ast());
+        // As the compiler does (FrontEndDriver, --print-source): after a
+        // syntax error the tree may not be a valid AST (FUZZING.md).
+        if (unit.parserContext()._lastSyntaxError == NULL) {
+            std::ostringstream source;
+            prettyPrint(source, unit.ast());
+        }
     }
     // As in the compiler, the parser context stays allocated (the AST
     // refers to it).
