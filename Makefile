@@ -70,6 +70,17 @@ endif
 # Quote $(1) as a single shell word.
 shell_quote = '$(subst ','\'',$(1))'
 
+# Runtime build settings, also passed to the in-container make:
+#  HARDENING   ON (default) or OFF: hardening flags for the runtime and for the
+#              applications sc compiles (docs/modernization/HARDENING.md).
+#  CMAKE_ARGS  extra CMake arguments for the runtime, e.g.
+#              CMAKE_ARGS=-DHARDENING_GLIBCXX_ASSERTIONS=ON.
+HARDENING ?= ON
+BUILD_ARGS += HARDENING=$(HARDENING)
+ifneq ($(strip $(CMAKE_ARGS)),)
+BUILD_ARGS += CMAKE_ARGS=$(call shell_quote,$(strip $(CMAKE_ARGS)))
+endif
+
 # $(call in_builder,COMMAND LINE): run a shell command line in the builder
 # container, from the source tree, with the in-container targets selected.
 in_builder = docker run --rm $(DOCKER_TTY) \

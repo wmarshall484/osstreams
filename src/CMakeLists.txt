@@ -147,19 +147,82 @@ if(CMAKE_CXX_COMPILER_ID STREQUAL "GNU")
 endif()
 
 #
-# Ubuntu's GCC hardens code by default (_FORTIFY_SOURCE=3, stack protector,
-# stack clash protection, CET). The GCC of the legacy toolchain did not. Turn
-# these off so that the code is generated as in the legacy build; adopting them
-# is a separate change, to be measured.
+# Hardening; see docs/modernization/HARDENING.md. The flags are set explicitly
+# so that every toolchain gets them, not only those that turn them on by
+# default (Ubuntu's GCC turns on all but full RELRO for shared objects).
+# Applications that sc compiles get the same set (see
+# cpp/SPL/CodeGen/CMakeLists.txt).
 #
-if(CMAKE_CXX_COMPILER_ID STREQUAL "GNU" AND
-   CMAKE_CXX_COMPILER_VERSION VERSION_GREATER_EQUAL "8")
-  set(LEGACY_CODEGEN_FLAGS "-U_FORTIFY_SOURCE -fno-stack-protector")
-  set(LEGACY_CODEGEN_FLAGS "${LEGACY_CODEGEN_FLAGS} -fno-stack-clash-protection")
-  set(LEGACY_CODEGEN_FLAGS "${LEGACY_CODEGEN_FLAGS} -fcf-protection=none")
-  set(CMAKE_C_FLAGS "${CMAKE_C_FLAGS} ${LEGACY_CODEGEN_FLAGS}")
-  set(CMAKE_CXX_FLAGS "${CMAKE_CXX_FLAGS} ${LEGACY_CODEGEN_FLAGS}")
+# HARDENING=OFF builds as Streams 6 was built: without hardening, also turning
+# off the defaults of Ubuntu's GCC.
+#
+option(HARDENING "Build with hardening flags (fortify, stack protector, CET, full RELRO)" ON)
+option(HARDENING_GLIBCXX_ASSERTIONS
+       "Also check C++ standard library preconditions (-D_GLIBCXX_ASSERTIONS)" OFF)
+option(HARDENING_AUTO_VAR_INIT
+       "Also zero-initialize automatic variables (-ftrivial-auto-var-init=zero)" OFF)
+
+include(CheckCXXCompilerFlag)
+
+set(HARDENING_FLAGS "")
+set(HARDENING_FORTIFY OFF)
+set(HARDENING_LINK_FLAGS "")
+if(HARDENING)
+  foreach(FLAG -fstack-protector-strong -fstack-clash-protection -fcf-protection=full)
+    string(MAKE_C_IDENTIFIER "HAVE${FLAG}" FLAG_VAR)
+    check_cxx_compiler_flag(${FLAG} ${FLAG_VAR})
+    if(${FLAG_VAR})
+      set(HARDENING_FLAGS "${HARDENING_FLAGS} ${FLAG}")
+    endif()
+  endforeach()
+  #
+  # _FORTIFY_SOURCE needs optimization (glibc warns about it at -O0, and Debug
+  # builds -O0). Level 3 needs GCC 12 or clang 9 and glibc 2.34; older ones
+  # fall back to level 2. Undefine it first: the compiler may predefine it.
+  # Sanitizer builds (SANITIZE=...) go without: the sanitizers check memory
+  # accesses themselves and do not see into glibc's checking functions.
+  #
+  if(NOT SANITIZE)
+    set(HARDENING_FORTIFY ON)
+    add_compile_options($<$<NOT:$<CONFIG:Debug>>:-U_FORTIFY_SOURCE>
+                        $<$<NOT:$<CONFIG:Debug>>:-D_FORTIFY_SOURCE=3>)
+  endif()
+  if(HARDENING_GLIBCXX_ASSERTIONS)
+    add_definitions(-D_GLIBCXX_ASSERTIONS)
+  endif()
+  if(HARDENING_AUTO_VAR_INIT)
+    set(HARDENING_FLAGS "${HARDENING_FLAGS} -ftrivial-auto-var-init=zero")
+  endif()
+  #
+  # Position-independent executables (-fPIE/-pie): CMake adds -pie to
+  # executables only under policy CMP0083 (CMake 3.14 and later).
+  #
+  if(POLICY CMP0083)
+    cmake_policy(SET CMP0083 NEW)
+    include(CheckPIESupported)
+    check_pie_supported()
+  endif()
+  set(CMAKE_POSITION_INDEPENDENT_CODE ON)
+  #
+  # Full RELRO (relocations read-only after start-up, including the GOT of
+  # the shared objects) and a non-executable stack.
+  #
+  if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
+    set(HARDENING_LINK_FLAGS "-Wl,-z,relro -Wl,-z,now -Wl,-z,noexecstack")
+    set(CMAKE_EXE_LINKER_FLAGS "${CMAKE_EXE_LINKER_FLAGS} ${HARDENING_LINK_FLAGS}")
+    set(CMAKE_SHARED_LINKER_FLAGS "${CMAKE_SHARED_LINKER_FLAGS} ${HARDENING_LINK_FLAGS}")
+    set(CMAKE_MODULE_LINKER_FLAGS "${CMAKE_MODULE_LINKER_FLAGS} ${HARDENING_LINK_FLAGS}")
+  endif()
+elseif(CMAKE_CXX_COMPILER_ID STREQUAL "GNU" AND
+       CMAKE_CXX_COMPILER_VERSION VERSION_GREATER_EQUAL "8")
+  set(HARDENING_FLAGS "-U_FORTIFY_SOURCE -fno-stack-protector")
+  set(HARDENING_FLAGS "${HARDENING_FLAGS} -fno-stack-clash-protection")
+  set(HARDENING_FLAGS "${HARDENING_FLAGS} -fcf-protection=none")
 endif()
+set(CMAKE_C_FLAGS "${CMAKE_C_FLAGS} ${HARDENING_FLAGS}")
+set(CMAKE_CXX_FLAGS "${CMAKE_CXX_FLAGS} ${HARDENING_FLAGS}")
+message(STATUS "Hardening: ${HARDENING} (fortify: ${HARDENING_FORTIFY},"
+               " assertions: ${HARDENING_GLIBCXX_ASSERTIONS}):${HARDENING_FLAGS} ${HARDENING_LINK_FLAGS}")
 
 #
 # Ubuntu's linker writes run paths as DT_RUNPATH by default; the legacy one

@@ -73,6 +73,13 @@ namespace bf = boost::filesystem;
 #define CPP_FLAG_FILE "cppOptions"
 #define LD_FLAG_FILE "ldOptions"
 
+// The hardening flags of the runtime build, for the applications that sc
+// compiles; set by cpp/SPL/CodeGen/CMakeLists.txt.
+#if !defined(STREAMS_HARDENING) || !defined(STREAMS_HARDENING_FORTIFY) ||                         \
+  !defined(STREAMS_HARDENING_CXXFLAGS) || !defined(STREAMS_HARDENING_LDFLAGS)
+#error "the STREAMS_HARDENING* definitions must be set"
+#endif
+
 MakefileGenerator::MakefileGenerator(std::string adlFileName)
   : _config(CompilerConfiguration::instance())
   , _types(*this)
@@ -885,7 +892,7 @@ void MakefileGenerator::createStandaloneRules(ofstream& mf)
     mf << "bin/standalone.exe: build/standalone/standalone.o build/" LD_FLAG_FILE "\n";
     mf << "\t@echo ' [LD-standalone] standalone'\n";
     mf << "\t@$(CXX_LN) $(SPL_CXXFLAGS) -o bin/standalone.exe build/standalone/standalone.o "
-          "$(SO_STAND_LIB) -Wl,--disable-new-dtags\n";
+          "$(SO_STAND_LIB) $(SPL_EXE_LDFLAGS)\n";
 
     // Only create a symlink if the main composte name is not standalone
     // because there is already a script named standalone in that directory
@@ -1296,10 +1303,13 @@ void MakefileGenerator::createHeader(ofstream& mf)
     // is deprecated since C++11: do not warn about it in every generated file.
     cppFlags += " -std=gnu++17 -Wno-deprecated-declarations ";
 
-    // Generate code as Streams 6 did: without the hardening that Ubuntu's GCC
-    // turns on by default (see the top-level CMakeLists.txt of the runtime).
-    cppFlags += " -U_FORTIFY_SOURCE -fno-stack-protector -fno-stack-clash-protection"
-                " -fcf-protection=none ";
+    // Hardening: the flags the runtime was built with (CMake option HARDENING,
+    // see docs/modernization/HARDENING.md). _FORTIFY_SOURCE needs optimization.
+    // Flags given with --cxx-flags come later on the command line and win.
+    cppFlags += " " STREAMS_HARDENING_CXXFLAGS " ";
+    if (STREAMS_HARDENING_FORTIFY && _config.getBooleanValue(CompilerConfiguration::Optimized)) {
+        cppFlags += "-U_FORTIFY_SOURCE -D_FORTIFY_SOURCE=3 ";
+    }
 
     if (_config.isSet(CompilerConfiguration::CxxFlags)) {
         cppFlags += _config.getStringValue(CompilerConfiguration::CxxFlags);
@@ -1324,10 +1334,13 @@ void MakefileGenerator::createHeader(ofstream& mf)
     // Loader flags. Write run paths as DT_RPATH, as the legacy toolchain did,
     // not as the DT_RUNPATH that Ubuntu's linker writes by default: the DT_RPATH
     // of the executable also applies to the libraries that the operators'
-    // shared objects need (libstreams-stdtk-runtime, ...).
-    string ldFlags = " -Wl,--disable-new-dtags";
+    // shared objects need (libstreams-stdtk-runtime, ...). Then the hardening
+    // flags of the runtime (full RELRO, non-executable stack), then the flags
+    // given with --ld-flags, which win.
+    string ldFlags = " -Wl,--disable-new-dtags " STREAMS_HARDENING_LDFLAGS;
+    mf << "SPL_EXE_LDFLAGS =" << ldFlags << (STREAMS_HARDENING ? " -pie" : "") << '\n';
     if (_config.isSet(CompilerConfiguration::LdFlags)) {
-        ldFlags = " " + _config.getStringValue(CompilerConfiguration::LdFlags);
+        ldFlags += " " + _config.getStringValue(CompilerConfiguration::LdFlags);
     }
     ldFlags += '\n';
     mf << "SPL_LDFLAGS = $(SO_LIB)" << ldFlags << '\n';
