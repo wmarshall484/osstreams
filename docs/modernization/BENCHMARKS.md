@@ -465,12 +465,15 @@ that is a separate change, to be measured on its own.
 
 ## Result: hardening flags
 
-`mod/hardening` builds the runtime, and the applications that `sc` compiles, with
-`-D_FORTIFY_SOURCE=3`, `-fstack-protector-strong`, `-fstack-clash-protection`,
-`-fcf-protection=full`, PIE and `-z now` (full RELRO). Until then the build turned
-these defaults of Ubuntu's GCC off explicitly. See [HARDENING.md](HARDENING.md). Each
-install's own `sc` compiles the benchmark applications, so B is a hardened runtime
-running hardened operators.
+`mod/hardening` first built the runtime, and the applications that `sc` compiles,
+with `-D_FORTIFY_SOURCE=3`, `-fstack-protector-strong`, `-fstack-clash-protection`,
+`-fcf-protection=full`, PIE and `-z now` (full RELRO), which is now the opt-in level
+`HARDENING=FULL`. Until then the build turned these defaults of Ubuntu's GCC off
+explicitly. The measurements below led to the levels of [HARDENING.md](HARDENING.md):
+the default `ON` keeps `_FORTIFY_SOURCE`, PIE and full RELRO, which cost nothing per
+tuple ([below](#default-level-instructions-per-tuple)), and leaves the stack protector,
+stack clash protection and CET to `FULL`. Each install's own `sc` compiles the
+benchmark applications, so B is a hardened runtime running hardened operators.
 
 Same-boot A/B/A on 2026-12-12, pinned to CPUs 1-3, 5 runs per install: A =
 `modernization` at `df1b62a`, B = the branch at `6b94a6f` (the same C++ sources with
@@ -550,21 +553,61 @@ column averages it over the three runs. Raw results: A/B/A
   in every run; the others pay 0-1.6%. That is below the 5% threshold, and the
   shipped (unaligned) build measures faster than before.
 
-**Verdict: pass.** As built, no gated metric is consistently worse by more than the
-drift. With the layout held fixed, the flags cost up to 4.5% on `fused_pipeline` and
-less elsewhere: the stack protector and CET instructions in the per-tuple runtime
-functions. The flags are on by default; `HARDENING=OFF` remains for anyone who wants
-those percent back. A cheaper hot path is possible without giving up the flags:
-`updateReceiveCounters` gets a canary and a 648-byte stack frame probably only because
-of the trace statement (`APPTRC`, which builds a `std::stringstream`) in one of its
-punctuation branches; moving such cold code out of the per-tuple functions would take
-the canary off the hot path. That is a separate, measured change.
+**Verdict: the gate passes, but the stack protector and CET cost up to 4.5%.** As
+built, no gated metric is consistently worse by more than the drift. With the layout
+held fixed, these flags cost up to 4.5% on `fused_pipeline` and less elsewhere: the
+canary checks and `endbr64` instructions in the per-tuple runtime functions. Since
+no change may knowingly slow the hot path, they became the opt-in level
+`HARDENING=FULL`; the default keeps only the flags without a per-tuple cost (next
+section). `updateReceiveCounters` gets its canary and a 648-byte stack frame probably
+only because of the trace statement (`APPTRC`, which builds a `std::stringstream`) in
+one of its punctuation branches; moving such cold code out of the per-tuple
+functions could take the canaries off the hot path and let the stack protector into
+the default later. That is a separate, measured change.
+
+### Default level: instructions per tuple
+
+The default level was checked with Cachegrind rather than another A/B/A run: the
+question is whether it runs any extra instruction per tuple, and Cachegrind answers
+that exactly, without the layout noise. It ran the native PE as in the auto_ptr/Boost
+section, with 1 and 2 million tuples; the difference divided by 1 million gives
+instructions per tuple; the functions of the embedded JVM, `memcpy` and `memset` are
+excluded. OFF is the base install (`modernization` at `df1b62a`), ON and FULL are
+`daf56c1` built with the default level and with `HARDENING=FULL`, each with its
+own `sc`. Instructions per tuple:
+
+| function | `fused_pipeline` OFF | ON | FULL | `threaded_port` OFF | ON |
+|---|---:|---:|---:|---:|---:|
+| `Operator::submit(Tuple&, uint32_t)` | 224.0 | 224.0 | 238.0 | 224.0 | 224.0 |
+| `Operator::submit(Tuple const&, uint32_t)` | 99.5 | 99.5 | 105.5 | 99.5 | 99.5 |
+| `PortSignal::submit` | 140.0 | 140.0 | 157.2 | 121.0 | 121.0 |
+| `OperatorMetricsImpl::updateReceiveCounters` | 88.6 | 88.6 | 108.6 | 57.6 | 57.6 |
+| `OperatorTracker::setCurrentOperator` | 85.7 | 85.7 | 91.4 | 85.7 | 85.7 |
+| `OperatorTracker::resetCurrentOperator` | 62.9 | 62.9 | 68.6 | 62.9 | 62.9 |
+| all runtime and operator functions | 1139.2 | 1138.9 | 1224.9 | 1369.6 | 1369.9 |
+
+- **ON runs the same instructions per tuple as OFF.** The totals differ by 0.3, in
+  functions the JVM runs too (`CodeCache::reverse_free_ratio`, which the name filter
+  lets through, `_int_malloc`, `memcmp`): the method's noise. The six functions above compile to the same code in OFF and
+  ON (`objdump`, addresses aside): no canary, no `endbr64`. The fortified (`__*_chk`)
+  functions of ON do run, but not per tuple (0.00 per tuple each), and PIE and full
+  RELRO do not change the code of a shared library.
+- **FULL adds 85.7 instructions per tuple to `fused_pipeline` (+7.5%)**, all in the
+  functions every tuple passes through, as in the gate's install above.
+- Under Valgrind the threads of `threaded_port` run one at a time, so its numbers
+  count the work per tuple, not the cost of contention between the threads.
+- Besides the level, ON and OFF also differ by what merged into `modernization`
+  after `df1b62a` (fuzzing fixes in deserialization, Java changes); none of it is on
+  these paths.
+
+The default level is free on the hot path; it is the default. The stack protector and
+CET are opt-in (`HARDENING=FULL`).
 
 ### Opt-in flags
 
-The two flags that are not on by default were measured the same way against the
-hardened install (A and A2 = hardened, B = hardened plus the flag), same boot, 5 runs
-per install. Raw results: `_GLIBCXX_ASSERTIONS`
+`_GLIBCXX_ASSERTIONS` and `-ftrivial-auto-var-init=zero` were measured the same way
+against the hardened install above (A and A2 = hardened, now the `FULL` level; B = the
+same plus the flag), same boot, 5 runs per install. They are opt-ins at either level. Raw results: `_GLIBCXX_ASSERTIONS`
 [A](benchmark-results/20261212-hardening-asrt-ab-hardened.json),
 [B](benchmark-results/20261212-hardening-asrt-ab-asrt.json),
 [A2](benchmark-results/20261212-hardening-asrt-ab-hardened-2.json);

@@ -85,8 +85,10 @@ depends on it.
   code: `-U_FORTIFY_SOURCE -fno-stack-protector -fno-stack-clash-protection
   -fcf-protection=none`. Ubuntu's gcc turns these on by default; gcc 4.8 on
   CentOS 7 did not. The code is generated as before; adopting the hardening is
-  a separate, measured change. (Since done: hardening is on by default, and
-  `HARDENING=OFF` gives the flags above; see [HARDENING.md](HARDENING.md).)
+  a separate, measured change. (Since done: `_FORTIFY_SOURCE`, PIE and full
+  RELRO are on by default, the stack protector, stack clash protection and CET
+  with `HARDENING=FULL`, and `HARDENING=OFF` gives the flags above; see
+  [HARDENING.md](HARDENING.md).)
 - **Run paths stay `DT_RPATH`** (`-Wl,--disable-new-dtags`), with the
   legacy search order: the PE's run path also covers what the operators'
   shared objects need, and it takes precedence over `LD_LIBRARY_PATH`.
@@ -230,7 +232,8 @@ mounted directory) and the hash check pass.
   `SPL::map`/`SPL::set` to `std::unordered_map`/`set`; changes user-visible
   values and order, so it needs a decision and a benchmark.
 - **Hardening**: adopt `_FORTIFY_SOURCE`, the stack protector and CET once the
-  benchmarks show their cost. Done: [HARDENING.md](HARDENING.md).
+  benchmarks show their cost. Done: [HARDENING.md](HARDENING.md) (the stack
+  protector and CET are opt-in, `HARDENING=FULL`).
 - **`auto_ptr` and Boost**: done after the port; see
   [API-CHANGES.md](API-CHANGES.md).
 - **Possible bugs kept as they behaved**: the `ExpressionTypeFinder`
