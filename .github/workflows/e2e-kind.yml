@@ -23,7 +23,6 @@ on:
     branches:
       - modernization
       - mod/k8s
-      - mod/python
     paths-ignore:
       - "docs/**"
       - "**.md"
