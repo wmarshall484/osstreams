@@ -24,9 +24,7 @@ Compile and run an SPL application standalone, in the builder
 (`samples/hello`, five tuples printed by a Custom operator):
 
 ```bash
-make shell CMD='export STREAMS_INSTALL=$(tools/build-info --installdir);
-  cd samples/hello && $STREAMS_INSTALL/bin/sc -M hello::Main -a &&
-  output/bin/standalone'
+make shell CMD='export STREAMS_INSTALL=$(tools/build-info --installdir) && cd samples/hello && $STREAMS_INSTALL/bin/sc -M hello::Main -a && output/bin/standalone'
 ```
 
 Run applications on Kubernetes with the Helm chart in `deploy/helm/osstreams`
