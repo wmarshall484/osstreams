@@ -45,8 +45,16 @@ IMAGE_BUILD = $(shell echo "$(BUILD_TYPE)" | tr '[:upper:]' '[:lower:]')
 #                   (see docs/modernization/SANITIZERS.md).
 #  CMD              shell command line run by the `shell` target.
 #
+# Fuzzing (docs/modernization/FUZZING.md) runs in FUZZ_IMAGE, the builder plus
+# clang's libFuzzer runtime (`make fuzz-image` builds it):
+#
+#  FUZZ_TARGETS     fuzz targets to build or run (default: all)
+#  FUZZ_TIME        seconds each target runs in `fuzz-run` (default: 300)
+#  FUZZ_JOBS        fuzzing processes per target in `fuzz-run` (default: 1)
+#
 MODERN_BUILDER_IMAGE := $(DOCKER_REGISTRY)/$(DOCKER_NAMESPACE)/streams-builder-modern:7.$(shell uname -m)
 LEGACY_BUILDER_IMAGE := $(DOCKER_REGISTRY)/$(DOCKER_NAMESPACE)/streams-builder:6.$(shell uname -m)
+FUZZ_IMAGE ?= $(DOCKER_REGISTRY)/$(DOCKER_NAMESPACE)/streams-fuzz:7.$(shell uname -m)
 BUILDER_IMAGE ?= $(MODERN_BUILDER_IMAGE)
 DOCKER_RUN_ARGS ?=
 DOCKER_TTY ?= $(shell test -t 0 && echo -it)
@@ -62,6 +70,9 @@ BUILDER_HOME := /home/builder
 BUILDER_ENTRY = doas $(AS_UID) $(AS_GID) $(PWD)
 endif
 
+# Quote $(1) as a single shell word.
+shell_quote = '$(subst ','\'',$(1))'
+
 # Variables passed to the in-container make. NPROC is only passed when set
 # explicitly so that the container's defaults (Maven test fork count) are kept.
 BUILD_ARGS := BUILD_TYPE=$(BUILD_TYPE)
@@ -71,9 +82,9 @@ endif
 ifneq ($(SANITIZE),)
 BUILD_ARGS += SANITIZE=$(SANITIZE)
 endif
+FUZZ_VARS := FUZZ_TARGETS FUZZ_TIME FUZZ_JOBS
+BUILD_ARGS += $(foreach v,$(FUZZ_VARS),$(if $($(v)),$(v)=$(call shell_quote,$($(v)))))
 
-# Quote $(1) as a single shell word.
-shell_quote = '$(subst ','\'',$(1))'
 
 # $(call in_builder,COMMAND LINE): run a shell command line in the builder
 # container, from the source tree, with the in-container targets selected.
@@ -85,8 +96,11 @@ in_builder = docker run --rm $(DOCKER_TTY) \
 	$(BUILDER_IMAGE) $(BUILDER_ENTRY) $(call shell_quote,$(1))
 
 BUILDER_TARGETS := platform platform-test runtime runtime-doc runtime-test format lint
+# Targets that run in FUZZ_IMAGE instead of BUILDER_IMAGE.
+FUZZ_TARGETS_IN_IMAGE := fuzz-build fuzz-run
 
 .PHONY: all info prepare builder builder-legacy $(BUILDER_TARGETS) shell \
+	fuzz-image $(FUZZ_TARGETS_IN_IMAGE) \
 	interactive clean test image
 
 all: info platform runtime
@@ -98,6 +112,13 @@ builder:
 		DOCKER_NAMESPACE=$(DOCKER_NAMESPACE) \
 		DOCKER_REGISTRY=$(DOCKER_REGISTRY) \
 		builder-modern
+
+# Build the fuzzing image (the modern builder plus clang's libFuzzer runtime)
+# locally from the modern builder image.
+fuzz-image:
+	@DOCKER_BUILDKIT=1 docker build \
+		--build-arg BUILDER_IMAGE=$(MODERN_BUILDER_IMAGE) \
+		-f docker/images/fuzz/Dockerfile -t $(FUZZ_IMAGE) docker
 
 # Build the legacy builder image and the package images it is made of, and
 # push them all.
@@ -113,6 +134,10 @@ prepare:
 ifeq ($(DOCKER),)
 
 $(BUILDER_TARGETS): prepare
+	@$(call in_builder,make $(BUILD_ARGS) $@)
+
+$(FUZZ_TARGETS_IN_IMAGE): BUILDER_IMAGE = $(FUZZ_IMAGE)
+$(FUZZ_TARGETS_IN_IMAGE): prepare
 	@$(call in_builder,make $(BUILD_ARGS) $@)
 
 # Run CMD in the builder, e.g. `make shell CMD='gcc --version && mvn -v'`;
@@ -146,6 +171,14 @@ format:
 
 lint:
 	@make -C src -f Makefile BUILD_TYPE=$(BUILD_TYPE) lint
+
+# libFuzzer builds of the fuzz targets, against the runtime built by
+# `make runtime` (docs/modernization/FUZZING.md).
+fuzz-build:
+	@tools/fuzz/build.sh
+
+fuzz-run:
+	@tools/fuzz/run.sh
 
 shell:
 	@bash -c $(call shell_quote,$(or $(value CMD),bash))
