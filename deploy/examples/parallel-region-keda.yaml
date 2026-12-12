@@ -1,0 +1,43 @@
+# SPDX-License-Identifier: Apache-2.0
+#
+# Autoscale the width of a parallel region with KEDA's Prometheus scaler: one
+# channel per 5000 tuples per second that the region's operator processes.
+#
+# For the job of parallel-region-hpa.yaml (use one or the other: KEDA makes its
+# own HorizontalPodAutoscaler). KEDA scales the ParallelRegion through its
+# scale subresource; no prometheus-adapter needed. The query sums, over the
+# channels, the rate of op_input_n_tuples_processed of the region's operator
+# (label logical_name: its name in the application, without the channel
+# number); the PEs' own label job is the Streams job (the chart's
+# ServiceMonitor keeps it: honorLabels). With the default metricType
+# AverageValue the width becomes the query's value divided by the threshold,
+# rounded up.
+apiVersion: keda.sh/v1alpha1
+kind: ScaledObject
+metadata:
+  name: apps-parallel-autoscaled-0
+spec:
+  scaleTargetRef:
+    apiVersion: streams.ibm.com/v1
+    kind: ParallelRegion
+    name: apps-parallel-autoscaled-0
+  # At least 1: the ParallelRegion CRD refuses width 0, so no scaling to zero.
+  minReplicaCount: 1
+  maxReplicaCount: 8
+  pollingInterval: 30
+  cooldownPeriod: 600
+  advanced:
+    horizontalPodAutoscalerConfig:
+      behavior:
+        scaleUp:
+          stabilizationWindowSeconds: 120
+        scaleDown:
+          stabilizationWindowSeconds: 600
+  triggers:
+    - type: prometheus
+      metadata:
+        serverAddress: http://prometheus-operated.monitoring.svc:9090
+        query: >-
+          sum(rate(op_input_n_tuples_processed{namespace="streams",
+          job="apps-parallel-autoscaled", logical_name="Result.Region1"}[1m]))
+        threshold: "5000"

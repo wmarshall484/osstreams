@@ -9,8 +9,10 @@ that proves an SPL job runs on a current Kubernetes.
 Status: an SPL job runs end to end on kind with Kubernetes 1.29.14 and
 1.37.0 (`tests/e2e/kind.sh`, CI workflow `e2e-kind`), with its bundle
 uploaded to the bundle repository or pulled from an OCI registry
-(`tests/e2e/oci.sh`). Before this work no Kubernetes deployment had been
-tested since 2021.
+(`tests/e2e/oci.sh`), and the width of its parallel regions changes while it
+runs, through `kubectl scale` and autoscalers (`tests/e2e/parallel.sh`, see
+[Parallel regions](#parallel-regions-width-and-autoscaling)). Before this work
+no Kubernetes deployment had been tested since 2021.
 
 ## Quick start
 
@@ -103,7 +105,7 @@ define the fields; `crds/*.yaml` in the chart):
 | Job | streamsjobs (stj) | user | an application instance: bundle, fusion, PE defaults |
 | ProcessingElement | streamspes | controller | one per PE; owns its pod |
 | HostPool | streamshostpools | controller | host pools of the application |
-| ParallelRegion | streamsprs | controller | widths of parallel regions (editable) |
+| ParallelRegion | streamsprs (stpr) | controller | width of a parallel region: editable, scale subresource (see [Parallel regions](#parallel-regions-width-and-autoscaling)) |
 | Import, Export | streamsimports, streamsexports | controller | dynamic connections between jobs |
 | ConsistentRegion, ConsistentRegionOperator | streamscrs, streamscros | controller | consistent regions and their operator |
 
@@ -303,8 +305,9 @@ What the controller calls (fabric8 kubernetes-client 7.9, JDK HTTP client):
 
 - In its namespace: get, list, watch, create, update, patch and delete the
   eight Streams resources, pods, services, config maps and deployments
-  (apps/v1); create and update events; get secrets (the one a job names in
-  `spec.bundle.secret`: a GitHub token or registry credentials).
+  (apps/v1); get, update and patch `streamsprs/status`; create and update
+  events; get secrets (the one a job names in `spec.bundle.secret`: a GitHub
+  token or registry credentials).
   Owner references set `blockOwnerDeletion`, which needs `update` on
   `<owner>/finalizers` where the `OwnerReferencesPermissionEnforcement`
   admission plugin is on (OpenShift).
@@ -320,6 +323,135 @@ The chart grants exactly this: a Role and RoleBinding in the release
 namespace and a read-only ClusterRole. The 2021 templates bound a
 ClusterRole with `*` on these resources to the group
 `system:serviceaccounts`, i.e. every service account of the cluster.
+
+## Parallel regions: width and autoscaling
+
+Every parallel region of a job (`@parallel` in SPL) is a ParallelRegion
+resource named `<job>-<region index>`; `spec.alias` is the region's name in
+the application and `spec.width` its number of channels. The application sets
+the width (or a submission-time value, or the job's `spec.parallelRegions`)
+when the job is submitted; it can change while the job runs:
+
+```bash
+kubectl -n streams get streamsprs                 # NAME ALIAS WIDTH CURRENT
+kubectl -n streams scale streamspr/my-app-0 --replicas=4
+kubectl -n streams patch streamspr my-app-0 --type merge -p '{"spec":{"width":4}}'
+kubectl -n streams get streamspr my-app-0 --subresource=scale -o yaml
+```
+
+The controller's REST API sets it too: `PUT /api/state/job/<job>/pr/<alias>/width`.
+
+### What a width change does
+
+The controller resubmits the job as its next generation (`spec.generationId`
++ 1, status `Submitting`):
+
+1. It loads the bundle again from the bundle repository (it must still be
+   there, see [Bundle sources](#bundle-sources)), builds the application's
+   model with the new width and fuses it again, keeping every operator in the
+   PE it runs in: PE IDs do not change.
+2. It creates the PEs of new channels, and restarts (a new pod, launch count
+   + 1) the PEs whose AADL changed: the region's channels, which know the
+   width, and the PEs connected to the region, upstream (the split is in their
+   output port) and downstream (the merge is in their input port). PEs whose
+   AADL did not change keep running.
+3. Once the pods of the new generation run, it deletes the PEs of removed
+   channels and the services and config maps of the previous generation, and
+   the job is `Submitted` again. The region's `status.width` becomes the new
+   width.
+
+In the end-to-end test on kind each change takes a few seconds.
+
+- **Tuples in flight.** Without a consistent region, the tuples queued in
+  the PEs that restart, and in their connections, are lost, and the restarted
+  operators start over without their state (a Beacon counts from 0 again).
+  The PEs that keep running lose nothing.
+- **Consistent regions.** Jobs with consistent regions refuse width changes
+  (`status.message`, a `ParallelRegionWidthChangeFailure` warning on the
+  job): resubmitting them would create their consistent region operator a
+  second time, which fails, and reset the state of their regions.
+- **One change at a time.** A width asked for while the job is being
+  submitted (its first submission or another width change) waits until it is
+  `Submitted`; then the width asked for last is applied, and widths asked for
+  in between are skipped. A resubmission changes one region: changes of
+  several regions are applied one after the other.
+- **Limits.** At least 1: the CRD refuses 0 and negative widths (`kubectl
+  scale --replicas=0` fails), and so does the controller. There is no maximum
+  but the cluster's capacity: give autoscalers one.
+- **PE pods follow the width only when channels get their own PEs**: with
+  `spec.fusion.legacy: true` every operator runs in its own PE unless the
+  application's placement says otherwise, and a region of width N has N PE
+  pods. With `manual` or `automatic` fusion the number of PEs is fixed and the
+  channels are fused into them.
+
+The controller writes the status through the status subresource:
+
+| Field | |
+|---|---|
+| `width` | the width the running generation of the job has |
+| `selector` | label selector of the pods of the PEs that run the region's channels, e.g. `app=streams,svc=pe,streams.ibm.com/job=my-app,streams.ibm.com/pe in (1,3,4)` |
+| `observedGeneration` | the `metadata.generation` whose `spec.width` the job runs with |
+| `message` | why the width asked for was not applied, if it was not |
+
+A completed width change sends a `ParallelRegionWidthChangeSuccess` event on
+the ParallelRegion.
+
+### Scale subresource
+
+The CRD declares the `scale` subresource (`specReplicasPath: .spec.width`,
+`statusReplicasPath: .status.width`, `labelSelectorPath: .status.selector`),
+which `kubectl scale`, the HorizontalPodAutoscaler and KEDA use, and the
+`status` subresource. Helm does not upgrade CRDs: after upgrading the chart,
+run `kubectl apply -f deploy/helm/osstreams/crds/`. With an older CRD the
+controller logs a warning and writes the status with the resource; width
+changes through `spec.width` still work, `kubectl scale` and autoscalers do
+not.
+
+### Autoscaling
+
+The HorizontalPodAutoscaler and KEDA scale a ParallelRegion as they scale a
+Deployment, with `scaleTargetRef: {apiVersion: streams.ibm.com/v1, kind:
+ParallelRegion, name: <job>-<index>}`; both may use the scale subresource of
+any resource by default. Pods metrics are averaged over the pods that
+`status.selector` selects: the region's channels.
+
+The PEs serve Prometheus metrics on port 9696 (service port `sys-metrics`),
+labelled with the Streams job (`job`) and the PE ID (`pe`); the operator
+metrics add the operator's name (`name`, e.g. `Tagged[1]`), its name without
+the channel (`logical_name`, `Tagged`) and the port (`op_port`). For a
+region:
+
+- `op_input_n_tuples_processed` (counter) of the region's operator: its rate
+  is the region's throughput, the policy of the examples below (one channel
+  per so many tuples per second).
+- `pe_output_congestion_factor` (gauge, 0 to 100) of the PE that feeds the
+  region, per connection: the connections to channels that cannot keep up
+  back up (TCP flow control).
+- `op_input_n_tuples_queued`, `op_input_queue_size` (gauges): tuples queued
+  at the region's input ports, for threaded ports only (`threadedPort`,
+  `@threading(model=dedicated)`); 0 otherwise.
+- CPU of the channels' pods, through metrics-server (an HPA `Resource`
+  metric): give the PEs CPU requests (`spec.processingElement.resources`).
+
+Worked manifests, for a job with legacy fusion:
+
+- `deploy/examples/parallel-region-hpa.yaml`: a HorizontalPodAutoscaler on a
+  Pods metric, the tuples per second of each channel, that prometheus-adapter
+  computes from `op_input_n_tuples_processed` (its rule is in the file).
+- `deploy/examples/parallel-region-keda.yaml`: a KEDA ScaledObject with the
+  Prometheus scaler: the region's tuples per second divided by the tuples
+  per second of one channel.
+
+Both need Prometheus scraping the PEs: the chart's
+`metrics.serviceMonitor.enabled` (its ServiceMonitor keeps the PEs' `job`
+label: `honorLabels`). Every width change restarts the region's channels and
+their neighbours and loses the tuples in flight there: keep the scale-up and
+scale-down stabilization windows (KEDA: `cooldownPeriod`) at minutes, and the
+minimum at 1 (KEDA cannot scale a region to zero). The end-to-end test drives
+the width with `kubectl scale`, a patch and a HorizontalPodAutoscaler (within
+its bounds, without metrics); Prometheus, prometheus-adapter and KEDA are not
+part of it, and the two example manifests are only checked against their
+schemas (`tests/helm/validate.sh`).
 
 ## Helm chart
 
@@ -447,6 +579,25 @@ application is tested by setting `SAB` and `JOB`, `JOB_MANIFEST`,
 `tests/e2e/python.sh` does so for a Python application
 ([PYTHON.md](PYTHON.md)). `CHART_SET` adds chart values.
 
+`tests/e2e/parallel.sh` changes the width of a parallel region while its
+job runs. Its application, `tests/e2e/parallel` (`e2e.parallel::Main`), has a
+region of width 2 whose channels tag each tuple with their channel number
+and their width (`getChannel()`, `getMaxChannels()`); the sink prints every
+tuple. The job (`tests/e2e/manifests/parallel-job.yaml`) has legacy fusion:
+width + 2 PE pods. The width then goes to 3 with `kubectl scale`, to 1 with a
+patch of `spec.width`, to 3 and at once to 4 with two `kubectl scale` (the
+second waits for the first), and to 2 by a HorizontalPodAutoscaler with
+`minReplicas` and `maxReplicas` 2 (it brings the replicas within its bounds
+before it reads any metric: no metrics server needed). After each change the
+job must be `Submitted` as its next generation, `status.width` and `kubectl
+get --subresource=scale` must give the width, the selector must select
+exactly the running pods of the channels, the number of PE pods must be
+width + 2, and every channel must deliver tuples of the new width to the sink
+(`MIN_PER_CHANNEL`, default 20). `kubectl scale --replicas=0` must fail. The
+results of the steps are in `parallel-summary.txt`, the PEs' metrics at each
+width in `parallel-metrics.txt`. It reuses `kind.sh`, with `APP_DIR`,
+`MAIN_COMPOSITE` and `APP_OUT` for the application to compile.
+
 `tests/e2e/oci.sh` (needs `oras` too) runs the same application with its
 bundle in OCI registries. It starts two registries (distribution 3.1.4,
 pinned by digest; the second wants the user name and password of
@@ -471,6 +622,7 @@ tails. `KEEP=1` keeps the cluster.
 The CI workflow `.github/workflows/e2e-kind.yml` runs on pushes to
 `modernization` and `mod/k8s` and on demand: chart validation, then a
 Release build, the runtime image and the end-to-end test on kind node images
-1.37.0 and 1.29.14, the Python application and the OCI registries on 1.37.0
+1.37.0 and 1.29.14, the Python application, the OCI registries and the
+parallel region widths on 1.37.0
 (kind, kubectl, helm, kubeconform and oras pinned and checked by sha256),
 and uploads the logs and diagnostics as the `e2e-kind` artifact.

@@ -16,7 +16,7 @@ environment used so far. State as of 2026-12-11 05:00 UTC.
   - `BASELINE.md`: the legacy reference build and its numbers.
   - `PORT.md`, `JAVA17.md`, `JAVA-DEPS.md`: the toolchain and dependency ports and their follow-ups.
   - `BENCHMARKS.md`: harness, gate rules, results.
-  - `KUBERNETES.md`: Helm chart, runtime image, kind end-to-end test.
+  - `KUBERNETES.md`: Helm chart, runtime image, kind end-to-end tests, parallel region widths and autoscaling.
   - `SANITIZERS.md`: sanitizer builds and CI, the bugs they found.
   - `PYTHON.md`: Python applications (streamsx.topology).
 
@@ -54,6 +54,7 @@ Test baselines on the modern toolchain:
 | Branch | Head | State | Next step |
 |---|---|---|---|
 | `mod/hardening` | | Started: audit of hardening in the binaries (Ubuntu's gcc enables several features by default), explicit flags behind a CMake option, cost measured with the A/B/A gate, `HARDENING.md`. | Agent writes `READY_TO_MERGE`; review, CI, merge. |
+| `mod/pr-scaling` | | Autoscaling of parallel regions (Phase 1): `ParallelRegion` scale and status subresources, width changes one job generation at a time (the job state machine no longer dies on concurrent ones), consistent-region jobs refuse them, kind e2e `tests/e2e/parallel.sh` (CI `e2e-kind`), HPA/KEDA examples. 195 platform tests. | Review, merge. Later: Prometheus/KEDA in an e2e run, region-level metrics in the PE exporter, width changes for jobs with consistent regions. |
 | `mod/eclipse-deps` | `f76a84c` | Old: pins the Eclipse platform bundle ranges for the legacy build. Superseded by the baseline patches. | Nothing. |
 
 
@@ -145,7 +146,7 @@ See [BUILDING.md](BUILDING.md). In short:
   - Publish the builder and runtime images (outward-facing: needs the owner).
   - Bundles: the controller pulls them from OCI registries (merged, see `KUBERNETES.md`); the PEs still fetch them from the in-cluster Redis. Next: PEs pulling from the registry (or an init container), identity tokens and credential helpers, per-registry CAs, the chart's NOTES.txt.
   - OpenTelemetry.
-  - Autoscaling of parallel regions.
+  - Autoscaling of parallel regions: the scale subresource and its end-to-end test are on `mod/pr-scaling`. Still open: an end-to-end run with Prometheus and an autoscaler on metrics, width changes of jobs with consistent regions (refused for now), keeping the bundle for width changes when the repository restarts.
   - The Go controller to replace the Java controller (about 27k lines, 210 files in `com.ibm.streams.controller`).
 - **Phase 2:**
   - Replace the Perl code generator.
