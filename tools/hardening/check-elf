@@ -90,7 +90,7 @@ for f in "${files[@]}"; do
   canary=no
   grep -qx '__stack_chk_fail' <<< "$symbols" && canary=yes
   fortify=$( (grep -E '^__[a-z0-9_]+_chk$' <<< "$symbols" || true) | (grep -vx '__stack_chk_fail' || true) | sort -u | wc -l)
-  cet=$(readelf -nW "$f" 2> /dev/null | sed -n 's/.*x86 feature: \([A-Z, ]*\).*/\1/p' | head -1 | tr -d ' ' || true)
+  cet=$(readelf -nW "$f" 2> /dev/null | sed -n 's/.*x86 feature: \([A-Z, ]*\).*/\1/p' | head -1 | tr -d ' ' | sed 's/,$//' || true)
   cet=${cet:-none}
   if [ "$markdown" = 1 ]; then
     echo "| \`$f\` | $type | $relro | $stack | $canary | $fortify | $cet |"
