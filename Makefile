@@ -79,7 +79,8 @@ in_builder = docker run --rm $(DOCKER_TTY) \
 	$(strip $(DOCKER_RUN_ARGS)) \
 	$(BUILDER_IMAGE) $(BUILDER_ENTRY) $(call shell_quote,$(1))
 
-BUILDER_TARGETS := platform platform-test runtime runtime-doc runtime-test format lint
+BUILDER_TARGETS := platform platform-test runtime runtime-doc runtime-test format lint \
+	python-toolkit python-test
 
 .PHONY: all info prepare builder builder-legacy $(BUILDER_TARGETS) shell \
 	interactive clean test image
@@ -141,6 +142,14 @@ format:
 
 lint:
 	@make -C src -f Makefile BUILD_TYPE=$(BUILD_TYPE) lint
+
+# Python applications (contrib/streamsx.topology): build the toolkit into the
+# install tree, and compile and run the sample application standalone.
+python-toolkit:
+	@STREAMS_INSTALL=$(shell tools/build-info --installdir) contrib/streamsx.topology/build.sh
+
+python-test:
+	@STREAMS_INSTALL=$(shell tools/build-info --installdir) contrib/streamsx.topology/tests/standalone.sh
 
 shell:
 	@bash -c $(call shell_quote,$(or $(value CMD),bash))

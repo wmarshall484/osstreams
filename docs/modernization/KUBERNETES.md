@@ -268,7 +268,11 @@ lower its `oom_score_adj` (some sandboxed Docker hosts), containerd gets
 `restrict_oom_score_adj = true`; without it no pod sandbox starts.
 Variables: `RUNTIME_IMAGE`, `SAB` (skip the compilation), `CLUSTER` (an
 existing cluster is reused and kept), `KIND_NODE_IMAGE`, `NAMESPACE`,
-`POD_SECURITY`, `ARTIFACTS`, `TIMEOUT`, `MIN_TUPLES`, `KEEP`.
+`POD_SECURITY`, `ARTIFACTS`, `TIMEOUT`, `MIN_TUPLES`, `KEEP`. Another
+application is tested by setting `SAB` and `JOB`, `JOB_MANIFEST`,
+`SAB_NAME` and `SINK_PATTERN` (its job, bundle name and sink output):
+`tests/e2e/python.sh` does so for a Python application
+([PYTHON.md](PYTHON.md)).
 
 On failure it saves `kubectl get/describe`, events, the logs of every
 container and `kind export logs` in `build/e2e/diagnostics` and prints their

@@ -30,6 +30,14 @@
 #   TIMEOUT        seconds to wait for each step (default 300)
 #   MIN_TUPLES     tuples the sink must print (default 20)
 #
+# Another application (tests/e2e/python.sh) sets, with SAB:
+#   JOB            job name, as in the manifest (default e2e)
+#   JOB_MANIFEST   the Job resource (default tests/e2e/manifests/job.yaml)
+#   SAB_NAME       bundle name in the repository, as in the manifest
+#                  (default e2e.Main.sab)
+#   SINK_PATTERN   extended regular expression of a line the sink prints
+#                  per tuple (default ^E2E received tuple)
+#
 
 set -euo pipefail
 
@@ -49,8 +57,10 @@ TIMEOUT=${TIMEOUT:-300}
 MIN_TUPLES=${MIN_TUPLES:-20}
 
 RELEASE=osstreams
-JOB=e2e
-SAB_NAME=e2e.Main.sab
+JOB=${JOB:-e2e}
+JOB_MANIFEST=$(realpath -m "${JOB_MANIFEST:-$ROOT/tests/e2e/manifests/job.yaml}")
+SAB_NAME=${SAB_NAME:-e2e.Main.sab}
+SINK_PATTERN=${SINK_PATTERN:-^E2E received tuple}
 PE_SELECTOR="app=streams,svc=pe,streams.ibm.com/job=$JOB"
 CREATED_CLUSTER=0
 
@@ -240,7 +250,7 @@ pes_running() {
 }
 
 tuples_printed() {
-  [ "$(kn logs -l "$PE_SELECTOR" -c pe --tail=-1 2> /dev/null | grep -c '^E2E received tuple')" -ge "$MIN_TUPLES" ]
+  [ "$(kn logs -l "$PE_SELECTOR" -c pe --tail=-1 2> /dev/null | grep -cE "$SINK_PATTERN")" -ge "$MIN_TUPLES" ]
 }
 
 # Sum of a counter over the PE pods, read through the API server's pod proxy.
@@ -256,7 +266,7 @@ pe_metric_sum() {
 
 run_job() {
   log "Submitting job $JOB"
-  kn apply -f "$ROOT/tests/e2e/manifests/job.yaml"
+  kn apply -f "$JOB_MANIFEST"
   wait_for "job $JOB to be submitted" "$TIMEOUT" job_submitted
   kn get streamsjobs,streamspes -o wide
 
@@ -266,7 +276,7 @@ run_job() {
 
   log "Waiting for the sink to print $MIN_TUPLES tuples"
   wait_for "$MIN_TUPLES tuples" "$TIMEOUT" tuples_printed
-  kn logs -l "$PE_SELECTOR" -c pe --tail=-1 | grep '^E2E received tuple' | tail -n 5
+  kn logs -l "$PE_SELECTOR" -c pe --tail=-1 | grep -E "$SINK_PATTERN" | tail -n 5
 
   local submitted processed
   submitted=$(pe_metric_sum pe_output_n_tuples_submitted)

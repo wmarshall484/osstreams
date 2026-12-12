@@ -8,8 +8,10 @@
 #         image (make runtime-image-build) and runs tests/e2e/kind.sh on kind
 #         clusters of the oldest supported and of a current Kubernetes: the
 #         chart is installed, an SPL job is submitted, and its processing
-#         elements must run and pass tuples to each other. Diagnostics are
-#         uploaded when it fails.
+#         elements must run and pass tuples to each other. Then the same
+#         with a Python application (tests/e2e/python.sh: the toolkit of
+#         contrib/streamsx.topology and samples/pipeline.py) on the current
+#         Kubernetes. Diagnostics are uploaded when it fails.
 #
 # The builder image is built as in build.yml, with the same GitHub Actions
 # cache scope. Tools are pinned and checked against their sha256.
@@ -21,6 +23,7 @@ on:
     branches:
       - modernization
       - mod/k8s
+      - mod/python
     paths-ignore:
       - "docs/**"
       - "**.md"
@@ -173,13 +176,14 @@ jobs:
           mkdir -p ~/.m2
           cp .github/maven-settings.xml ~/.m2/settings.xml
 
-      - name: Build platform and runtime
+      - name: Build platform, runtime and Python toolkit
         timeout-minutes: 200
         run: |
           mkdir -p "$LOG_DIR"
           docker image inspect "$BUILDER_IMAGE" > /dev/null
           make platform 2>&1 | tee "$LOG_DIR/platform.log"
           make runtime 2>&1 | tee "$LOG_DIR/runtime.log"
+          make python-toolkit 2>&1 | tee "$LOG_DIR/python-toolkit.log"
 
       - name: Build runtime image
         timeout-minutes: 30
@@ -223,6 +227,15 @@ jobs:
         run: |
           [ -f "$SAB" ] || unset SAB
           tests/e2e/kind.sh
+
+      - name: End-to-end test, Python application
+        if: ${{ !cancelled() && steps.e2e-current.conclusion != 'skipped' }}
+        timeout-minutes: 30
+        env:
+          KIND_NODE_IMAGE: ${{ env.NODE_IMAGE_CURRENT }}
+          CLUSTER: e2e-python
+          ARTIFACTS: build/e2e/python
+        run: tests/e2e/python.sh
 
       - name: Upload logs and diagnostics
         if: ${{ !cancelled() }}
