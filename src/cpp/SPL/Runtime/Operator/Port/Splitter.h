@@ -23,7 +23,7 @@
 #include <SPL/Runtime/Type/Tuple.h>
 #include <UTILS/Atomic.h>
 
-#include <boost/shared_ptr.hpp>
+#include <memory>
 #include <vector>
 
 namespace SPL {
@@ -194,7 +194,7 @@ class Splitter
     uint32_t index() const { return _index; }
 
   private:
-    boost::shared_ptr<SplitterAlgorithm> _alg;
+    std::shared_ptr<SplitterAlgorithm> _alg;
     std::vector<ParallelChannel*> _channels;
     bool _dropWindowPuncts;
     uint32_t _index;

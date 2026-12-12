@@ -548,7 +548,7 @@ class EventTimeRegionPorts
 
 void EventTimeRegionBuilder::synthesizeAnnotations()
 {
-    typedef std::map<std::string, boost::shared_ptr<EventTimeRegionPorts> > EventTimeContextMap;
+    typedef std::map<std::string, std::shared_ptr<EventTimeRegionPorts> > EventTimeContextMap;
     EventTimeContextMap map;
 
     // input connections.
@@ -593,7 +593,7 @@ void EventTimeRegionBuilder::synthesizeAnnotations()
     for (EventTimeContextMap::iterator nodeIterator = map.begin(); nodeIterator != map.end();
          ++nodeIterator) {
         std::string const& nodeName = nodeIterator->first;
-        const boost::shared_ptr<EventTimeRegionPorts> ports = nodeIterator->second;
+        const std::shared_ptr<EventTimeRegionPorts> ports = nodeIterator->second;
 
         // Create the synthetic annotation
         assert(ports->info.resolution != Default);
@@ -606,17 +606,17 @@ void EventTimeRegionBuilder::synthesizeAnnotations()
 
         std::vector<SPLSimpleAnnotation::KeyValuePair*> values;
 
-        std::auto_ptr<SPLSimpleAnnotation::KeyValuePair> attribute(
+        std::unique_ptr<SPLSimpleAnnotation::KeyValuePair> attribute(
           new SPLSimpleAnnotation::KeyValuePair("attribute", ports->info.attribute,
                                                 TypeFactory::instance().primitiveT("rstring"),
                                                 SourceLocation::invalidSourceLocation));
 
-        std::auto_ptr<SPLSimpleAnnotation::KeyValuePair> resolution(
+        std::unique_ptr<SPLSimpleAnnotation::KeyValuePair> resolution(
           new SPLSimpleAnnotation::KeyValuePair("resolution", resolutionString.str(),
                                                 TypeFactory::instance().primitiveT("rstring"),
                                                 SourceLocation::invalidSourceLocation));
 
-        std::auto_ptr<SPLSimpleAnnotation::KeyValuePair> type(new SPLSimpleAnnotation::KeyValuePair(
+        std::unique_ptr<SPLSimpleAnnotation::KeyValuePair> type(new SPLSimpleAnnotation::KeyValuePair(
           "type", ports->info.type, TypeFactory::instance().primitiveT("rstring"),
           SourceLocation::invalidSourceLocation));
 

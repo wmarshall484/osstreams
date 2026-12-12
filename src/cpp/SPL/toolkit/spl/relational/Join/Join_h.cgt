@@ -87,23 +87,6 @@
     }
 %>
 
-#if 0
-// This is needed to support hash join with shared_ptr tuples.
-// TODO put this somewhere more appropriate
-#include <functional>
-#include <boost/shared_ptr.hpp>
-
-namespace std {
-template<class T>
-class hash<boost::shared_ptr<T> > {
-public:
-    size_t operator()(const boost::shared_ptr<T>& key) const {
-        return hash<void*>()(key.get());
-    }
-};
-}
-#endif
-
 <%SPL::CodeGen::headerPrologue($model, \@includes);%>
 
 

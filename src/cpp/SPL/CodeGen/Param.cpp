@@ -82,7 +82,7 @@ bool Param::getSingleString(const std::string& paramName, std::string& singleStr
     if (e->getKind() != Expression::Lit || e->getType().getMetaType() != MetaType::RSTRING) {
         // let's try simplifying the expression, to see if THAT is a literal
         ExpressionEvaluator ee(CompilerConfiguration::instance());
-        auto_ptr<Expression> se(Expression::simplify(&e->clone(), ee));
+        unique_ptr<Expression> se(Expression::simplify(&e->clone(), ee));
         if (se->getKind() == Expression::Lit && se->getType().getMetaType() == MetaType::RSTRING) {
             // We need to keep the string around
             const string& str = se->getLiteral()->primitive().get_rstring();

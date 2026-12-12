@@ -53,7 +53,7 @@ TCPSender::TCPSender(const string& address, uint16_t port, TCPInstance::shared_p
   , autoRetryOnFailure_(true)
 {
     try {
-        boost::shared_ptr<ConnectionCallback> noCb;
+        std::shared_ptr<ConnectionCallback> noCb;
         TCPConnection* conn = TCPConnection::newInstance(address, port, noCb, helper_);
         insertConnection(conn);
     } catch (...) {

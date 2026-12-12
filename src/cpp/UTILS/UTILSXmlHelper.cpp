@@ -30,7 +30,7 @@ void UTILSXmlHelper::fromString(const string& xml, MessageRecordingConfiguration
 {
     try {
         stringstream ss(xml);
-        auto_ptr<MessageRecordingConfigurationType> datavar(
+        unique_ptr<MessageRecordingConfigurationType> datavar(
           messageRecordingConfiguration(ss, UTILS_XSD_FLAGS));
         obj = *datavar;
     } catch (const xml_schema::exception& e) {

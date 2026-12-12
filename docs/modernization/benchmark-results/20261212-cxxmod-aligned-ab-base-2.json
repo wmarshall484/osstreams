@@ -1,0 +1,158 @@
+{
+  "schema": "osstreams-bench/1",
+  "label": "cxxmod-aln2-A2",
+  "env": {
+    "streams_install": "/home/user/wt/cxx-mod-alnA0/build/install/Streams/6.0.0.0",
+    "streams_product": "Version=6.0.0.0 ProductName=Streams Build=20261211035947 Architecture=x86_64 OS=Unsupported OS: deb24 OS.VERSION=Unsupported OS: deb24 OS.PATCH=Unsupported OS: deb24 Edition=Open-source EditionName=Streams Open-source Edition",
+    "streams_version": "",
+    "runtime_lib_sha256": "47506c5deb611482d13ecb74261477d6f50249af734868a7b131a1c9171ba2a6",
+    "cxx": "g++ (Ubuntu 13.3.0-6ubuntu2~24.04.1) 13.3.0",
+    "java": "openjdk version \"17.0.21.1\" 2026-11-17",
+    "glibc": "ldd (Ubuntu GLIBC 2.39-0ubuntu8.12) 2.39",
+    "os": "Ubuntu 24.04.5 LTS",
+    "kernel": "6.18.44-fc-v1607",
+    "cpu_model": "Intel(R) Xeon(R) Processor @ 2.30GHz",
+    "nproc": "4",
+    "cpus_allowed": "0-3",
+    "scaling_governor": "",
+    "loadavg_inner_start": "1.47 3.53 3.56",
+    "taskset_cpus": "1-3",
+    "profile": "default",
+    "scale": "1",
+    "reps": "7",
+    "extra_sc_flags": "",
+    "xsd_shim": "no",
+    "selected_benchmarks": "fused_pipeline_strings,windowed_aggregate",
+    "generated_cxx_std": "-std=gnu++17",
+    "loadavg_inner_end": "1.45 3.20 3.44",
+    "label": "cxxmod-aln2-A2",
+    "date_utc": "2026-12-12T14:41:19Z",
+    "hostname": "vm",
+    "harness_commit": "e617b8d37277a1ac4a6d31ccbf89d8c6678a1b86",
+    "harness_branch": "mod/join-indent",
+    "harness_dirty": "no",
+    "install_commit": "f109b20",
+    "image": "openstreams/streams-builder-modern:7.x86_64",
+    "image_id": "sha256:7eaff8a8903a37cd7116dda5fa20368b90eb79f300d01e85a977a3b793b6970e",
+    "image_digest": "openstreams/streams-builder-modern@sha256:7eaff8a8903a37cd7116dda5fa20368b90eb79f300d01e85a977a3b793b6970e",
+    "streams_install_arg": "/home/user/wt/cxx-mod-alnA0/build/install/Streams/6.0.0.0",
+    "host_cpu_model": "Intel(R) Xeon(R) Processor @ 2.30GHz",
+    "host_nproc": "4",
+    "host_kernel": "6.18.44-fc-v1607",
+    "loadavg_start": "1.47 3.53 3.56",
+    "load_high_at_start": "1",
+    "max_load": "0.5",
+    "command": "benchmarks/run.sh --image openstreams/streams-builder-modern:7.x86_64 --cpus 1-3 --reps 7 --bench fused_pipeline_strings\\,windowed_aggregate --streams-install /home/user/wt/cxx-mod-alnA0/build/install/Streams/6.0.0.0 --install-commit f109b20 --label cxxmod-aln2-A2 --out /home/user/osstreams/benchmarks/results/cxxmod-aln2-A2 --skip-build --compare /home/user/osstreams/benchmarks/results/cxxmod-aln2-A",
+    "loadavg_end": "1.45 3.20 3.44"
+  },
+  "benchmarks": {
+    "fused_pipeline_strings": {
+      "kind": "throughput",
+      "runs": 7,
+      "errors": 0,
+      "error_messages": [],
+      "workload": {
+        "count": 8000000,
+        "warmup": 800000
+      },
+      "metrics": {
+        "tuples_per_sec": {
+          "n": 7,
+          "values": [
+            4362941.0,
+            4326050.0,
+            4245666.0,
+            4371978.0,
+            4367767.0,
+            4282873.0,
+            4261218.0
+          ],
+          "median": 4326050.0,
+          "min": 4245666.0,
+          "max": 4371978.0,
+          "mean": 4316927.571428572,
+          "stdev": 53474.500530181496,
+          "cv": 0.012387166484816779,
+          "unit": "tuples/s",
+          "better": "higher",
+          "gated": true
+        },
+        "cpu_ns_per_tuple": {
+          "n": 7,
+          "values": [
+            229.5724277777778,
+            231.07475875,
+            235.39018611111112,
+            230.08578930555555,
+            229.39708583333334,
+            234.1609138888889,
+            231.34853208333334
+          ],
+          "median": 231.07475875,
+          "min": 229.39708583333334,
+          "max": 235.39018611111112,
+          "mean": 231.5756705357143,
+          "stdev": 2.3279273934965077,
+          "cv": 0.010052555987903262,
+          "unit": "ns",
+          "better": "lower",
+          "gated": false
+        }
+      }
+    },
+    "windowed_aggregate": {
+      "kind": "throughput",
+      "runs": 7,
+      "errors": 0,
+      "error_messages": [],
+      "workload": {
+        "count": 10000000,
+        "warmup": 1000000
+      },
+      "metrics": {
+        "tuples_per_sec": {
+          "n": 7,
+          "values": [
+            4266657.0,
+            4494928.0,
+            4763278.0,
+            4590501.0,
+            4470478.0,
+            4778525.0,
+            4847514.0
+          ],
+          "median": 4590501.0,
+          "min": 4266657.0,
+          "max": 4847514.0,
+          "mean": 4601697.285714285,
+          "stdev": 207684.7594999966,
+          "cv": 0.045132208097377995,
+          "unit": "tuples/s",
+          "better": "higher",
+          "gated": true
+        },
+        "cpu_ns_per_tuple": {
+          "n": 7,
+          "values": [
+            234.52096366666666,
+            222.89244811111112,
+            210.62519111111112,
+            218.5292831111111,
+            224.0459,
+            210.5493617777778,
+            207.50539544444445
+          ],
+          "median": 218.5292831111111,
+          "min": 207.50539544444445,
+          "max": 234.52096366666666,
+          "mean": 218.38122046031748,
+          "stdev": 9.598008248111947,
+          "cv": 0.04395070339785019,
+          "unit": "ns",
+          "better": "lower",
+          "gated": false
+        }
+      }
+    }
+  }
+}

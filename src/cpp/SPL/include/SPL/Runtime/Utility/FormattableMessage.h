@@ -55,6 +55,7 @@ public:
                        const std::string & defaultLangIn, const std::string& keyIn, const std::string& defaultTextIn, bool includeKeyIn);
 
     FormattableMessage(const FormattableMessage& ot);
+    FormattableMessage& operator=(const FormattableMessage& ot);
     virtual ~FormattableMessage();
 
     typedef std::vector<Message::SubText> SubtextList;
@@ -98,7 +99,7 @@ public:
 private:
     MessageImpl & impl() { return *impl_.get(); }
     const MessageImpl & impl() const { return *impl_.get(); }
-    std::auto_ptr<MessageImpl> impl_;
+    std::unique_ptr<MessageImpl> impl_;
 };
 
 class FormattableMessage0 : public FormattableMessage

@@ -38,14 +38,14 @@ Mutex& TCPInstance::getMutex()
     return mtx_;
 }
 
-boost::shared_ptr<TCPInstance>& TCPInstance::getInstancePtr()
+std::shared_ptr<TCPInstance>& TCPInstance::getInstancePtr()
 {
     // Function-local static variables force correct initialization
     static shared_ptr theInstance;
     return theInstance;
 }
 
-boost::shared_ptr<TCPInstance> TCPInstance::instance()
+std::shared_ptr<TCPInstance> TCPInstance::instance()
 {
     shared_ptr& theInstance = TCPInstance::getInstancePtr();
     AutoMutex m(TCPInstance::getMutex());

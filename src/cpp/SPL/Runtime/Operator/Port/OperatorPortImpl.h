@@ -61,7 +61,7 @@ class OperatorPortImpl : public virtual OperatorPort
 
     /// Create a tuple from this port
     /// @return tuple that is created, memory is owned by the caller
-    std::auto_ptr<Tuple> createTuple() const;
+    std::unique_ptr<Tuple> createTuple() const;
 
     /// Get the tuple type for the port
     /// @return tuple type for the port

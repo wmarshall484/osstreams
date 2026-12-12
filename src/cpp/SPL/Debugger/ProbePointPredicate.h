@@ -20,7 +20,7 @@
 #include <SPL/Runtime/Operator/Port/OperatorPort.h>
 #include <SPL/Runtime/Operator/Port/Punctuation.h>
 
-#include <boost/shared_ptr.hpp>
+#include <memory>
 #include <string>
 
 namespace SPL {
@@ -64,7 +64,7 @@ class ProbePointPredicate
     virtual const std::string toString() = 0;
 };
 
-typedef boost::shared_ptr<ProbePointPredicate> ProbePointPredicatePtr;
+typedef std::shared_ptr<ProbePointPredicate> ProbePointPredicatePtr;
 
 }
 

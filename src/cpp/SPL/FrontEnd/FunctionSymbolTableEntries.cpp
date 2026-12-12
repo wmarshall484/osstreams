@@ -313,7 +313,7 @@ bool CallExpressionSym::match(AstNode& thisAst,
             }
             if (!triedBefore) {
                 candidates.push_back(fh);
-                auto_ptr<GenericsUnifier const> gu(&GenericsUnifier::unify(*this, *fh));
+                unique_ptr<GenericsUnifier const> gu(&GenericsUnifier::unify(*this, *fh));
                 if (!gu->isFailure()) {
                     // jin - _returnType = const_cast<RootTyp *>(&gu->substitute(fh->returnType()));
                     // jin - _resolvedTgt = fh;
@@ -725,7 +725,7 @@ string FunctionHeadSym::nameSpace() const
 
 bool FunctionHeadSym::overlapsWith(FunctionHeadSym const& other) const
 {
-    auto_ptr<GenericsUnifier const> gu(&GenericsUnifier::unify(*this, other));
+    unique_ptr<GenericsUnifier const> gu(&GenericsUnifier::unify(*this, other));
     bool result = !gu->isFailure();
     return result;
 }

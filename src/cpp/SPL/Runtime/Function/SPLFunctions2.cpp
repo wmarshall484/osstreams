@@ -41,7 +41,7 @@
 #include <boost/algorithm/string/regex.hpp>
 #include <boost/regex.hpp>
 #include <boost/regex/icu.hpp>
-#include <boost/shared_ptr.hpp>
+#include <memory>
 
 #define WARNANDTHROW(x, y)                                                                         \
     {                                                                                              \
@@ -59,7 +59,7 @@ template<class Input, class Pattern>
 class RegularExpressionCache
 {
   public:
-    typedef boost::shared_ptr<Pattern> PatternPtr;
+    typedef std::shared_ptr<Pattern> PatternPtr;
     RegularExpressionCache()
       : rbufPos_(0)
       , rbufCsz_(0)
@@ -183,7 +183,7 @@ list<ustring> regexMatch(const ustring& text, const ustring& patt)
     list<ustring> strs;
     RegEx16Cache::PatternPtr regex = regex16Cache_.getRegEx(patt);
     UErrorCode status = U_ZERO_ERROR;
-    auto_ptr<icu::RegexMatcher> matcher(regex->matcher(text.impl(), status));
+    unique_ptr<icu::RegexMatcher> matcher(regex->matcher(text.impl(), status));
     if (U_FAILURE(status)) {
         APPTRC(L_DEBUG, "Error creating RegexMatcher: " << u_errorName(status), SPL_FUNC_DBG);
         return strs;
@@ -209,7 +209,7 @@ ustring regexReplace(const ustring& text,
     ustring result;
     RegEx16Cache::PatternPtr regex = regex16Cache_.getRegEx(searchPatt);
     UErrorCode status = U_ZERO_ERROR;
-    auto_ptr<icu::RegexMatcher> matcher(regex->matcher(text.impl(), status));
+    unique_ptr<icu::RegexMatcher> matcher(regex->matcher(text.impl(), status));
     if (U_FAILURE(status)) {
         APPTRC(L_DEBUG, "Error creating RegexMatcher: " << u_errorName(status), SPL_FUNC_DBG);
         return result;
