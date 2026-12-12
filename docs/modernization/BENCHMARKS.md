@@ -153,18 +153,19 @@ the XSD on the PE JVM's boot class path (`JAVA_TOOL_OPTIONS=-Xbootclasspath/a:..
 This only affects JVM start-up, never the measured path; `xsd_shim=yes` in the
 metadata records it.
 
-### Known issue: stale code generators after an incremental build
+### Fixed: stale code generators after an incremental build
 
 Because the install is mounted read-only, `sc` fails when it finds an operator's
 code generator (`*_h.pm`, `*_cpp.pm` in the install's `toolkits/spl`) older than its
 template or a template it includes, and tries to regenerate it:
 `CDISP9007E ERROR: ... TCPSink_h.pm file cannot be opened for writing`. The build
 rule that generates them (`SplMixedModePreprocessor` in `src/cmake/Generators.cmake`)
-depends only on the template itself, not on the templates it includes
+used to depend only on the template itself, not on the templates it includes
 (`# SPL_CGT_INCLUDE:`), so an incremental build after a change to, say,
-`adapter/Common/SecureConnectionImpl.cgt` leaves `TCPSink_cpp.pm` out of date.
-Benchmark installs built from scratch (`make clean`, or a fresh worktree) do not
-have the problem.
+`adapter/Common/SecureConnectionImpl.cgt` left `TCPSink_cpp.pm` out of date; the
+first hardening gate failed on such an install. Since the merge of `mod/cgt-deps`
+(`SplTemplateIncludes` in the same file) the generators depend on the templates they
+include, recursively, and incremental builds no longer leave stale generators.
 
 ## Output
 
