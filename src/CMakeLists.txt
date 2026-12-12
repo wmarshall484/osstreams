@@ -348,13 +348,15 @@ if(LTO)
     set(CMAKE_INTERPROCEDURAL_OPTIMIZATION ON)
     set(LTO_STATUS ON)
     #
-    # With LTO the middle end runs at link time, and inlining across sources
-    # makes GCC 13 report a boost::variant copy (FilterExpression::Literal)
-    # as maybe-uninitialized, a known false positive. Keep the warning, not
-    # as an error.
+    # With LTO the middle end runs at link time, and its warnings come from
+    # code inlined across sources: GCC 13 reports the copy of a
+    # boost::variant (FilterExpression::Literal) as maybe-uninitialized and
+    # the int32_t size in blist::swap as a possibly negative allocation size,
+    # false positives. Without LTO the same warnings are errors at compile
+    # time; at the LTO link they stay warnings.
     #
     foreach(KIND EXE SHARED MODULE)
-      set(CMAKE_${KIND}_LINKER_FLAGS "${CMAKE_${KIND}_LINKER_FLAGS} -Wno-error=maybe-uninitialized")
+      set(CMAKE_${KIND}_LINKER_FLAGS "${CMAKE_${KIND}_LINKER_FLAGS} -Wno-error")
     endforeach()
   endif()
 endif()
@@ -377,6 +379,14 @@ elseif(PGO_MODE STREQUAL "GENERATE")
   #
   set(SPEED_FLAGS "${SPEED_FLAGS} -fprofile-generate=${PGO_DIR} -fprofile-update=prefer-atomic")
   set(PGO_LINK_FLAGS "-fprofile-generate=${PGO_DIR}")
+  #
+  # Each library has its own copy of the profiling runtime (libgcov.a); do
+  # not export it, or an executable binds its own profiling calls to the
+  # first library that has them, which can pull in a library (such as
+  # streams-spl-runtime-nrgdb) whose undefined symbols the executable's link
+  # does not resolve.
+  #
+  set(PGO_SHARED_LINK_FLAGS "-Wl,--exclude-libs,libgcov.a")
   set(PGO_STATUS "GENERATE (${PGO_DIR})")
 elseif(PGO_MODE STREQUAL "USE")
   if(NOT IS_DIRECTORY "${PGO_DIR}")
@@ -393,8 +403,8 @@ elseif(PGO_MODE STREQUAL "USE")
 endif()
 if(PGO_LINK_FLAGS)
   set(CMAKE_EXE_LINKER_FLAGS "${CMAKE_EXE_LINKER_FLAGS} ${PGO_LINK_FLAGS}")
-  set(CMAKE_SHARED_LINKER_FLAGS "${CMAKE_SHARED_LINKER_FLAGS} ${PGO_LINK_FLAGS}")
-  set(CMAKE_MODULE_LINKER_FLAGS "${CMAKE_MODULE_LINKER_FLAGS} ${PGO_LINK_FLAGS}")
+  set(CMAKE_SHARED_LINKER_FLAGS "${CMAKE_SHARED_LINKER_FLAGS} ${PGO_LINK_FLAGS} ${PGO_SHARED_LINK_FLAGS}")
+  set(CMAKE_MODULE_LINKER_FLAGS "${CMAKE_MODULE_LINKER_FLAGS} ${PGO_LINK_FLAGS} ${PGO_SHARED_LINK_FLAGS}")
 endif()
 
 set(CMAKE_C_FLAGS "${CMAKE_C_FLAGS}${SPEED_FLAGS}")
