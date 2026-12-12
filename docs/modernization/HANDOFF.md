@@ -41,12 +41,13 @@ environment used so far. State as of 2026-12-11 05:00 UTC.
 | `mod/java-followups` | commons-lang 2.4 → commons-lang3 3.20 / commons-text 1.15; the operator runtime's `log4j.properties` packaged and PE log4j appenders that reload4j can create; 11 unused Eclipse platform jars removed (EMF stays); `sc` no longer fails with CDISP0118E on annotated Java primitive operators (JAXB class loader). OSV: no advisories. See [JAVA-DEPS.md](JAVA-DEPS.md). |
 | `mod/fuzzing` | libFuzzer harnesses (filter and subscription expressions, tuple deserialization, SPL front end) in a small clang fuzz image; corpora with every crash input replayed under ctest in the gcc build and under ASan+UBSan. Fixed a stack overflow in decNumber++ text input, an out-of-bounds write and unchecked sizes reading bounded types from untrusted bytes, undefined filter arithmetic, and more; see [FUZZING.md](FUZZING.md). The `fuzz` workflow can only be dispatched or scheduled from the default branch (`main`), which stays upstream: the corpora replay in `build` and `sanitizers` instead. |
 | `mod/oci-bundles` | `spec.bundle.url: oci://...`: the controller pulls the bundle from an OCI registry (anonymous or `dockerconfigjson` secret, digest-checked, HTTPS unless allow-listed) into the bundle repository; 55 unit tests on a fake registry; e2e-kind scenario with a local registry. See [KUBERNETES.md](KUBERNETES.md). |
+| `mod/pr-scaling` | Width changes of parallel regions on Kubernetes applied one job generation at a time (fixes the job state machine dying on concurrent changes), widths below 1 and width changes of consistent-region jobs refused; `ParallelRegion` status and scale subresources, so `kubectl scale`, HPA and KEDA drive the width; kind e2e `tests/e2e/parallel.sh`; HPA/KEDA examples. See [KUBERNETES.md](KUBERNETES.md). |
 | `mod/runtime-jre` | Runtime image on `openjdk-17-jre-headless`; the PE bootstrap unpacks bundles with `unzip` (falls back to `jar`); the sdk image adds the JDK (`javac` for Java operators, `jar` for bundles). |
 | `mod/join-indent` | `Join_cpp.cgt`: braces for the equality-map inserts (a partitioned equality `Join` compiled with 4 `-Wmisleading-indentation` warnings, now none). |
 | `mod/spl-resource` | `spl-make-resource` finds the XLIFF converter (`icu4j-tools` jar, right class name), the ICU tools on the `PATH` and the XLIFF schemas the install now carries (`ext/etc/xliff`); `make messages-test` (CI) indexes `tests/toolkits/messageset` (English, German) and checks the header, Perl module and ICU bundle. |
 
 Test baselines on the modern toolchain:
-- `make platform-test`: 186 Java tests, 0 failed, 2 skipped (128 before the Kubernetes merge added 3 controller tests, 131 before the OCI bundle tests).
+- `make platform-test`: 195 Java tests, 0 failed, 2 skipped (128 before the Kubernetes merge, 131 before the OCI bundle tests, 186 before the parallel region tests).
 - `make runtime-test`: 47/47 ctest (42 before the fuzzing merge added 5 corpus replays); 46 under the sanitizers.
 
 ## Open branches and the next step for each
@@ -54,7 +55,6 @@ Test baselines on the modern toolchain:
 | Branch | Head | State | Next step |
 |---|---|---|---|
 | `mod/hardening` | | Started: audit of hardening in the binaries (Ubuntu's gcc enables several features by default), explicit flags behind a CMake option, cost measured with the A/B/A gate, `HARDENING.md`. | Agent writes `READY_TO_MERGE`; review, CI, merge. |
-| `mod/pr-scaling` | | Autoscaling of parallel regions (Phase 1): `ParallelRegion` scale and status subresources, width changes one job generation at a time (the job state machine no longer dies on concurrent ones), consistent-region jobs refuse them, kind e2e `tests/e2e/parallel.sh` (CI `e2e-kind`), HPA/KEDA examples. 195 platform tests. | Review, merge. Later: Prometheus/KEDA in an e2e run, region-level metrics in the PE exporter, width changes for jobs with consistent regions. |
 | `mod/eclipse-deps` | `f76a84c` | Old: pins the Eclipse platform bundle ranges for the legacy build. Superseded by the baseline patches. | Nothing. |
 
 
@@ -146,7 +146,7 @@ See [BUILDING.md](BUILDING.md). In short:
   - Publish the builder and runtime images (outward-facing: needs the owner).
   - Bundles: the controller pulls them from OCI registries (merged, see `KUBERNETES.md`); the PEs still fetch them from the in-cluster Redis. Next: PEs pulling from the registry (or an init container), identity tokens and credential helpers, per-registry CAs, the chart's NOTES.txt.
   - OpenTelemetry.
-  - Autoscaling of parallel regions: the scale subresource and its end-to-end test are on `mod/pr-scaling`. Still open: an end-to-end run with Prometheus and an autoscaler on metrics, width changes of jobs with consistent regions (refused for now), keeping the bundle for width changes when the repository restarts.
+  - Autoscaling of parallel regions: merged (scale subresource, e2e). Still open: an end-to-end run with Prometheus and an autoscaler on metrics, width changes of jobs with consistent regions (refused for now), keeping the bundle for width changes when the repository restarts; a controller restart during `Submitting` deletes the job without recreating it; the cause of the pod state machine's NullPointerException on restart (now logged, not fatal); region-level metrics in the PE exporter.
   - The Go controller to replace the Java controller (about 27k lines, 210 files in `com.ibm.streams.controller`).
 - **Phase 2:**
   - Replace the Perl code generator.
