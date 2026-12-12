@@ -10,14 +10,16 @@
 #   runtime  streams-runtime:7.<arch>.<build type>. What runs on Kubernetes:
 #            the instance operator (controller), its bundle repository
 #            (redis-server) and the processing elements, whose bootstrap
-#            fetches the bundle with redis-cli and unpacks it with jar, and
-#            Python 3.12 for Python applications. No compiler. Runs as the
+#            fetches the bundle with redis-cli and unpacks it with unzip, and
+#            Python 3.12 for Python applications. The Java runtime, not the
+#            JDK, and no C++ compiler. Runs as the
 #            streams user (uid 2098, gid 2015), the identity the controller
 #            gives the processing element pods.
 #   sdk      streams-runtime-modern:7.<arch>.<build type>. The runtime plus
-#            g++ with the headers and libraries that sc needs to compile
-#            applications, and the DITA Open Toolkit for spl-make-doc. Runs
-#            as root.
+#            what sc needs to compile applications: g++ with the headers and
+#            libraries of the generated code, and the JDK (javac for Java
+#            operators, jar for bundles); and the DITA Open Toolkit for
+#            spl-make-doc. Runs as root.
 #
 # The build context is prepared by ./prepare (`make build` or
 # `make build-runtime` in this directory), which copies the install tree of
@@ -46,10 +48,12 @@ RUN apt-get update \
 ENV LANG=en_US.UTF-8 \
     LC_ALL=en_US.UTF-8
 
-# Java 17. The JDK rather than the JRE: the processing element bootstrap
-# (streams-k8s-bootstrap) and sc run jar. libjvm.so is in $JAVA_HOME/lib/server.
+# Java 17: the Java runtime, which the controller and the Java operators of
+# processing elements run on; the sdk image adds the JDK. libjvm.so is in
+# $JAVA_HOME/lib/server. unzip unpacks bundles in the processing element
+# bootstrap (streams-k8s-bootstrap).
 RUN apt-get update \
- && apt-get install -y --no-install-recommends openjdk-17-jdk-headless \
+ && apt-get install -y --no-install-recommends openjdk-17-jre-headless unzip \
  && ln -s "$(dirname "$(dirname "$(readlink -f /usr/bin/java)")")" /usr/lib/jvm/java-17 \
  && rm -rf /var/lib/apt/lists/*
 ENV JAVA_HOME=/usr/lib/jvm/java-17
@@ -125,7 +129,7 @@ COPY install /usr/local/streams
 RUN ldconfig
 
 LABEL org.opencontainers.image.title="streams-runtime" \
-      org.opencontainers.image.description="OSStreams runtime for Kubernetes: Ubuntu 24.04, OpenJDK 17" \
+      org.opencontainers.image.description="OSStreams runtime for Kubernetes: Ubuntu 24.04, OpenJDK 17 JRE" \
       org.opencontainers.image.licenses="Apache-2.0"
 
 USER 2098:2015
@@ -152,7 +156,9 @@ RUN apt-get update \
  && rm -rf /var/lib/apt/lists/*
 
 # The compiler toolchain, required for SC, with the headers and link libraries
-# that the generated code uses (see dst-pe-ext.pc and dst-spl-pe-install*.pc).
+# that the generated code uses (see dst-pe-ext.pc and dst-spl-pe-install*.pc),
+# and the JDK: sc compiles Java operators with javac (javax.tools) and
+# spl-bundle-builder runs jar.
 RUN apt-get update \
  && apt-get install -y --no-install-recommends \
         g++ \
@@ -166,6 +172,7 @@ RUN apt-get update \
         libtecla-dev \
         libxerces-c-dev \
         libxml2-dev \
+        openjdk-17-jdk-headless \
         python3-dev \
         zlib1g-dev \
  && rm -rf /var/lib/apt/lists/*
