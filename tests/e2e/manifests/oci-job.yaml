@@ -1,0 +1,15 @@
+# SPDX-License-Identifier: Apache-2.0
+#
+# The Streams job of the OCI end-to-end test (tests/e2e/oci.sh): the bundle of
+# tests/e2e/app, pulled by the controller from the local registry on the kind
+# network, anonymously, by tag. No bundle name: the controller derives one from
+# the reference.
+apiVersion: streams.ibm.com/v1
+kind: Job
+metadata:
+  name: oci
+spec:
+  bundle:
+    url: oci://kind-registry:5000/e2e/app:1.0
+  fusion:
+    manual: 2
