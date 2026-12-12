@@ -41,6 +41,8 @@ declare -A VALUE_SETS=(
          --set repository.persistence.storageClassName=standard
          --set controller.checkpointHostPath=/var/lib/streams/checkpoint
          --set controller.dataHostPath=/var/lib/streams/data
+         --set controller.insecureRegistries[0]=kind-registry:5000
+         --set controller.insecureRegistries[1]=localhost:5001
          --set imagePullSecrets[0]=registry
          --set processingElements.image.tag=7.x86_64.debug"
   [external]="--set serviceAccount.create=false

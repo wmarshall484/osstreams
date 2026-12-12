@@ -39,7 +39,9 @@ rules:
   - apiGroups: [""]
     resources: ["events"]
     verbs: ["get", "create", "update", "patch"]
-  # A job's spec.bundle.secret holds the token to download its bundle.
+  # A job's spec.bundle.secret: the token to download its bundle, or the
+  # credentials (kubernetes.io/dockerconfigjson) of the OCI registry to pull it
+  # from. Only get: the controller reads the one secret a job names.
   - apiGroups: [""]
     resources: ["secrets"]
     verbs: ["get"]
