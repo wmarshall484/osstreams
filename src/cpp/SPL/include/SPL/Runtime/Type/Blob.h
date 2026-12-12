@@ -253,7 +253,9 @@ namespace SPL
                 data += ms32;
                 size -= ms32;
             }
-            buf.addCharSequence((char *)(data), size);
+            if (size != 0) { // an empty blob may have no data: no memcpy from null
+                buf.addCharSequence((char *)(data), size);
+            }
         }
 
         /// Deserialize (binary)
@@ -290,7 +292,9 @@ namespace SPL
                 data += ms32;
                 size -= ms32;
             }
-            buf.addCharSequence((char *)(data), size);
+            if (size != 0) { // an empty blob may have no data: no memcpy from null
+                buf.addCharSequence((char *)(data), size);
+            }
         }
 
         /// Deserialize (binary)
