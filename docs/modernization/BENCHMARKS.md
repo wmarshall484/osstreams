@@ -153,6 +153,19 @@ the XSD on the PE JVM's boot class path (`JAVA_TOOL_OPTIONS=-Xbootclasspath/a:..
 This only affects JVM start-up, never the measured path; `xsd_shim=yes` in the
 metadata records it.
 
+### Known issue: stale code generators after an incremental build
+
+Because the install is mounted read-only, `sc` fails when it finds an operator's
+code generator (`*_h.pm`, `*_cpp.pm` in the install's `toolkits/spl`) older than its
+template or a template it includes, and tries to regenerate it:
+`CDISP9007E ERROR: ... TCPSink_h.pm file cannot be opened for writing`. The build
+rule that generates them (`SplMixedModePreprocessor` in `src/cmake/Generators.cmake`)
+depends only on the template itself, not on the templates it includes
+(`# SPL_CGT_INCLUDE:`), so an incremental build after a change to, say,
+`adapter/Common/SecureConnectionImpl.cgt` leaves `TCPSink_cpp.pm` out of date.
+Benchmark installs built from scratch (`make clean`, or a fresh worktree) do not
+have the problem.
+
 ## Output
 
 `benchmarks/results/<UTC time>-<label>/` (gitignored) by default:
@@ -449,6 +462,148 @@ shifts the runtime's hot code can move these fused benchmarks by several percent
 way. The branch is merged on this evidence. Building the runtime with
 `-falign-functions=64` by default would make such comparisons less sensitive to layout;
 that is a separate change, to be measured on its own.
+
+## Result: hardening flags
+
+`mod/hardening` builds the runtime, and the applications that `sc` compiles, with
+`-D_FORTIFY_SOURCE=3`, `-fstack-protector-strong`, `-fstack-clash-protection`,
+`-fcf-protection=full`, PIE and `-z now` (full RELRO). Until then the build turned
+these defaults of Ubuntu's GCC off explicitly. See [HARDENING.md](HARDENING.md). Each
+install's own `sc` compiles the benchmark applications, so B is a hardened runtime
+running hardened operators.
+
+Same-boot A/B/A on 2026-12-12, pinned to CPUs 1-3, 5 runs per install: A =
+`modernization` at `df1b62a`, B = the branch at `6b94a6f` (the same C++ sources with
+hardening on), A2 = A again. Both installs were built from scratch, in worktrees with
+paths of the same length. Gated metrics, deltas against A; "B vs A, A2" is B against
+the mean of A and A2. Raw results: [A](benchmark-results/20261212-hardening-ab-base.json),
+[B](benchmark-results/20261212-hardening-ab-hardened.json),
+[A2](benchmark-results/20261212-hardening-ab-base-2.json).
+
+| benchmark | metric | A median | B (hardened) | B delta | A2 delta (drift) | B vs A, A2 | B runs worse than A and A2 |
+|---|---|---:|---:|---:|---:|---:|---:|
+| fused_pipeline | throughput | 8.882 M/s | 9.241 M/s | +4.0% | -0.5% | +4.3% | 0/5 |
+| fused_pipeline_nofacade | throughput | 10.940 M/s | 11.517 M/s | +5.3% | -0.7% | +5.6% | 0/5 |
+| fused_pipeline_strings | throughput | 4.229 M/s | 4.393 M/s | +3.9% | -0.2% | +4.0% | 0/5 |
+| threaded_port | throughput | 5.613 M/s | 5.169 M/s | -7.9% | +14.4% | -14.1% | 3/5 |
+| threaded_dynamic | throughput | 2.006 M/s | 1.745 M/s | -13.0% | +5.4% | -15.3% | 4/5 |
+| windowed_aggregate | throughput | 4.749 M/s | 4.692 M/s | -1.2% | -3.6% | +0.6% | 0/5 |
+| latency_fused | p90 | 243 ns | 260 ns | +7.0% | +6.6% | +3.6% | 3/5 |
+| latency_threaded | p99 | 38.2 us | 50.0 us | +31.1% | -4.0% | +33.8% | 3/5 |
+| tcp_hop | throughput | 8.248 M/s | 8.023 M/s | -2.7% | -0.6% | -2.4% | 4/5 |
+| latency_tcp | p90 | 21.7 us | 23.3 us | +7.6% | -2.4% | +8.9% | 4/5 |
+
+`compare.py` passes B against A (limits 6.8-38.1%). The threaded and TCP benchmarks
+scattered (CV 12-22% for the threaded ones), so they were measured again with 10 runs
+per install, once A/B/A and once in the reverse order (hardened, base, hardened).
+"Hardened vs base" compares the hardened median with the mean of the two base medians
+(A/B/A) or the mean of the two hardened medians with the base median (B/A/B); the last
+column averages it over the three runs. Raw results: A/B/A
+[A](benchmark-results/20261212-hardening-thr-ab-base.json),
+[B](benchmark-results/20261212-hardening-thr-ab-hardened.json),
+[A2](benchmark-results/20261212-hardening-thr-ab-base-2.json); B/A/B
+[hardened](benchmark-results/20261212-hardening-thr-rev-ab-hardened.json),
+[base](benchmark-results/20261212-hardening-thr-rev-ab-base.json),
+[hardened](benchmark-results/20261212-hardening-thr-rev-ab-hardened-2.json).
+
+| benchmark | metric | A/B/A: base / hardened / base | hardened vs base | B/A/B: hardened / base / hardened | hardened vs base | mean of the 3 runs |
+|---|---|---|---:|---|---:|---:|
+| threaded_port | throughput | 4.964 / 5.200 / 4.928 M/s | +5.1% | 5.142 / 5.155 / 6.099 M/s | +9.0% | +0.0% |
+| threaded_dynamic | throughput | 1.772 / 1.980 / 1.868 M/s | +8.8% | 1.950 / 2.087 / 2.419 M/s | +4.7% | -0.6% |
+| latency_threaded | p99 | 40.4 / 36.5 / 36.7 us | -5.4% | 35.1 / 49.1 / 40.4 us | -23.2% | +1.7% |
+| tcp_hop | throughput | 8.159 / 8.230 / 8.577 M/s | -1.6% | 8.512 / 8.349 / 8.190 M/s | +0.0% | -1.3% |
+| latency_tcp | p90 | 20.8 / 20.2 / 20.2 us | -1.2% | 20.8 / 22.6 / 23.5 us | -1.9% | +1.9% |
+
+- **Threaded benchmarks: no measurable cost.** The losses of the first run turned
+  into gains in the second and third. Across all eight runs of the hardened install
+  in this boot (including the opt-in gates below), `threaded_dynamic` ranged from 1.71
+  to 2.42 M/s and the base install from 1.77 to 2.11 M/s. `latency_threaded` p99 was
+  worse for whichever install ran in the middle in two of the three runs.
+- **TCP: at most about 2%.** `tcp_hop` was 2.4%, 1.6% and 0.0% slower with hardening,
+  well inside the 5% threshold; `latency_tcp` p90 moved within its noise.
+- **Fused benchmarks: 4-6% faster as built, up to 4.5% slower with the code layout
+  held fixed.** The hardened runtime executes more instructions per tuple, not fewer.
+  Cachegrind, run as in the auto_ptr/Boost section (native PE, two tuple counts; the
+  JVM's functions, `memcpy` and `memset` excluded), counts 1224 instead of 1139
+  instructions per tuple in the runtime and operator functions of `fused_pipeline`
+  (+7.4%), and 2951 instead of 2861 in `fused_pipeline_strings` (+3.1%). The added
+  instructions are the stack protector's canary check (3 instructions on entry, 3 on
+  return) and CET's `endbr64` in the functions every tuple passes through:
+  `Operator::submit`, `PortSignal::submit`, `OperatorMetricsImpl::updateReceiveCounters`,
+  `OperatorTracker::setCurrentOperator` and `resetCurrentOperator`. No fortified
+  (`__*_chk`) function is on the per-tuple path. So the gain is code placement. With
+  both runtimes built `-falign-functions=64 -falign-loops=32` (as in the auto_ptr/Boost
+  section; same day, 7 runs per install), the cost of the extra instructions shows:
+
+| benchmark | metric | A median (aligned) | B (hardened, aligned) | B delta | A2 delta (drift) | B vs A, A2 | B runs worse than A and A2 |
+|---|---|---:|---:|---:|---:|---:|---:|
+| fused_pipeline | throughput | 9.398 M/s | 9.023 M/s | -4.0% | +1.0% | -4.5% | 7/7 |
+| fused_pipeline_nofacade | throughput | 11.527 M/s | 11.386 M/s | -1.2% | +0.8% | -1.6% | 5/7 |
+| fused_pipeline_strings | throughput | 4.336 M/s | 4.346 M/s | +0.2% | +1.6% | -0.6% | 3/7 |
+| windowed_aggregate | throughput | 4.469 M/s | 4.643 M/s | +3.9% | -0.6% | +4.2% | 1/7 |
+| latency_fused | p90 | 231 ns | 213 ns | -7.8% | -2.6% | -6.6% | 1/7 |
+
+  Raw results: [A](benchmark-results/20261212-hardening-aligned-ab-base.json),
+  [B](benchmark-results/20261212-hardening-aligned-ab-hardened.json),
+  [A2](benchmark-results/20261212-hardening-aligned-ab-base-2.json).
+  `fused_pipeline`, the benchmark with the least work per operator, pays about 4.5%,
+  in every run; the others pay 0-1.6%. That is below the 5% threshold, and the
+  shipped (unaligned) build measures faster than before.
+
+**Verdict: pass.** As built, no gated metric is consistently worse by more than the
+drift. With the layout held fixed, the flags cost up to 4.5% on `fused_pipeline` and
+less elsewhere: the stack protector and CET instructions in the per-tuple runtime
+functions. The flags are on by default; `HARDENING=OFF` remains for anyone who wants
+those percent back. A cheaper hot path is possible without giving up the flags:
+`updateReceiveCounters` gets a canary and a 648-byte stack frame probably only because
+of the trace statement (`APPTRC`, which builds a `std::stringstream`) in one of its
+punctuation branches; moving such cold code out of the per-tuple functions would take
+the canary off the hot path. That is a separate, measured change.
+
+### Opt-in flags
+
+The two flags that are not on by default were measured the same way against the
+hardened install (A and A2 = hardened, B = hardened plus the flag), same boot, 5 runs
+per install. Raw results: `_GLIBCXX_ASSERTIONS`
+[A](benchmark-results/20261212-hardening-asrt-ab-hardened.json),
+[B](benchmark-results/20261212-hardening-asrt-ab-asrt.json),
+[A2](benchmark-results/20261212-hardening-asrt-ab-hardened-2.json);
+`-ftrivial-auto-var-init=zero`
+[A](benchmark-results/20261212-hardening-zero-ab-hardened.json),
+[B](benchmark-results/20261212-hardening-zero-ab-zero.json),
+[A2](benchmark-results/20261212-hardening-zero-ab-hardened-2.json). (The metadata of
+the hardened side says `ce998d0`, the branch head at the time; the install was built
+from `6b94a6f`, and the merge in between changed only Java code. The runtime library
+hash is the same in all runs of the hardened install.)
+
+| benchmark | `_GLIBCXX_ASSERTIONS` vs A, A2 | B runs worse than A and A2 | `auto-var-init=zero` vs A, A2 | B runs worse than A and A2 |
+|---|---:|---:|---:|---:|
+| fused_pipeline | -6.8% | 5/5 | -2.5% | 5/5 |
+| fused_pipeline_nofacade | **-8.0%** (limit 5.9%) | 5/5 | -4.2% | 5/5 |
+| fused_pipeline_strings | -1.8% | 5/5 | -4.5% | 5/5 |
+| threaded_port | -14.5% | 4/5 | -10.4% | 3/5 |
+| threaded_dynamic | +1.2% | 1/5 | +13.0% | 0/5 |
+| windowed_aggregate | -0.4% | 1/5 | -0.5% | 2/5 |
+| latency_fused (p90) | -1.2% | 1/5 | +0.0% | 2/5 |
+| latency_threaded (p99) | -15.1% | 0/5 | -29.6% | 1/5 |
+| tcp_hop | -0.3% | 1/5 | +4.1% | 0/5 |
+| latency_tcp (p90) | +2.2% | 3/5 | +5.3% | 3/5 |
+
+(For latency a positive number is worse.)
+
+- `_GLIBCXX_ASSERTIONS` **fails** the gate: `fused_pipeline_nofacade` 8.2% below A
+  (`compare.py`: REGRESSION), `fused_pipeline` 6.7% below, both in every run. The
+  assertions add a check to every `std::vector::operator[]` and similar call, and the
+  runtime's submit path (`submit_[port]` in `OperatorImpl::submitCommon`) and the
+  generated operators make such calls for every tuple; which checks cost the most was
+  not measured. It stays opt-in.
+- `-ftrivial-auto-var-init=zero` passes `compare.py` but costs 2.5-4.5% on the three
+  fused benchmarks, consistently (every run below both A and A2). The project does not
+  pay a consistent hot-path cost for a mitigation the other flags do not need; it stays
+  opt-in.
+- In these runs the hardened install against itself (A2 against A) drifted by -15% on
+  `threaded_port` and `threaded_dynamic` and by +41% on `latency_threaded` p99, the
+  same scatter as above.
 
 ## Noise and how to get trustworthy numbers
 

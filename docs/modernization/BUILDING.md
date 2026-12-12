@@ -82,6 +82,8 @@ environment.
 | `AS_UID`, `AS_GID` | your uid and gid | Identity the build runs as in the container. With uid 0 the build runs directly as root. |
 | `M2_DIR` | `~/.m2` | Host Maven directory mounted into the container (repository cache and `settings.xml`). |
 | `CMD` | empty | Command line for `make shell`. It reaches the container shell unchanged, so `$VAR` refers to the container's environment. |
+| `HARDENING` | `ON` | Hardening flags for the runtime and for the applications `sc` compiles; `OFF` builds as Streams 6 did. See [HARDENING.md](HARDENING.md). |
+| `CMAKE_ARGS` | empty | Extra CMake arguments for the runtime, e.g. `CMAKE_ARGS=-DHARDENING_GLIBCXX_ASSERTIONS=ON`. |
 
 Inside the container `DOCKER=1` selects the in-container targets and
 `SOURCE_PATH` (required by the Maven build) points at the source tree. To use
@@ -93,9 +95,11 @@ docker run --rm -e DOCKER=1 -e SOURCE_PATH="$PWD" -v "$PWD:$PWD" -w "$PWD" \
   make BUILD_TYPE=Release platform runtime
 ```
 
-`make -C src` accepts `CMAKE_ARGS` for the CMake configure step, for example
-`CMAKE_ARGS=-DWARNINGS_AS_ERRORS=OFF` to build past new compiler warnings
-(the default, `ON`, compiles the runtime with `-Werror`).
+`make runtime` (and `make -C src`) accept `CMAKE_ARGS` for the CMake configure
+step, for example `CMAKE_ARGS=-DWARNINGS_AS_ERRORS=OFF` to build past new
+compiler warnings (the default, `ON`, compiles the runtime with `-Werror`).
+`HARDENING=OFF` builds the runtime, and the applications `sc` compiles,
+without hardening flags; see [HARDENING.md](HARDENING.md).
 
 ## Running non-interactively
 
@@ -159,9 +163,9 @@ Everything is generated under `build/` at the top of the tree:
 ## Compiling applications
 
 `sc` compiles the C++ it generates as C++17 (`-std=gnu++17`), with `-O3
--DNDEBUG` for optimized builds as before, and with Ubuntu's default hardening
-(`_FORTIFY_SOURCE`, stack protector, stack clash protection, CET) turned off,
-as the legacy toolchain generated it. A toolkit with C++ code that is not
+-DNDEBUG` for optimized builds as before, and with the hardening flags the
+runtime was built with (`_FORTIFY_SOURCE`, stack protector, stack clash
+protection, CET, full RELRO; see [HARDENING.md](HARDENING.md)). A toolkit with C++ code that is not
 C++17 compatible (for example `std::tr1` or `register`) has to be ported; see
 [PORT.md](PORT.md). In the builder:
 
