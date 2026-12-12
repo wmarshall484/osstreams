@@ -67,10 +67,16 @@ namespace SPL
         /// Destructor
         virtual ~BaseWindow();
 
-        /// @brief Returns the operator associated with the window.
-        /// @throw SPLRuntimeInvalidOperationException if no operator is registered
-        /// with the window
+        /// @brief Returns the operator associated with the window, or
+        /// noOperator() if the window is not associated with an operator.
         Operator & getOperator() const;
+
+        /// @brief Returns the placeholder that stands for "no operator".
+        ///
+        /// A window constructed with it is not registered with an operator
+        /// (unit tests do this). It is not an operator object: do not call
+        /// anything on it.
+        static Operator & noOperator();
 
         /// @brief Returns the port index of the operator associated with the
         /// window, or std::numeric_limits<uint32_t>::max() if the window is

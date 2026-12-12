@@ -156,9 +156,10 @@ ones (`-Wno-deprecated-declarations`, `-Wno-ignored-qualifiers`,
 `-Wno-dangling-reference` (gcc 13+), and the three per-file exceptions above.
 Generated applications are compiled with `-Wall` without `-Werror`, as before;
 the smoke application, the hash check and the benchmarks compile without
-warnings. The code that `TCPSink` generates was re-indented for
-`-Wmisleading-indentation`; other operator templates were not compiled in all
-their variants, so applications may still see a few such warnings.
+warnings. The code that `TCPSink` and `Join` (equality match with partitions)
+generate was re-indented for `-Wmisleading-indentation`; other operator
+templates were not compiled in all their variants, so applications may still
+see a few such warnings.
 
 ## Verification
 
@@ -233,8 +234,8 @@ mounted directory) and the hash check pass.
   in `GenerateSourceReadLoop.cgt` and the Boost bind placeholders.
 - **Possible bugs kept as they behaved**: the `ExpressionTypeFinder`
   fall-through, `canCast()` for `int8`, the `Directory::rmdir()` argument, and
-  what `AutoErrorTrap` was meant to do. `reverse()` of an empty `list` or
-  `blist` reads before the start of the list (`size() - 1` wraps).
+  what `AutoErrorTrap` was meant to do. (`reverse()` of an empty `list` or
+  `blist`, which read before the start of the list, has since been fixed.)
 - **`-Wdangling-reference`**: turn it back on with gcc 14, which has fewer
   false positives.
 - **Runtime image**: `streams-runtime-modern` has no `kubectl`, unlike the

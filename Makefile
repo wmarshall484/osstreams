@@ -41,6 +41,8 @@ IMAGE_BUILD = $(shell echo "$(BUILD_TYPE)" | tr '[:upper:]' '[:lower:]')
 #                   the source tree stay owned by the caller; uid 0 runs the
 #                   command directly as root instead.
 #  M2_DIR           host Maven cache shared with the container.
+#  SANITIZE         GCC sanitizers for the runtime build, e.g. address,undefined
+#                   (see docs/modernization/SANITIZERS.md).
 #  CMD              shell command line run by the `shell` target.
 #
 MODERN_BUILDER_IMAGE := $(DOCKER_REGISTRY)/$(DOCKER_NAMESPACE)/streams-builder-modern:7.$(shell uname -m)
@@ -65,6 +67,9 @@ endif
 BUILD_ARGS := BUILD_TYPE=$(BUILD_TYPE)
 ifneq ($(origin NPROC),file)
 BUILD_ARGS += NPROC=$(NPROC)
+endif
+ifneq ($(SANITIZE),)
+BUILD_ARGS += SANITIZE=$(SANITIZE)
 endif
 
 # Quote $(1) as a single shell word.
@@ -91,7 +96,7 @@ in_builder = docker run --rm $(DOCKER_TTY) \
 	$(BUILDER_IMAGE) $(BUILDER_ENTRY) $(call shell_quote,$(1))
 
 BUILDER_TARGETS := platform platform-test runtime runtime-doc runtime-test format lint \
-	python-toolkit python-test
+	python-toolkit python-test messages-test
 
 .PHONY: all info prepare builder builder-legacy $(BUILDER_TARGETS) shell \
 	interactive clean test image
@@ -140,7 +145,7 @@ platform-test:
 	@mvn -ntp -T ${NPROC} -DskipTests=false -Dassembly.skipAssembly=true package
 
 runtime:
-	@make -C src -f Makefile NPROC=$(NPROC) BUILD_TYPE=$(BUILD_TYPE)
+	@make -C src -f Makefile NPROC=$(NPROC) BUILD_TYPE=$(BUILD_TYPE) SANITIZE=$(SANITIZE)
 
 runtime-doc:
 	@make -C src -f Makefile NPROC=$(NPROC) BUILD_TYPE=$(BUILD_TYPE) doc
@@ -161,6 +166,9 @@ python-toolkit:
 
 python-test:
 	@STREAMS_INSTALL=$(shell tools/build-info --installdir) contrib/streamsx.topology/tests/standalone.sh
+
+messages-test:
+	@STREAMS_INSTALL=$(shell tools/build-info --installdir) tests/toolkits/messageset/test.sh
 
 shell:
 	@bash -c $(call shell_quote,$(or $(value CMD),bash))
