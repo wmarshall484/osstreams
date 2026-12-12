@@ -1,0 +1,94 @@
+{{- /* SPDX-License-Identifier: Apache-2.0 */ -}}
+{{- if .Values.rbac.create }}
+# What the controller (and the consistent region operators it starts) does in
+# its namespace: it watches and writes the Streams resources, and creates the
+# pods, services, config maps and deployments of the jobs.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: {{ include "osstreams.fullname" . }}
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "osstreams.labels" . | nindent 4 }}
+rules:
+  - apiGroups: ["streams.ibm.com"]
+    resources:
+      - streamsjobs
+      - streamspes
+      - streamshostpools
+      - streamsimports
+      - streamsexports
+      - streamscrs
+      - streamscros
+      - streamsprs
+    verbs: ["get", "list", "watch", "create", "update", "patch", "delete"]
+  # Owner references with blockOwnerDeletion need this where the
+  # OwnerReferencesPermissionEnforcement admission plugin is on.
+  - apiGroups: ["streams.ibm.com"]
+    resources:
+      - streamsjobs/finalizers
+      - streamspes/finalizers
+      - streamscros/finalizers
+    verbs: ["update"]
+  - apiGroups: [""]
+    resources: ["pods", "services", "configmaps"]
+    verbs: ["get", "list", "watch", "create", "update", "patch", "delete"]
+  - apiGroups: ["apps"]
+    resources: ["deployments"]
+    verbs: ["get", "list", "watch", "create", "update", "patch", "delete"]
+  - apiGroups: [""]
+    resources: ["events"]
+    verbs: ["get", "create", "update", "patch"]
+  # A job's spec.bundle.secret holds the token to download its bundle.
+  - apiGroups: [""]
+    resources: ["secrets"]
+    verbs: ["get"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: {{ include "osstreams.fullname" . }}
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "osstreams.labels" . | nindent 4 }}
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: {{ include "osstreams.fullname" . }}
+subjects:
+  - kind: ServiceAccount
+    name: {{ include "osstreams.serviceAccountName" . }}
+    namespace: {{ .Release.Namespace }}
+---
+# Cluster-scoped reads: the controller looks the Streams CRDs up at start, and
+# lists the nodes to size automatic fusion and to place PEs on hosts named by
+# address.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: {{ include "osstreams.clusterName" . }}
+  labels:
+    {{- include "osstreams.labels" . | nindent 4 }}
+rules:
+  - apiGroups: ["apiextensions.k8s.io"]
+    resources: ["customresourcedefinitions"]
+    verbs: ["get", "list"]
+  - apiGroups: [""]
+    resources: ["nodes"]
+    verbs: ["get", "list"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  name: {{ include "osstreams.clusterName" . }}
+  labels:
+    {{- include "osstreams.labels" . | nindent 4 }}
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: {{ include "osstreams.clusterName" . }}
+subjects:
+  - kind: ServiceAccount
+    name: {{ include "osstreams.serviceAccountName" . }}
+    namespace: {{ .Release.Namespace }}
+{{- end }}

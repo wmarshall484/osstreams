@@ -54,14 +54,16 @@ you, so files in `build/` stay owned by your user.
 | `platform-test` | Runs the Maven unit tests. Tests use the install tree, so build the runtime first. |
 | `runtime-test` | Runs the C++ tests (`ninja test`, i.e. CTest) in `build/objects`. |
 | `runtime-doc` | Generates the SPL and C++ API documentation. |
+| `python-toolkit` | Builds the Python application toolkit (`contrib/streamsx.topology`) into the install tree, `toolkits/com.ibm.streamsx.topology`; needs `runtime` first. See [PYTHON.md](PYTHON.md). |
+| `python-test` | Compiles the sample Python application into a bundle and runs it standalone, checking its output; needs `python-toolkit`. |
 | `format`, `lint` | clang-format and clang-tidy over the C++ sources (`format` rewrites files). |
 | `shell CMD='...'` | Runs a shell command line in the builder, from the source tree, e.g. `make shell CMD='gcc --version && mvn -v'`. Without `CMD`, opens a shell. |
 | `interactive` | Opens a shell in the builder. |
 | `clean` | Removes `build/`. |
 | `builder` | Builds the builder image locally (`make -C docker builder-modern`). |
 | `builder-legacy` | Builds the legacy builder image and its package images, and **pushes** them to `DOCKER_REGISTRY/DOCKER_NAMESPACE`. |
-| `runtime-modern-image-build`, `runtime-modern-image-push` | Build (locally) and push the runtime image `streams-runtime-modern:7.<arch>.<build type>` from the install tree of the last `make runtime`; see below. |
-| `runtime-image-build`, `runtime-image-push`, `runtime-manifest-*` | Build and publish the legacy runtime image (`streams-runtime:6`), for a legacy build. |
+| `runtime-image-build`, `runtime-image-push` | Build (locally) and push the Kubernetes runtime image `streams-runtime:7.<arch>.<build type>` (controller and processing elements, no compiler, non-root) from the install tree of the last `make runtime`; see [KUBERNETES.md](KUBERNETES.md). `runtime-manifest-*` make the multi-architecture `streams-runtime:7.<build type>`. |
+| `runtime-modern-image-build`, `runtime-modern-image-push` | Build (locally) and push the runtime image with the SPL compiler, `streams-runtime-modern:7.<arch>.<build type>`, from the install tree of the last `make runtime`; see below. |
 
 ## Variables
 
@@ -187,7 +189,11 @@ docker run --rm -v /path/to/app:/app -w /app \
 
 The image runs as root; `/app/output` is then owned by root on the host.
 
-Unlike the legacy runtime image, it does not include `kubectl`.
+The same Dockerfile (target `runtime`) makes the leaner `streams-runtime`
+image that Kubernetes runs (`make runtime-image-build`); see
+[KUBERNETES.md](KUBERNETES.md). Unlike the legacy runtime image, neither
+includes `kubectl`, which nothing in the runtime uses. The legacy runtime
+image is `make -C docker runtime`.
 
 ## Continuous integration
 

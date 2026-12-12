@@ -1,0 +1,127 @@
+#!/usr/bin/env bash
+# SPDX-License-Identifier: Apache-2.0
+#
+# Lints the osstreams Helm chart and validates what it renders, with several
+# value sets, against the Kubernetes JSON schemas of the oldest supported and
+# a current Kubernetes version (kubeconform, strict). Custom resources are
+# checked against schemas generated from the chart's CRDs, and the
+# ServiceMonitor against the Prometheus Operator's.
+#
+# Usage: tests/helm/validate.sh
+#
+# Needs helm, kubeconform and python3 with PyYAML on PATH (or HELM,
+# KUBECONFORM, PYTHON). The schemas are downloaded from GitHub
+# (raw.githubusercontent.com) and cached in $CACHE_DIR.
+#
+#   K8S_VERSIONS  Kubernetes versions to validate against (default: "1.29.0 1.37.0")
+#   CACHE_DIR     schema cache (default: build/helm-validate/cache)
+#
+
+set -euo pipefail
+
+ROOT=$(cd "$(dirname "$0")/../.." && pwd)
+CHART=$ROOT/deploy/helm/osstreams
+HELM=${HELM:-helm}
+KUBECONFORM=${KUBECONFORM:-kubeconform}
+PYTHON=${PYTHON:-python3}
+K8S_VERSIONS=${K8S_VERSIONS:-1.29.0 1.37.0}
+OUT=${OUT:-$ROOT/build/helm-validate}
+CACHE_DIR=${CACHE_DIR:-$OUT/cache}
+
+rm -rf "$OUT/rendered" "$OUT/schemas"
+mkdir -p "$OUT/rendered" "$OUT/schemas" "$CACHE_DIR"
+
+# Value sets: the defaults, and every optional part turned on.
+declare -A VALUE_SETS=(
+  [default]=""
+  [all]="--set metrics.serviceMonitor.enabled=true
+         --set metrics.grafanaDashboards.enabled=true
+         --set networkPolicy.enabled=true
+         --set repository.persistence.enabled=true
+         --set repository.persistence.storageClassName=standard
+         --set controller.checkpointHostPath=/var/lib/streams/checkpoint
+         --set controller.dataHostPath=/var/lib/streams/data
+         --set imagePullSecrets[0]=registry
+         --set processingElements.image.tag=7.x86_64.debug"
+  [external]="--set serviceAccount.create=false
+              --set serviceAccount.name=streams
+              --set rbac.create=false
+              --set repository.persistence.enabled=true
+              --set repository.persistence.existingClaim=bundles"
+)
+
+echo "== helm lint"
+for set in "${!VALUE_SETS[@]}"; do
+  # shellcheck disable=SC2086
+  "$HELM" lint --strict "$CHART" ${VALUE_SETS[$set]}
+done
+
+# The published Kubernetes JSON schemas have no CustomResourceDefinition (the
+# API server's apiextensions part serves it): check the CRDs here, and
+# generate the schemas of their custom resources. The end-to-end test
+# (tests/e2e/kind.sh) installs them on a real API server.
+echo "== CRDs, and schemas of the chart's custom resources"
+"$PYTHON" - "$CHART/crds" "$OUT/schemas" <<'PY'
+import json, os, sys, yaml
+
+crds, out = sys.argv[1], sys.argv[2]
+for name in sorted(os.listdir(crds)):
+    with open(os.path.join(crds, name)) as f:
+        crd = yaml.safe_load(f)
+    where = "%s: " % name
+    assert crd["apiVersion"] == "apiextensions.k8s.io/v1", where + crd["apiVersion"]
+    assert crd["kind"] == "CustomResourceDefinition", where + crd["kind"]
+    spec = crd["spec"]
+    names = spec["names"]
+    assert crd["metadata"]["name"] == "%s.%s" % (names["plural"], spec["group"]), where + "name"
+    assert spec["scope"] in ("Namespaced", "Cluster"), where + "scope"
+    assert sum(1 for v in spec["versions"] if v.get("storage")) == 1, where + "storage versions"
+    for version in spec["versions"]:
+        assert version["schema"]["openAPIV3Schema"]["type"] == "object", where + "schema"
+    for version in spec["versions"]:
+        schema = dict(version["schema"]["openAPIV3Schema"])
+        props = dict(schema.get("properties", {}))
+        props.setdefault("apiVersion", {"type": "string"})
+        props.setdefault("kind", {"type": "string"})
+        props.setdefault("metadata", {"type": "object"})
+        schema["properties"] = props
+        path = os.path.join(out, spec["group"])
+        os.makedirs(path, exist_ok=True)
+        fn = "%s_%s.json" % (spec["names"]["kind"].lower(), version["name"])
+        with open(os.path.join(path, fn), "w") as f:
+            json.dump(schema, f, indent=2)
+        print("  %s/%s" % (spec["group"], fn))
+PY
+
+LOCATIONS=(
+  -skip CustomResourceDefinition
+  -schema-location default
+  -schema-location "$OUT/schemas/{{.Group}}/{{.ResourceKind}}_{{.ResourceAPIVersion}}.json"
+  -schema-location "https://raw.githubusercontent.com/datreeio/CRDs-catalog/main/{{.Group}}/{{.ResourceKind}}_{{.ResourceAPIVersion}}.json"
+)
+
+for version in $K8S_VERSIONS; do
+  echo "== Kubernetes $version"
+  for set in "${!VALUE_SETS[@]}"; do
+    file=$OUT/rendered/$set-$version.yaml
+    # shellcheck disable=SC2086
+    "$HELM" template osstreams "$CHART" --namespace streams --include-crds \
+      --kube-version "$version" ${VALUE_SETS[$set]} > "$file"
+    echo "-- $set: $(grep -c '^kind:' "$file") objects"
+    "$KUBECONFORM" -strict -summary -cache "$CACHE_DIR" \
+      -kubernetes-version "$version" "${LOCATIONS[@]}" "$file"
+  done
+  echo "-- examples"
+  "$KUBECONFORM" -strict -summary -cache "$CACHE_DIR" \
+    -kubernetes-version "$version" "${LOCATIONS[@]}" \
+    "$ROOT/deploy/examples" "$ROOT/tests/e2e/manifests"
+done
+
+# The chart must not render anything that a supported Kubernetes no longer
+# serves (kubeconform would also reject these, this names them).
+if grep -h '^apiVersion:' "$OUT"/rendered/*.yaml | grep -E 'v1beta1|v1alpha1'; then
+  echo "beta or alpha API versions in the rendered chart" >&2
+  exit 1
+fi
+
+echo "OK"

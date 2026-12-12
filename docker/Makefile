@@ -39,7 +39,8 @@ all:
 	@echo " - runtime: streams-runtime image to run Streams"
 	@echo " - builder-modern: streams-builder-modern image (Ubuntu 24.04 toolchain)"
 	@echo " - builder-modern-test: smoke-test the streams-builder-modern image"
-	@echo " - runtime-modern: streams-runtime-modern image (needs a modern build)"
+	@echo " - runtime-modern: streams-runtime-modern image, runtime and sc (needs a modern build)"
+	@echo " - runtime-k8s: streams-runtime image, Kubernetes runtime (needs a modern build)"
 
 base: \
 	antlr3c-pkg \
@@ -79,13 +80,25 @@ builder-modern builder-modern-test builder-modern-push: builder-modern%:
 		NPROC=$(NPROC) \
 		$(if $*,$(patsubst -%,%,$*),build)
 
-# Runtime image of the modern toolchain: the install tree of a modern build
+# Runtime images of the modern toolchain: the install tree of a modern build
 # (make runtime with the default builder image) on Ubuntu 24.04. Build the
-# runtime first; the image is built locally and only pushed on request.
+# runtime first; the images are built locally and only pushed on request.
+#
+#  runtime-modern  streams-runtime-modern: the runtime and sc
+#  runtime-k8s     streams-runtime: what the Kubernetes controller and the
+#                  processing elements run (no compiler, non-root)
 #
 runtime-modern: runtime-modern-img-build
 
 runtime-modern-push: runtime-modern-img-push
+
+runtime-k8s runtime-k8s-push: runtime-k8s%:
+	@$(MAKE) --no-print-directory -C images/runtime-modern \
+		DOCKER_ARCH=$(DOCKER_ARCH) \
+		DOCKER_NAMESPACE=$(DOCKER_NAMESPACE) \
+		DOCKER_REGISTRY=$(DOCKER_REGISTRY) \
+		BUILD_TYPE=$(BUILD_TYPE) \
+		$(if $*,push-runtime,build-runtime)
 
 # Build/push dependencies
 #

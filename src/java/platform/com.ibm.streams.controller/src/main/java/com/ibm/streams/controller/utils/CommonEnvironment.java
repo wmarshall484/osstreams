@@ -42,6 +42,42 @@ public abstract class CommonEnvironment {
     return Optional.ofNullable(System.getenv("STREAMS_LOG_LEVEL")).orElse("INFO");
   }
 
+  private static Optional<String> getNonEmptyEnv(String name) {
+    return Optional.ofNullable(System.getenv(name)).filter(v -> !v.isEmpty());
+  }
+
+  /*
+   * Image of the processing element and consistent region operator pods for a build type, unless
+   * a job names its own. STREAMS_RUNTIME_IMAGE names it in full; otherwise it is
+   * DOCKER_REGISTRY/DOCKER_NAMESPACE/streams-runtime:7.<build type>, the runtime image of the
+   * modern toolchain (docker/images/runtime-modern).
+   */
+  public String getRuntimeImage(String buildType) {
+    return getNonEmptyEnv("STREAMS_RUNTIME_IMAGE")
+        .orElseGet(
+            () ->
+                String.format(
+                    "%s/%s/streams-runtime:7.%s",
+                    getRegistry(), getRegistryNameSpace(), buildType.toLowerCase()));
+  }
+
+  /*
+   * Pull policy of the processing element and consistent region operator pods when the job sets
+   * none: STREAMS_IMAGE_PULL_POLICY, by default IfNotPresent.
+   */
+  public String getImagePullPolicy() {
+    return getNonEmptyEnv("STREAMS_IMAGE_PULL_POLICY").orElse("IfNotPresent");
+  }
+
+  /*
+   * Service account of the consistent region operator pods, which use the Kubernetes API:
+   * STREAMS_SERVICE_ACCOUNT, usually the controller's own. Unset, they run as the namespace's
+   * default service account.
+   */
+  public Optional<String> getServiceAccountName() {
+    return getNonEmptyEnv("STREAMS_SERVICE_ACCOUNT");
+  }
+
   public abstract Optional<String> getCheckpointPath();
 
   public abstract Optional<String> getDataPath();

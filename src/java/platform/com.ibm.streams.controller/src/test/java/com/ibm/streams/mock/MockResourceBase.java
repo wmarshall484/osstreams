@@ -28,7 +28,7 @@ public class MockResourceBase extends ExternalResource {
   public static final String PACKAGE_PATH = PLATFORM_PATH + "com.ibm.streams.controller/";
 
   public static final String APPS_PATH = PACKAGE_PATH + "src/test/resources/apps/";
-  public static final String CRDS_PATH = PACKAGE_PATH + "crds/";
+  public static final String CRDS_PATH = SOURCE_PATH + "/deploy/helm/osstreams/crds/";
   public static final String TESTCASES_PATH = PACKAGE_PATH + "src/test/resources/testcases/";
 
   public static final String KUBE_NAMESPACE = "test";

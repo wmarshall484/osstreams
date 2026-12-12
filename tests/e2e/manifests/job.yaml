@@ -1,0 +1,13 @@
+# SPDX-License-Identifier: Apache-2.0
+#
+# The Streams job of the end-to-end test: the bundle that tests/e2e/kind.sh
+# put in the repository, in two processing elements.
+apiVersion: streams.ibm.com/v1
+kind: Job
+metadata:
+  name: e2e
+spec:
+  bundle:
+    name: e2e.Main.sab
+  fusion:
+    manual: 2

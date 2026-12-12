@@ -30,11 +30,15 @@ LATENCY_METRICS = {
     "max_ns": ("ns", "lower", False, False),
     "mean_ns": ("ns", "lower", False, False),
 }
-# Per-benchmark changes to which metrics are gated. The fused latency path takes
-# about 120 ns, so its p99 is set by OS scheduling noise (659 ns to 67 us across
-# runs of the same install, CV 141%), not by the runtime: gate its p90 instead.
+# Per-benchmark changes to which metrics are gated. Where p99 is set by OS
+# scheduling noise rather than by the runtime, gate p90 instead:
+# - latency_fused: the path takes about 120 ns; p99 ranged from 659 ns to 67 us
+#   across runs of the same install (CV 141%).
+# - latency_tcp: p99 ranged from 308 us to 2.0 ms across same-boot runs of the
+#   same install, while p90 stayed within 21-27 us.
 GATE_OVERRIDES = {
     "latency_fused": {"p99_ns": False, "p90_ns": True},
+    "latency_tcp": {"p99_ns": False, "p90_ns": True},
 }
 METRIC_LABELS = {
     "tuples_per_sec": "throughput",
@@ -210,7 +214,7 @@ def markdown(results):
                 fmt_value(m, s["max"]), 100.0 * s["cv"], runs))
     lines.append("")
     lines.append("`*` = gated by compare.py (median throughput; median p99 latency, "
-                 "p90 for latency_fused). "
+                 "p90 for latency_fused and latency_tcp). "
                  "CV = stdev/mean over the runs.")
     return "\n".join(lines) + "\n"
 
