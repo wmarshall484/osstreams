@@ -1,0 +1,17 @@
+# SPDX-License-Identifier: Apache-2.0
+#
+# A job whose bundle is an artifact in an OCI registry, pushed with
+#   oras push registry.example.com/team/apps-parallel:1.0 \
+#     apps.parallel.Parallel.sab:application/vnd.osstreams.sab.v1+zip
+# and pulled by the controller with the credentials of the secret
+# registry-pull (kubectl create secret docker-registry registry-pull ...).
+# See docs/modernization/KUBERNETES.md, "Bundle sources".
+apiVersion: streams.ibm.com/v1
+kind: Job
+metadata:
+  name: apps-parallel-oci
+spec:
+  bundle:
+    url: oci://registry.example.com/team/apps-parallel:1.0
+    secret: registry-pull
+    pullPolicy: IfNotPresent

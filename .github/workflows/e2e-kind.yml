@@ -11,7 +11,10 @@
 #         elements must run and pass tuples to each other. Then the same
 #         with a Python application (tests/e2e/python.sh: the toolkit of
 #         contrib/streamsx.topology and samples/pipeline.py) on the current
-#         Kubernetes. Diagnostics are uploaded when it fails.
+#         Kubernetes, and with the bundle in OCI registries
+#         (tests/e2e/oci.sh: two local registries on the kind network, one
+#         with credentials; the jobs name their bundle by an oci:// URL).
+#         Diagnostics are uploaded when it fails.
 #
 # The builder image is built as in build.yml, with the same GitHub Actions
 # cache scope. Tools are pinned and checked against their sha256.
@@ -48,6 +51,8 @@ env:
   HELM_SHA256: 6cdf79e68da335e67f615c89c9ff090ff4733dbfef5ee8fd5f93ffbdd7460656
   KUBECONFORM_VERSION: v0.8.0
   KUBECONFORM_SHA256: 9bc2bffbf71f261128533edaf912153948b7ff238f9a531ae6d34466ec287883
+  ORAS_VERSION: 1.4.0
+  ORAS_SHA256: d8e1dce2fd8ce996f1d901845b688eb0cf505a6082897606f053825bb47935d1
   # kind node images: the oldest Kubernetes the chart supports, and kind's
   # default for KIND_VERSION.
   NODE_IMAGE_OLDEST: kindest/node:v1.29.14@sha256:8703bd94ee24e51b778d5556ae310c6c0fa67d761fae6379c8e0bb480e6fea29
@@ -190,7 +195,7 @@ jobs:
           make runtime-image-build 2>&1 | tee "$LOG_DIR/runtime-image.log"
           docker image ls "${RUNTIME_IMAGE%:*}"
 
-      - name: Install kind, kubectl and helm
+      - name: Install kind, kubectl, helm and oras
         run: |
           mkdir -p "$RUNNER_TEMP/bin" "$RUNNER_TEMP/dl"
           cd "$RUNNER_TEMP/dl"
@@ -202,7 +207,11 @@ jobs:
           curl -fsSLo helm.tar.gz "https://get.helm.sh/helm-${HELM_VERSION}-linux-amd64.tar.gz"
           echo "${HELM_SHA256}  helm.tar.gz" | sha256sum -c -
           tar -xzf helm.tar.gz linux-amd64/helm
-          install -m 0755 kind kubectl linux-amd64/helm "$RUNNER_TEMP/bin/"
+          curl -fsSLo oras.tar.gz \
+            "https://github.com/oras-project/oras/releases/download/v${ORAS_VERSION}/oras_${ORAS_VERSION}_linux_amd64.tar.gz"
+          echo "${ORAS_SHA256}  oras.tar.gz" | sha256sum -c -
+          tar -xzf oras.tar.gz oras
+          install -m 0755 kind kubectl linux-amd64/helm oras "$RUNNER_TEMP/bin/"
           echo "$RUNNER_TEMP/bin" >> "$GITHUB_PATH"
 
       - name: End-to-end test, current Kubernetes
@@ -235,6 +244,19 @@ jobs:
           CLUSTER: e2e-python
           ARTIFACTS: build/e2e/python
         run: tests/e2e/python.sh
+
+      - name: End-to-end test, bundles in OCI registries
+        if: ${{ !cancelled() && steps.e2e-current.conclusion != 'skipped' }}
+        timeout-minutes: 30
+        env:
+          KIND_NODE_IMAGE: ${{ env.NODE_IMAGE_CURRENT }}
+          CLUSTER: e2e-oci
+          ARTIFACTS: build/e2e/oci
+          # The bundle the first run compiled.
+          SAB: build/e2e/app/output/e2e.Main.sab
+        run: |
+          [ -f "$SAB" ] || unset SAB
+          tests/e2e/oci.sh
 
       - name: Upload logs and diagnostics
         if: ${{ !cancelled() }}

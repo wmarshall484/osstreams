@@ -77,6 +77,10 @@ spec:
             - name: STREAMS_DATA_PATH
               value: {{ . | quote }}
             {{- end }}
+            {{- with .Values.controller.insecureRegistries }}
+            - name: STREAMS_INSECURE_REGISTRIES
+              value: {{ join "," . | quote }}
+            {{- end }}
             {{- with .Values.controller.javaOptions }}
             - name: JDK_JAVA_OPTIONS
               value: {{ . | quote }}

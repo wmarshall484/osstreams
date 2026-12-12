@@ -83,6 +83,15 @@ around them.
    when the port merges.
 3. **Performance is the moat**: no change may knowingly slow the runtime hot
    path.
+4. **Observable values stay compatible**: `SPL::hash` keeps the values of
+   Streams 6 (TR1 hashes for `float`, `double` and strings), and `SPL::map` and
+   `SPL::set` keep the TR1 hash table, so hash values, parallel-region
+   partitioning, iteration order and the printed form of maps and sets are what
+   Streams 6 gives (see [PORT.md](PORT.md#hash-values), `tools/hashcheck`).
+   Changing them would re-route tuples between channels and change checkpointed
+   and printed data, for no measured gain. A faster hash or table, if
+   benchmarks ever show one is worth it, comes as a new opt-in type or option,
+   never as a silent change of the existing ones.
 
 ## Status
 
@@ -104,3 +113,4 @@ around them.
 | Sanitizer CI | 0 | done (merged) | ASan+UBSan and TSan builds of the runtime and its tests (`SANITIZE=`), run by the `sanitizers` workflow on every push and weekly; the memory errors they found are fixed (filter-expression parser, list serialization, empty `reverse()`, windows without an operator, empty buffers). See [SANITIZERS.md](SANITIZERS.md). |
 | Fuzzing | 0 | in progress | libFuzzer harnesses for filter and subscription expressions, tuple deserialization and the SPL parser on `mod/fuzzing`, with corpora replayed under ctest. |
 | Java follow-ups | 0 | done (merged) | commons-lang3/commons-text instead of commons-lang 2.4, the operator runtime's `log4j.properties` packaged (Java operators' log and trace reach the SPL log and trace), unused Eclipse platform jars removed, `sc` fixed for annotated Java primitive operators; no known advisories in the dependencies (OSV). See [JAVA-DEPS.md](JAVA-DEPS.md). |
+| OCI bundles | 1 | done (merged) | A job can name its bundle by an OCI reference (`spec.bundle.url: oci://registry/repo:tag` or `@sha256:...`, pushed with `oras push ... app.sab:application/vnd.osstreams.sab.v1+zip`): the controller pulls it with the distribution API (JDK HTTP client; anonymous, Basic or Bearer token authentication with a `kubernetes.io/dockerconfigjson` secret; digests checked; `pullPolicy` as for images; plain HTTP only for `controller.insecureRegistries`) into the bundle repository, which the PEs still read unchanged. 55 unit tests on a fake registry, kind end-to-end test with two local registries (`tests/e2e/oci.sh`); see [KUBERNETES.md](KUBERNETES.md#bundle-sources). |

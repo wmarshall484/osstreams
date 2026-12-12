@@ -39,12 +39,13 @@ environment used so far. State as of 2026-12-11 05:00 UTC.
 | `mod/sanitizers` | ASan+UBSan and TSan builds (`SANITIZE=` make/CMake option) and the `sanitizers` workflow (41 runtime tests under each; `expression-evaluator-test` excluded). Fixed what they found: the filter-expression parser's bit-not stack (heap overflow), (de)serialization of empty and unaligned lists, `reverse()` of an empty list, windows bound to a null operator reference, `memcpy`/`memcmp` of empty buffers. See [SANITIZERS.md](SANITIZERS.md). |
 | `mod/cxx-modernize` | `std::auto_ptr` → `std::unique_ptr` (public API change, see [API-CHANGES.md](API-CHANGES.md)), Boost smart pointers/bind/atomic → `std`. Tests, generated code and hash values unchanged; its benchmark gap was code layout (see [BENCHMARKS.md](BENCHMARKS.md#result-auto_ptrboost-migration-and-code-layout)). |
 | `mod/java-followups` | commons-lang 2.4 → commons-lang3 3.20 / commons-text 1.15; the operator runtime's `log4j.properties` packaged and PE log4j appenders that reload4j can create; 11 unused Eclipse platform jars removed (EMF stays); `sc` no longer fails with CDISP0118E on annotated Java primitive operators (JAXB class loader). OSV: no advisories. See [JAVA-DEPS.md](JAVA-DEPS.md). |
+| `mod/oci-bundles` | `spec.bundle.url: oci://...`: the controller pulls the bundle from an OCI registry (anonymous or `dockerconfigjson` secret, digest-checked, HTTPS unless allow-listed) into the bundle repository; 55 unit tests on a fake registry; e2e-kind scenario with a local registry. See [KUBERNETES.md](KUBERNETES.md). |
 | `mod/runtime-jre` | Runtime image on `openjdk-17-jre-headless`; the PE bootstrap unpacks bundles with `unzip` (falls back to `jar`); the sdk image adds the JDK (`javac` for Java operators, `jar` for bundles). |
 | `mod/join-indent` | `Join_cpp.cgt`: braces for the equality-map inserts (a partitioned equality `Join` compiled with 4 `-Wmisleading-indentation` warnings, now none). |
 | `mod/spl-resource` | `spl-make-resource` finds the XLIFF converter (`icu4j-tools` jar, right class name), the ICU tools on the `PATH` and the XLIFF schemas the install now carries (`ext/etc/xliff`); `make messages-test` (CI) indexes `tests/toolkits/messageset` (English, German) and checks the header, Perl module and ICU bundle. |
 
 Test baselines on the modern toolchain:
-- `make platform-test`: 131 Java tests, 0 failed, 2 skipped (128 before the Kubernetes merge added 3 controller tests).
+- `make platform-test`: 186 Java tests, 0 failed, 2 skipped (128 before the Kubernetes merge added 3 controller tests, 131 before the OCI bundle tests).
 - `make runtime-test`: 42/42 ctest.
 
 ## Open branches and the next step for each
@@ -141,11 +142,10 @@ See [BUILDING.md](BUILDING.md). In short:
 - **Phase 0:**
   - Reformat once with clang-format 18, in its own commit, after the open C++ branches merge.
   - Measure building the runtime with `-falign-functions=64` by default (+2.2% library size): fused benchmarks move several percent with any shift of hot runtime code, which makes A/B gates noisy.
-  - Decide whether `SPL::hash` and `SPL::map`/`set` move to `std` (this changes user-visible values and order).
   - Remaining Java items in `JAVA17.md` / `JAVA-DEPS.md`: JUnit 4.13, Jersey/HK2, Prometheus operator.
 - **Phase 1:**
   - Publish the builder and runtime images (outward-facing: needs the owner).
-  - OCI bundles instead of Redis.
+  - Bundles: the controller pulls them from OCI registries (merged, see `KUBERNETES.md`); the PEs still fetch them from the in-cluster Redis. Next: PEs pulling from the registry (or an init container), identity tokens and credential helpers, per-registry CAs, the chart's NOTES.txt.
   - OpenTelemetry.
   - Autoscaling of parallel regions.
   - The Go controller to replace the Java controller (about 27k lines, 210 files in `com.ibm.streams.controller`).
