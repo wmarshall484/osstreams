@@ -156,9 +156,10 @@ ones (`-Wno-deprecated-declarations`, `-Wno-ignored-qualifiers`,
 `-Wno-dangling-reference` (gcc 13+), and the three per-file exceptions above.
 Generated applications are compiled with `-Wall` without `-Werror`, as before;
 the smoke application, the hash check and the benchmarks compile without
-warnings. The code that `TCPSink` generates was re-indented for
-`-Wmisleading-indentation`; other operator templates were not compiled in all
-their variants, so applications may still see a few such warnings.
+warnings. The code that `TCPSink` and `Join` (equality match with partitions)
+generate was re-indented for `-Wmisleading-indentation`; other operator
+templates were not compiled in all their variants, so applications may still
+see a few such warnings.
 
 ## Verification
 
