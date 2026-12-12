@@ -32,6 +32,7 @@
 #include <boost/variant/get.hpp>
 #include <boost/variant/static_visitor.hpp>
 
+#include <cmath>
 #include <limits>
 
 using namespace std;
@@ -363,6 +364,14 @@ class LiteralCast : public boost::static_visitor<FilterExpression::Literal>
     const FilterExpression::Literal operator()(float64 const& value,
                                                float32 const& matchValue) const
     {
+        // Beyond the range of float32 the conversion gives infinity, which
+        // prints as "inf", and that does not parse.
+        const float64 maxValue = std::numeric_limits<float32>::max();
+        if (value > maxValue || value < -maxValue) {
+            APPTRCMSGANDTHROW(SPLRuntimeFilterValidationFailed, L_ERROR,
+                              SPL_RUNTIME_FILTER_VALUE_OUT_OF_RANGE(value, -maxValue, maxValue),
+                              SPL_FUNC_DBG);
+        }
         return FilterExpression::Literal(static_cast<float32>(value));
     }
 
@@ -1624,6 +1633,13 @@ struct FilterParserState
     void do_real(double v)
     {
         APPTRC(L_DEBUG, "do_real(" << v << ")", SPL_FUNC_DBG);
+        // A literal beyond the range of float64 reads as infinity, which
+        // prints as "inf", and that does not parse.
+        if (!std::isfinite(v)) {
+            const double max = std::numeric_limits<double>::max();
+            APPTRCMSGANDTHROW(SPLRuntimeFilterInvalidLiteral, L_ERROR,
+                              SPL_RUNTIME_FILTER_VALUE_OUT_OF_RANGE(v, -max, max), SPL_FUNC_DBG);
+        }
         currentLiteral = FilterExpression::Literal(v);
         APPTRC(L_DEBUG, "currentLiteral: " << currentLiteral, SPL_FUNC_DBG);
     }
@@ -1631,7 +1647,18 @@ struct FilterParserState
     void do_string(const char* f, const char* l)
     {
         APPTRC(L_DEBUG, "do_string(\"" << std::string(f, l) << "\")", SPL_FUNC_DBG);
-        currentLiteral = FilterExpression::Literal(interpretRStringLiteral(string(f, l)));
+        rstring value;
+        try {
+            value = interpretRStringLiteral(string(f, l));
+            // An escaped byte ("\\" and a byte) is taken as it is, unchecked;
+            // the value must be UTF-8 too, or its printed form does not parse.
+            makeRStringLiteral(value, false, true);
+        } catch (const SPLRuntimeInvalidArgumentException& e) {
+            // Not UTF-8, or an escape that rstring literals do not have.
+            APPTRCMSGANDTHROW(SPLRuntimeFilterInvalidLiteral, L_ERROR, e.getExplanation(),
+                              SPL_FUNC_DBG);
+        }
+        currentLiteral = FilterExpression::Literal(value);
         APPTRC(L_DEBUG, "currentLiteral: " << currentLiteral, SPL_FUNC_DBG);
     }
 
@@ -2039,18 +2066,23 @@ struct filterExpn : public grammar<filterExpn>
             BOOST_SPIRIT_DEBUG_TRACE_NODE(predicate, debugFlags);
             predicate = bitOrExpression[BIND2(do_predicate)];
 
+            // As for the other arithmetic operators, the right operand of a
+            // bitwise operator is an integer literal: an arithmetic operation
+            // is an operator and a constant (do_arithmetic), applied to the
+            // attribute. A right operand that is an expression ran its own
+            // actions first, so "f & f > 8" built a predicate with the
+            // operation in the wrong place.
             BOOST_SPIRIT_DEBUG_TRACE_NODE(bitOrExpression, debugFlags);
             bitOrExpression = bitXorExpression >> *(((str_p("|") - "||")[BIND2(do_arithmetic_op)] >>
-                                                     bitXorExpression)[BIND2(do_arithmetic)]);
+                                                     integer)[BIND2(do_arithmetic)]);
 
             BOOST_SPIRIT_DEBUG_TRACE_NODE(bitXorExpression, debugFlags);
-            bitXorExpression =
-              bitAndExpression >>
-              *((str_p("^")[BIND2(do_arithmetic_op)] >> bitAndExpression[BIND2(do_arithmetic)]));
+            bitXorExpression = bitAndExpression >>
+                               *((str_p("^")[BIND2(do_arithmetic_op)] >> integer)[BIND2(do_arithmetic)]);
 
             BOOST_SPIRIT_DEBUG_TRACE_NODE(bitAndExpression, debugFlags);
             bitAndExpression = inExpression >> *(((str_p("&") - "&&")[BIND2(do_arithmetic_op)] >>
-                                                  inExpression)[BIND2(do_arithmetic)]);
+                                                  integer)[BIND2(do_arithmetic)]);
 
             BOOST_SPIRIT_DEBUG_TRACE_NODE(inExpression, debugFlags);
             inExpression = literal >> ("in" >> relExpression)[BIND2(do_in)] | relExpression;

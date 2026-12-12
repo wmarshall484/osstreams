@@ -609,7 +609,17 @@ struct ParserState
 
     void do_string(const char* f, const char* l)
     {
-        currentLiteral = SubscriptionExpression::Literal(interpretRStringLiteral(string(f, l)));
+        rstring value;
+        try {
+            value = interpretRStringLiteral(string(f, l));
+            // An escaped byte ("\\" and a byte) is taken as it is, unchecked;
+            // the value must be UTF-8 too, or its printed form does not parse.
+            makeRStringLiteral(value, false, true);
+        } catch (const SPLRuntimeInvalidArgumentException& e) {
+            // Not UTF-8, or an escape that rstring literals do not have.
+            THROW_STRING(SPLRuntimeSubscriptionInvalidLiteral, e.getExplanation());
+        }
+        currentLiteral = SubscriptionExpression::Literal(value);
     }
 
     void do_op(const char* f, const char* l)
