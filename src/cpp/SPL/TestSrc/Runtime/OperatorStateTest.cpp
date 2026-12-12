@@ -246,7 +246,9 @@ class OperatorStateTest : public DistilleryApplication
                                       cpRestored.getOperatorStateSize(j));
                 if ((int)savedState[j].getContentSize() != cpRestored.getOperatorStateSize(j))
                     TEST_ERROR(iter_, "Size saved and restored do not match");
-                if (memcmp(savedState[j].getPtr(), restoredState.getPtr(),
+                // An empty state has no buffer: memcmp must not see its null pointer.
+                if (cpRestored.getOperatorStateSize(j) != 0 &&
+                    memcmp(savedState[j].getPtr(), restoredState.getPtr(),
                            cpRestored.getOperatorStateSize(j)))
                     TEST_ERROR(iter_, "Saved and restored data do not match");
             }
