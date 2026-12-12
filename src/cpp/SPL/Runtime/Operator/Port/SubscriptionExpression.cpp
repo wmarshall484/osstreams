@@ -28,6 +28,8 @@
 #include <boost/algorithm/string/trim.hpp>
 #include <boost/spirit/include/classic.hpp>
 
+#include <cmath>
+
 using namespace std;
 using namespace SPL;
 
@@ -604,7 +606,16 @@ struct ParserState
 
     void do_int(const char* f) { currentLiteral = SubscriptionExpression::Literal(currentInt); }
 
-    void do_real(double v) { currentLiteral = SubscriptionExpression::Literal(v); }
+    void do_real(double v)
+    {
+        // A literal beyond the range of float64 reads as infinity, which
+        // prints as "inf", and that does not parse.
+        if (!std::isfinite(v)) {
+            THROW_CHAR(SPLRuntimeSubscriptionInvalidLiteral,
+                       "A real literal is beyond the range of float64.");
+        }
+        currentLiteral = SubscriptionExpression::Literal(v);
+    }
 
     void do_string(const char* f, const char* l)
     {
