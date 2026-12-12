@@ -100,7 +100,11 @@ public class JobBridge {
      */
     var adl = bundle.flatMap(env::getADL);
     if (!adl.isPresent()) {
-      throw new StreamsException("Cannot get the ADL for SAB: " + spec.getBundle().getName());
+      var bundleSpec = spec.getBundle();
+      throw new StreamsException(
+          "Cannot get the ADL for SAB: "
+              + bundleSpec.effectiveName()
+              + (bundleSpec.getUrl() != null ? " (" + bundleSpec.getUrl() + ")" : ""));
     }
     /*
      * Create the logical model.
