@@ -38,10 +38,10 @@
 //
 // A tuple that was read is then put through the trusted paths, which do not
 // check bounds by design (NativeByteBuffer and NetworkByteBuffer carry tuples
-// between PEs): it is serialized into each buffer kind, read back,
-// serialized again, and the bytes must be the same; its text form must be
-// readable and print the same. Raw input is never fed to the trusted
-// readers; see docs/modernization/FUZZING.md for that contract.
+// between PEs): it is serialized into each buffer kind and read back, and
+// must hold the same values; its text form must read back as the same
+// values. Raw input is never fed to the trusted readers; see
+// docs/modernization/FUZZING.md for that contract.
 
 #include <SPL/Runtime/Common/RuntimeException.h>
 #include <SPL/Runtime/Serialization/NativeByteBuffer.h>
@@ -55,14 +55,84 @@
 #include <SPL/Toolkit/IOHelper.h>
 #pragma GCC diagnostic pop
 
+#include <algorithm>
 #include <cstdint>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <new>
 #include <sstream>
 #include <string>
+#include <utility>
+#include <vector>
 
 using namespace SPL;
+
+// Lengths in the input claim up to 2^32 elements (2^64 bytes for a blob), and
+// the readers allocate that much before reading it (vector::reserve, new[]).
+// In a PE, an allocation that cannot be made throws std::bad_alloc, which the
+// source operators catch; under ASan, operator new aborts instead. Here, as in
+// a PE that cannot back them, allocations beyond 1 GiB throw (FUZZING.md,
+// Contracts). Memory actually used is limited by libFuzzer's -rss_limit_mb.
+// (libFuzzer allocates with the nothrow forms: replace those too, so that
+// every allocation is paired with the delete below.)
+namespace {
+const size_t maxAllocation = size_t(1) << 30;
+}
+
+void* operator new(size_t n, const std::nothrow_t&) noexcept
+{
+    return n <= maxAllocation ? std::malloc(n != 0 ? n : 1) : NULL;
+}
+
+void* operator new[](size_t n, const std::nothrow_t&) noexcept
+{
+    return operator new(n, std::nothrow);
+}
+
+void* operator new(size_t n)
+{
+    void* p = operator new(n, std::nothrow);
+    if (p == NULL) {
+        throw std::bad_alloc();
+    }
+    return p;
+}
+
+void* operator new[](size_t n)
+{
+    return operator new(n);
+}
+
+void operator delete(void* p, const std::nothrow_t&) noexcept
+{
+    std::free(p);
+}
+
+void operator delete[](void* p, const std::nothrow_t&) noexcept
+{
+    std::free(p);
+}
+
+void operator delete(void* p) noexcept
+{
+    std::free(p);
+}
+
+void operator delete[](void* p) noexcept
+{
+    std::free(p);
+}
+
+void operator delete(void* p, size_t) noexcept
+{
+    std::free(p);
+}
+
+void operator delete[](void* p, size_t) noexcept
+{
+    std::free(p);
+}
 
 namespace {
 
@@ -244,11 +314,6 @@ void fail(const char* what, const std::string& detail)
     std::abort();
 }
 
-std::string bytesOf(const unsigned char* p, uint64_t n)
-{
-    return std::string(reinterpret_cast<const char*>(p), n);
-}
-
 std::string textOf(const FuzzTuple& t)
 {
     std::ostringstream os;
@@ -257,13 +322,64 @@ std::string textOf(const FuzzTuple& t)
     return os.str();
 }
 
-// serialize -> deserialize -> serialize through one trusted buffer kind.
+// A copy of the bounded map or set built by inserting its elements in the
+// order it holds them; and those elements in text form, sorted.
+template<class C>
+C inserted(const C& c)
+{
+    C r;
+    for (typename C::const_iterator it = c.begin(); it != c.end(); ++it) {
+        r.insert(*it);
+    }
+    return r;
+}
+
+template<class T>
+std::string elementText(const T& x)
+{
+    std::ostringstream os;
+    os.imbue(std::locale::classic());
+    SPL::serializeWithPrecision(os, x);
+    return os.str();
+}
+
+template<class K, class V>
+std::string elementText(const std::pair<K, V>& x)
+{
+    return elementText(x.first) + ":" + elementText(x.second);
+}
+
+template<class C>
+std::vector<std::string> elementsOf(const C& c)
+{
+    std::vector<std::string> r;
+    for (typename C::const_iterator it = c.begin(); it != c.end(); ++it) {
+        r.push_back(elementText(*it));
+    }
+    std::sort(r.begin(), r.end());
+    return r;
+}
+
+// Whether two tuples hold the same values. A map or set iterates, prints
+// and serializes its elements in an order that depends on its insertion
+// history: compare their elements.
+bool sameTuple(const FuzzTuple& x, const FuzzTuple& y)
+{
+    if (elementsOf(x.m_) != elementsOf(y.m_) || elementsOf(x.st_) != elementsOf(y.st_)) {
+        return false;
+    }
+    FuzzTuple a(x), b(y);
+    a.m_ = b.m_ = MapT();
+    a.st_ = b.st_ = SPL::set<SPL::int32>();
+    return textOf(a) == textOf(b);
+}
+
+// serialize -> deserialize through one trusted buffer kind.
 template<class BufferType>
 void checkByteBufferRoundTrip(const FuzzTuple& t, const char* name)
 {
     BufferType out;
     t.serialize(out);
-    std::string first = bytesOf(out.getPtr(), out.getSerializedDataSize());
 
     BufferType in(out.getPtr(), out.getSerializedDataSize());
     FuzzTuple copy;
@@ -271,11 +387,9 @@ void checkByteBufferRoundTrip(const FuzzTuple& t, const char* name)
     if (in.getNRemainingBytes() != 0) {
         fail("bytes left over after reading back", name);
     }
-
-    BufferType again;
-    copy.serialize(again);
-    if (bytesOf(again.getPtr(), again.getSerializedDataSize()) != first) {
-        fail("serialization differs after a round trip", name);
+    if (!sameTuple(copy, t)) {
+        fail("serialized tuple reads back differently",
+             std::string(name) + "\n  tuple: " + textOf(t) + "\n  read back: " + textOf(copy));
     }
 }
 
@@ -290,25 +404,44 @@ void checkStreamRoundTrip(const FuzzTuple& t)
     FuzzTuple copy;
     copy.deserialize(inbuf);
 
-    std::stringstream second;
-    StreamByteBuffer again(second);
-    copy.serialize(again);
-    if (second.str() != first.str()) {
-        fail("serialization differs after a round trip", "StreamByteBuffer");
+    if (!sameTuple(copy, t)) {
+        fail("serialized tuple reads back differently",
+             "StreamByteBuffer\n  tuple: " + textOf(t) + "\n  read back: " + textOf(copy));
+    }
+}
+
+// The tuple that the text reads as; fails if the text cannot be read.
+void readBack(const std::string& text, FuzzTuple& copy)
+{
+    std::istringstream in(text);
+    in.imbue(std::locale::classic());
+    copy.deserializeWithNanAndInfs(in);
+    if (!in) {
+        fail("printed tuple cannot be read back", text);
     }
 }
 
 void checkTextRoundTrip(const FuzzTuple& t)
 {
     std::string text = textOf(t);
-    std::istringstream in(text);
-    in.imbue(std::locale::classic());
     FuzzTuple copy;
-    copy.deserializeWithNanAndInfs(in);
-    if (!in) {
-        fail("printed tuple cannot be read back", text);
+    readBack(text, copy);
+
+    // A bounded map or set prints its elements in slot order, and the slot
+    // of an element depends on the order of insertion when hashes collide;
+    // read from bytes, its elements may be in any slot, and a key may be
+    // there twice (FUZZING.md, Findings). Compare their elements, with the
+    // original's inserted as reading the text inserts them.
+    if (elementsOf(copy.bm_) != elementsOf(inserted(t.bm_)) ||
+        elementsOf(copy.bst_) != elementsOf(inserted(t.bst_))) {
+        fail("printed tuple reads back with other elements", text + "\n  read back: " + textOf(copy));
     }
-    if (textOf(copy) != text) {
+    FuzzTuple a(t);
+    a.bm_ = BMapT();
+    a.bst_ = BSetT();
+    copy.bm_ = BMapT();
+    copy.bst_ = BSetT();
+    if (!sameTuple(copy, a)) {
         fail("printed tuple reads back differently", text + "\n  read back: " + textOf(copy));
     }
 }

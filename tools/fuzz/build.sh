@@ -71,6 +71,7 @@ declare -A TARGET_SOURCES=(
   [spl-parser-fuzzer]="
     SPL/FrontEnd/TreeHelper.cpp
     SPL/FrontEnd/AstNode.cpp
+    SPL/FrontEnd/ParserContexts.cpp
     @SPL/FrontEnd/SPLLexer.cpp
     @SPL/FrontEnd/SPLParser.cpp"
 )
@@ -130,8 +131,11 @@ for target in $TARGETS; do
   flags="-std=gnu++17 -g -O1 -fno-omit-frame-pointer -fsanitize=fuzzer,$FUZZ_SANITIZERS"
   if [[ $FUZZ_SANITIZERS == *undefined* ]]; then
     # As in the gcc sanitizer build (docs/modernization/SANITIZERS.md); and
-    # every report must stop the fuzzer.
+    # every report must stop the fuzzer. Reports of a check that can recover
+    # stop it too (UBSAN_OPTIONS=halt_on_error=1 in run.sh), and only those
+    # can be suppressed (src/cpp/SPL/TestSrc/Fuzz/ubsan.supp).
     flags="$flags -fno-sanitize=vptr -fno-sanitize-recover=all"
+    flags="$flags -fsanitize-recover=signed-integer-overflow"
   fi
   sources="$SRC/SPL/TestSrc/Fuzz/$harness"
   for s in ${TARGET_SOURCES[$target]}; do
