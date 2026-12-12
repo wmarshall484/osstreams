@@ -178,7 +178,7 @@ class DriverCompilationUnit
 {
     bool _isMain;
     boost::filesystem::path _path;
-    auto_ptr<SPLAst> _splAst;
+    unique_ptr<SPLAst> _splAst;
     uint32_t _toolkitIndex;
 
   public:
@@ -835,7 +835,7 @@ CompositeDefinition const* FrontEndDriver::getMainComposite() const
     return composites[cindex];
 }
 
-struct BaseTypeSorter : public std::binary_function<const RootTyp*, const RootTyp*, bool>
+struct BaseTypeSorter
 {
     bool operator()(const RootTyp* lhs, const RootTyp* rhs)
     {

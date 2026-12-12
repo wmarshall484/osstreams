@@ -22,7 +22,7 @@
 #include <SPL/Runtime/Utility/Visibility.h>
 #include <UTILS/HashMapHelpers.h>
 
-#include <boost/shared_ptr.hpp>
+#include <memory>
 
 namespace SPL {
 class FunctionHeadSym;

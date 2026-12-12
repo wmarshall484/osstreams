@@ -42,30 +42,30 @@ const TupleModel& TupleModel::operator=(const TupleModel& other)
     return *this;
 }
 
-auto_ptr<tupleModelType> TupleModel::toXsdInstance() const
+unique_ptr<tupleModelType> TupleModel::toXsdInstance() const
 {
-    auto_ptr<tupleModelType> model(new tupleModelType());
+    unique_ptr<tupleModelType> model(new tupleModelType());
     model->class_(class_);
     model->splType(splType_);
     model->facade(facade_);
     model->equalitySupported(equalitySupported_);
-    auto_ptr<headersType> hdrs(new headersType());
+    unique_ptr<headersType> hdrs(new headersType());
     for (size_t i = 0, iu = headers_.size(); i < iu; ++i) {
         hdrs->header().push_back(headers_[i]);
     }
-    model->headers(hdrs);
-    auto_ptr<attributesType> attrs(new attributesType());
+    model->headers(std::move(hdrs));
+    unique_ptr<attributesType> attrs(new attributesType());
     for (size_t i = 0, iu = attributes_.size(); i < iu; ++i) {
-        auto_ptr<attributeType> attr = attributes_[i]->toXsdInstance();
-        attrs->attribute().push_back(attr);
+        unique_ptr<attributeType> attr = attributes_[i]->toXsdInstance();
+        attrs->attribute().push_back(std::move(attr));
     }
-    model->attributes(attrs);
+    model->attributes(std::move(attrs));
     return model;
 }
 
-auto_ptr<attributeType> Attribute::toXsdInstance() const
+unique_ptr<attributeType> Attribute::toXsdInstance() const
 {
-    auto_ptr<attributeType> attr(new attributeType());
+    unique_ptr<attributeType> attr(new attributeType());
     attr->name(name_);
     attr->cppType(cppType_);
     attr->splType(splType_);

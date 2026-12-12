@@ -29,8 +29,7 @@
 #include <SPL/Runtime/Serialization/NetworkByteBuffer.h>
 #include <UTILS/HostToNetwork.h>
 #include <assert.h>
-#include <boost/scoped_array.hpp>
-#include <boost/scoped_ptr.hpp>
+#include <memory>
 #include <exception>
 #include <limits>
 #include <sstream>
@@ -131,7 +130,7 @@ RedisStoreByteBuffer::RedisStoreByteBuffer(RedisStoreEntry* entry,
                                << " : buffer cannot be used in READ mode and within a batch");
         }
         // get chunk header
-        boost::scoped_ptr<DataStoreChunkHeader> header(NULL);
+        std::unique_ptr<DataStoreChunkHeader> header;
         try {
             header.reset(DataStoreChunking::getChunkHeader(key, entry));
             if (!header) {
@@ -191,7 +190,7 @@ RedisStoreByteBuffer::RedisStoreByteBuffer(RedisStoreEntry* entry,
                                << " : buffer cannot be used in APPEND mode and within a batch");
         }
         // get chunk header
-        boost::scoped_ptr<DataStoreChunkHeader> header(NULL);
+        std::unique_ptr<DataStoreChunkHeader> header;
         try {
             header.reset(DataStoreChunking::getChunkHeader(key, entry));
             if (!header) {

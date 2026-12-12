@@ -602,7 +602,7 @@ SAM_NAMESPACE_END
 #endif /* SAMHELPERFUNCTIONS_H */
 
 #define DESER_FROM_BLOB(vartype, varid, buf)                                                       \
-    auto_ptr<vartype##Type> varid;                                                                 \
+    unique_ptr<vartype##Type> varid;                                                                 \
     do {                                                                                           \
         uint32_t __iblobsize;                                                                      \
         const char* __blb = reinterpret_cast<const char*>(buf.getBlob(__iblobsize));               \

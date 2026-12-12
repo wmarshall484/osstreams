@@ -141,7 +141,7 @@ class ImportSpec
     bool findStreamName(const Expression&, std::string& streamName) const;
     void invalidExpn(const Expression& e) const;
     void invalidFilterExpn(const Expression& e) const;
-    std::auto_ptr<const Expression> simplify(const Expression&) const;
+    std::unique_ptr<const Expression> simplify(const Expression&) const;
     Expression* convertFromString(const std::string& expn, const Expression& e);
     Expression* convertFilterFromString(const std::string& expn,
                                         const Expression& e,
@@ -168,7 +168,7 @@ class ImportSpec
     bool _isNameBased;
 
     PrimitiveOperatorInstance const& _operatorIR;
-    std::auto_ptr<ExpressionEvaluator> _ee;
+    std::unique_ptr<ExpressionEvaluator> _ee;
 };
 };
 

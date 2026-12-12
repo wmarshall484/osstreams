@@ -15,7 +15,7 @@
  */
 
 #include <algorithm>
-#include <boost/scoped_array.hpp>
+#include <memory>
 #include <cassert>
 #include <cctype>
 #include <cstdio>
@@ -28,7 +28,6 @@
 #include <libtecla.h>
 #include <linux/sockios.h>
 #include <linux/types.h>
-#include <memory>
 #include <openssl/evp.h>
 #include <poll.h>
 #include <pwd.h>
@@ -399,7 +398,7 @@ char* StrDup(const char* s)
 
 double suffixedStr2double(const char* str)
 {
-    boost::scoped_array<char> ptr(StrDup(str)); // StrDup uses new[]
+    std::unique_ptr<char[]> ptr(StrDup(str)); // StrDup uses new[]
     char* myptr = ptr.get();
     char suffix = static_cast<int>(myptr[strlen(myptr) - 1]);
     double temp;
@@ -1133,8 +1132,9 @@ string removeEscapingChars(const string& str)
 string removeCharIfPresent(const string& str, char c)
 {
     string sanitized(str);
-    sanitized.erase(remove_if(sanitized.begin(), sanitized.end(), bind2nd(equal_to<char>(), c)),
-                    sanitized.end());
+    sanitized.erase(
+      remove_if(sanitized.begin(), sanitized.end(), [c](char x) { return x == c; }),
+      sanitized.end());
     return sanitized;
 }
 
@@ -1313,7 +1313,7 @@ icu::UnicodeString time2str_global(time_t t)
 
     UDate timeToConvert = (tempTime * tempOneMillisecond);
 
-    auto_ptr<icu::DateFormat> dfmt(
+    unique_ptr<icu::DateFormat> dfmt(
       icu::DateFormat::createDateTimeInstance(icu::DateFormat::FULL, icu::DateFormat::MEDIUM));
 
     if (dfmt.get() == NULL) {
@@ -1330,7 +1330,7 @@ icu::SimpleDateFormat* iso8601DateTimeFormatter()
 {
     const icu::UnicodeString& pattern("yyyy-MM-dd'T'HH:mm:ssZ"); // e.g., "2010-03-16T13:41:53-05:00"
     UErrorCode status(U_ZERO_ERROR);
-    auto_ptr<icu::SimpleDateFormat> sdf(new icu::SimpleDateFormat(pattern, status));
+    unique_ptr<icu::SimpleDateFormat> sdf(new icu::SimpleDateFormat(pattern, status));
     if (U_FAILURE(status)) {
         THROW(DateTimeFormatError, "Unable to create date/time formatter - error: " << status,
               UTILSCantCreateDateTimeFormatter, toString(pattern).c_str(),

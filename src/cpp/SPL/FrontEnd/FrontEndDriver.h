@@ -141,16 +141,16 @@ class DLL_PUBLIC FrontEndDriver : public Singleton<FrontEndDriver>
     int newCompilationUnit(std::string const& fileName, uint32_t toolkitIndex, bool isMain);
 
     std::vector<DriverCompilationUnit*> _compilationUnits;
-    /// auto_ptr's are used to avoid header includes
-    std::auto_ptr<AstPool> _astPool;
-    std::auto_ptr<TypeFactory> _typeFactory;
-    std::auto_ptr<SourceLocationFactory> _sourceLocationFactory;
-    std::auto_ptr<SymbolTable> _symbolTable;
-    std::auto_ptr<TypeMap> _usedTypes;
-    std::auto_ptr<UsedSPLFunctions> _usedFunctions;
-    std::auto_ptr<CompositeOperatorInstance> _mainCompositeOpInstance;
-    std::auto_ptr<UsedCompositeDefinitions> _usedCompositeDefs;
-    std::auto_ptr<UsedOperatorInvocations> _usedOperInvocations;
+    /// unique_ptr's are used to avoid header includes
+    std::unique_ptr<AstPool> _astPool;
+    std::unique_ptr<TypeFactory> _typeFactory;
+    std::unique_ptr<SourceLocationFactory> _sourceLocationFactory;
+    std::unique_ptr<SymbolTable> _symbolTable;
+    std::unique_ptr<TypeMap> _usedTypes;
+    std::unique_ptr<UsedSPLFunctions> _usedFunctions;
+    std::unique_ptr<CompositeOperatorInstance> _mainCompositeOpInstance;
+    std::unique_ptr<UsedCompositeDefinitions> _usedCompositeDefs;
+    std::unique_ptr<UsedOperatorInvocations> _usedOperInvocations;
 
     void parseAndAnalyze(std::string const& fileName);
     uint32_t _currentToolkitIndex;

@@ -40,7 +40,7 @@ import java.util.Collections;
 import java.util.HashMap;
 import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
-import org.apache.commons.lang.RandomStringUtils;
+import org.apache.commons.lang3.RandomStringUtils;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
@@ -65,7 +65,7 @@ public class ConfigMapFactory {
   private String getUniqueConfigMapName(String peName) {
     String podName;
     do {
-      var suffix = RandomStringUtils.random(5, true, true).toLowerCase();
+      var suffix = RandomStringUtils.insecure().next(5, true, true).toLowerCase();
       podName = peName + "-" + suffix;
     } while (allocateUniqueName(podName));
     return podName;

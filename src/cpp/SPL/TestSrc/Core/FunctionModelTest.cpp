@@ -47,7 +47,7 @@ class FunctionModelTest : public UTILS_NAMESPACE::DistilleryApplication
     void setOutFilename(const option_t* /*option*/, const char* value) { outFileName_ = value; }
     virtual int run(const std::vector<std::string>& /*remains*/)
     {
-        auto_ptr<functionModelType> rawModel;
+        unique_ptr<functionModelType> rawModel;
         ifstream istr(inFileName_.c_str(), fstream::in);
         if (!istr) {
             cerr << "ERROR: Cannot open file '" << inFileName_ << "'" << endl;
@@ -71,7 +71,7 @@ class FunctionModelTest : public UTILS_NAMESPACE::DistilleryApplication
             cerr << "ERROR: " << e.what() << endl;
             exit(EXIT_FAILURE);
         }
-        auto_ptr<FunctionModel> model;
+        unique_ptr<FunctionModel> model;
         try {
             char cwd[1024];
             getcwd(cwd, sizeof cwd);
@@ -80,7 +80,7 @@ class FunctionModelTest : public UTILS_NAMESPACE::DistilleryApplication
             cerr << "ERROR: " << e.getExplanation() << endl;
             exit(EXIT_FAILURE);
         }
-        auto_ptr<functionModelType> loadedModel(model->toXsdInstance());
+        unique_ptr<functionModelType> loadedModel(model->toXsdInstance());
         xml_schema::namespace_infomap map;
         map[""].name = "http://www.ibm.com/xmlns/prod/streams/spl/function";
         map["cmn"].name = "http://www.ibm.com/xmlns/prod/streams/spl/common";

@@ -52,7 +52,7 @@ const bool SubsExpressionEvaluator::evaluate(const string& expr,
 const bool SubsExpressionEvaluator::evaluate(const string& expressionStr,
                                              const string& streamPropertiesTypeXml)
 {
-    auto_ptr<streamPropertiesType> props;
+    unique_ptr<streamPropertiesType> props;
     XML_STRING_TO_OBJ(streamPropertiesTypeXml, streamProperties, props);
     StreamPropertyCollection spcol;
     fromXML(*props, spcol);

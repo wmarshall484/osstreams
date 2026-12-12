@@ -29,9 +29,9 @@ using namespace xmlns::prod::streams::spl::toolkitInfo;
 using namespace xmlns::prod::streams::spl::common;
 
 class Dependency;
-typedef boost::shared_ptr<Dependency> DependencyPtr;
+typedef std::shared_ptr<Dependency> DependencyPtr;
 class MessageSet;
-typedef boost::shared_ptr<MessageSet> MessageSetPtr;
+typedef std::shared_ptr<MessageSet> MessageSetPtr;
 
 class DLL_PUBLIC ToolkitInfoModel
 {
@@ -93,7 +93,7 @@ class MessageSet
     std::string defaultLang_;
     std::vector<std::string> langs_;
 };
-typedef boost::shared_ptr<ToolkitInfoModel> ToolkitInfoModelPtr;
+typedef std::shared_ptr<ToolkitInfoModel> ToolkitInfoModelPtr;
 };
 };
 

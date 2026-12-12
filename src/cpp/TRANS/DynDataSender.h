@@ -21,7 +21,7 @@
 #include <UTILS/Mutex.h>
 #include <UTILS/UTILSTypes.h>
 
-#include <boost/shared_ptr.hpp>
+#include <memory>
 #include <list>
 #include <string>
 #include <vector>
@@ -134,7 +134,7 @@ class DynDataSender : public DataSender
     virtual void continueConnects();
 
     DataSender* _unprotected_sender;
-    boost::shared_ptr<ConnectionHelper> _helper;
+    std::shared_ptr<ConnectionHelper> _helper;
 
     friend class ConnectionHelperImpl;
 };

@@ -24,7 +24,7 @@
 #include <K8S/K8STypes.h>
 #include <SPL/Runtime/ProcessingElement/BasePE.h>
 #include <UTILS/DistilleryApplication.h>
-#include <boost/shared_ptr.hpp>
+#include <memory>
 
 K8S_NAMESPACE_BEGIN
 
@@ -39,7 +39,7 @@ class K8SApplication : public UTILS_NAMESPACE::DistilleryApplication
     std::ostream& printDescription(std::ostream& o) const;
 
   private:
-    using PE = boost::shared_ptr<SPL::BasePE>;
+    using PE = std::shared_ptr<SPL::BasePE>;
 
     void termHandler(int sig);
 

@@ -412,11 +412,11 @@ namespace SPL
             iterManager->dereferencer_ = dereferenceIterator;
             return iterManager;
         }
-        static std::auto_ptr<SetIterManager> iterManager_;
+        static std::unique_ptr<SetIterManager> iterManager_;
     };
 
     template <class K>
-    std::auto_ptr<SetIterManager> set<K>::iterManager_(initIterManager());
+    std::unique_ptr<SetIterManager> set<K>::iterManager_(initIterManager());
 
     template <class K>
     void set<K>::serialize(std::ostream & ostr) const

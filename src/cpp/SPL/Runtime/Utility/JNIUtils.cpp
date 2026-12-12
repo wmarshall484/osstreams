@@ -27,7 +27,7 @@
 #include <algorithm>
 #include <boost/filesystem/operations.hpp>
 #include <boost/filesystem/path.hpp>
-#include <boost/scoped_array.hpp>
+#include <memory>
 #include <dlfcn.h>
 #include <sstream>
 
@@ -188,7 +188,7 @@ JavaVM* JVMFactory::launchJVM()
     vm_args.nOptions = 6 + (javaVMArgs_ == NULL ? 0 : javaVMArgs_->size());
     vm_args.ignoreUnrecognized = JNI_TRUE;
 
-    boost::scoped_array<JavaVMOption> options(new JavaVMOption[vm_args.nOptions]);
+    std::unique_ptr<JavaVMOption[]> options(new JavaVMOption[vm_args.nOptions]);
     JavaVMOption* pOption = options.get();
     std::string classPath =
       std::string("-Djava.class.path=") + getJavaClassPath(streamsInstallPath_);

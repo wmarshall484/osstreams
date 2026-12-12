@@ -173,7 +173,7 @@ class datareceiver
 
     virtual int run(const vector<string>& remainings_args)
     {
-        auto_ptr<DataReceiver> data_recv;
+        unique_ptr<DataReceiver> data_recv;
 
         TCPInstance::instance()->setSecureMethod(_secure ? "TLSv1.2" : "none");
         TCPInstance::instance()->setSecurityDirectory("./");

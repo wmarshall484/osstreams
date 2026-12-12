@@ -30,8 +30,7 @@
 #include <SPL/Runtime/Serialization/NetworkByteBuffer.h>
 #include <SPL/Runtime/Utility/Visibility.h>
 #include <boost/noncopyable.hpp>
-#include <boost/scoped_array.hpp>
-#include <boost/scoped_ptr.hpp>
+#include <memory>
 #include <stdint.h>
 #include <unordered_set>
 #include <utility>
@@ -136,7 +135,7 @@ class DLL_PUBLIC DataStoreEntry : private boost::noncopyable
             uint64_t size;
             getInternal(key, buffer, size, isExisting);
             if (isExisting == true) {
-                boost::scoped_array<char> ptr(buffer);
+                std::unique_ptr<char[]> ptr(buffer);
                 NetworkByteBuffer nbuf(reinterpret_cast<unsigned char*>(buffer), size);
                 nbuf >> value;
             }
@@ -298,7 +297,7 @@ class DLL_PUBLIC DataStoreEntry : private boost::noncopyable
     /// Data Store Entry
     void getInternal(const std::string& key, char*& value, uint64_t& size, bool& isExisting);
 
-    boost::scoped_ptr<DataStoreEntryImpl> impl_; // internal implementation handle
+    std::unique_ptr<DataStoreEntryImpl> impl_; // internal implementation handle
 
   public:
     virtual void compactDatabaseIfNeeded();

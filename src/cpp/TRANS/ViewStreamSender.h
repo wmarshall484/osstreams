@@ -115,7 +115,7 @@ class ViewStreamSender
                size_t size,
                ViewStreamSender::copyArray copyIds);
 
-    std::auto_ptr<DataSender> sender_;
+    std::unique_ptr<DataSender> sender_;
     bool enableSSL_;
 };
 

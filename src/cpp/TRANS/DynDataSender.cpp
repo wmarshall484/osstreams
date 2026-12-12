@@ -62,7 +62,7 @@ DynDataSender::DynDataSender(DataSender* unprotected_client)
     assert(_unprotected_sender);
     _unprotected_sender->connsSynchronizedOnWrite_ = true; // PERFORMANCE
     if (_unprotected_sender->needsHelper()) {
-        _helper = boost::shared_ptr<ConnectionHelper>(new ConnectionHelperImpl(this));
+        _helper = std::shared_ptr<ConnectionHelper>(new ConnectionHelperImpl(this));
         _unprotected_sender->setConnectionHelper(_helper);
     }
 }

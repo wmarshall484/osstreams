@@ -23,7 +23,7 @@
 
 #include <UTILS/Mutex.h>
 
-#include <boost/shared_ptr.hpp>
+#include <memory>
 
 PUSH_DLL_PUBLIC
 

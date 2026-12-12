@@ -999,7 +999,7 @@ namespace SPL
             iterManager->dereferencer_ = dereferenceIterator;
             return iterManager;
         }
-        static std::auto_ptr<SetIterManager> iterManager_;
+        static std::unique_ptr<SetIterManager> iterManager_;
 
         struct Info
         {
@@ -1016,7 +1016,7 @@ namespace SPL
     };
 
     template <class K, int32_t msize>
-    std::auto_ptr<SetIterManager> bset<K,msize>::iterManager_(initIterManager());
+    std::unique_ptr<SetIterManager> bset<K,msize>::iterManager_(initIterManager());
 
     template <class K, int32_t msize>
     void bset<K,msize>::serialize(std::ostream & ostr) const
