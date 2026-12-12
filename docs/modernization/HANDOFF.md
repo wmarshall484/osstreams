@@ -141,7 +141,6 @@ See [BUILDING.md](BUILDING.md). In short:
 - **Phase 0:**
   - Reformat once with clang-format 18, in its own commit, after the open C++ branches merge.
   - Measure building the runtime with `-falign-functions=64` by default (+2.2% library size): fused benchmarks move several percent with any shift of hot runtime code, which makes A/B gates noisy.
-  - Decide whether `SPL::hash` and `SPL::map`/`set` move to `std` (this changes user-visible values and order).
   - Remaining Java items in `JAVA17.md` / `JAVA-DEPS.md`: JUnit 4.13, Jersey/HK2, Prometheus operator.
 - **Phase 1:**
   - Publish the builder and runtime images (outward-facing: needs the owner).

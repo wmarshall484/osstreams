@@ -83,6 +83,15 @@ around them.
    when the port merges.
 3. **Performance is the moat**: no change may knowingly slow the runtime hot
    path.
+4. **Observable values stay compatible**: `SPL::hash` keeps the values of
+   Streams 6 (TR1 hashes for `float`, `double` and strings), and `SPL::map` and
+   `SPL::set` keep the TR1 hash table, so hash values, parallel-region
+   partitioning, iteration order and the printed form of maps and sets are what
+   Streams 6 gives (see [PORT.md](PORT.md#hash-values), `tools/hashcheck`).
+   Changing them would re-route tuples between channels and change checkpointed
+   and printed data, for no measured gain. A faster hash or table, if
+   benchmarks ever show one is worth it, comes as a new opt-in type or option,
+   never as a silent change of the existing ones.
 
 ## Status
 
