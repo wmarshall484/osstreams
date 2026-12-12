@@ -260,8 +260,8 @@ class ADLGenerator
       xmlns::prod::streams::application::v4200::primitiveOperInstanceType& primitive);
     bool isMultiThreadedTupleGenerator(Operator::OperatorModel const& om,
                                        OperatorGraphNode const& gn);
-    std::unique_ptr<xmlns::prod::streams::application::v4200::splAnnotationType> createSPLAnnotation(
-      const SPLSimpleAnnotation& annotation);
+    std::unique_ptr<xmlns::prod::streams::application::v4200::splAnnotationType>
+    createSPLAnnotation(const SPLSimpleAnnotation& annotation);
 };
 };
 

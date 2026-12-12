@@ -107,8 +107,8 @@ PETransportIPort::~PETransportIPort()
 {
     APPTRC(L_DEBUG, "Destroying transport receiver...", SPL_PE_DBG);
     assert(pdata_.size() == 1);
-    delete[](pdata_[0].ns_label);
-    delete[](pdata_[0].operator_ns_label);
+    delete[] (pdata_[0].ns_label);
+    delete[] (pdata_[0].operator_ns_label);
     delete receiver_;
     APPTRC(L_DEBUG, "Destroyed transport receiver.", SPL_PE_DBG);
 }

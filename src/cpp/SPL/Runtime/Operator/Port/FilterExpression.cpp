@@ -2043,10 +2043,8 @@ struct FilterParserState
 // Semantic actions. Spirit calls an action with the parsed value, or with the
 // first and last iterators of the matched text; the action passes on as many
 // arguments as the member function takes and ignores the rest.
-#define BIND0(x)                                                                                   \
-    ([st = &const_cast<filterExpn&>(self).state](auto&&...) { st->x(); })
-#define BIND1(x)                                                                                   \
-    ([st = &const_cast<filterExpn&>(self).state](auto&& a1, auto&&...) { st->x(a1); })
+#define BIND0(x) ([st = &const_cast<filterExpn&>(self).state](auto&&...) { st->x(); })
+#define BIND1(x) ([st = &const_cast<filterExpn&>(self).state](auto&& a1, auto&&...) { st->x(a1); })
 #define BIND2(x)                                                                                   \
     ([st = &const_cast<filterExpn&>(self).state](auto&& a1, auto&& a2, auto&&...) {                \
         st->x(a1, a2);                                                                             \
@@ -2080,16 +2078,19 @@ struct filterExpn : public grammar<filterExpn>
             // actions first, so "f & f > 8" built a predicate with the
             // operation in the wrong place.
             BOOST_SPIRIT_DEBUG_TRACE_NODE(bitOrExpression, debugFlags);
-            bitOrExpression = bitXorExpression >> *(((str_p("|") - "||")[BIND2(do_arithmetic_op)] >>
-                                                     integer)[BIND2(do_arithmetic)]);
+            bitOrExpression =
+              bitXorExpression >>
+              *(((str_p("|") - "||")[BIND2(do_arithmetic_op)] >> integer)[BIND2(do_arithmetic)]);
 
             BOOST_SPIRIT_DEBUG_TRACE_NODE(bitXorExpression, debugFlags);
-            bitXorExpression = bitAndExpression >>
-                               *((str_p("^")[BIND2(do_arithmetic_op)] >> integer)[BIND2(do_arithmetic)]);
+            bitXorExpression =
+              bitAndExpression >>
+              *((str_p("^")[BIND2(do_arithmetic_op)] >> integer)[BIND2(do_arithmetic)]);
 
             BOOST_SPIRIT_DEBUG_TRACE_NODE(bitAndExpression, debugFlags);
-            bitAndExpression = inExpression >> *(((str_p("&") - "&&")[BIND2(do_arithmetic_op)] >>
-                                                  integer)[BIND2(do_arithmetic)]);
+            bitAndExpression =
+              inExpression >>
+              *(((str_p("&") - "&&")[BIND2(do_arithmetic_op)] >> integer)[BIND2(do_arithmetic)]);
 
             BOOST_SPIRIT_DEBUG_TRACE_NODE(inExpression, debugFlags);
             inExpression = literal >> ("in" >> relExpression)[BIND2(do_in)] | relExpression;

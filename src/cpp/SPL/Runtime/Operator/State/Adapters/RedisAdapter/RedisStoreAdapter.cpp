@@ -142,8 +142,8 @@ void RedisStoreAdapter::removeDataStoreEntries(const std::string& prefix)
     try {
         std::unordered_set<std::string> names;
         getDataStoreEntryNames(prefix, names);
-        for (std::unordered_set<std::string>::iterator iter = names.begin();
-             iter != names.end(); ++iter) {
+        for (std::unordered_set<std::string>::iterator iter = names.begin(); iter != names.end();
+             ++iter) {
             try {
                 removeDataStoreEntry(*iter);
             } catch (DataStoreException const& e) {

@@ -18,8 +18,8 @@
 #define SPL_NAMELOCATION_H
 
 #include <boost/filesystem/path.hpp>
-#include <string>
 #include <functional>
+#include <string>
 #include <typeinfo>
 
 namespace SPL {

@@ -300,14 +300,14 @@ class DataSender
      * Provide the sender with a handle to a connection helper.
      * @param helper handle to a connection helper
      */
-    virtual void setConnectionHelper(std::shared_ptr<ConnectionHelper>& helper){};
+    virtual void setConnectionHelper(std::shared_ptr<ConnectionHelper>& helper) {};
 
     /**
      * Make one pass to continue connection processing as needed.
      * The implementation needs to call its ConnectionHelper::setNeedsHelp()
      * if more retries are needed.
      */
-    virtual void continueConnects(){};
+    virtual void continueConnects() {};
 
     atomic_bool _shutdown_requested;
 

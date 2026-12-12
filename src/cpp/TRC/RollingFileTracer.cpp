@@ -229,11 +229,9 @@ string RollingFileTracer::formatMessage(int level,
         char time[KILOBYTES];
         strftime(time, KILOBYTES, "%a %b %d %H:%M:%S", local_tm_ptr);
 
-        ss << "DEBUG" << level << " " << time << " {" << aspect << "}"
-           << " [" << getInstance() << "]"
-           << " (" << dec << gettid() << ", " << function << ", " << Directory::sbasename(file)
-           << ":" << dec << line << ")"
-           << " " << message;
+        ss << "DEBUG" << level << " " << time << " {" << aspect << "}" << " [" << getInstance()
+           << "]" << " (" << dec << gettid() << ", " << function << ", "
+           << Directory::sbasename(file) << ":" << dec << line << ")" << " " << message;
         formatedMsg = ss.str();
     }
     return formatedMsg;

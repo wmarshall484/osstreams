@@ -30,8 +30,7 @@ class SlidingWindowImpl : public WindowImpl<T, G, D, S>
 {
   public:
 #include "SlidingTypedefs.h"
-    typedef
-      typename std::unordered_set<PartitionType>::const_iterator PartitionSetConstIterator;
+    typedef typename std::unordered_set<PartitionType>::const_iterator PartitionSetConstIterator;
 
     SlidingWindowImpl(WindowType& window)
       : WindowImpl<T, G, D, S>(window)

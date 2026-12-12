@@ -288,9 +288,9 @@ class datasender : public DistilleryApplication
                     if (s == NULL) {
                         abort();
                     }
-                    DataSender::PortDescription pd(
-                      lbl, std::shared_ptr<DataSender::ConnectionCallback>(
-                             new ConnectionCallback(lbl, _callbacks)));
+                    DataSender::PortDescription pd(lbl,
+                                                   std::shared_ptr<DataSender::ConnectionCallback>(
+                                                     new ConnectionCallback(lbl, _callbacks)));
                     DataSender::ConnectionId id = s->addConnection(pd);
 
                     // If the new connection label is among the ones that are filtered in,
@@ -366,7 +366,8 @@ class datasender : public DistilleryApplication
     {
         assert(_viewMode);
         validateViewMode();
-        std::unique_ptr<ViewStreamSender> sender(ViewStreamSender::newInstance(_entries[0], "none"));
+        std::unique_ptr<ViewStreamSender> sender(
+          ViewStreamSender::newInstance(_entries[0], "none"));
         cout << "<tcpclient> Sending view tuples to name service label " << _entries[0] << endl;
 
         // write console lines as view tuples until reading "quit" from the console

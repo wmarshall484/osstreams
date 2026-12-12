@@ -236,7 +236,10 @@ Checkpoint::~Checkpoint()
         }                                                                                          \
     }                                                                                              \
                                                                                                    \
-    type Checkpoint::get##method() { return buffer_->get##method(); }
+    type Checkpoint::get##method()                                                                 \
+    {                                                                                              \
+        return buffer_->get##method();                                                             \
+    }
 
 CHECKPOINT_ADD_FUNCTION(char, Char)
 CHECKPOINT_ADD_FUNCTION(bool, Bool)

@@ -32,8 +32,8 @@
 #include <SPL/Runtime/Utility/Visibility.h>
 #include <UTILS/Mutex.h>
 #include <boost/noncopyable.hpp>
-#include <memory>
 #include <deque>
+#include <memory>
 #include <string>
 #include <utility>
 #include <vector>

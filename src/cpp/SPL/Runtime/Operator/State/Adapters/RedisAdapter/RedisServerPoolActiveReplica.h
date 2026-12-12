@@ -182,8 +182,7 @@ class DLL_PUBLIC RedisServerPoolActiveReplica : public RedisServerPool
     bool isExistingRedisStoreEntry(const std::string& name);
 
     /// @copydoc RedisServerPool#getRedisStoreEntryNames()
-    void getRedisStoreEntryNames(const std::string& prefix,
-                                 std::unordered_set<std::string>& names);
+    void getRedisStoreEntryNames(const std::string& prefix, std::unordered_set<std::string>& names);
 
     /// @copydoc RedisServerPool#getShardID()
     uint32_t getShardID(const std::string& name);

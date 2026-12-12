@@ -21,8 +21,8 @@
 #include <UTILS/Mutex.h>
 #include <UTILS/UTILSTypes.h>
 
-#include <memory>
 #include <list>
+#include <memory>
 #include <string>
 #include <vector>
 

@@ -172,8 +172,9 @@ class ConcurrentHashMap : private boost::noncopyable
      * @param o output stream
      * @param ref a reference to a ConcurrentHashMap object
      */
-    friend std::ostream& operator<<<Key, Value, Mtx>(std::ostream& o,
-                                                     const ConcurrentHashMap<Key, Value, Mtx>& ref);
+    friend std::ostream& operator<< <Key, Value, Mtx>(
+      std::ostream& o,
+      const ConcurrentHashMap<Key, Value, Mtx>& ref);
 
   private:
     typedef typename std::unordered_map<Key, Value> map_kv;

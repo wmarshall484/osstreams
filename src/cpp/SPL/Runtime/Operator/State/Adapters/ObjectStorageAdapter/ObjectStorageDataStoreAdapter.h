@@ -57,8 +57,7 @@ class DLL_PUBLIC ObjectStorageDataStoreAdapter : public DataStoreAdapter
     bool isExistingDataStoreEntry(const std::string& name);
 
     /// @copydoc DataStoreAdapter#getDataStoreEntryNames()
-    void getDataStoreEntryNames(const std::string& prefix,
-                                std::unordered_set<std::string>& names);
+    void getDataStoreEntryNames(const std::string& prefix, std::unordered_set<std::string>& names);
 
     /// @copydoc DataStoreAdapter#removeDataStoreEntries()
     void removeDataStoreEntries(const std::string& prefix);

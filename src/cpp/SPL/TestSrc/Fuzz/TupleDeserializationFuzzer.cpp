@@ -447,7 +447,8 @@ void checkTextRoundTrip(const FuzzTuple& t)
     // original's inserted as reading the text inserts them.
     if (elementsOf(copy.bm_) != elementsOf(inserted(t.bm_)) ||
         elementsOf(copy.bst_) != elementsOf(inserted(t.bst_))) {
-        fail("printed tuple reads back with other elements", text + "\n  read back: " + textOf(copy));
+        fail("printed tuple reads back with other elements",
+             text + "\n  read back: " + textOf(copy));
     }
     FuzzTuple a(t);
     a.bm_ = BMapT();

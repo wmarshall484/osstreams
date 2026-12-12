@@ -480,8 +480,8 @@ void Distillery::debug::lockFreeWrite(int level,
     // Each snprintf can return more than it wrote: keep room for the newline.
     const int room = sizeof buffer - 1;
     va_start(ap, fmt);
-    int len = snprintf(buffer, room, "DEBUG%d (%d, %s %s:%d) ", ilevel, getpid(), function, file,
-                       line);
+    int len =
+      snprintf(buffer, room, "DEBUG%d (%d, %s %s:%d) ", ilevel, getpid(), function, file, line);
     len = std::max(0, std::min(len, room - 1));
     len += vsnprintf(buffer + len, room - len, fmt, ap);
     va_end(ap);

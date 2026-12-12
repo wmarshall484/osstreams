@@ -107,10 +107,7 @@ class FunctionInformation
 
     /// Return the provisioned libraries
     /// @return set of provisioned libs
-    const std::unordered_set<ProvisionedLibrary>& getProvisionedLibs() const
-    {
-        return _fcnProvs;
-    }
+    const std::unordered_set<ProvisionedLibrary>& getProvisionedLibs() const { return _fcnProvs; }
 
     /// Compute include names from types
     /// @param types set of types referenced by fcns
@@ -145,17 +142,11 @@ class FunctionInformation
 
     /// Return the include paths generated from functions
     /// @return collected set of function include paths
-    const std::unordered_set<std::string>& functionIncludePaths() const
-    {
-        return _fcnIncludePaths;
-    }
+    const std::unordered_set<std::string>& functionIncludePaths() const { return _fcnIncludePaths; }
 
     /// Return the library paths generated from functions
     /// @return collected set of function library paths
-    const std::unordered_set<std::string>& functionLibraryPaths() const
-    {
-        return _fcnLibPaths;
-    }
+    const std::unordered_set<std::string>& functionLibraryPaths() const { return _fcnLibPaths; }
 
   private:
     //!< The set of overloaded functions

@@ -166,8 +166,8 @@ Java_com_ibm_streams_splsupport_ApplicationCheckpointCleaner_getCheckpointNames(
         jclass clsString = env->FindClass("java/lang/String");
         jobjectArray stringArray = env->NewObjectArray(names.size(), clsString, 0);
         int count = 0;
-        for (std::unordered_set<std::string>::iterator iter = names.begin();
-             iter != names.end(); ++iter) {
+        for (std::unordered_set<std::string>::iterator iter = names.begin(); iter != names.end();
+             ++iter) {
             jstring tmp = env->NewStringUTF(((std::string)*iter).c_str());
             env->SetObjectArrayElement(stringArray, count, tmp);
             count++;
@@ -238,10 +238,9 @@ CheckpointCleaner::CheckpointCleaner(const std::string& backendType,
 
 CheckpointCleaner::~CheckpointCleaner() {}
 
-void CheckpointCleaner::getCkptStoreEntryNames(
-  const std::string& domainID,
-  const std::string& instanceID,
-  std::unordered_set<std::string>& ckptStoreEntryNames)
+void CheckpointCleaner::getCkptStoreEntryNames(const std::string& domainID,
+                                               const std::string& instanceID,
+                                               std::unordered_set<std::string>& ckptStoreEntryNames)
 {
     assert(storeAdapter_.get() != NULL);
     assert(!domainID.empty());

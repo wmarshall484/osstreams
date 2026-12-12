@@ -31,9 +31,9 @@
 #include <SPL/Runtime/Type/String.h>
 #include <algorithm>
 #include <assert.h>
-#include <memory>
 #include <exception>
 #include <limits>
+#include <memory>
 #include <new>
 #include <stdlib.h>
 #include <string.h>

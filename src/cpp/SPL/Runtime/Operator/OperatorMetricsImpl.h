@@ -183,8 +183,7 @@ class OperatorMetricsImpl : public OperatorMetrics
         } else {
             numberPtr = &inputMetricsRaw_[port][name];
         }
-        numberPtr->store(numberPtr->load(std::memory_order_relaxed) + 1,
-                         std::memory_order_relaxed);
+        numberPtr->store(numberPtr->load(std::memory_order_relaxed) + 1, std::memory_order_relaxed);
     }
 
     /// Decrement queue counters.
@@ -230,8 +229,7 @@ class OperatorMetricsImpl : public OperatorMetrics
     /// @param length current length of queue
     inline void updateMaxItemsQueuedNoLock(uint32_t port, int32_t length) ALWAYS_INLINE
     {
-        if (length >
-            inputMetricsRaw_[port][recentMaxItemsQueued].load(std::memory_order_relaxed)) {
+        if (length > inputMetricsRaw_[port][recentMaxItemsQueued].load(std::memory_order_relaxed)) {
             inputMetricsRaw_[port][recentMaxItemsQueued].store(length, std::memory_order_relaxed);
             if (length > inputMetricsRaw_[port][maxItemsQueued].load(std::memory_order_relaxed)) {
                 inputMetricsRaw_[port][maxItemsQueued].store(length, std::memory_order_relaxed);

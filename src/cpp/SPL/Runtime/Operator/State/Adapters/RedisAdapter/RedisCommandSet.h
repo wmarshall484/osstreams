@@ -29,8 +29,8 @@
 #include <SPL/Runtime/Operator/State/Adapters/RedisAdapter/RedisConnection.h>
 #include <SPL/Runtime/Operator/State/Adapters/RedisAdapter/RedisEventLoop.h>
 #include <boost/noncopyable.hpp>
-#include <memory>
 #include <deque>
+#include <memory>
 #include <stdint.h>
 #include <vector>
 

@@ -75,7 +75,7 @@ namespace bf = boost::filesystem;
 
 // The hardening flags of the runtime build, for the applications that sc
 // compiles; set by cpp/SPL/CodeGen/CMakeLists.txt.
-#if !defined(STREAMS_HARDENING) || !defined(STREAMS_HARDENING_FORTIFY) ||                         \
+#if !defined(STREAMS_HARDENING) || !defined(STREAMS_HARDENING_FORTIFY) ||                          \
   !defined(STREAMS_HARDENING_CXXFLAGS) || !defined(STREAMS_HARDENING_LDFLAGS)
 #error "the STREAMS_HARDENING* definitions must be set"
 #endif
