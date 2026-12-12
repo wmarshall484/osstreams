@@ -160,11 +160,47 @@ macro(SplDuplicateTupleTypeModelFiles VAR)
     ${SPL_TUPLE_TYPE_MODEL_X_DST})
 endmacro()
 
+#
+# The templates that the template CGT includes (`@include "file.cgt"`, a path
+# relative to the including template, as spl-mixedmode-processor resolves
+# it), recursively, as absolute paths in OUT. The templates read become
+# configure dependencies, so a new @include is seen at the next build.
+#
+function(SplTemplateIncludes CGT OUT)
+  get_filename_component(CGT ${CGT} ABSOLUTE)
+  set(result)
+  set(seen ${CGT})
+  set(queue ${CGT})
+  while(queue)
+    list(POP_FRONT queue current)
+    set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS ${current})
+    get_filename_component(dir ${current} DIRECTORY)
+    file(STRINGS ${current} lines REGEX "^[ \t]*@include [ \t]*\"[^\"]*\"")
+    foreach(line IN LISTS lines)
+      string(REGEX REPLACE "^[ \t]*@include [ \t]*\"([^\"]*)\".*" "\\1" included "${line}")
+      if(NOT IS_ABSOLUTE ${included})
+        set(included ${dir}/${included})
+      endif()
+      get_filename_component(included ${included} ABSOLUTE)
+      if(NOT included IN_LIST seen)
+        list(APPEND seen ${included})
+        list(APPEND result ${included})
+        list(APPEND queue ${included})
+      endif()
+    endforeach()
+  endwhile()
+  set(${OUT} ${result} PARENT_SCOPE)
+endfunction()
+
 macro(SplMixedModePreprocessor DIRECTORY MODEL FILE VAR)
   #
   # Path Aliasing
   #
   set(SPL_MIXED_MODE_PREPROCESSOR ${CMAKE_SOURCE_DIR}/cpp/SPL/script/impl/bin/spl-mixedmode-processor)
+  #
+  # The generator depends on the templates its template includes, too.
+  #
+  SplTemplateIncludes(${CMAKE_CURRENT_SOURCE_DIR}/${DIRECTORY}/${FILE}.cgt SPL_CGT_INCLUDES)
   #
   # Call the preprocessor
   #
@@ -184,6 +220,7 @@ macro(SplMixedModePreprocessor DIRECTORY MODEL FILE VAR)
     cmake -E remove ${DIRECTORY}/${FILE}.pm
     DEPENDS
     ${DIRECTORY}/${FILE}.cgt
+    ${SPL_CGT_INCLUDES}
     ${CMAKE_SOURCE_DIR}/cpp/SPL/script/SPL/CodeGen.pm
     ${CMAKE_SOURCE_DIR}/cpp/SPL/script/SPL/CodeGen/Type.pm
     ${CMAKE_SOURCE_DIR}/cpp/SPL/script/impl/bin/SPL/CodeGenHelper.pm)
