@@ -30,6 +30,7 @@ import java.math.BigInteger;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.SortedSet;
 import lombok.Getter;
 
 /*
@@ -75,6 +76,10 @@ public class JobModelContext {
    * Parallel region alias -> parallel region width.
    */
   @Getter private final Map<String, BigInteger> parallelRegionWidths;
+  /*
+   * Parallel region alias -> IDs of the PEs that run its channels.
+   */
+  @Getter private final Map<String, SortedSet<BigInteger>> parallelRegionPes;
   /*
    * PE ID -> if it is restartable.
    */
@@ -125,6 +130,7 @@ public class JobModelContext {
     this.imports = sam.getImports(jobModel);
     this.parallelRegions = sam.getParallelRegions(jobModel);
     this.parallelRegionWidths = sam.getParallelRegionWidths(jobModel);
+    this.parallelRegionPes = sam.getParallelRegionPes(jobModel);
     this.portLabels = sam.getPortLabels(jobModel);
     this.pesIsRestartable = sam.getPesIsRestartable(jobModel);
     this.pesHostPlacement = sam.getPesHostPlacement(jobModel);

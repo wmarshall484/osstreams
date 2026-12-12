@@ -17,6 +17,7 @@
 package com.ibm.streams.controller.crds;
 
 import io.fabric8.kubernetes.api.model.apiextensions.v1.CustomResourceDefinition;
+import io.fabric8.kubernetes.api.model.apiextensions.v1.CustomResourceDefinitionVersion;
 import io.fabric8.kubernetes.client.KubernetesClient;
 import io.fabric8.kubernetes.client.dsl.base.CustomResourceDefinitionContext;
 
@@ -36,16 +37,34 @@ public final class CustomResourceContexts {
         .orElseThrow(RuntimeException::new);
   }
 
+  /*
+   * Whether the storage version of an installed custom resource definition has the status
+   * subresource. The chart's CRDs are not upgraded with the chart: a cluster may run a controller
+   * with older CRDs.
+   */
+  public static boolean hasStatusSubresource(KubernetesClient client, String name) {
+    return client.apiextensions().v1().customResourceDefinitions().list().getItems().stream()
+        .filter(e -> e.getMetadata().getName().equals(name))
+        .findFirst()
+        .map(crd -> storageVersion(crd).getSubresources())
+        .map(s -> s.getStatus() != null)
+        .orElse(false);
+  }
+
+  private static CustomResourceDefinitionVersion storageVersion(CustomResourceDefinition crd) {
+    var spec = crd.getSpec();
+    return spec.getVersions().stream()
+        .filter(v -> Boolean.TRUE.equals(v.getStorage()))
+        .findFirst()
+        .orElse(spec.getVersions().get(0));
+  }
+
   private static CustomResourceDefinitionContext fromCrd(CustomResourceDefinition crd) {
     var spec = crd.getSpec();
     /*
      * Use the storage version, or the first version if none is marked as such.
      */
-    var version =
-        spec.getVersions().stream()
-            .filter(v -> Boolean.TRUE.equals(v.getStorage()))
-            .findFirst()
-            .orElse(spec.getVersions().get(0));
+    var version = storageVersion(crd);
     return new CustomResourceDefinitionContext.Builder()
         .withName(crd.getMetadata().getName())
         .withGroup(spec.getGroup())

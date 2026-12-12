@@ -22,6 +22,12 @@ rules:
       - streamscros
       - streamsprs
     verbs: ["get", "list", "watch", "create", "update", "patch", "delete"]
+  # The width a parallel region runs with, and the selector of its pods (the
+  # scale subresource reads both).
+  - apiGroups: ["streams.ibm.com"]
+    resources:
+      - streamsprs/status
+    verbs: ["get", "update", "patch"]
   # Owner references with blockOwnerDeletion need this where the
   # OwnerReferencesPermissionEnforcement admission plugin is on.
   - apiGroups: ["streams.ibm.com"]

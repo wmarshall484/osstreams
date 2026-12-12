@@ -1,0 +1,15 @@
+# SPDX-License-Identifier: Apache-2.0
+#
+# The Streams job of the parallel region end-to-end test
+# (tests/e2e/parallel.sh): the bundle of tests/e2e/parallel with legacy
+# fusion, so that every channel of its parallel region runs in its own
+# processing element.
+apiVersion: streams.ibm.com/v1
+kind: Job
+metadata:
+  name: parallel
+spec:
+  bundle:
+    name: e2e.parallel.Main.sab
+  fusion:
+    legacy: true
