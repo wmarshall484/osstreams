@@ -160,6 +160,18 @@ jobs:
         timeout-minutes: 90
         run: make runtime-test 2>&1 | tee "$LOG_DIR/runtime-test.log"
 
+      # Hardening (docs/modernization/HARDENING.md): every ELF file of the
+      # install and of an application that sc compiles has full RELRO and a
+      # non-executable stack, executables are position-independent, and the
+      # application runs.
+      - name: Check hardening
+        id: hardening
+        if: ${{ !cancelled() && steps.runtime.outcome == 'success' }}
+        timeout-minutes: 20
+        run: |
+          make shell CMD='STREAMS_INSTALL=$(tools/build-info --installdir) tools/hardening/run.sh' \
+            2>&1 | tee "$LOG_DIR/hardening.log"
+
       # Python applications (contrib/streamsx.topology): build the toolkit
       # into the install tree, compile samples/pipeline.py into a bundle and
       # run it standalone, checking what its sink prints.
@@ -202,6 +214,9 @@ jobs:
             grep -h -E 'tests passed|tests failed' "$LOG_DIR/runtime-test.log" 2> /dev/null \
               || echo "not run"
             echo
+            echo "### Hardening"
+            grep -h -E '^(PASS|FAIL)' "$LOG_DIR/hardening.log" 2> /dev/null || echo "not run"
+            echo
             echo "### Python application (standalone)"
             grep -h -E '^(=== PASS|FAIL)' "$LOG_DIR/python-test.log" 2> /dev/null \
               || echo "not run"
@@ -218,6 +233,7 @@ jobs:
           retention-days: 14
           path: |
             build/ci-logs/
+            build/hardening/*.log
             build/python/standalone/*.log
             build/python/standalone/*.txt
             build/targets/*/surefire-reports/
