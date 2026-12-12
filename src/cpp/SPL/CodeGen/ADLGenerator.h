@@ -172,7 +172,7 @@ class ADLGenerator
     std::vector<uint32_t> _hostpoolReverseMap;
     std::unordered_map<const TupleTyp*, uint32_t> _tupleMap;
     std::unordered_map<LiteralReplacer::ArgInfo, uint32_t> _submissionTimeValueMap;
-    std::unordered_map<std::string, std::pair<std::string, const SourceLocation*> >
+    std::unordered_map<std::string, std::pair<std::string, const SourceLocation*>>
       _defaultSubmissionTimeValues;
     std::unordered_map<Operator::Metric, uint32_t> _metricMap;
     std::vector<Operator::Metric> _metricOrder;
@@ -260,8 +260,8 @@ class ADLGenerator
       xmlns::prod::streams::application::v4200::primitiveOperInstanceType& primitive);
     bool isMultiThreadedTupleGenerator(Operator::OperatorModel const& om,
                                        OperatorGraphNode const& gn);
-    std::unique_ptr<xmlns::prod::streams::application::v4200::splAnnotationType> createSPLAnnotation(
-      const SPLSimpleAnnotation& annotation);
+    std::unique_ptr<xmlns::prod::streams::application::v4200::splAnnotationType>
+    createSPLAnnotation(const SPLSimpleAnnotation& annotation);
 };
 };
 

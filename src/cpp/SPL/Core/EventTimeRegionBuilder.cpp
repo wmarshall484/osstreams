@@ -548,7 +548,7 @@ class EventTimeRegionPorts
 
 void EventTimeRegionBuilder::synthesizeAnnotations()
 {
-    typedef std::map<std::string, std::shared_ptr<EventTimeRegionPorts> > EventTimeContextMap;
+    typedef std::map<std::string, std::shared_ptr<EventTimeRegionPorts>> EventTimeContextMap;
     EventTimeContextMap map;
 
     // input connections.
@@ -616,9 +616,10 @@ void EventTimeRegionBuilder::synthesizeAnnotations()
                                                 TypeFactory::instance().primitiveT("rstring"),
                                                 SourceLocation::invalidSourceLocation));
 
-        std::unique_ptr<SPLSimpleAnnotation::KeyValuePair> type(new SPLSimpleAnnotation::KeyValuePair(
-          "type", ports->info.type, TypeFactory::instance().primitiveT("rstring"),
-          SourceLocation::invalidSourceLocation));
+        std::unique_ptr<SPLSimpleAnnotation::KeyValuePair> type(
+          new SPLSimpleAnnotation::KeyValuePair("type", ports->info.type,
+                                                TypeFactory::instance().primitiveT("rstring"),
+                                                SourceLocation::invalidSourceLocation));
 
         // TODO make this properly exception safe.
         values.push_back(attribute.release());

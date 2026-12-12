@@ -317,8 +317,7 @@ string SimpleJsonObj::writeJson(const std::string& iniSpace, bool pretty) const
     for (map<string, string>::const_iterator it1 = _properties.begin(); it1 != _properties.end();
          it1++) {
         track++;
-        ss << curSpace << "\"" << it1->first << "\": "
-           << "\"" << it1->second << "\"";
+        ss << curSpace << "\"" << it1->first << "\": " << "\"" << it1->second << "\"";
         if (track < propSize) {
             ss << ",";
             if (pretty) {
@@ -335,11 +334,10 @@ string SimpleJsonObj::writeJson(const std::string& iniSpace, bool pretty) const
 
     // All string arrays
     track = 0;
-    for (map<string, vector<string> >::const_iterator it2 = _childrenArrayStr.begin();
+    for (map<string, vector<string>>::const_iterator it2 = _childrenArrayStr.begin();
          it2 != _childrenArrayStr.end(); it2++) {
         track++;
-        ss << curSpace << "\"" << it2->first << "\": "
-           << "[";
+        ss << curSpace << "\"" << it2->first << "\": " << "[";
         if (pretty) {
             ss << "\n";
         }
@@ -391,11 +389,10 @@ string SimpleJsonObj::writeJson(const std::string& iniSpace, bool pretty) const
 
     // All json arrays
     track = 0;
-    for (map<string, vector<SimpleJsonObj> >::const_iterator it4 = _childrenArrayJson.begin();
+    for (map<string, vector<SimpleJsonObj>>::const_iterator it4 = _childrenArrayJson.begin();
          it4 != _childrenArrayJson.end(); it4++) {
         track++;
-        ss << curSpace << "\"" << it4->first << "\": "
-           << "[";
+        ss << curSpace << "\"" << it4->first << "\": " << "[";
         if (pretty) {
             ss << "\n";
         }

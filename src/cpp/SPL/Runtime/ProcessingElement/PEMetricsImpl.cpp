@@ -73,9 +73,7 @@ PEMetricsImpl::PEMetricsImpl(PEImpl& pe)
 
 PEMetricsImpl::~PEMetricsImpl()
 {
-    APPTRC(L_DEBUG,
-           "Deallocating metrics data structure for PE "
-             << "'" << pe_.getPEId() << "'",
+    APPTRC(L_DEBUG, "Deallocating metrics data structure for PE " << "'" << pe_.getPEId() << "'",
            SPL_METRIC_DBG);
     for (size_t i = 0, iu = inputMetrics_.size(); i < iu; ++i) {
         for (size_t j = 0, ju = inputMetrics_[i].size(); j < ju; ++j) {

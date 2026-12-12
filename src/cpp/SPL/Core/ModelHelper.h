@@ -17,9 +17,9 @@
 #ifndef SPL_MODEL_HELPER_H
 #define SPL_MODEL_HELPER_H
 
-#include <memory>
 #include <boost/type_traits.hpp>
 #include <istream>
+#include <memory>
 #include <string>
 #include <vector>
 
@@ -90,9 +90,18 @@ inline void getCodeGenSignature<unsigned>(std::ostream& ostr, std::vector<unsign
             value_ = static_cast<newname::value>(i);                                               \
             return *this;                                                                          \
         }                                                                                          \
-        value getValue() const { return value_; }                                                  \
-        operator newname::value() const { return value_; }                                         \
-        operator ns::xsdname::value() const { return (ns::xsdname::value)(value_); }               \
+        value getValue() const                                                                     \
+        {                                                                                          \
+            return value_;                                                                         \
+        }                                                                                          \
+        operator newname::value() const                                                            \
+        {                                                                                          \
+            return value_;                                                                         \
+        }                                                                                          \
+        operator ns::xsdname::value() const                                                        \
+        {                                                                                          \
+            return (ns::xsdname::value)(value_);                                                   \
+        }                                                                                          \
                                                                                                    \
       private:                                                                                     \
         value value_;                                                                              \

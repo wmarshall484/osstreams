@@ -462,8 +462,7 @@ void Document::genTypedefs(ofstream& ostr,
             const ElementType& type = *typeList[j];
             if (type.triggeredBy(trigger)) {
                 typedefFound = true;
-                std::unordered_set<string>::const_iterator it =
-                  typesFound.find(type.typeName());
+                std::unordered_set<string>::const_iterator it = typesFound.find(type.typeName());
                 if (it == typesFound.end()) {
                     typesFound.insert(type.typeName());
                     string tdef = type.genTypedef(flattenAttributes, flattenElements);

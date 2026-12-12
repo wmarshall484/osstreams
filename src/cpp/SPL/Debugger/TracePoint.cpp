@@ -113,8 +113,7 @@ bool TracePoint::process(uint32_t hookId, Tuple* tuple, Punctuation* p)
                 }
                 _probePointServices.formatTupleCSV(tuple, logText);
             } else {
-                logText << "######### "
-                        << " --> punctuation marker at time " << SET_PREC << curTime
+                logText << "######### " << " --> punctuation marker at time " << SET_PREC << curTime
                         << " value=" << *p;
             }
 

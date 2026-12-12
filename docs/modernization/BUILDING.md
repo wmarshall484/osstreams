@@ -57,7 +57,7 @@ you, so files in `build/` stay owned by your user.
 | `python-toolkit` | Builds the Python application toolkit (`contrib/streamsx.topology`) into the install tree, `toolkits/com.ibm.streamsx.topology`; needs `runtime` first. See [PYTHON.md](PYTHON.md). |
 | `python-test` | Compiles the sample Python application into a bundle and runs it standalone, checking its output; needs `python-toolkit`. |
 | `messages-test` | Indexes the test toolkit `tests/toolkits/messageset` with the install's `spl-make-toolkit`, which turns its XLIFF message files into a C++ header, a Perl module and an ICU bundle (`spl-make-resource`), and checks all three; needs `runtime` first. |
-| `format`, `lint` | clang-format and clang-tidy over the C++ sources (`format` rewrites files). |
+| `format`, `lint` | clang-format and clang-tidy over the C++ sources (`format` rewrites files). CI fails when `make format` would change a file; the formatting-only commits are listed in `.git-blame-ignore-revs` (`git config blame.ignoreRevsFile .git-blame-ignore-revs`). |
 | `shell CMD='...'` | Runs a shell command line in the builder, from the source tree, e.g. `make shell CMD='gcc --version && mvn -v'`. Without `CMD`, opens a shell. |
 | `interactive` | Opens a shell in the builder. |
 | `clean` | Removes `build/`. |

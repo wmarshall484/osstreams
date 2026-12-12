@@ -59,7 +59,6 @@ struct equal_to<SAM_NAMESPACE::LogicalToPhysical::Transformer::MergedPair>
     }
 };
 
-
 template<>
 struct hash<SAM_NAMESPACE::LogicalToPhysical::Transformer::MergedPair>
 {
@@ -881,8 +880,8 @@ void ModelSplitterOperator::computeCCReachabilityGraph(CCRegion& ccRegion,
 
 ModelDumper& ModelSplitterOperator::print(ModelDumper& dumper) const
 {
-    dumper << indent << "<primitiveOperInstance"
-           << " kind=\"" << kind() << "\" index =\"" << index() << "/>" << end;
+    dumper << indent << "<primitiveOperInstance" << " kind=\"" << kind() << "\" index =\""
+           << index() << "/>" << end;
     ++indent;
     dumper << indent << "<inputPorts>" << end;
     ++indent;
@@ -1054,8 +1053,8 @@ void ModelMergerOperator::computeCCReachabilityGraph(CCRegion& ccRegion,
 
 ModelDumper& ModelMergerOperator::print(ModelDumper& dumper) const
 {
-    dumper << indent << "<primitiveOperInstance"
-           << " kind=\"" << kind() << "\" index =\"" << index() << "/>" << end;
+    dumper << indent << "<primitiveOperInstance" << " kind=\"" << kind() << "\" index =\""
+           << index() << "/>" << end;
     ++indent;
     dumper << indent << "<inputPorts>" << end;
     ++indent;
@@ -1970,9 +1969,8 @@ void ModelPrimitiveOperator::addOutputPortConnection(uint64_t portIndex,
 
 ModelDumper& ModelPrimitiveOperator::print(ModelDumper& dumper) const
 {
-    dumper << indent << "<primitiveOperInstance"
-           << " kind=\"" << kind() << "\" index =\"" << index() << "\" name=\""
-           << fullyQualifiedName() << "\">" << end;
+    dumper << indent << "<primitiveOperInstance" << " kind=\"" << kind() << "\" index =\""
+           << index() << "\" name=\"" << fullyQualifiedName() << "\">" << end;
     ++indent;
     if (_inputPorts.size() > 0) {
         dumper << indent << "<inputPorts>" << end;
@@ -5306,7 +5304,8 @@ void PhysicalExportedStream::populatePADL(PADL::physExportedStreamType& es) cons
                 newProp->logicalValue().push_back(*it2);
                 newProp->value().push_back(processedValue);
             }
-            unique_ptr<streamPropertyType> tmp(dynamic_cast<streamPropertyType*>(newProp.release()));
+            unique_ptr<streamPropertyType> tmp(
+              dynamic_cast<streamPropertyType*>(newProp.release()));
             newProps->property().push_back(std::move(tmp));
         }
         es.properties().set(std::move(newProps));
@@ -5791,7 +5790,8 @@ void CCInfo::populatePADL(physOperInstanceType::splAnnotation_sequence& annotati
         for (vector<const splAnnotationType::value_type*>::const_iterator it = _keyValues.begin(),
                                                                           itEnd = _keyValues.end();
              it != itEnd; ++it) {
-            unique_ptr<splAnnotationType::value_type> value(new splAnnotationType::value_type(**it));
+            unique_ptr<splAnnotationType::value_type> value(
+              new splAnnotationType::value_type(**it));
             an->value().push_back(std::move(value));
         }
 

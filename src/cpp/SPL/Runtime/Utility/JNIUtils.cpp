@@ -27,8 +27,8 @@
 #include <algorithm>
 #include <boost/filesystem/operations.hpp>
 #include <boost/filesystem/path.hpp>
-#include <memory>
 #include <dlfcn.h>
+#include <memory>
 #include <sstream>
 
 using namespace std;

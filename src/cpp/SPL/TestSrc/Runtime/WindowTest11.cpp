@@ -33,7 +33,7 @@ class TumblingCountHandler11
   : public WindowEvent<TType,
                        int32_t,
                        SPL::IncrDeque<TType>,
-                       SPL::IncrUnorderedMap<int32_t, SPL::IncrDeque<TType> > >
+                       SPL::IncrUnorderedMap<int32_t, SPL::IncrDeque<TType>>>
 #endif
 {
   public:
@@ -43,7 +43,7 @@ class TumblingCountHandler11
     typedef Window<TType,
                    int32_t,
                    SPL::IncrDeque<TType>,
-                   SPL::IncrUnorderedMap<int32_t, SPL::IncrDeque<TType> > >
+                   SPL::IncrUnorderedMap<int32_t, SPL::IncrDeque<TType>>>
       WindowType;
 #endif
     TumblingCountHandler11(unsigned size)
@@ -73,9 +73,9 @@ class TumblingCountHandler11
         TumblingWindow<TType>& win = dynamic_cast<TumblingWindow<TType>&>(window);
 #else
         TumblingWindow<TType, int32_t, SPL::IncrDeque<TType>,
-                       SPL::IncrUnorderedMap<int32_t, SPL::IncrDeque<TType> > >& win =
+                       SPL::IncrUnorderedMap<int32_t, SPL::IncrDeque<TType>>>& win =
           dynamic_cast<TumblingWindow<TType, int32_t, SPL::IncrDeque<TType>,
-                                      SPL::IncrUnorderedMap<int32_t, SPL::IncrDeque<TType> > >&>(
+                                      SPL::IncrUnorderedMap<int32_t, SPL::IncrDeque<TType>>>&>(
             window);
 #endif
         CountWindowPolicy const& evict =
@@ -125,7 +125,7 @@ class TumblingSumHandler11
   : public WindowEvent<TType,
                        int32_t,
                        SPL::IncrDeque<TType>,
-                       SPL::IncrUnorderedMap<int32_t, SPL::IncrDeque<TType> > >
+                       SPL::IncrUnorderedMap<int32_t, SPL::IncrDeque<TType>>>
 #endif
 {
   public:
@@ -135,7 +135,7 @@ class TumblingSumHandler11
     typedef Window<TType,
                    int32_t,
                    SPL::IncrDeque<TType>,
-                   SPL::IncrUnorderedMap<int32_t, SPL::IncrDeque<TType> > >
+                   SPL::IncrUnorderedMap<int32_t, SPL::IncrDeque<TType>>>
       WindowType;
 #endif
     TumblingSumHandler11(unsigned size)
@@ -149,10 +149,10 @@ class TumblingSumHandler11
         TumblingWindow<TupleType>& twindow = dynamic_cast<TumblingWindow<TupleType>&>(window);
 #else
         TumblingWindow<TupleType, int32_t, SPL::IncrDeque<TupleType>,
-                       SPL::IncrUnorderedMap<int32_t, SPL::IncrDeque<TupleType> > >& twindow =
-          dynamic_cast<
-            TumblingWindow<TupleType, int32_t, SPL::IncrDeque<TupleType>,
-                           SPL::IncrUnorderedMap<int32_t, SPL::IncrDeque<TupleType> > >&>(window);
+                       SPL::IncrUnorderedMap<int32_t, SPL::IncrDeque<TupleType>>>& twindow =
+          dynamic_cast<TumblingWindow<TupleType, int32_t, SPL::IncrDeque<TupleType>,
+                                      SPL::IncrUnorderedMap<int32_t, SPL::IncrDeque<TupleType>>>&>(
+            window);
 #endif
         TumblingWindowSummarizer<TupleType>& summarizer = *twindow.getSummarizer(partition);
         TumblingSummarizer& mySummarizer = dynamic_cast<TumblingSummarizer&>(summarizer);
@@ -215,7 +215,7 @@ class WindowTest11 : public WindowTestBase
         TumblingWindow<TType> win(oper, 0, evict, partitionEviction);
 #else
         TumblingWindow<TType, int32_t, SPL::IncrDeque<TType>,
-                       SPL::IncrUnorderedMap<int32_t, SPL::IncrDeque<TType> > >
+                       SPL::IncrUnorderedMap<int32_t, SPL::IncrDeque<TType>>>
           win(oper, 0, evict, partitionEviction);
 #endif
         TumblingCountHandler11 handler(this->winSize);
@@ -266,7 +266,7 @@ class WindowTest11 : public WindowTestBase
         TumblingWindow<TType> win(oper, 0, evict, partitionEviction);
 #else
         TumblingWindow<TType, int32_t, SPL::IncrDeque<TType>,
-                       SPL::IncrUnorderedMap<int32_t, SPL::IncrDeque<TType> > >
+                       SPL::IncrUnorderedMap<int32_t, SPL::IncrDeque<TType>>>
           win(oper, 0, evict, partitionEviction);
 #endif
         TumblingSumHandler11 handler(this->winSize);

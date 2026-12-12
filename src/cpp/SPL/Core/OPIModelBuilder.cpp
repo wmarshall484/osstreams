@@ -526,7 +526,7 @@ void OPIModelBuilder::populateContext(PrimitiveOperatorInstance const& ir,
 
     // If there are any type map entries, add them
     if (typeMap.size()) {
-        vector<pair<string, int> >& table = oiContext.getTypeTable();
+        vector<pair<string, int>>& table = oiContext.getTypeTable();
         for (TypeMap::const_iterator it = typeMap.begin(); it != typeMap.end(); it++) {
             table.push_back(make_pair(it->first, it->second));
         }
@@ -1224,7 +1224,8 @@ ExpressionPtr OPIModelBuilder::buildGetToolkitDirectoryRelativeExpression(
 
     const FunctionHeadSym& funcSym = SymbolTable::instance().getToolkitDirectorySym();
     string compositeName;
-    unique_ptr<Expression> expr(new CallExpression(rstringType, loc, funcSym, *elist, compositeName));
+    unique_ptr<Expression> expr(
+      new CallExpression(rstringType, loc, funcSym, *elist, compositeName));
 
     if (!relativePath.empty()) {
         lit = new Literal(rstringType, new ExpressionValue(SPL::rstring(relativePath)));
@@ -1291,7 +1292,8 @@ bool OPIModelBuilder::simplifyAndReplaceLiterals(unique_ptr<Expression>& expr,
     return litsBeforeReplace != litRep.getLiterals().size();
 }
 
-void OPIModelBuilder::simplifyAndReplaceLiterals(unique_ptr<Statement>& stmt, LiteralReplacer& litRep)
+void OPIModelBuilder::simplifyAndReplaceLiterals(unique_ptr<Statement>& stmt,
+                                                 LiteralReplacer& litRep)
 {
     // First see if we can simplify the expression and replace any constants with runtime constants.
     ExpressionEvaluator ee(CompilerConfiguration::instance());

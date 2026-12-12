@@ -23,8 +23,8 @@
 #include <SPL/Runtime/Operator/State/DataStoreException.h>
 #include <SPL/Runtime/Operator/State/DataStoreUpdateBatchImpl.h>
 #include <assert.h>
-#include <memory>
 #include <exception>
+#include <memory>
 #include <string>
 
 using namespace std;

@@ -429,7 +429,7 @@ void PEImpl::initialize(PEModel& pemod, PlatformAdapter& platform)
             const int err = errno;
             APPTRC(L_ERROR,
                    "Cannot change the working directory to " << cwd.string() << ": "
-                                                              << strerror(err),
+                                                             << strerror(err),
                    SPL_PE_DBG);
         }
     }

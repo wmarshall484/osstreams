@@ -113,51 +113,51 @@ class CollectionTypeTest : public DistilleryApplication
         testList<B, boolean>();
         testList<B, uint32>();
         testList<B, rstring>();
-        testList<B, list<boolean> >();
-        testList<B, list<uint32> >();
-        testList<B, list<rstring> >();
+        testList<B, list<boolean>>();
+        testList<B, list<uint32>>();
+        testList<B, list<rstring>>();
         // blist
         testBList<B, boolean>();
         testBList<B, uint32>();
         testBList<B, rstring>();
-        testBList<B, list<boolean> >();
-        testBList<B, list<uint32> >();
-        testBList<B, list<rstring> >();
+        testBList<B, list<boolean>>();
+        testBList<B, list<uint32>>();
+        testBList<B, list<rstring>>();
         // set
         testSet<B, boolean>();
         testSet<B, uint32>();
         testSet<B, rstring>();
-        testSet<B, list<boolean> >();
-        testSet<B, list<uint32> >();
-        testSet<B, list<rstring> >();
+        testSet<B, list<boolean>>();
+        testSet<B, list<uint32>>();
+        testSet<B, list<rstring>>();
         // set
         testBSet<B, boolean>();
         testBSet<B, uint32>();
         testBSet<B, rstring>();
-        testBSet<B, list<boolean> >();
-        testBSet<B, list<uint32> >();
-        testBSet<B, list<rstring> >();
+        testBSet<B, list<boolean>>();
+        testBSet<B, list<uint32>>();
+        testBSet<B, list<rstring>>();
         testBSetClashes();
         // map
         testMap<B, boolean, boolean>();
         testMap<B, uint32, uint32>();
         testMap<B, rstring, rstring>();
-        testMap<B, boolean, list<boolean> >();
-        testMap<B, uint32, list<uint32> >();
-        testMap<B, rstring, list<rstring> >();
-        testMap<B, boolean, map<boolean, boolean> >();
-        testMap<B, uint32, map<uint32, uint32> >();
-        testMap<B, rstring, map<rstring, rstring> >();
+        testMap<B, boolean, list<boolean>>();
+        testMap<B, uint32, list<uint32>>();
+        testMap<B, rstring, list<rstring>>();
+        testMap<B, boolean, map<boolean, boolean>>();
+        testMap<B, uint32, map<uint32, uint32>>();
+        testMap<B, rstring, map<rstring, rstring>>();
         // bmap
         testBMap<B, boolean, boolean>();
         testBMap<B, uint32, uint32>();
         testBMap<B, rstring, rstring>();
-        testBMap<B, boolean, list<boolean> >();
-        testBMap<B, uint32, list<uint32> >();
-        testBMap<B, rstring, list<rstring> >();
-        testBMap<B, boolean, map<boolean, boolean> >();
-        testBMap<B, uint32, map<uint32, uint32> >();
-        testBMap<B, rstring, map<rstring, rstring> >();
+        testBMap<B, boolean, list<boolean>>();
+        testBMap<B, uint32, list<uint32>>();
+        testBMap<B, rstring, list<rstring>>();
+        testBMap<B, boolean, map<boolean, boolean>>();
+        testBMap<B, uint32, map<uint32, uint32>>();
+        testBMap<B, rstring, map<rstring, rstring>>();
         testBMapClashes();
         // hashability
         testHashability();
@@ -673,7 +673,7 @@ class CollectionTypeTest : public DistilleryApplication
     void testNormalization()
     {
         {
-            list<bset<int32, N__> > x;
+            list<bset<int32, N__>> x;
             bset<int32, N__> a, b;
             for (int i = 0; i < N__; ++i) {
                 a.insert(i);
@@ -687,7 +687,7 @@ class CollectionTypeTest : public DistilleryApplication
             FASSERT(isEqualRaw(x[0], x[1]));
         }
         {
-            list<bmap<int32, int32, N__> > x;
+            list<bmap<int32, int32, N__>> x;
             bmap<int32, int32, N__> a, b;
             for (int i = 0; i < N__; ++i) {
                 a.insert(make_pair(i, i));

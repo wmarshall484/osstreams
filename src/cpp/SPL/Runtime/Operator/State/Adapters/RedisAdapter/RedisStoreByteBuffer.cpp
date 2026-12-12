@@ -29,9 +29,9 @@
 #include <SPL/Runtime/Serialization/NetworkByteBuffer.h>
 #include <UTILS/HostToNetwork.h>
 #include <assert.h>
-#include <memory>
 #include <exception>
 #include <limits>
+#include <memory>
 #include <sstream>
 #include <stdio.h>
 #include <string.h>

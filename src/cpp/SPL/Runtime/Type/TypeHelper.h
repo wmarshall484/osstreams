@@ -21,9 +21,9 @@
 #include <math.h>
 
 #include <SPL/Runtime/Common/RuntimeException.h>
-#include <SPL/Runtime/Type/Hash.h>
 #include <SPL/Runtime/Serialization/ByteBuffer.h>
 #include <SPL/Runtime/Serialization/VirtualByteBuffer.h>
+#include <SPL/Runtime/Type/Hash.h>
 #include <SPL/Runtime/Utility/Visibility.h>
 #include <cstring>
 #include <typeinfo>

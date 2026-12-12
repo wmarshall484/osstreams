@@ -177,7 +177,7 @@ unique_ptr<contextType> Context::toXsdInstance() const
     }
     if (typeTable_.size()) {
         unique_ptr<typeTableType> table(new typeTableType);
-        vector<pair<string, int> > sortedMap;
+        vector<pair<string, int>> sortedMap;
         sortedMap.reserve(typeTable_.size());
         for (size_t i = 0, iu = typeTable_.size(); i < iu; ++i) {
             sortedMap.push_back(make_pair(typeTable_[i].first, typeTable_[i].second));
@@ -1715,7 +1715,7 @@ void Operator::Instance::Expression::populateSPLExpressionTree(const SPL::Expres
 
 namespace SPL {
 
-template<typename _Tp, typename _Alloc = std::allocator<_Tp> >
+template<typename _Tp, typename _Alloc = std::allocator<_Tp>>
 class CompileTimeExpressionEvalContext : public std::list<_Tp, _Alloc>
 {
   public:
@@ -1727,7 +1727,7 @@ class CompileTimeExpressionEvalContext : public std::list<_Tp, _Alloc>
 };
 
 template<>
-bool DepthFirstVisitor<CompileTimeExpressionEvalContext<std::string> >::visitAttributeExpression(
+bool DepthFirstVisitor<CompileTimeExpressionEvalContext<std::string>>::visitAttributeExpression(
   CompileTimeExpressionEvalContext<std::string>& context,
   SPL::AttributeExpression const& expr)
 {
@@ -1740,7 +1740,7 @@ bool DepthFirstVisitor<CompileTimeExpressionEvalContext<std::string> >::visitAtt
 }
 
 template<>
-bool DepthFirstVisitor<CompileTimeExpressionEvalContext<std::string> >::visitBinaryExpression(
+bool DepthFirstVisitor<CompileTimeExpressionEvalContext<std::string>>::visitBinaryExpression(
   CompileTimeExpressionEvalContext<std::string>& context,
   SPL::BinaryExpression const& expr)
 {
@@ -1777,7 +1777,7 @@ bool DepthFirstVisitor<CompileTimeExpressionEvalContext<std::string> >::visitBin
 }
 
 template<>
-bool DepthFirstVisitor<CompileTimeExpressionEvalContext<std::string> >::visitCallExpression(
+bool DepthFirstVisitor<CompileTimeExpressionEvalContext<std::string>>::visitCallExpression(
   CompileTimeExpressionEvalContext<std::string>& context,
   SPL::CallExpression const& expr)
 {
@@ -1840,7 +1840,7 @@ bool DepthFirstVisitor<CompileTimeExpressionEvalContext<std::string> >::visitCal
 }
 
 template<>
-bool DepthFirstVisitor<CompileTimeExpressionEvalContext<std::string> >::visitCastExpression(
+bool DepthFirstVisitor<CompileTimeExpressionEvalContext<std::string>>::visitCastExpression(
   CompileTimeExpressionEvalContext<std::string>& context,
   SPL::CastExpression const& expr)
 {
@@ -1854,7 +1854,7 @@ bool DepthFirstVisitor<CompileTimeExpressionEvalContext<std::string> >::visitCas
 }
 
 template<>
-bool DepthFirstVisitor<CompileTimeExpressionEvalContext<std::string> >::visitLiteralExpression(
+bool DepthFirstVisitor<CompileTimeExpressionEvalContext<std::string>>::visitLiteralExpression(
   CompileTimeExpressionEvalContext<std::string>& context,
   SPL::LiteralExpression const& expr)
 {
@@ -1884,7 +1884,7 @@ bool DepthFirstVisitor<CompileTimeExpressionEvalContext<std::string> >::visitLit
 }
 
 template<>
-bool DepthFirstVisitor<CompileTimeExpressionEvalContext<std::string> >::visitConditionalExpression(
+bool DepthFirstVisitor<CompileTimeExpressionEvalContext<std::string>>::visitConditionalExpression(
   CompileTimeExpressionEvalContext<std::string>& context,
   SPL::ConditionalExpression const& expr)
 {
@@ -1897,7 +1897,7 @@ bool DepthFirstVisitor<CompileTimeExpressionEvalContext<std::string> >::visitCon
 }
 
 template<>
-bool DepthFirstVisitor<CompileTimeExpressionEvalContext<std::string> >::visitPrefixExpression(
+bool DepthFirstVisitor<CompileTimeExpressionEvalContext<std::string>>::visitPrefixExpression(
   CompileTimeExpressionEvalContext<std::string>& context,
   SPL::PrefixExpression const& expr)
 {
@@ -1910,7 +1910,7 @@ bool DepthFirstVisitor<CompileTimeExpressionEvalContext<std::string> >::visitPre
 }
 
 template<>
-bool DepthFirstVisitor<CompileTimeExpressionEvalContext<std::string> >::visitPostfixExpression(
+bool DepthFirstVisitor<CompileTimeExpressionEvalContext<std::string>>::visitPostfixExpression(
   CompileTimeExpressionEvalContext<std::string>& context,
   SPL::PostfixExpression const& expr)
 {
@@ -1923,7 +1923,7 @@ bool DepthFirstVisitor<CompileTimeExpressionEvalContext<std::string> >::visitPos
 }
 
 template<>
-bool DepthFirstVisitor<CompileTimeExpressionEvalContext<std::string> >::visitUnaryExpression(
+bool DepthFirstVisitor<CompileTimeExpressionEvalContext<std::string>>::visitUnaryExpression(
   CompileTimeExpressionEvalContext<std::string>& context,
   SPL::UnaryExpression const& expr)
 {
@@ -1936,7 +1936,7 @@ bool DepthFirstVisitor<CompileTimeExpressionEvalContext<std::string> >::visitUna
 }
 
 template<>
-bool DepthFirstVisitor<CompileTimeExpressionEvalContext<std::string> >::visitSubscriptExpression(
+bool DepthFirstVisitor<CompileTimeExpressionEvalContext<std::string>>::visitSubscriptExpression(
   CompileTimeExpressionEvalContext<std::string>& context,
   SPL::SubscriptExpression const& expr)
 {
@@ -1949,7 +1949,7 @@ bool DepthFirstVisitor<CompileTimeExpressionEvalContext<std::string> >::visitSub
 }
 
 template<>
-bool DepthFirstVisitor<CompileTimeExpressionEvalContext<std::string> >::visit(
+bool DepthFirstVisitor<CompileTimeExpressionEvalContext<std::string>>::visit(
   CompileTimeExpressionEvalContext<std::string>& context,
   SPL::SymbolExpression const& expr)
 {
@@ -1962,7 +1962,7 @@ bool DepthFirstVisitor<CompileTimeExpressionEvalContext<std::string> >::visit(
 }
 
 template<>
-bool DepthFirstVisitor<CompileTimeExpressionEvalContext<std::string> >::visit(
+bool DepthFirstVisitor<CompileTimeExpressionEvalContext<std::string>>::visit(
   CompileTimeExpressionEvalContext<std::string>& context,
   SPL::StreamSymbolExpression const& expr)
 {
@@ -1975,7 +1975,7 @@ bool DepthFirstVisitor<CompileTimeExpressionEvalContext<std::string> >::visit(
 }
 
 template<>
-bool DepthFirstVisitor<CompileTimeExpressionEvalContext<std::string> >::visit(
+bool DepthFirstVisitor<CompileTimeExpressionEvalContext<std::string>>::visit(
   CompileTimeExpressionEvalContext<std::string>& context,
   SPL::StreamHistorySymbolExpression const& expr)
 {
@@ -1988,7 +1988,7 @@ bool DepthFirstVisitor<CompileTimeExpressionEvalContext<std::string> >::visit(
 }
 
 template<>
-bool DepthFirstVisitor<CompileTimeExpressionEvalContext<std::string> >::visit(
+bool DepthFirstVisitor<CompileTimeExpressionEvalContext<std::string>>::visit(
   CompileTimeExpressionEvalContext<std::string>& context,
   SPL::CustomLiteralExpression const& expr)
 {
@@ -2001,7 +2001,7 @@ bool DepthFirstVisitor<CompileTimeExpressionEvalContext<std::string> >::visit(
 }
 
 template<>
-bool DepthFirstVisitor<CompileTimeExpressionEvalContext<std::string> >::visit(
+bool DepthFirstVisitor<CompileTimeExpressionEvalContext<std::string>>::visit(
   CompileTimeExpressionEvalContext<std::string>& context,
   SPL::EnumExpression const& expr)
 {
@@ -2026,7 +2026,7 @@ std::string Operator::Instance::Expression::evaluateCompileTimeExpression(
     }
 
     CompileTimeExpressionEvalContext<std::string> evalStack;
-    DepthFirstVisitor<CompileTimeExpressionEvalContext<std::string> > evaluator;
+    DepthFirstVisitor<CompileTimeExpressionEvalContext<std::string>> evaluator;
     evaluator.visit(evalStack, expression);
 
     SPLDBG("Evaluated result = " << evalStack.front(), Debug::TraceOperatorVerify);

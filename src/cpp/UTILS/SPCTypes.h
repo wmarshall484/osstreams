@@ -57,7 +57,7 @@ SPC_NAMESPACE_BEGIN
 
 typedef std::vector<ID> IDList;
 typedef std::set<ID> IDSet;
-typedef std::pair<std::string, std::vector<std::string> > nameValuePair_t;
+typedef std::pair<std::string, std::vector<std::string>> nameValuePair_t;
 
 #define SHORT_ACK_TIMEOUT (3)
 

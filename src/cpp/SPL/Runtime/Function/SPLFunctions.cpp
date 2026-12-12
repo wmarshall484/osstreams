@@ -2015,8 +2015,9 @@ class TimestampConverter
 
 TimeResolution toTimeResolution(std::string const& resString)
 {
-    return resString == "Nanoseconds" ? Nanoseconds
-                                      : resString == "Microseconds" ? Microseconds : Milliseconds;
+    return resString == "Nanoseconds"    ? Nanoseconds
+           : resString == "Microseconds" ? Microseconds
+                                         : Milliseconds;
 }
 SPL::timestamp toTimestamp(int64 ticks, Enum const& resolution)
 {

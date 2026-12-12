@@ -325,8 +325,7 @@ UTILS_NAMESPACE_END
 #ifndef THROW
 #define EX_LOCATION(var)                                                                           \
     std::stringstream var;                                                                         \
-    var << "'" << __PRETTY_FUNCTION__ << "'"                                                       \
-        << " [" << __FILE__ << ":" << __LINE__ << "]";
+    var << "'" << __PRETTY_FUNCTION__ << "'" << " [" << __FILE__ << ":" << __LINE__ << "]";
 
 // Macro for throwing exception. Variable length parameter list is for
 // passing a message id to be set in the DistilleryExceptionCode
@@ -536,7 +535,10 @@ UTILS_NAMESPACE_END
     Type##Exception::Type##Exception(UTILS_NAMESPACE::SerializationBuffer& data)                   \
       : SuperType##Exception(data)                                                                 \
     {}                                                                                             \
-    const char* Type##Exception::getType(void) const { return #NameSpace "::" #Type "Exception"; } \
+    const char* Type##Exception::getType(void) const                                               \
+    {                                                                                              \
+        return #NameSpace "::" #Type "Exception";                                                  \
+    }                                                                                              \
     void Type##Exception::throwWithContext(const char* msg, const char* funcName,                  \
                                            const char* fileName, int lineNum, ...)                 \
     {                                                                                              \
@@ -549,8 +551,7 @@ UTILS_NAMESPACE_END
         std::stringstream __my_ex_strm;                                                            \
         __my_ex_strm << msg;                                                                       \
         std::stringstream __my_ex_location;                                                        \
-        __my_ex_location << "'" << funcName << "'"                                                 \
-                         << " [" << fileName << ":" << lineNum << "]";                             \
+        __my_ex_location << "'" << funcName << "'" << " [" << fileName << ":" << lineNum << "]";   \
         Type##Exception __my_ex(__my_ex_location.str().c_str(), __my_ex_strm.str().c_str());       \
         va_list __my_args;                                                                         \
         va_start(__my_args, lineNum);                                                              \

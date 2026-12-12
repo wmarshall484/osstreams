@@ -32,12 +32,12 @@
 #include <locale>
 #include <netinet/in.h>
 #include <sys/time.h>
-#include <unistd.h>
 #include <unicode/locid.h>
 #include <unicode/stringpiece.h>
 #include <unicode/ustream.h>
 #include <unicode/ustring.h>
 #include <unicode/utypes.h>
+#include <unistd.h>
 
 // forward declarations
 U_NAMESPACE_BEGIN // from unicode/utypes.h

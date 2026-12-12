@@ -218,7 +218,7 @@ const ExportSpec* ExportSpec::createFromExportOper(const PrimitiveOperatorInstan
 
     // We are expecting a tuple literal that we have to take apart
     const vector<const Expression*>& paramExpns = exportProperties->getExpressionList();
-    unique_ptr<vector<Property> > pList(new vector<Property>);
+    unique_ptr<vector<Property>> pList(new vector<Property>);
 
     AutoErrorTrap aet(false); // count errors in current scope, never die
     ExpressionEvaluator ee(CompilerConfiguration::instance());

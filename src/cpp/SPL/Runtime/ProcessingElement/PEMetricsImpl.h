@@ -199,8 +199,7 @@ class PEMetricsImpl : public PEMetrics
     inline void addOutputPortConnection(uint32_t port)
     {
         std::atomic<int64_t>* numberPtr = &outputMetricsRaw_[port][nConnections];
-        numberPtr->store(numberPtr->load(std::memory_order_relaxed) + 1,
-                         std::memory_order_relaxed);
+        numberPtr->store(numberPtr->load(std::memory_order_relaxed) + 1, std::memory_order_relaxed);
     }
 
     // Remove an output port connection
@@ -208,8 +207,7 @@ class PEMetricsImpl : public PEMetrics
     inline void deleteOutputPortConnection(uint32_t port)
     {
         std::atomic<int64_t>* numberPtr = &outputMetricsRaw_[port][nConnections];
-        numberPtr->store(numberPtr->load(std::memory_order_relaxed) - 1,
-                         std::memory_order_relaxed);
+        numberPtr->store(numberPtr->load(std::memory_order_relaxed) - 1, std::memory_order_relaxed);
     }
 
     /// Get all PE metrics data (excluding oper metrics)
@@ -254,8 +252,8 @@ class PEMetricsImpl : public PEMetrics
     PEImpl& pe_;
 
     // Metric objects
-    std::vector<std::vector<SystemMetricImpl*> > inputMetrics_;  // per port
-    std::vector<std::vector<SystemMetricImpl*> > outputMetrics_; // per port
+    std::vector<std::vector<SystemMetricImpl*>> inputMetrics_;  // per port
+    std::vector<std::vector<SystemMetricImpl*>> outputMetrics_; // per port
 
     // Structures to hold perf. sensitive metrics, per-port
     struct InputPortMetricBlock

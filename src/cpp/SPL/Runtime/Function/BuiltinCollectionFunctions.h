@@ -333,8 +333,8 @@ inline SPL::list<SPL::ustring> makeSequence<SPL::ustring>(const SPL::ustring& va
 /// @return A sequence of strings, where each string starts with the input value
 /// and has an index value appended at the end (index starts from 0).
 template<int32_t msize>
-inline SPL::list<SPL::bstring<msize> > makeSequence(const SPL::bstring<msize>& val,
-                                                    const SPL::int32 cnt)
+inline SPL::list<SPL::bstring<msize>> makeSequence(const SPL::bstring<msize>& val,
+                                                   const SPL::int32 cnt)
 {
     SPL::list<SPL::ustring> res;
     res.reserve(cnt);
@@ -2007,7 +2007,7 @@ template<class T>
 inline SPL::list<T> remove(const SPL::list<T>& values, const SPL::list<SPL::int32>& idxs)
 {
     SPL::list<T> res;
-    _cachedMembership<const SPL::list<SPL::int32> > cache(idxs);
+    _cachedMembership<const SPL::list<SPL::int32>> cache(idxs);
 
     for (size_t i = 0, iu = values.size(); i < iu; ++i) {
         if (!cache.has(static_cast<SPL::int32>(i))) {
@@ -2026,7 +2026,7 @@ template<class T, int32_t N>
 inline SPL::blist<T, N> remove(const SPL::blist<T, N>& values, const SPL::list<SPL::int32>& idxs)
 {
     SPL::blist<T, N> res;
-    _cachedMembership<const SPL::list<SPL::int32> > cache(idxs);
+    _cachedMembership<const SPL::list<SPL::int32>> cache(idxs);
 
     for (size_t i = 0, iu = values.size(); i < iu; ++i) {
         if (!cache.has(static_cast<SPL::int32>(i))) {

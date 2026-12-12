@@ -110,7 +110,7 @@ class DLL_PUBLIC RedisEventLoop : private boost::noncopyable
     uint32_t numEventsProcessed_; // number of events processed
     uint32_t maxNumEvents_;       // maximum number of events for epoll_wait() (size of events_)
     std::unordered_map<int, RedisIOEvent*> IOEvents_; // registered events
-    std::unique_ptr<struct epoll_event[]> events_;         // save returned events from epoll_wait()
+    std::unique_ptr<struct epoll_event[]> events_;    // save returned events from epoll_wait()
 };
 } // namespace SPL
 
