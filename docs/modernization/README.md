@@ -12,6 +12,8 @@ Performance is the project's moat: no change may knowingly slow the runtime hot
 path.
 
 How to build today: [BUILDING.md](BUILDING.md). Picking up the work: [HANDOFF.md](HANDOFF.md).
+Compiler and linker hardening of the runtime and of generated applications:
+[HARDENING.md](HARDENING.md).
 
 ## Roadmap
 
@@ -27,6 +29,10 @@ Make the code base safe to change.
   hot path does not merge.
 - **Sanitizers and fuzzing**: ASan/UBSan/TSan builds in CI, fuzzers for the SPL
   front end and the tuple serialization code.
+- **Hardening**: `_FORTIFY_SOURCE`, PIE and full RELRO for the runtime and
+  for the applications `sc` compiles, set explicitly and checked in CI; the
+  stack protector, stack clash protection and CET as an opt-in level, since
+  they cost instructions on the per-tuple path.
 - **Mechanical C++ modernization**: `std::auto_ptr` to `std::unique_ptr`, Boost
   threads, smart pointers, `bind` and `function` to their `std` equivalents,
   clang-tidy driven, behavior unchanged.
@@ -107,7 +113,7 @@ around them.
 | Kubernetes packaging | 1 | done (merged) | Helm chart `deploy/helm/osstreams` (CRDs, least-privilege RBAC, controller and bundle repository), runtime image `streams-runtime:7` on the Java runtime rather than the JDK (`make runtime-image-build`), kind end-to-end test of an SPL job and CI workflow `e2e-kind`; see [KUBERNETES.md](KUBERNETES.md). |
 | Python applications | 2 | done (merged) | IBM `streamsx.topology` (v2.2.0, archived) vendored and trimmed in `contrib/streamsx.topology`, ported to Python 3.12, Java 17 and C++17: Python applications compile to bundles and run standalone and on Kubernetes (`make python-toolkit python-test`, `tests/e2e/python.sh`, CI); see [PYTHON.md](PYTHON.md). |
 | Toolkit message sets | 0 | done (merged) | `spl-make-resource` (run by `spl-make-toolkit` for a toolkit's `<messageSet>`) failed on every toolkit: wrong converter jar and class name, ICU tools looked for in `/usr/local/bin`, XLIFF schemas not installed. Fixed, with a test toolkit in English and German checked in CI (`make messages-test`). |
-| Compiler hardening | 0 | in progress | Audit of what the binaries get (PIE, RELRO, stack protector, fortify, CET), explicit flags with a CMake option, cost measured with the A/B/A gate, on `mod/hardening`. |
+| Compiler hardening | 0 | done (ready to merge) | Hardening levels for the runtime and for the applications `sc` compiles (until then the build turned Ubuntu's defaults off): `HARDENING=ON`, the default, gives `_FORTIFY_SOURCE=3`, PIE and full RELRO at no per-tuple cost (same instructions per tuple, Cachegrind); `HARDENING=FULL` adds the stack protector, stack clash protection and CET, which cost up to 4.5% (`fused_pipeline`, layout held fixed); `OFF` as Streams 6. Checked in CI (`tools/hardening`). `_GLIBCXX_ASSERTIONS` (fails the gate, -8%) and zero-initialized locals (-2.5 to -4.5%) are separate opt-ins. The flags found real bugs: GNU `strerror_r` used as the XSI one, `snprintf` overruns in the signal-safe output. See [HARDENING.md](HARDENING.md) and [BENCHMARKS.md](BENCHMARKS.md#result-hardening-flags). |
 | NDEBUG runtime experiment | 0 | done (not adopted) | Building the runtime with `-DNDEBUG` (asserts off, forced inlining of the submit path) gave no measurable gain; the runtime keeps its asserts. The fixes the experiment needed stay; see [BENCHMARKS.md](BENCHMARKS.md#result-runtime-built-with-ndebug-not-adopted). |
 | auto_ptr/Boost migration | 0 | done (merged) | `std::auto_ptr` replaced by `std::unique_ptr` (a public API change), Boost smart pointers, atomics and `bind` by `std`; Boost stays where `std` has no equivalent. Tests, generated code and hash values unchanged. The `fused_pipeline_strings` gap of the first gate runs is code layout, not the change; see [BENCHMARKS.md](BENCHMARKS.md#result-auto_ptrboost-migration-and-code-layout) and [API-CHANGES.md](API-CHANGES.md). |
 | Sanitizer CI | 0 | done (merged) | ASan+UBSan and TSan builds of the runtime and its tests (`SANITIZE=`), run by the `sanitizers` workflow on every push and weekly; the memory errors they found are fixed (filter-expression parser, list serialization, empty `reverse()`, windows without an operator, empty buffers). See [SANITIZERS.md](SANITIZERS.md). |

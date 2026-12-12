@@ -32,6 +32,7 @@
 #include <locale>
 #include <netinet/in.h>
 #include <sys/time.h>
+#include <unistd.h>
 #include <unicode/locid.h>
 #include <unicode/stringpiece.h>
 #include <unicode/ustream.h>
@@ -781,11 +782,41 @@ inline std::string trim(const std::string& source, const std::string& t = " ")
     return ltrim(rtrim(str, t), t);
 }
 
+/// Write a whole buffer to a file descriptor, retrying after interruptions
+/// and partial writes. Async-signal-safe.
+/// @return false if write() failed (errno says why). Callers that write
+/// diagnostics or wake-up bytes, and cannot do anything about a failure, may
+/// ignore it.
+inline bool writeAll(int fd, const void* buf, size_t len)
+{
+    const char* p = static_cast<const char*>(buf);
+    while (len > 0) {
+        const ssize_t n = ::write(fd, p, len);
+        if (n < 0) {
+            if (errno == EINTR) {
+                continue;
+            }
+            return false;
+        }
+        p += n;
+        len -= static_cast<size_t>(n);
+    }
+    return true;
+}
+
+/// printf to a file descriptor through a stack buffer, for signal handlers.
+/// Output longer than the buffer is truncated.
 #define async_safe_printf(fd, fmt, args...)                                                        \
     do {                                                                                           \
         char _signal_printf_buffer[4096];                                                          \
-        int _signal_printf_buffer_size = snprintf(_signal_printf_buffer, 4096, fmt, ##args);       \
-        write(fd, _signal_printf_buffer, _signal_printf_buffer_size);                              \
+        int _signal_printf_buffer_size =                                                           \
+          snprintf(_signal_printf_buffer, sizeof(_signal_printf_buffer), fmt, ##args);             \
+        if (_signal_printf_buffer_size > 0) {                                                      \
+            UTILS_NAMESPACE_QUALIFIER writeAll(                                                    \
+              fd, _signal_printf_buffer,                                                           \
+              std::min(static_cast<size_t>(_signal_printf_buffer_size),                            \
+                       sizeof(_signal_printf_buffer) - 1));                                        \
+        }                                                                                          \
     } while (0)
 
 /// Converts a string to a different (numerical) type -- unsafe as it does

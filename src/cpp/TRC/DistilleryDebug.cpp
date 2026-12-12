@@ -477,13 +477,17 @@ void Distillery::debug::lockFreeWrite(int level,
     va_list ap;
     char buffer[4096];
 
+    // Each snprintf can return more than it wrote: keep room for the newline.
+    const int room = sizeof buffer - 1;
     va_start(ap, fmt);
-    int len = snprintf(buffer, sizeof buffer, "DEBUG%d (%d, %s %s:%d) ", ilevel, getpid(), function,
-                       file, line);
-    len += vsnprintf(buffer + len, (sizeof buffer) - len, fmt, ap);
+    int len = snprintf(buffer, room, "DEBUG%d (%d, %s %s:%d) ", ilevel, getpid(), function, file,
+                       line);
+    len = std::max(0, std::min(len, room - 1));
+    len += vsnprintf(buffer + len, room - len, fmt, ap);
     va_end(ap);
+    len = std::max(0, std::min(len, room - 1));
     buffer[len] = '\n';
-    write(1, buffer, len + 1);
+    writeAll(1, buffer, len + 1);
     fsync(1);
 } /* End lockFreeWrite                  */
 

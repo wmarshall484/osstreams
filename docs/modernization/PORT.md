@@ -85,7 +85,10 @@ depends on it.
   code: `-U_FORTIFY_SOURCE -fno-stack-protector -fno-stack-clash-protection
   -fcf-protection=none`. Ubuntu's gcc turns these on by default; gcc 4.8 on
   CentOS 7 did not. The code is generated as before; adopting the hardening is
-  a separate, measured change.
+  a separate, measured change. (Since done: `_FORTIFY_SOURCE`, PIE and full
+  RELRO are on by default, the stack protector, stack clash protection and CET
+  with `HARDENING=FULL`, and `HARDENING=OFF` gives the flags above; see
+  [HARDENING.md](HARDENING.md).)
 - **Run paths stay `DT_RPATH`** (`-Wl,--disable-new-dtags`), with the
   legacy search order: the PE's run path also covers what the operators'
   shared objects need, and it takes precedence over `LD_LIBRARY_PATH`.
@@ -132,7 +135,7 @@ from generated or third-party code, turned off narrowly:
 |---|---|---|
 | `-Wdeprecated-copy` | 218 | Declare the missing copy assignment or constructor `= default` (8 public type headers, `StreamPropertyCollection`); off for xsd-generated code and `SAMHelperFunctions.cpp`, which assigns xsd objects. |
 | `-Wimplicit-fallthrough` | 40 | `[[fallthrough]]` (Visitor.h macros and 11 places). |
-| `-Wunused-result` | 23 | Gone with `_FORTIFY_SOURCE` off (glibc marks these functions only when fortifying), as in the legacy build. |
+| `-Wunused-result` | 23 | Gone with `_FORTIFY_SOURCE` off (glibc marks these functions only when fortifying), as in the legacy build. Fixed since, with hardening on ([HARDENING.md](HARDENING.md)). |
 | `-Wdangling-reference` | 18 | gcc 13 false positives: references to what value handles refer to and to the types `makeType()` returns. Off for gcc 13 and later; `bmap::assignFrom()` (a public header compiled into applications) rewritten so that applications do not see it. |
 | `-Wcatch-value` | 17 | Catch by reference (17 handlers). |
 | "has not been declared within" (no `-W` flag) | 12 | Declare the friend `operator<<`s in their namespace. |
@@ -229,7 +232,8 @@ mounted directory) and the hash check pass.
   `SPL::map`/`SPL::set` to `std::unordered_map`/`set`; changes user-visible
   values and order, so it needs a decision and a benchmark.
 - **Hardening**: adopt `_FORTIFY_SOURCE`, the stack protector and CET once the
-  benchmarks show their cost.
+  benchmarks show their cost. Done: [HARDENING.md](HARDENING.md) (the stack
+  protector and CET are opt-in, `HARDENING=FULL`).
 - **`auto_ptr` and Boost**: done after the port; see
   [API-CHANGES.md](API-CHANGES.md).
 - **Possible bugs kept as they behaved**: the `ExpressionTypeFinder`

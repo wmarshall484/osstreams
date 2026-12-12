@@ -423,8 +423,15 @@ void PEImpl::initialize(PEModel& pemod, PlatformAdapter& platform)
         // Change working directory to data directory if one was specified
         bf::path cwd(currentWorkingDirectory_);
         assert(cwd.is_complete());
-        chdir(cwd.string().c_str());
-        APPTRC(L_INFO, "PE current working directory: " << cwd.string(), SPL_PE_DBG);
+        if (chdir(cwd.string().c_str()) == 0) {
+            APPTRC(L_INFO, "PE current working directory: " << cwd.string(), SPL_PE_DBG);
+        } else {
+            const int err = errno;
+            APPTRC(L_ERROR,
+                   "Cannot change the working directory to " << cwd.string() << ": "
+                                                              << strerror(err),
+                   SPL_PE_DBG);
+        }
     }
 
     inputPorts_.reset(new PETransportIPortCollection(*this));

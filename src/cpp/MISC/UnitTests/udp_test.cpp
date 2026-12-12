@@ -15,6 +15,7 @@
  */
 
 #include <signal.h>
+#include <stdio.h>
 #include <sys/types.h>
 #include <unistd.h>
 
@@ -51,8 +52,9 @@ class regex : public DistilleryApplication
 
                 while (1) {
                     char message[64 * 1024];
-                    /*int size =*/read(fd, message, 64 * 1024);
-                    // cout << "message: " /*<< message*/ << " [" << size << "]" << endl ;
+                    if (read(fd, message, 64 * 1024) < 0) {
+                        perror("read");
+                    }
                 }
             } break;
 
@@ -70,7 +72,9 @@ class regex : public DistilleryApplication
                 int bytes = atoi(remainings_args[3].c_str());
 
                 for (unsigned int i = 0; i < 100; i++) {
-                    write(fd, message, bytes);
+                    if (write(fd, message, bytes) < 0) {
+                        perror("write");
+                    }
                     usleep(100 * 1000); // 100ms
                 }
             } break;
@@ -96,10 +100,11 @@ class regex : public DistilleryApplication
                 while (1) {
                     char message[64 * 1024];
                     int size = read(sfd, message, 64 * 1024);
-
-                    // cout << "message: " /*<< message*/ << " [" << size << "]" << endl ;
-
-                    write(cfd, message, size);
+                    if (size < 0) {
+                        perror("read");
+                    } else if (write(cfd, message, size) < 0) {
+                        perror("write");
+                    }
                 }
             } break;
 

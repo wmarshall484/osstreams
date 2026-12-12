@@ -86,6 +86,18 @@ FUZZ_VARS := FUZZ_TARGETS FUZZ_TIME FUZZ_JOBS
 BUILD_ARGS += $(foreach v,$(FUZZ_VARS),$(if $($(v)),$(v)=$(call shell_quote,$($(v)))))
 
 
+# Runtime build settings, also passed to the in-container make:
+#  HARDENING   hardening level of the runtime and of the applications sc
+#              compiles: ON (default), FULL or OFF
+#              (docs/modernization/HARDENING.md).
+#  CMAKE_ARGS  extra CMake arguments for the runtime, e.g.
+#              CMAKE_ARGS=-DHARDENING_GLIBCXX_ASSERTIONS=ON.
+HARDENING ?= ON
+BUILD_ARGS += HARDENING=$(HARDENING)
+ifneq ($(strip $(CMAKE_ARGS)),)
+BUILD_ARGS += CMAKE_ARGS=$(call shell_quote,$(strip $(CMAKE_ARGS)))
+endif
+
 # $(call in_builder,COMMAND LINE): run a shell command line in the builder
 # container, from the source tree, with the in-container targets selected.
 in_builder = docker run --rm $(DOCKER_TTY) \

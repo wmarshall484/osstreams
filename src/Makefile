@@ -28,6 +28,12 @@ NPROC ?= 12
 DST_BUILD_DIR ?= $(shell $(BUILD_INFO) --gendir)/objects
 BUILD_TYPE ?= Debug
 
+# Hardening level of the runtime and of the applications sc compiles: ON, FULL
+# or OFF (docs/modernization/HARDENING.md). Always passed, so that leaving it
+# out resets a build directory configured with another level; -DHARDENING=...
+# in CMAKE_ARGS wins.
+HARDENING ?= ON
+
 # Extra CMake arguments for `configure` (e.g. -DWARNINGS_AS_ERRORS=OFF) and
 # extra ninja arguments for `all` (e.g. -k 0 to keep going after errors).
 CMAKE_ARGS ?=
@@ -56,7 +62,7 @@ $(DST_BUILD_DIR)/cpp/dst-config.h:
 	printf '#pragma once\n\n#define PACKAGE_VERSION "%s"\n' "$(PACKAGE_VERSION)" > $@
 
 configure: $(DST_BUILD_DIR)/cpp/dst-config.h
-	cd $(DST_BUILD_DIR); cmake -GNinja -DCMAKE_BUILD_TYPE=$(BUILD_TYPE) $(CMAKE_ARGS) $(PWD); cd $(PWD)
+	cd $(DST_BUILD_DIR); cmake -GNinja -DCMAKE_BUILD_TYPE=$(BUILD_TYPE) -DHARDENING=$(HARDENING) $(CMAKE_ARGS) $(PWD); cd $(PWD)
 
 all:
 	$(NINJA) -C $(DST_BUILD_DIR) -j $(NPROC) $(NINJA_ARGS) $@
