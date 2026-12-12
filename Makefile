@@ -96,7 +96,7 @@ in_builder = docker run --rm $(DOCKER_TTY) \
 	$(BUILDER_IMAGE) $(BUILDER_ENTRY) $(call shell_quote,$(1))
 
 BUILDER_TARGETS := platform platform-test runtime runtime-doc runtime-test format lint \
-	python-toolkit python-test
+	python-toolkit python-test messages-test
 # Targets that run in FUZZ_IMAGE instead of BUILDER_IMAGE.
 FUZZ_TARGETS_IN_IMAGE := fuzz-build fuzz-run
 
@@ -180,6 +180,9 @@ python-toolkit:
 
 python-test:
 	@STREAMS_INSTALL=$(shell tools/build-info --installdir) contrib/streamsx.topology/tests/standalone.sh
+
+messages-test:
+	@STREAMS_INSTALL=$(shell tools/build-info --installdir) tests/toolkits/messageset/test.sh
 
 # libFuzzer builds of the fuzz targets, against the runtime built by
 # `make runtime` (docs/modernization/FUZZING.md).

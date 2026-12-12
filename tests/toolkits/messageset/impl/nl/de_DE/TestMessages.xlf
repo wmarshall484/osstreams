@@ -1,0 +1,17 @@
+<?xml version="1.0" encoding="utf-8"?>
+<xliff version="1.1" xmlns="urn:oasis:names:tc:xliff:document:1.1"
+                     xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+                     xsi:schemaLocation="urn:oasis:names:tc:xliff:document:1.1 _path_/xliff-core-1.1.xsd">
+  <file datatype="plaintext" original="root.txt" source-language="en" target-language="de" xml:space="preserve">
+    <body>
+      <group>
+        <trans-unit id="TestMessages_TEST0001" extraData="TEST_GREETING" resname="TEST0001I">
+          <source>Hallo, {0}.</source>
+        </trans-unit>
+        <trans-unit id="TestMessages_TEST0002" extraData="TEST_FAREWELL" resname="TEST0002E">
+          <source>Auf Wiedersehen, {0}: {1}.</source>
+        </trans-unit>
+      </group>
+    </body>
+  </file>
+</xliff>

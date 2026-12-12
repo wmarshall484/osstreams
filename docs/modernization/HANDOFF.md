@@ -17,7 +17,8 @@ environment used so far. State as of 2026-12-11 05:00 UTC.
   - `PORT.md`, `JAVA17.md`, `JAVA-DEPS.md`: the toolchain and dependency ports and their follow-ups.
   - `BENCHMARKS.md`: harness, gate rules, results.
   - `KUBERNETES.md`: Helm chart, runtime image, kind end-to-end test.
-  - `SANITIZERS.md`: on `mod/sanitizers` until it merges.
+  - `SANITIZERS.md`: sanitizer builds and CI, the bugs they found.
+  - `PYTHON.md`: Python applications (streamsx.topology).
 
   Read [README.md](README.md) first.
 - **Guiding rule:** performance is the project's moat. No change may knowingly slow
@@ -34,7 +35,9 @@ environment used so far. State as of 2026-12-11 05:00 UTC.
 | `mod/java-deps` | fabric8 7.9, RBAC/apiextensions v1, reload4j; no critical or high advisories left |
 | `mod/ndebug` | Runtime built with `-DNDEBUG`: no gain, not adopted; its build fixes were kept |
 | `mod/k8s` | Helm chart `deploy/helm/osstreams`, non-root runtime image, kind e2e workflow (passes on Kubernetes 1.29 and 1.37) |
-| `mod/python` | streamsx.topology Python applications on OSStreams (`contrib/streamsx.topology`), standalone and on kind; see [PYTHON.md](PYTHON.md). Found, not fixed: `spl-make-resource` cannot build any toolkit's message set (missing `ext/lib/xliff.jar` and xliff schemas, doubled converter class name, `genrb` expected in `/usr/local/bin`), so `spl-make-toolkit` fails on toolkits with a `<messageSet>`. |
+| `mod/python` | streamsx.topology Python applications on OSStreams (`contrib/streamsx.topology`), standalone and on kind; see [PYTHON.md](PYTHON.md). It found that `spl-make-resource` could not build any toolkit's message set; fixed by `mod/spl-resource`. |
+| `mod/sanitizers` | ASan+UBSan and TSan builds (`SANITIZE=` make/CMake option) and the `sanitizers` workflow (41 runtime tests under each; `expression-evaluator-test` excluded). Fixed what they found: the filter-expression parser's bit-not stack (heap overflow), (de)serialization of empty and unaligned lists, `reverse()` of an empty list, windows bound to a null operator reference, `memcpy`/`memcmp` of empty buffers. See [SANITIZERS.md](SANITIZERS.md). |
+| `mod/spl-resource` | `spl-make-resource` finds the XLIFF converter (`icu4j-tools` jar, right class name), the ICU tools on the `PATH` and the XLIFF schemas the install now carries (`ext/etc/xliff`); `make messages-test` (CI) indexes `tests/toolkits/messageset` (English, German) and checks the header, Perl module and ICU bundle. |
 
 Test baselines on the modern toolchain:
 - `make platform-test`: 128 Java tests, 0 failed, 2 skipped.
@@ -44,10 +47,12 @@ Test baselines on the modern toolchain:
 
 | Branch | Head | State | Next step |
 |---|---|---|---|
-| `mod/sanitizers` | `dce4c48` | ASan/UBSan/TSan builds (`SANITIZE=` make/CMake option) and the `sanitizers` workflow. Fixes real bugs: the filter-expression parser's bit-not stack (heap overflow), list (de)serialization of empty and unaligned data, `reverse()` of an empty list, null-reference "no operator" windows, empty `SBuffer` memcpy. TSan passes. | Two fixes, then CI, then merge. (1) Cherry-pick `5f3ca08` from `mod/fuzzing`: the regular `-Werror` build rejects `memcpy` into `std::vector<SPL::int8>` etc. (`-Wclass-memaccess`); the fix casts the destination to `void*`. (2) UBSan in `operator-state-test`: `OperatorStateTest.cpp:249` passes a null pointer to `memcmp` for an empty operator state; skip the comparison when the size is 0 (test code). Then both `build` and `sanitizers` must be green before merging. |
 | `mod/cxx-modernize` | `da8c0f6` | `std::auto_ptr` → `std::unique_ptr`, Boost smart pointers/bind/atomic → `std`. 0 warnings; test results unchanged; generated code and hash values byte-identical. **Not merged:** `fused_pipeline_strings` is 6–8% slower than its base in three A/B/A runs. Cachegrind shows the branch runs 4–6 *fewer* instructions per tuple, but has more simulated I-cache misses in the generated operators' `process`, which points to code layout. | Finish the layout test: rebuild base (`f109b20`) and branch (`77a5fbe` tree) runtimes with `-falign-functions=64 -falign-loops=32`, then A/B/A them. If the gap disappears, record the evidence in `BENCHMARKS.md` and merge. If not, bisect its parts (`57ba5bd` = auto_ptr, `e083598` = smart pointers/bind, `b4645cf` = atomics) with `BENCH=fused_pipeline_strings,windowed_aggregate`. |
 | `mod/java-followups` | `d66d06b` | 7 commits: commons-lang 2.4 → commons-lang3 / commons-text (clears CVE-2025-48924); packages the operator runtime's `log4j.properties` (Java operators had no log4j appender); drops unused Eclipse platform jars from spldoc (CVE-2023-4218); PE log4j appenders created through loadable classes. Stopped mid-way on a JAXB fix and a package build. | Rebuild and test (`platform-test` must still be 128/0/2), run the OSV scan described in `JAVA-DEPS.md`, update `JAVA-DEPS.md`, get CI green, then merge. |
 | `mod/fuzzing` | `5f3ca08` | Just started, branched from `mod/sanitizers`. libFuzzer harnesses for the filter and subscription expression parsers, tuple deserialization and, if separable, the SPL parser. The builder image has clang 18 but no compiler-rt, so it needs a small separate image with `libclang-rt-18-dev`. | Harnesses with checked-in seed corpora, replayed under ctest in the normal and sanitizer builds; `FUZZING.md`; fix or document every crash. Gate any hot-path fix with the benchmarks. |
+| `mod/join-indent` | `eb48418` | `Join_cpp.cgt`: braces for the equality-map inserts; a partitioned equality `Join` compiled with 4 `-Wmisleading-indentation` warnings, now none. | `build` green, then merge. |
+| `mod/runtime-jre` | `209bd83` | Runtime image on `openjdk-17-jre-headless`; the PE bootstrap unpacks bundles with `unzip` (falls back to `jar`); the sdk image adds the JDK (`javac` for Java operators, `jar` for bundles). | `e2e-kind` (dispatched with `gh workflow run e2e-kind.yml --ref mod/runtime-jre`) green for the SPL and Python jobs, then merge. |
+| `mod/hardening` | | Started: audit of hardening in the binaries (Ubuntu's gcc enables several features by default), explicit flags behind a CMake option, cost measured with the A/B/A gate, `HARDENING.md`. | Agent writes `READY_TO_MERGE`; review, CI, merge. |
 | `mod/eclipse-deps` | `f76a84c` | Old: pins the Eclipse platform bundle ranges for the legacy build. Superseded by the baseline patches. | Nothing. |
 
 Unpushed work at handoff: `mod/java-followups` had 2 and `mod/fuzzing` 5 uncommitted
