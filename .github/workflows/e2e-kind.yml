@@ -11,9 +11,12 @@
 #         elements must run and pass tuples to each other. Then the same
 #         with a Python application (tests/e2e/python.sh: the toolkit of
 #         contrib/streamsx.topology and samples/pipeline.py) on the current
-#         Kubernetes, and with the bundle in OCI registries
+#         Kubernetes, with the bundle in OCI registries
 #         (tests/e2e/oci.sh: two local registries on the kind network, one
-#         with credentials; the jobs name their bundle by an oci:// URL).
+#         with credentials; the jobs name their bundle by an oci:// URL), and
+#         the width of a parallel region changed with kubectl scale, a patch
+#         of spec.width and a HorizontalPodAutoscaler (tests/e2e/parallel.sh:
+#         PE pods and the tuples of every channel follow the width).
 #         Diagnostics are uploaded when it fails.
 #
 # The builder image is built as in build.yml, with the same GitHub Actions
@@ -257,6 +260,15 @@ jobs:
         run: |
           [ -f "$SAB" ] || unset SAB
           tests/e2e/oci.sh
+
+      - name: End-to-end test, parallel region widths
+        if: ${{ !cancelled() && steps.e2e-current.conclusion != 'skipped' }}
+        timeout-minutes: 30
+        env:
+          KIND_NODE_IMAGE: ${{ env.NODE_IMAGE_CURRENT }}
+          CLUSTER: e2e-parallel
+          ARTIFACTS: build/e2e/parallel
+        run: tests/e2e/parallel.sh
 
       - name: Upload logs and diagnostics
         if: ${{ !cancelled() }}

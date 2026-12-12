@@ -1,0 +1,31 @@
+// SPDX-License-Identifier: Apache-2.0
+namespace e2e.parallel;
+
+// Application of the parallel region end-to-end test (tests/e2e/parallel.sh).
+// A Beacon feeds a parallel region of width 2, Tagged, whose channels tag
+// each tuple with their channel number and the width they run with; a sink
+// prints every tuple. Submitted with legacy fusion, every operator, and every
+// channel of the region, runs in its own processing element, so the number
+// of PE pods follows the width of the region: width + 2.
+composite Main {
+  graph
+    stream<uint64 seq> Numbers = Beacon() {
+      param
+        period : 0.02;
+      output
+        Numbers : seq = IterationCount();
+    }
+
+    @parallel(width = 2)
+    stream<uint64 seq, int32 channel, int32 width> Tagged = Functor(Numbers) {
+      output
+        Tagged : channel = getChannel(), width = getMaxChannels();
+    }
+
+    () as Sink = Custom(Tagged) {
+      logic
+        onTuple Tagged :
+          printStringLn("PRS received seq=" + (rstring)seq + " channel=" + (rstring)channel
+            + " width=" + (rstring)width);
+    }
+}
