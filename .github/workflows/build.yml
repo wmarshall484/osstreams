@@ -160,6 +160,15 @@ jobs:
         timeout-minutes: 90
         run: make runtime-test 2>&1 | tee "$LOG_DIR/runtime-test.log"
 
+      # Toolkit message sets: index tests/toolkits/messageset with the
+      # install's spl-make-toolkit (spl-make-resource, ICU genrb/pkgdata)
+      # and check the generated header, Perl module and bundle.
+      - name: Test toolkit message sets
+        id: messages-test
+        if: ${{ !cancelled() && steps.runtime.outcome == 'success' }}
+        timeout-minutes: 10
+        run: make messages-test 2>&1 | tee "$LOG_DIR/messages-test.log"
+
       # Python applications (contrib/streamsx.topology): build the toolkit
       # into the install tree, compile samples/pipeline.py into a bundle and
       # run it standalone, checking what its sink prints.
@@ -202,6 +211,10 @@ jobs:
             grep -h -E 'tests passed|tests failed' "$LOG_DIR/runtime-test.log" 2> /dev/null \
               || echo "not run"
             echo
+            echo "### Toolkit message sets"
+            grep -h -E '^(=== PASS|FAIL)' "$LOG_DIR/messages-test.log" 2> /dev/null \
+              || echo "not run"
+            echo
             echo "### Python application (standalone)"
             grep -h -E '^(=== PASS|FAIL)' "$LOG_DIR/python-test.log" 2> /dev/null \
               || echo "not run"
@@ -220,6 +233,7 @@ jobs:
             build/ci-logs/
             build/python/standalone/*.log
             build/python/standalone/*.txt
+            build/messageset/index.log
             build/targets/*/surefire-reports/
             build/objects/Testing/Temporary/
             build/objects/CMakeFiles/CMakeOutput.log
