@@ -35,7 +35,7 @@ class K8SMetricsThread : public UTILS_NAMESPACE::Thread
 {
   public:
     using PE = std::shared_ptr<SPL::BasePE>;
-    using ConnectionMetrics = const std::map<SPL::IDPair, std::vector<int64_t> >;
+    using ConnectionMetrics = const std::map<SPL::IDPair, std::vector<int64_t>>;
     using PEMetricsInfo = SPL::PEMetricsInfo;
     using MetricNames = std::unordered_map<std::string, K8SMetric::Ref>;
     using OperatorNames = std::unordered_map<std::string, MetricNames>;

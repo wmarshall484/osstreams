@@ -98,7 +98,7 @@ void RedisStoreEntry::get(const std::string& key,
 }
 
 void RedisStoreEntry::get(const std::string& key,
-                          std::vector<std::pair<char*, uint64_t> >& values,
+                          std::vector<std::pair<char*, uint64_t>>& values,
                           bool& isExisting)
 {
     assert(!key.empty());

@@ -527,7 +527,8 @@ void SourceCodeModelExtractor::visitPortInputs(AstNode& ast)
     unique_ptr<operatorInvocationInputType> iport(new operatorInvocationInputType());
     for (int i = 0, iu = AST::portInputs::idCount(ast); i < iu; ++i) {
         AstNode& streamNameAst = AST::portInputs::id(ast, i);
-        unique_ptr<operatorInvocationInputStreamType> stream(new operatorInvocationInputStreamType());
+        unique_ptr<operatorInvocationInputStreamType> stream(
+          new operatorInvocationInputStreamType());
         stream->name(astText(streamNameAst));
         addLoc(stream, streamNameAst);
         iport->istream().push_back(std::move(stream));

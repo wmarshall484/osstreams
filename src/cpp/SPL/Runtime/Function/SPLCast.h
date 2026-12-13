@@ -37,7 +37,7 @@ struct spl_cast
 };
 
 template<class TargetType, class SourceType>
-struct spl_cast<SPL::optional<TargetType>, SPL::optional<SourceType> >
+struct spl_cast<SPL::optional<TargetType>, SPL::optional<SourceType>>
 {
     /// Template function used to simplify spl casts
     /// @param src Input source
@@ -52,7 +52,7 @@ struct spl_cast<SPL::optional<TargetType>, SPL::optional<SourceType> >
 };
 
 template<class T>
-struct spl_cast<SPL::optional<T>, SPL::optional<T> >
+struct spl_cast<SPL::optional<T>, SPL::optional<T>>
 {
     static inline SPL::optional<T> cast(const SPL::optional<T>& src) { return src; }
 };
@@ -122,7 +122,7 @@ struct spl_cast<SPL::blist<SPL::uint8, mSize>, SPL::blob>
 extern const FormattableMessage badComplexCastMsg(const SPL::List&);
 #define LIST_TO_COMPLEX(COMPLEX)                                                                   \
     template<class T>                                                                              \
-    struct spl_cast<SPL::COMPLEX, SPL::list<T> >                                                   \
+    struct spl_cast<SPL::COMPLEX, SPL::list<T>>                                                    \
     {                                                                                              \
         /* Convert list<T> to COMPLEX */                                                           \
         /* @param src Input source */                                                              \
@@ -136,7 +136,7 @@ extern const FormattableMessage badComplexCastMsg(const SPL::List&);
         }                                                                                          \
     };                                                                                             \
     template<class T, int32_t N>                                                                   \
-    struct spl_cast<SPL::COMPLEX, SPL::blist<T, N> >                                               \
+    struct spl_cast<SPL::COMPLEX, SPL::blist<T, N>>                                                \
     {                                                                                              \
         /* Convert list<T> to COMPLEX */                                                           \
         /* @param src Input source */                                                              \
@@ -469,7 +469,7 @@ struct spl_cast<SPL::rstring, SourceType>
     }
 };
 template<int32_t size>
-struct spl_cast<SPL::rstring, SPL::bstring<size> >
+struct spl_cast<SPL::rstring, SPL::bstring<size>>
 {
     static inline SPL::rstring cast(const SPL::bstring<size>& src) { return src; }
 };
@@ -498,17 +498,17 @@ struct spl_cast<SPL::bstring<size>, SPL::rstring>
 };
 
 template<int32_t size>
-struct spl_cast<SPL::bstring<size>, SPL::bstring<size> >
+struct spl_cast<SPL::bstring<size>, SPL::bstring<size>>
 {
     static inline SPL::bstring<size> cast(const SPL::bstring<size>& src) { return src; }
 };
 
 template<int32_t size>
-struct spl_cast<SPL::optional<SPL::bstring<size> >, SPL::bstring<size> >
+struct spl_cast<SPL::optional<SPL::bstring<size>>, SPL::bstring<size>>
 {
-    static inline SPL::optional<SPL::bstring<size> > cast(const SPL::bstring<size>& src)
+    static inline SPL::optional<SPL::bstring<size>> cast(const SPL::bstring<size>& src)
     {
-        return SPL::optional<SPL::bstring<size> >(src);
+        return SPL::optional<SPL::bstring<size>>(src);
     }
 };
 
@@ -630,7 +630,7 @@ struct spl_cast<SPL::optional<SPL::ustring>, SPL::rstring>
 };
 
 template<int32_t size>
-struct spl_cast<SPL::ustring, SPL::bstring<size> >
+struct spl_cast<SPL::ustring, SPL::bstring<size>>
 {
     static inline SPL::ustring cast(const SPL::bstring<size>& src)
     {
@@ -639,7 +639,7 @@ struct spl_cast<SPL::ustring, SPL::bstring<size> >
 };
 
 template<class TargetType, int32_t size>
-struct spl_cast<TargetType, SPL::bstring<size> >
+struct spl_cast<TargetType, SPL::bstring<size>>
 {
     static inline TargetType cast(const SPL::bstring<size>& src)
     {
@@ -713,7 +713,7 @@ struct spl_cast<TargetType, SPL::ustring>
 };
 
 template<class TargetElementType, class SourceElementType>
-struct spl_cast<SPL::list<TargetElementType>, SPL::list<SourceElementType> >
+struct spl_cast<SPL::list<TargetElementType>, SPL::list<SourceElementType>>
 {
     /// Convert a list<xx> to a list<yy>
     /// @param src Input source
@@ -729,7 +729,7 @@ struct spl_cast<SPL::list<TargetElementType>, SPL::list<SourceElementType> >
     }
 };
 template<class TargetElementType, class SourceElementType, int32_t srcSize>
-struct spl_cast<SPL::list<TargetElementType>, SPL::blist<SourceElementType, srcSize> >
+struct spl_cast<SPL::list<TargetElementType>, SPL::blist<SourceElementType, srcSize>>
 {
     static inline SPL::list<TargetElementType> cast(
       const SPL::blist<SourceElementType, srcSize>& src)
@@ -743,7 +743,7 @@ struct spl_cast<SPL::list<TargetElementType>, SPL::blist<SourceElementType, srcS
     }
 };
 template<class TargetElementType, int32_t trgSize, class SourceElementType>
-struct spl_cast<SPL::blist<TargetElementType, trgSize>, SPL::list<SourceElementType> >
+struct spl_cast<SPL::blist<TargetElementType, trgSize>, SPL::list<SourceElementType>>
 {
     static inline SPL::blist<TargetElementType, trgSize> cast(
       const SPL::list<SourceElementType>& src)
@@ -757,7 +757,7 @@ struct spl_cast<SPL::blist<TargetElementType, trgSize>, SPL::list<SourceElementT
     }
 };
 template<class TargetElementType, int32_t trgSize, class SourceElementType, int32_t srcSize>
-struct spl_cast<SPL::blist<TargetElementType, trgSize>, SPL::blist<SourceElementType, srcSize> >
+struct spl_cast<SPL::blist<TargetElementType, trgSize>, SPL::blist<SourceElementType, srcSize>>
 {
     static inline SPL::blist<TargetElementType, trgSize> cast(
       const SPL::blist<SourceElementType, srcSize>& src)
@@ -772,7 +772,7 @@ struct spl_cast<SPL::blist<TargetElementType, trgSize>, SPL::blist<SourceElement
 };
 
 template<class TargetElementType, class SourceElementType>
-struct spl_cast<SPL::set<TargetElementType>, SPL::set<SourceElementType> >
+struct spl_cast<SPL::set<TargetElementType>, SPL::set<SourceElementType>>
 {
     /// Convert a set<xx> to a set<yy>
     /// @param src Input source
@@ -789,7 +789,7 @@ struct spl_cast<SPL::set<TargetElementType>, SPL::set<SourceElementType> >
 };
 
 template<class TargetElementType, class SourceElementType, int32_t srcSize>
-struct spl_cast<SPL::set<TargetElementType>, SPL::bset<SourceElementType, srcSize> >
+struct spl_cast<SPL::set<TargetElementType>, SPL::bset<SourceElementType, srcSize>>
 {
     static inline SPL::set<TargetElementType> cast(const SPL::bset<SourceElementType, srcSize>& src)
     {
@@ -802,7 +802,7 @@ struct spl_cast<SPL::set<TargetElementType>, SPL::bset<SourceElementType, srcSiz
     }
 };
 template<class TargetElementType, int32_t trgSize, class SourceElementType>
-struct spl_cast<SPL::bset<TargetElementType, trgSize>, SPL::set<SourceElementType> >
+struct spl_cast<SPL::bset<TargetElementType, trgSize>, SPL::set<SourceElementType>>
 {
     static inline SPL::bset<TargetElementType, trgSize> cast(const SPL::set<SourceElementType>& src)
     {
@@ -815,7 +815,7 @@ struct spl_cast<SPL::bset<TargetElementType, trgSize>, SPL::set<SourceElementTyp
     }
 };
 template<class TargetElementType, int32_t trgSize, class SourceElementType, int32_t srcSize>
-struct spl_cast<SPL::bset<TargetElementType, trgSize>, SPL::bset<SourceElementType, srcSize> >
+struct spl_cast<SPL::bset<TargetElementType, trgSize>, SPL::bset<SourceElementType, srcSize>>
 {
     static inline SPL::bset<TargetElementType, trgSize> cast(
       const SPL::bset<SourceElementType, srcSize>& src)
@@ -830,7 +830,7 @@ struct spl_cast<SPL::bset<TargetElementType, trgSize>, SPL::bset<SourceElementTy
 };
 
 template<class TargetKey, class TargetValue, class SourceKey, class SourceValue>
-struct spl_cast<SPL::map<TargetKey, TargetValue>, SPL::map<SourceKey, SourceValue> >
+struct spl_cast<SPL::map<TargetKey, TargetValue>, SPL::map<SourceKey, SourceValue>>
 {
     /// Convert a map<xx> to a map<yy>
     /// @param src Input source
@@ -847,7 +847,7 @@ struct spl_cast<SPL::map<TargetKey, TargetValue>, SPL::map<SourceKey, SourceValu
     }
 };
 template<class TargetKey, class TargetValue, class SourceKey, class SourceValue, int32_t srcSize>
-struct spl_cast<SPL::map<TargetKey, TargetValue>, SPL::bmap<SourceKey, SourceValue, srcSize> >
+struct spl_cast<SPL::map<TargetKey, TargetValue>, SPL::bmap<SourceKey, SourceValue, srcSize>>
 {
     static inline SPL::map<TargetKey, TargetValue> cast(
       const SPL::bmap<SourceKey, SourceValue, srcSize>& src)
@@ -862,7 +862,7 @@ struct spl_cast<SPL::map<TargetKey, TargetValue>, SPL::bmap<SourceKey, SourceVal
     }
 };
 template<class TargetKey, class TargetValue, int32_t trgSize, class SourceKey, class SourceValue>
-struct spl_cast<SPL::bmap<TargetKey, TargetValue, trgSize>, SPL::map<SourceKey, SourceValue> >
+struct spl_cast<SPL::bmap<TargetKey, TargetValue, trgSize>, SPL::map<SourceKey, SourceValue>>
 {
     static inline SPL::bmap<TargetKey, TargetValue, trgSize> cast(
       const SPL::map<SourceKey, SourceValue>& src)
@@ -883,7 +883,7 @@ template<class TargetKey,
          class SourceValue,
          int32_t srcSize>
 struct spl_cast<SPL::bmap<TargetKey, TargetValue, trgSize>,
-                SPL::bmap<SourceKey, SourceValue, srcSize> >
+                SPL::bmap<SourceKey, SourceValue, srcSize>>
 {
     static inline SPL::bmap<TargetKey, TargetValue, trgSize> cast(
       const SPL::bmap<SourceKey, SourceValue, srcSize>& src)

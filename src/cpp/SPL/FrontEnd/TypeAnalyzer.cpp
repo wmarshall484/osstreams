@@ -527,8 +527,8 @@ void TypeAnalyzer::visitAnnotationT(AstNode& ast)
     SymbolTableEntry& sym = astSymbol(ast);
     if (sym.is<SimpleAnnotationSym>()) {
         SimpleAnnotationSym& simpleSym = sym.as<SimpleAnnotationSym>();
-        const std::vector<std::pair<AstNode*, AstNode*> >& kvPairs = simpleSym.keyValuePairs();
-        for (std::vector<std::pair<AstNode*, AstNode*> >::const_iterator it = kvPairs.begin();
+        const std::vector<std::pair<AstNode*, AstNode*>>& kvPairs = simpleSym.keyValuePairs();
+        for (std::vector<std::pair<AstNode*, AstNode*>>::const_iterator it = kvPairs.begin();
              it != kvPairs.end(); ++it) {
             const std::pair<AstNode*, AstNode*> p = *it;
             AstNode& key = *p.first;

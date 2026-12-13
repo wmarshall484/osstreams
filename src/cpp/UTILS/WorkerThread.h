@@ -44,7 +44,7 @@ class WorkItem
 
     /// an optional callback to receive on an Active WorkItem as part of
     /// ThreadPool::shutdown().
-    virtual void shutdown(void){};
+    virtual void shutdown(void) {};
 };
 
 /// This class impl<ements an abstract class for worker threads to be used in

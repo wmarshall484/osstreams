@@ -29,8 +29,8 @@
 #include <SPL/Runtime/Operator/State/Adapters/RedisAdapter/RedisConnection.h>
 #include <SPL/Runtime/Operator/State/Adapters/RedisAdapter/RedisEventLoop.h>
 #include <boost/noncopyable.hpp>
-#include <memory>
 #include <deque>
+#include <memory>
 #include <stdint.h>
 #include <vector>
 
@@ -56,7 +56,7 @@ struct RedisCmdStatus
 {
     uint32_t numSuccess; // number of successful replies
     uint32_t numFailure; // number of failed replies
-    std::vector<std::shared_ptr<redisReply> > replies;
+    std::vector<std::shared_ptr<redisReply>> replies;
     // replies (only used for read commands)
 };
 

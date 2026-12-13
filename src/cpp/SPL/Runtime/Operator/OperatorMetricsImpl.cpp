@@ -88,8 +88,8 @@ OperatorMetricsImpl::OperatorMetricsImpl(OperatorContextImpl& opctx, PEImpl& pe)
 OperatorMetricsImpl::~OperatorMetricsImpl(void)
 {
     APPTRC(L_DEBUG,
-           "Deallocating metrics data structure for PE "
-             << "'" << pe_.getPEId() << ", ' operator '" << opName_ << "'",
+           "Deallocating metrics data structure for PE " << "'" << pe_.getPEId() << ", ' operator '"
+                                                         << opName_ << "'",
            SPL_METRIC_DBG);
 
     for (size_t i = 0, iu = systemMetrics_.size(); i < iu; ++i) {

@@ -119,8 +119,7 @@ inline VirtualByteBuffer& operator>>(VirtualByteBuffer& sbuf, std::pair<K, V>& p
 }
 
 template<class K, class V>
-inline VirtualByteBuffer& operator<<(VirtualByteBuffer& sbuf,
-                                     const std::unordered_map<K, V>& map)
+inline VirtualByteBuffer& operator<<(VirtualByteBuffer& sbuf, const std::unordered_map<K, V>& map)
 {
     sbuf.addUInt32(static_cast<uint32_t>(map.size()));
     for (typename std::unordered_map<K, V>::const_iterator it = map.begin(); it != map.end();
@@ -147,8 +146,7 @@ template<class T>
 inline VirtualByteBuffer& operator<<(VirtualByteBuffer& sbuf, const std::unordered_set<T>& set)
 {
     sbuf.addUInt32(static_cast<uint32_t>(set.size()));
-    for (typename std::unordered_set<T>::const_iterator it = set.begin(); it != set.end();
-         ++it) {
+    for (typename std::unordered_set<T>::const_iterator it = set.begin(); it != set.end(); ++it) {
         sbuf << (*it);
     }
     return sbuf;

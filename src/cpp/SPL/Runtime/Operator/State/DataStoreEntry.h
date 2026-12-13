@@ -186,7 +186,7 @@ class DLL_PUBLIC DataStoreEntry : private boost::noncopyable
     /// @throws DataStoreException if the value referenced by the key cannot be retrieved from the
     /// Data Store Entry
     void get(const std::string& key,
-             std::vector<std::pair<char*, uint64_t> >& values,
+             std::vector<std::pair<char*, uint64_t>>& values,
              bool& isExisting);
 
     /// Remove the given key and its associated value from this Data Store Entry

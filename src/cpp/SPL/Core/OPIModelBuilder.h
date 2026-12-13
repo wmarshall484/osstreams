@@ -85,7 +85,8 @@ class OPIModelBuilder
     static bool simplifyAndReplaceLiterals(std::unique_ptr<Expression>& expr,
                                            LiteralReplacer& litRep,
                                            bool onlySTP);
-    static void simplifyAndReplaceLiterals(std::unique_ptr<Statement>& stmt, LiteralReplacer& litRep);
+    static void simplifyAndReplaceLiterals(std::unique_ptr<Statement>& stmt,
+                                           LiteralReplacer& litRep);
 
     static void analyzeExpression(Expression const& expr,
                                   bool& hasFunctions,

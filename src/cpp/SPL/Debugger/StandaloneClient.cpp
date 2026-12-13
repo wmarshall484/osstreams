@@ -716,8 +716,7 @@ string StandaloneClient::getDatatypeString(const Meta::BaseType& dataType)
 void StandaloneClient::formatPunctuation(Punctuation& p, string* outputString)
 {
     stringstream outputLine;
-    outputLine << "   "
-               << "[ punctuation: " << p << "]" << endl;
+    outputLine << "   " << "[ punctuation: " << p << "]" << endl;
     *outputString = outputLine.str();
 }
 
@@ -821,9 +820,7 @@ void StandaloneClient::printProbePoints()
     stringstream headerLine;
     headerLine.setf(ios::left);
     headerLine << setw(3) << "On" << setw(4) << "Id" << setw(12) << "Type" << setw(46) << "Operator"
-               << setw(4) << "i|o" << setw(6) << "Port#"
-               << "Properties"
-               << "\n";
+               << setw(4) << "i|o" << setw(6) << "Port#" << "Properties" << "\n";
 
     gl_display_and_flush_text(_gl, GL_INDENT_L2, NULL, NULL, ' ', 132, 0, headerLine.str().c_str());
 
@@ -864,8 +861,7 @@ void StandaloneClient::printOperators()
     stringstream headerLine;
     headerLine.setf(ios::left);
     headerLine << setw(5) << "#in" << setw(5) << "#out" << setw(46) << "Operator" << setw(46)
-               << "Class"
-               << "\n";
+               << "Class" << "\n";
     gl_display_and_flush_text(_gl, GL_INDENT_L1, NULL, NULL, ' ', 132, 0, headerLine.str().c_str());
     unordered_map<string, OperatorImpl*>::const_iterator iter_p;
     for (iter_p = opPropMap.begin(); iter_p != opPropMap.end(); iter_p++) {
@@ -1056,8 +1052,7 @@ int StandaloneClient::createGdbCommands(ProbePointPtr probePoint, string& output
 
     fileName << _probePointServices.getPeHandle().getDataDirectory() << "/"
              << probePoint->getOperationName() << "." << portTypeString << "."
-             << probePoint->getPortIndex() << "."
-             << "gdb";
+             << probePoint->getPortIndex() << "." << "gdb";
 
     outputFileName = fileName.str();
     ofstream of;
@@ -1104,8 +1099,8 @@ int StandaloneClient::createGdbCommands(const string& opName, string& outputFile
 
     // Source operator has a single process() method
     if (opProp->getNumberOfInputPorts() == 0) {
-        breakpointCmd << GDB_BREAK_CMD << " SPL::" << context.getClassName() << "::"
-                      << "process(unsigned int)\n";
+        breakpointCmd << GDB_BREAK_CMD << " SPL::" << context.getClassName()
+                      << "::" << "process(unsigned int)\n";
     } else {
         // We have to figure out if this is a mutating port or not
 

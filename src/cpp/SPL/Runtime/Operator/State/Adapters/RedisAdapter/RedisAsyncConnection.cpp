@@ -28,8 +28,8 @@
 #include <SPL/Runtime/Operator/State/Adapters/RedisAdapter/RedisUtils.h>
 #include <SPL/Runtime/Operator/State/DataStoreException.h>
 #include <assert.h>
-#include <memory>
 #include <hiredis/read.h> // from hiredis for REDIS_ERR_OTHER
+#include <memory>
 #include <string.h>
 
 using namespace std;

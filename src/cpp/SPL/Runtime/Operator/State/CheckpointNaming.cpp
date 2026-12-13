@@ -86,8 +86,8 @@ void CheckpointNaming::parseCkptStoreEntryName(const std::string& storeEntryName
     hasOperatorIndex = false;
     try {
         boost::char_separator<char> sep("/");
-        boost::tokenizer<boost::char_separator<char> > tokens(storeEntryName, sep);
-        boost::tokenizer<boost::char_separator<char> >::iterator tok_iter = tokens.begin();
+        boost::tokenizer<boost::char_separator<char>> tokens(storeEntryName, sep);
+        boost::tokenizer<boost::char_separator<char>>::iterator tok_iter = tokens.begin();
         if (tok_iter != tokens.end()) {
             domainID = *tok_iter;
             hasDomainID = true;

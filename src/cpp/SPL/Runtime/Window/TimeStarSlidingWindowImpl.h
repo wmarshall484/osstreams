@@ -32,7 +32,7 @@ class TimeStarSlidingWindowImpl
 #include "SlidingTypedefs.h"
 
     typedef std::unordered_map<typename SPL::WindowImpl<T, G, D, S>::PartitionType,
-                                    std::deque<double> >
+                               std::deque<double>>
       TimestampsMapType;
 
     TimeStarSlidingWindowImpl(WindowType& window, OperatorImpl& oper)

@@ -326,9 +326,7 @@ void ProbePointServices::continueRunning(uint32_t probepointId)
             }
             breakPoint.signal();
         } else {
-            cerr << "Probe point (" << probepointId << ") "
-                 << "is not stopped!" << endl
-                 << flush;
+            cerr << "Probe point (" << probepointId << ") " << "is not stopped!" << endl << flush;
         }
     } else if (probePoint->isType("Injectpoint")) {
         pe_.submitTuple(probepointId);
@@ -349,9 +347,7 @@ void ProbePointServices::continueRunning(uint32_t probepointId, BreakPoint& brea
         }
         breakPoint.signal();
     } else {
-        cerr << "Probe point (" << probepointId << ") "
-             << "is not stopped!" << endl
-             << flush;
+        cerr << "Probe point (" << probepointId << ") " << "is not stopped!" << endl << flush;
     }
 }
 
@@ -1069,8 +1065,7 @@ void ProbePointServices::writeTraceRecords(const string& oFileName,
             tupleCount++;
         } else {
             stringstream str;
-            str << "######### "
-                << " --> punctuation marker at time "
+            str << "######### " << " --> punctuation marker at time "
                 << setprecision(numeric_limits<SPL::float64>::digits10) << traceRecord->arrivalTime
                 << " value=" << *traceRecord->punct;
             (*o) << str.str() << "\n" << flush;

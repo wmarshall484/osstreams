@@ -515,8 +515,7 @@ bool CodeGenHelper::verify(OperatorInstanceModel const& model,
 
                     SPLDBG("result = " << classLibPath.c_str(), Debug::TraceOperatorVerify);
                     if (!result.empty()) {
-                        tmp << "classLibrary." << pi << "="
-                            << "\"" << classLibPath.c_str() << "\""
+                        tmp << "classLibrary." << pi << "=" << "\"" << classLibPath.c_str() << "\""
                             << "\n";
                         checkWrite(tmp, tempPath.string(), unlinkFile);
                     }
@@ -610,9 +609,9 @@ bool CodeGenHelper::verify(OperatorInstanceModel const& model,
 
                 //    	       print $tmp $param . '.' . $wpi++ . '=' . $win->getWindowType() . "\n";
                 tmp << param << "." << wpi++ << "="
-                    << (window.hasEventTimePolicy() ? 3                             /* EVENT_TIME */
-                                                    : window.hasTriggerPolicy() ? 2 /* SLIDING */
-                                                                                : 1) /* TUMBLING */
+                    << (window.hasEventTimePolicy() ? 3  /* EVENT_TIME */
+                        : window.hasTriggerPolicy() ? 2  /* SLIDING */
+                                                    : 1) /* TUMBLING */
                     << "\n";
                 checkWrite(tmp, tempPath.string(), unlinkFile);
                 // tmp << param << "." << wpi++ << "=" << window.getTriggerPolicy().getStyle().getValue() << "\n";

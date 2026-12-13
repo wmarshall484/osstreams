@@ -139,12 +139,12 @@ FUZZ_ALLOCATION void operator delete[](void* p, size_t) noexcept
 
 namespace {
 
-typedef SPL::list<SPL::list<SPL::uint8> > ListOfListT;
+typedef SPL::list<SPL::list<SPL::uint8>> ListOfListT;
 typedef SPL::map<SPL::rstring, SPL::int64> MapT;
 typedef SPL::bmap<SPL::int32, SPL::float32, 2> BMapT;
 typedef SPL::blist<SPL::int64, 3> BListT;
 typedef SPL::bset<SPL::rstring, 2> BSetT;
-typedef SPL::list<SPL::optional<SPL::rstring> > ListOfOptionalT;
+typedef SPL::list<SPL::optional<SPL::rstring>> ListOfOptionalT;
 
 // X(type, name): the attributes, in order.
 #define FUZZ_TUPLE_ATTRIBUTES(X)                                                                   \
@@ -447,7 +447,8 @@ void checkTextRoundTrip(const FuzzTuple& t)
     // original's inserted as reading the text inserts them.
     if (elementsOf(copy.bm_) != elementsOf(inserted(t.bm_)) ||
         elementsOf(copy.bst_) != elementsOf(inserted(t.bst_))) {
-        fail("printed tuple reads back with other elements", text + "\n  read back: " + textOf(copy));
+        fail("printed tuple reads back with other elements",
+             text + "\n  read back: " + textOf(copy));
     }
     FuzzTuple a(t);
     a.bm_ = BMapT();

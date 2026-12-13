@@ -69,9 +69,8 @@ static bool canCast(const MetaType actualType, const MetaType desiredType)
             return desiredType == MetaType::INT64;
         case MetaType::FLOAT32:
             return desiredType == MetaType::FLOAT64;
-        default
-          : /* fallthrough */
-            ;
+        default: /* fallthrough */
+          ;
     }
     return false;
 }

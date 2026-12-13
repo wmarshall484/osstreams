@@ -508,7 +508,7 @@ inline void tuple<SPL_TUPLE_TEMPLATES>::addMapping(const boost::tuples::cons<H, 
     int status = 0;
     size_t length = 0;
     std::string prefix = "__spl_";
-    typedef typename boost::mpl::at<name_vector, boost::mpl::int_<index> >::type atbr_type;
+    typedef typename boost::mpl::at<name_vector, boost::mpl::int_<index>>::type atbr_type;
     std::string typestr = typeid(atbr_type).name();
     char* result = __cxxabiv1::__cxa_demangle(typestr.c_str(), NULL, &length, &status);
     if (status != 0 || result == NULL) {
@@ -818,7 +818,7 @@ inline void swap(const SPL::tuple<SPL_TUPLE_TEMPLATES>& a, const SPL::tuple<SPL_
 // Hashability requirements
 namespace std {
 template<SPL_TUPLE_TEMPLATE_DEFS>
-struct hash<SPL::tuple<SPL_TUPLE_TEMPLATES> >
+struct hash<SPL::tuple<SPL_TUPLE_TEMPLATES>>
 {
     inline size_t operator()(const SPL::tuple<SPL_TUPLE_TEMPLATES>& t) const
     {

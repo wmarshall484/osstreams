@@ -68,17 +68,17 @@ struct IRGenerator::State
 {
     vector<Config*> _configs;
     vector<PrimitiveOperatorInstance::Port*> _inputPorts, _outputPorts;
-    vector<pair<string, uint32_t> > _inputUses;
+    vector<pair<string, uint32_t>> _inputUses;
     vector<string> _outputDefs;
     vector<PrimitiveOperatorInstance::Window*> _windows;
 #if 0
         // STREAMS_SPL_EVENTTIME_CUSTOM_SUPPORT
         vector<pair<uint32_t, Statement *> > _portTupleLogic, _portPunctLogic, _portWatermarkLogic;
 #else
-    vector<pair<uint32_t, Statement*> > _portTupleLogic, _portPunctLogic;
+    vector<pair<uint32_t, Statement*>> _portTupleLogic, _portPunctLogic;
 #endif
     vector<Param*> _params;
-    vector<pair<string, const BinaryExpression*> > _outputs;
+    vector<pair<string, const BinaryExpression*>> _outputs;
     Statement* _stateLogic;
     Statement* _processLogic;
     bool _visitingCompositeDef;
@@ -1754,9 +1754,9 @@ const SPLAnnotation* IRGenerator::createSPLAnnotation(ParserContext& pCtx,
     if (sym.is<SimpleAnnotationSym>()) {
         const SimpleAnnotationSym& simpleSym = sym.as<SimpleAnnotationSym>();
         const string& tag = simpleSym.name();
-        const vector<pair<AstNode*, AstNode*> >& keyValuePairs = simpleSym.keyValuePairs();
+        const vector<pair<AstNode*, AstNode*>>& keyValuePairs = simpleSym.keyValuePairs();
         vector<SPLSimpleAnnotation::KeyValuePair*> keyValues;
-        for (vector<pair<AstNode*, AstNode*> >::const_iterator it = keyValuePairs.begin();
+        for (vector<pair<AstNode*, AstNode*>>::const_iterator it = keyValuePairs.begin();
              it != keyValuePairs.end(); ++it) {
             AstNode& key = *it->first;
             string keyText = astText(key);

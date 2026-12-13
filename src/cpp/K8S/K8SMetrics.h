@@ -41,7 +41,7 @@ class K8SCounterMetric : public K8SMetric
 {
   public:
     using Family = prometheus::Family<prometheus::Counter>;
-    using Counters = std::vector<std::reference_wrapper<prometheus::Counter> >;
+    using Counters = std::vector<std::reference_wrapper<prometheus::Counter>>;
     using Registry = std::shared_ptr<prometheus::Registry>;
 
     static Ref build(Registry const& r,
@@ -73,7 +73,7 @@ class K8SGaugeMetric : public K8SMetric
 {
   public:
     using Family = prometheus::Family<prometheus::Gauge>;
-    using Counters = std::vector<std::reference_wrapper<prometheus::Gauge> >;
+    using Counters = std::vector<std::reference_wrapper<prometheus::Gauge>>;
     using Registry = std::shared_ptr<prometheus::Registry>;
 
     static Ref build(Registry const& r,

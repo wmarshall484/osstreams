@@ -123,7 +123,7 @@ ostream& BipartiteGraph::print(ostream& str) const
 // returns graph structure.
 // depending on parameter, returns the vector on lhs(0) or rhs(1)
 // defaults to lhs
-const vector<unordered_set<int> >& BipartiteGraph::getGraph(int side) const
+const vector<unordered_set<int>>& BipartiteGraph::getGraph(int side) const
 {
 
     switch (side) {
