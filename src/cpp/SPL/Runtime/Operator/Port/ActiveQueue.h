@@ -72,8 +72,12 @@ class ActiveQueue
     /// @param tuple tuple to submit
     void submit(Tuple& tuple)
     {
-        Data item(tuple);
-        submit(item);
+        if (UNLIKELY(congestionMode_ == DropFirst)) {
+            pushOneForDropFirst(tuple);
+        } else {
+            Data item(tuple);
+            pushOneForNonFirst(item);
+        }
     }
 
     /// Submit a punctuation on this port
@@ -125,23 +129,14 @@ class ActiveQueue
         if (LIKELY(congestionMode_ == Wait) || UNLIKELY(!item.isTuple())) {
             // Always have to wait for punctuations
             if (queueLF_->full(&queueLength)) {
-                operMetric_.incrementQueueCounterNoLock(index_, OperatorMetrics::nEnqueueWaits);
-                timespec delay = { 0, 100000000 }; // 0.1 sec timeout
-                Distillery::AutoMutex am(mutexProd_);
-                prodWait_.store(true, std::memory_order_relaxed);
-                while (queueLF_->full(&queueLength)) {
-                    if (UNLIKELY(isShutdown_.load(std::memory_order_acquire))) {
-                        prodWait_.store(false, std::memory_order_relaxed);
-                        return;
-                    }
-                    prodCV_.waitFor(mutexProd_, delay);
+                queueLength = waitWhileFull();
+                if (UNLIKELY(queueLength == shutDownWhileWaiting)) {
+                    return;
                 }
-                prodWait_.store(false, std::memory_order_relaxed);
             }
         } else if (queueLF_->full(&queueLength)) { // DropLast and full (and isTuple())
             operMetric_.incrementQueueCounterNoLock(index_, OperatorMetrics::nTuplesDropped);
-            APPTRC(L_DEBUG, "Dropping a tuple due to a full active queue and DropFirst/Last policy",
-                   SPL_DATA_DBG);
+            traceDroppedTuple(__FUNCTION__, __FILE__, __LINE__);
             return;
         }
 
@@ -163,6 +158,37 @@ class ActiveQueue
             Distillery::AutoMutex am(mutexCons_);
             consCV_.signal();
         }
+    }
+
+    static constexpr size_t shutDownWhileWaiting = ~size_t(0);
+
+    /// Wait until the queue is no longer full (the producer side of pushOneForNonFirstCore).
+    /// Out of line, like traceDroppedTuple, so that the push itself needs no stack protector.
+    /// @return the length of the queue, or shutDownWhileWaiting if it shut down meanwhile
+    __attribute__((noinline)) size_t waitWhileFull()
+    {
+        size_t queueLength;
+        operMetric_.incrementQueueCounterNoLock(index_, OperatorMetrics::nEnqueueWaits);
+        timespec delay = { 0, 100000000 }; // 0.1 sec timeout
+        Distillery::AutoMutex am(mutexProd_);
+        prodWait_.store(true, std::memory_order_relaxed);
+        while (queueLF_->full(&queueLength)) {
+            if (UNLIKELY(isShutdown_.load(std::memory_order_acquire))) {
+                prodWait_.store(false, std::memory_order_relaxed);
+                return shutDownWhileWaiting;
+            }
+            prodCV_.waitFor(mutexProd_, delay);
+        }
+        prodWait_.store(false, std::memory_order_relaxed);
+        return queueLength;
+    }
+
+    __attribute__((noinline, cold)) static void traceDroppedTuple(char const* function,
+                                                                  char const* file,
+                                                                  int line)
+    {
+        APPTRC_AT(L_DEBUG, "Dropping a tuple due to a full active queue and DropFirst/Last policy",
+                  SPL_DATA_DBG, function, file, line);
     }
 
     inline void updateMetricsInPush(Data& item, int64_t queueLength) ALWAYS_INLINE
@@ -264,6 +290,15 @@ class ActiveQueue
 
     void popOneForDropFirst();
     void pushOneForDropFirst(Data& item);
+
+    // The DropFirst policy passes the item to functions that are not inlined. Here, in a function
+    // of its own, so that the push of the other policies needs no stack protector.
+    __attribute__((noinline)) void pushOneForDropFirst(Tuple& tuple)
+    {
+        Data item(tuple);
+        pushOneForDropFirst(item);
+    }
+
     bool dropTupleFromQueue();
 
     Distillery::CV prodCV_;

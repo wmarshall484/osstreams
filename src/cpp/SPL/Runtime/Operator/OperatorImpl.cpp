@@ -532,6 +532,18 @@ void OperatorImpl::initializeEventTimeContext()
     }
 }
 
+void OperatorImpl::submitWithOutputEventTime(SubmitSignal& signal, Tuple& tuple, uint32_t port)
+{
+    timestamp ts = eventTimeContext_->getEventTimeForOutput(tuple, port);
+
+    signal.submit(tuple);
+
+    // Determine the watermark value which corresponds to the specified timestamp
+    // Takes into account the current watermark, the lag, etc.
+    Watermark wm = eventTimeContext_->getWatermarkFor(ts);
+    eventTimeContext_->setWatermark(wm);
+}
+
 void OperatorImpl::handleSubmitException()
 {
     if (ccContext_ != NULL) {

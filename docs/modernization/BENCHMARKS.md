@@ -1092,6 +1092,233 @@ at the start):
 The semantic interposition, alignment and TLS builds compile the same
 sources with one more flag; their build times were not measured separately.
 
+## Result: hardening FULL after the cold paths moved out of line
+
+`HARDENING=FULL` cost 7.5% more instructions per tuple in `fused_pipeline`,
+mostly stack protector canaries in the runtime's per-tuple functions, which
+had them only for code that rarely runs (see [above](#result-hardening-flags)).
+`mod/hardening-full` moves that code into functions of its own: the event-time
+path of `OperatorImpl::submitCommon` (inlined into `Operator::submit`), the
+threaded ports' submits that `PortSignal::submit` inlined, the `APPTRC` trace
+in `OperatorMetricsImpl::updateReceiveCounters` and `updateSendCounters`, and
+the wait, trace and `DropFirst` paths of the active queue's push
+([HARDENING.md](HARDENING.md#what-full-still-costs) has the details). The
+question was whether `FULL` is then free per tuple and can become the default.
+It is not: CET and the canaries in generated code remain, 3-8% of the
+instructions per tuple. The refactor itself makes the default level cheaper.
+
+### Method
+
+- Base: `modernization` at `8486e90` (the merge of `mod/build-opts`, with the
+  initial-exec TLS model as the default), built from `576cae0`, the same tree.
+  Refactor: `6fdc41b`. Each built with `HARDENING=ON` and `HARDENING=FULL`, and
+  the refactor also as "`FULL` without CET": the `FULL` flags with
+  `-fcf-protection=none` (a local change of `src/CMakeLists.txt` for this
+  measurement, not committed), to separate CET from the stack protector and
+  stack clash protection. All from scratch, in worktrees with paths of the same
+  length, in the same builder image; each install's own `sc` compiled the
+  benchmark applications, so `FULL` applies to the operators too.
+- Cachegrind as in the [build options](#method-1) section: the native PE, two
+  tuple counts, the difference per tuple, JVM in interpreter mode and its
+  functions left out. The counts below include the PLT stubs (`???` in
+  Cachegrind's output), which CET makes longer.
+- A/B/A gates as in the sections above, one boot on 2026-12-13, pinned to CPUs
+  1-3, 5 runs per install; the threaded benchmarks also with 10 runs per
+  install, in both orders.
+
+### Instructions per tuple
+
+| build | `fused_pipeline` | `fused_pipeline_nofacade` | `fused_pipeline_strings` | `threaded_port` | `windowed_aggregate` |
+|---|---:|---:|---:|---:|---:|
+| base, `ON` | 1154 | 771 | 3066 | 1454 | 2368 |
+| base, `FULL` (against base, `ON`) | 1264 (+9.6%) | 877 (+13.8%) | 3204 (+4.5%) | 1583 (+8.9%) | 2548 (+7.6%) |
+| refactor, `ON` (against base, `ON`) | 1029 (-10.8%) | 647 (-16.1%) | 2938 (-4.2%) | 1335 (-8.2%) | 2232 (-5.7%) |
+| refactor, `FULL` without CET (against refactor, `ON`) | 1040 (+1.1%) | 658 (+1.7%) | 2950 (+0.4%) | 1353 (+1.4%) | 2281 (+2.2%) |
+| refactor, `FULL` (against refactor, `ON`) | 1084 (+5.4%) | 699 (+8.1%) | 3025 (+3.0%) | 1409 (+5.6%) | 2354 (+5.5%) |
+
+`fused_pipeline` per function (instructions per tuple; `PortSignal::submit`
+includes the receive counters, which the refactor inlines into it):
+
+| function | base `ON` | base `FULL` | refactor `ON` | refactor, `FULL` without CET | refactor `FULL` |
+|---|---:|---:|---:|---:|---:|
+| `Operator::submit(Tuple&, uint32_t)` | 224.0 | 238.0 | 190.0 | 190.0 | 192.0 |
+| `Operator::submit(Tuple const&, uint32_t)` | 99.5 | 105.5 | 83.2 | 83.2 | 84.0 |
+| `PortSignal::submit(Tuple&)` | 140.0 | 157.2 | 157.2 | 157.2 | 160.0 |
+| `OperatorMetricsImpl::updateReceiveCounters` | 88.6 | 108.6 | 0.0 | 0.0 | 0.0 |
+| `OperatorTracker::setCurrentOperator` | 68.6 | 74.3 | 68.6 | 68.6 | 74.3 |
+| `OperatorTracker::resetCurrentOperator` | 51.4 | 57.1 | 51.4 | 51.4 | 57.1 |
+| `Mapped` (Functor) `process` | 55.0 | 62.0 | 55.0 | 61.0 | 62.0 |
+| `Kept` (Filter) `process` | 5.9 | 6.9 | 5.9 | 5.9 | 6.9 |
+| `Sink` (benchmark sink) `processRaw` | 17.1 | 23.2 | 17.1 | 22.3 | 23.2 |
+| `Mapped_Base`, `Kept_Base` `processRaw` | 2.0 | 4.0 | 2.0 | 2.0 | 4.0 |
+| PLT stubs (`???`) | 41.9 | 67.9 | 39.3 | 39.2 | 62.3 |
+
+- **The runtime's functions have no canary left at `FULL`**: the refactor's
+  `FULL` adds 1-2.9 instructions per tuple to each of them, the `endbr64` at
+  every call (`setCurrentOperator` and `resetCurrentOperator` run 5.7 times per
+  tuple, `PortSignal::submit` 2.9 times).
+- **CET** adds 44.8 instructions per tuple to `fused_pipeline` (`FULL`
+  against `FULL` without CET): 21.7 for the `endbr64` at the start of every
+  function called, 23.1 in the PLT stubs, which become `endbr64` plus the jump
+  (`.plt.sec`) when every object of a library is CET-marked.
+- **The stack protector** adds 11.2 instructions per tuple, all in
+  application code: the `Functor`'s output tuple, built on the stack and passed
+  to `submit` by reference (6.0), and the benchmark sink's `clock_gettime`
+  (5.1). In `windowed_aggregate` (+48.4) the window library compiled into the
+  application and the generated `Aggregate` code add their own; in
+  `threaded_port` (+18.9) also `Distillery::Mutex::lock`, `unlock` and
+  `CV::signal` (7.5), whose `PTHREAD_CALL_NORET` error branch has a 256-byte
+  buffer.
+- **Stack clash protection** adds nothing: no per-tuple function has a frame
+  of a page or more.
+- **The default level runs 4-16% fewer instructions per tuple** with the
+  refactor. `updateReceiveCounters` was an out-of-line function with a
+  648-byte frame (for the trace's `std::stringstream`), called 2.9 times per
+  tuple; without the trace it is small enough to be inlined. `Operator::submit`
+  keeps a 40-byte frame instead of 88 bytes.
+
+### Gates
+
+The refactor at the default level, A = base `ON` (`8486e90`), B = refactor
+`ON` (`6fdc41b`); raw results
+[A](benchmark-results/20261213-hardening-full-on-ab-base.json),
+[B](benchmark-results/20261213-hardening-full-on-ab-refactor.json),
+[A2](benchmark-results/20261213-hardening-full-on-ab-base-2.json):
+
+| benchmark | metric | A | B | A2 | B vs A, A2 | A2 drift | CV A / B / A2 | B runs above / below both |
+|---|---|---:|---:|---:|---:|---:|---:|---:|
+| fused_pipeline | throughput | 15.817 M/s | 16.725 M/s | 15.736 M/s | +6.0% | -0.5% | 0.8 / 1.8 / 2.9% | 5 / 0 of 5 |
+| fused_pipeline_nofacade | throughput | 23.035 M/s | 24.217 M/s | 22.909 M/s | +5.4% | -0.5% | 1.5 / 1.1 / 2.9% | 5 / 0 of 5 |
+| fused_pipeline_strings | throughput | 5.415 M/s | 5.605 M/s | 5.361 M/s | +4.0% | -1.0% | 1.9 / 2.4 / 1.3% | 4 / 1 of 5 |
+| threaded_port | throughput | 4.726 M/s | 6.603 M/s | 7.059 M/s | +12.1% | +49.3% | 21.5 / 8.2 / 21.9% | 0 / 0 of 5 |
+| threaded_dynamic | throughput | 1.756 M/s | 1.993 M/s | 1.870 M/s | +9.9% | +6.5% | 16.3 / 19.0 / 8.7% | 4 / 1 of 5 |
+| windowed_aggregate | throughput | 6.157 M/s | 6.326 M/s | 6.273 M/s | +1.8% | +1.9% | 3.8 / 4.1 / 1.8% | 3 / 1 of 5 |
+| latency_fused | p90 | 224 ns | 195 ns | 229 ns | +13.9% | -2.2% | 15.2 / 4.5 / 14.5% | 5 / 0 of 5 |
+| latency_threaded | p99 | 32.8 us | 37.8 us | 35.6 us | -10.4% | -8.5% | 27.6 / 6.6 / 12.2% | 0 / 4 of 5 |
+| tcp_hop | throughput | 9.652 M/s | 9.862 M/s | 9.451 M/s | +3.3% | -2.1% | 5.2 / 3.9 / 4.3% | 4 / 1 of 5 |
+| latency_tcp | p90 | 22.9 us | 20.9 us | 19.6 us | +1.7% | +14.6% | 13.4 / 8.8 / 4.8% | 1 / 0 of 5 |
+
+The threaded benchmarks, 10 runs per install, A = base, B = refactor
+([A](benchmark-results/20261213-hardening-full-threaded-ab-base.json),
+[B](benchmark-results/20261213-hardening-full-threaded-ab-refactor.json),
+[A2](benchmark-results/20261213-hardening-full-threaded-ab-base-2.json)):
+
+| benchmark | metric | A | B | A2 | B vs A, A2 | A2 drift | CV A / B / A2 | B runs above / below both |
+|---|---|---:|---:|---:|---:|---:|---:|---:|
+| threaded_port | throughput | 4.908 M/s | 6.728 M/s | 5.287 M/s | +32.0% | +7.7% | 7.5 / 20.5 / 16.0% | 8 / 2 of 10 |
+| threaded_dynamic | throughput | 1.517 M/s | 2.063 M/s | 1.818 M/s | +23.7% | +19.8% | 15.1 / 21.5 / 19.3% | 8 / 1 of 10 |
+| latency_threaded | p99 | 41.7 us | 32.3 us | 40.8 us | +21.7% | +2.2% | 19.6 / 18.0 / 28.8% | 9 / 1 of 10 |
+
+and in the reverse order, A = refactor, B = base, so here B's losses are the
+refactor's gains
+([A](benchmark-results/20261213-hardening-full-threaded-rev-ab-refactor.json),
+[B](benchmark-results/20261213-hardening-full-threaded-rev-ab-base.json),
+[A2](benchmark-results/20261213-hardening-full-threaded-rev-ab-refactor-2.json)):
+
+| benchmark | metric | A | B | A2 | B vs A, A2 | A2 drift | CV A / B / A2 | B runs above / below both |
+|---|---|---:|---:|---:|---:|---:|---:|---:|
+| threaded_port | throughput | 4.963 M/s | 5.342 M/s | 5.598 M/s | +1.2% | +12.8% | 19.8 / 21.4 / 15.7% | 5 / 5 of 10 |
+| threaded_dynamic | throughput | 1.891 M/s | 1.702 M/s | 1.826 M/s | -8.4% | -3.5% | 13.8 / 12.9 / 23.4% | 3 / 6 of 10 |
+| latency_threaded | p99 | 37.1 us | 38.3 us | 48.0 us | +9.9% | -29.3% | 29.9 / 30.6 / 14.3% | 5 / 4 of 10 |
+
+The fused benchmarks are 4-6% faster with the refactor, in every run, as the
+11-16% fewer instructions suggest; `latency_fused` p90 13.9% lower,
+`tcp_hop` 3.3% faster. The threaded benchmarks scatter by as much as ever
+(A2 drifted by up to 49%); pooled over the 85 runs of this boot (40 of the
+base, 45 of the refactor, including the refactor's runs as A in the `FULL`
+gate below) the refactor is 12.1% faster on `threaded_port` and 9.9% on
+`threaded_dynamic` (runs below 1.9 M/s: 47% against 68%), and
+`latency_threaded` p99 is 2.7% lower. `latency_threaded`'s p99 was 10.4%
+higher in the first 5-run gate, 21.7% lower in the 10-run gate and 9.9%
+higher in the reverse one (where A2 drifted by 29%): noise.
+
+`FULL` against `ON`, both the refactor, as built: A = `ON`, B = `FULL`
+([A](benchmark-results/20261213-hardening-full-full-ab-on.json),
+[B](benchmark-results/20261213-hardening-full-full-ab-full.json),
+[A2](benchmark-results/20261213-hardening-full-full-ab-on-2.json)):
+
+| benchmark | metric | A | B | A2 | B vs A, A2 | A2 drift | CV A / B / A2 | B runs above / below both |
+|---|---|---:|---:|---:|---:|---:|---:|---:|
+| fused_pipeline | throughput | 16.445 M/s | 17.147 M/s | 16.215 M/s | +5.0% | -1.4% | 2.0 / 1.4 / 2.8% | 5 / 0 of 5 |
+| fused_pipeline_nofacade | throughput | 23.786 M/s | 24.610 M/s | 23.837 M/s | +3.4% | +0.2% | 1.2 / 2.8 / 2.4% | 4 / 1 of 5 |
+| fused_pipeline_strings | throughput | 5.446 M/s | 5.619 M/s | 5.393 M/s | +3.7% | -1.0% | 1.9 / 2.1 / 2.2% | 5 / 0 of 5 |
+| threaded_port | throughput | 5.338 M/s | 4.993 M/s | 4.192 M/s | +4.8% | -21.5% | 26.5 / 10.0 / 26.7% | 1 / 0 of 5 |
+| threaded_dynamic | throughput | 1.746 M/s | 1.778 M/s | 1.877 M/s | -1.8% | +7.5% | 11.3 / 18.2 / 19.4% | 1 / 2 of 5 |
+| windowed_aggregate | throughput | 6.016 M/s | 6.495 M/s | 5.907 M/s | +8.9% | -1.8% | 6.8 / 4.9 / 4.3% | 4 / 1 of 5 |
+| latency_fused | p90 | 150 ns | 168 ns | 192 ns | +1.8% | -28.0% | 21.6 / 19.0 / 6.0% | 1 / 0 of 5 |
+| latency_threaded | p99 | 39.3 us | 36.2 us | 38.2 us | +6.6% | +2.7% | 22.0 / 13.7 / 19.4% | 4 / 0 of 5 |
+| tcp_hop | throughput | 9.129 M/s | 9.039 M/s | 9.265 M/s | -1.7% | +1.5% | 4.9 / 3.1 / 1.8% | 2 / 3 of 5 |
+| latency_tcp | p90 | 21.8 us | 22.5 us | 23.2 us | +0.1% | -6.6% | 7.7 / 14.8 / 4.6% | 2 / 2 of 5 |
+
+As built, `FULL` is 3-5% *faster* on the fused benchmarks and 8.9% on
+`windowed_aggregate`, although it runs 3-8% more instructions per tuple:
+code placement, as in the first hardening gate
+([above](#result-hardening-flags)). `tcp_hop` is 1.7% slower (3 of 5 runs
+below both). With the layout held fixed (both runtimes built with
+`-falign-functions=64 -falign-loops=32`, `ALIGN_FUNCTIONS=64 ALIGN_LOOPS=32`,
+7 runs per install; raw results
+[A](benchmark-results/20261213-hardening-full-aligned-ab-on.json),
+[B](benchmark-results/20261213-hardening-full-aligned-ab-full.json),
+[A2](benchmark-results/20261213-hardening-full-aligned-ab-on-2.json)):
+
+| benchmark | metric | A | B | A2 | B vs A, A2 | A2 drift | CV A / B / A2 | B runs above / below both |
+|---|---|---:|---:|---:|---:|---:|---:|---:|
+| fused_pipeline | throughput | 16.858 M/s | 17.337 M/s | 16.650 M/s | +3.5% | -1.2% | 1.7 / 1.2 / 2.9% | 7 / 0 of 7 |
+| fused_pipeline_nofacade | throughput | 24.613 M/s | 25.423 M/s | 24.593 M/s | +3.3% | -0.1% | 3.6 / 1.6 / 3.1% | 7 / 0 of 7 |
+| fused_pipeline_strings | throughput | 5.696 M/s | 5.865 M/s | 5.621 M/s | +3.6% | -1.3% | 2.2 / 1.9 / 2.1% | 6 / 0 of 7 |
+| windowed_aggregate | throughput | 6.532 M/s | 6.458 M/s | 6.411 M/s | -0.2% | -1.8% | 1.8 / 2.7 / 5.2% | 2 / 2 of 7 |
+| latency_fused | p90 | 138 ns | 136 ns | 183 ns | +15.3% | -32.6% | 20.7 / 20.0 / 20.5% | 4 / 2 of 7 |
+| tcp_hop | throughput | 9.607 M/s | 9.220 M/s | 9.296 M/s | -2.5% | -3.2% | 10.2 / 2.1 / 4.2% | 1 / 5 of 7 |
+
+and with the applications aligned too (`sc --cxx-flags` with the same two
+flags, on both sides; raw results
+[A](benchmark-results/20261213-hardening-full-aligned-apps-ab-on.json),
+[B](benchmark-results/20261213-hardening-full-aligned-apps-ab-full.json),
+[A2](benchmark-results/20261213-hardening-full-aligned-apps-ab-on-2.json)):
+
+| benchmark | metric | A | B | A2 | B vs A, A2 | A2 drift | CV A / B / A2 | B runs above / below both |
+|---|---|---:|---:|---:|---:|---:|---:|---:|
+| fused_pipeline | throughput | 16.675 M/s | 17.537 M/s | 16.559 M/s | +5.5% | -0.7% | 1.8 / 1.0 / 2.0% | 7 / 0 of 7 |
+| fused_pipeline_nofacade | throughput | 24.296 M/s | 24.739 M/s | 24.847 M/s | +0.7% | +2.3% | 1.4 / 2.1 / 1.9% | 2 / 1 of 7 |
+| fused_pipeline_strings | throughput | 5.813 M/s | 5.946 M/s | 5.642 M/s | +3.8% | -2.9% | 1.5 / 1.4 / 2.7% | 7 / 0 of 7 |
+| windowed_aggregate | throughput | 5.174 M/s | 6.189 M/s | 5.388 M/s | +17.2% | +4.1% | 9.7 / 4.7 / 8.1% | 7 / 0 of 7 |
+| tcp_hop | throughput | 9.693 M/s | 9.418 M/s | 9.832 M/s | -3.5% | +1.4% | 3.8 / 3.7 / 6.0% | 1 / 6 of 7 |
+
+`FULL` stays faster on the fused benchmarks (0.7-5.5%) and on
+`windowed_aggregate` (up to 17%, with A's CV at 9.7%) in all three layouts,
+and `tcp_hop` is 1.7-3.5% slower in all three (3, 5 and 6 of its runs below
+both A medians). Alignment does not hold this layout fixed: `endbr64` takes
+the first 4 bytes of every function, so at `FULL` every function body sits 4
+bytes later than at `ON` even when both start on a 64-byte boundary, and the
+canaries change the code of the functions that have them. On
+2026-12-12, before the TLS model and the refactor, the same comparison
+measured `FULL` 4.5% *slower* on `fused_pipeline`
+([above](#result-hardening-flags)). The direction of these timing differences
+is a property of the code placement, not of the flags; the instructions per
+tuple are not.
+
+### Verdict
+
+- **`FULL` is not free per tuple and stays opt-in.** After the refactor the
+  runtime's per-tuple functions have no canaries left, but `FULL` still runs
+  3.0-8.1% more instructions per tuple (52-122 instructions): CET's `endbr64`
+  at every call and in every PLT stub (2.6-6.3%), which nothing can move out of
+  line, and the stack protector in generated and window code (0.4-2.2%), which
+  protects stack objects that the code really passes by reference. The A/B/A
+  runs measured `FULL` faster on the fused and windowed benchmarks and
+  1.7-3.5% slower on `tcp_hop`, in every layout tried; that is placement, and
+  it went the other way on 2026-12-12. The default stays `ON`; the options for
+  getting the rest are in [HARDENING.md](HARDENING.md#what-full-still-costs).
+- **The refactor is kept.** At the default level it removes work from the
+  hot path: 4-16% fewer instructions per tuple, the fused benchmarks 4-6%
+  faster in every run, `latency_fused` p90 14% lower, `tcp_hop` +3%, the
+  threaded benchmarks within their scatter (pooled 10-12% faster). Behaviour is
+  unchanged: the moved code runs as before (trace messages keep their function,
+  file and line through `APPTRC_AT`), and runtime-test (47/47), platform-test
+  (198 run, 0 failed, 2 skipped), `tools/hashcheck` (same as Streams 6), the
+  hello sample and the hardening and build option checks pass at `ON`, and
+  the same runtime checks at `FULL`.
+
 ## Noise and how to get trustworthy numbers
 
 * **Absolute numbers need dedicated hardware.** On a shared or virtualized machine,

@@ -106,6 +106,13 @@ class PortSignal
   protected:
     uint64_t getLogTimeInMicrosecs();
 
+    // The threaded ports' submits, out of line so that the direct submit, the path of
+    // fused operators, needs no stack protector for the queue items these keep on the stack.
+    __attribute__((noinline)) DLL_HIDDEN void submitToActiveQueue(Tuple& tuple);
+    __attribute__((noinline)) DLL_HIDDEN void submitToScheduledPort(Tuple& tuple);
+    __attribute__((noinline)) DLL_HIDDEN void submitToActiveQueue(Punctuation& punct);
+    __attribute__((noinline)) DLL_HIDDEN void submitToScheduledPort(Punctuation& punct);
+
     OperatorImpl& oper_; //!< operator hosting the port
     Kind kind_;          //!< operator kind
     uint32_t index_;     //!< index of the port
