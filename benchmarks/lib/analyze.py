@@ -36,9 +36,13 @@ LATENCY_METRICS = {
 #   across runs of the same install (CV 141%).
 # - latency_tcp: p99 ranged from 308 us to 2.0 ms across same-boot runs of the
 #   same install, while p90 stayed within 21-27 us.
+# - threaded_elastic also gates CPU time per tuple: its scheduler threads have
+#   no work and must stay idle, and threads that poll or are woken for nothing
+#   cost CPU even where they do not slow the source thread down.
 GATE_OVERRIDES = {
     "latency_fused": {"p99_ns": False, "p90_ns": True},
     "latency_tcp": {"p99_ns": False, "p90_ns": True},
+    "threaded_elastic": {"cpu_ns_per_tuple": True},
 }
 METRIC_LABELS = {
     "tuples_per_sec": "throughput",
@@ -213,8 +217,8 @@ def markdown(results):
                 b, label, fmt_value(m, s["median"]), fmt_value(m, s["min"]),
                 fmt_value(m, s["max"]), 100.0 * s["cv"], runs))
     lines.append("")
-    lines.append("`*` = gated by compare.py (median throughput; median p99 latency, "
-                 "p90 for latency_fused and latency_tcp). "
+    lines.append("`*` = gated by compare.py (median throughput, and CPU/tuple for "
+                 "threaded_elastic; median p99 latency, p90 for latency_fused and latency_tcp). "
                  "CV = stdev/mean over the runs.")
     return "\n".join(lines) + "\n"
 

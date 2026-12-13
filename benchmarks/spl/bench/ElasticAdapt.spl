@@ -1,0 +1,58 @@
+// elastic_adapt: elasticity adapting during the run. Source -> three operators
+// with a fixed CPU cost per tuple (Work, about 2 us each with the default 1000
+// rounds) -> sink, under @threading(model = dynamic, threads = 2, elastic = true).
+// Every scheduled port starts with its queue off, so at first the source thread
+// runs all three operators itself. Every 10 s the adaptation thread looks at
+// the throughput of the last period and changes one thing:
+//   10 s: turns on the queues of the three Work operators (the heaviest group),
+//         so the scheduler threads run them in parallel with the source: about
+//         2.5 times the throughput;
+//   20 s: keeps them (the throughput rose by more than 5%) and turns on the
+//         sink's queue too;
+//   30 s: turns the sink's queue off again (no gain), and so on.
+// The sinks ignore the tuples of the first 13 s or so (warm-up), so the timed
+// interval measures the configuration the adaptation chose, through its second
+// step, and ends before the third. A runtime whose adaptation keeps the queues
+// off, or whose scheduler threads do not pick up the queued work, is slower here.
+namespace bench;
+
+/// Copies the tuple with a new key after a fixed amount of CPU work (burn).
+public composite Work(input In; output Out) {
+    param
+        expression<int32> $rounds;
+    graph
+        stream<SmallT> Out = Custom(In) {
+            logic
+                state : {
+                    int32 rounds = $rounds;
+                }
+                onTuple In : {
+                    submit({seq = In.seq, key = burn(In.key, rounds), val = In.val, flag = In.flag}, Out);
+                }
+        }
+}
+
+@threading(model = dynamic, threads = 2, elastic = true)
+public composite ElasticAdapt {
+    param
+        expression<int64> $count  : (int64)getSubmissionTimeValue("count", "8500000");
+        expression<int64> $warmup : (int64)getSubmissionTimeValue("warmup", "3000000");
+        expression<int32> $rounds : (int32)getSubmissionTimeValue("rounds", "1000");
+        expression<rstring> $name : getSubmissionTimeValue("bench", "elastic_adapt");
+    graph
+        stream<SmallT> Src = SmallSource() {
+            param count : $count;
+        }
+        stream<SmallT> Work1 = Work(Src) {
+            param rounds : $rounds;
+        }
+        stream<SmallT> Work2 = Work(Work1) {
+            param rounds : $rounds;
+        }
+        stream<SmallT> Work3 = Work(Work2) {
+            param rounds : $rounds;
+        }
+        () as Sink = ThroughputSink(Work3) {
+            param bench : $name; count : $count; warmup : $warmup;
+        }
+}
