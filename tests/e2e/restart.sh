@@ -336,7 +336,10 @@ $after"
   after=$(pe_states)
   kept=$(check_launches "$before" "$after") || fail "PEs launched wrongly across the restart:
 $kept"
-  [ "$kept" -gt 0 ] || fail "no PE kept running across the width change"
+  # In this application every PE is a channel of the region or next to it
+  # (the Beacon holds the split, the sink the merge): a width change gives
+  # them all a new AADL, so none keeps its pod. check_launches has checked
+  # that each was launched exactly once more, across the restart.
   wait_for "every channel to deliver $MIN_PER_CHANNEL tuples at width 3" "$TIMEOUT" channels_deliver 3
   printf '3. restart during a width change 2 -> 3: Submitted/1, status.width 3, pe_pods=%s, %s PEs kept their pod, channels: %s\n' \
     "$(count pods)" "$kept" "$(channel_counts 3 | awk '{ printf "%s%s=%s", sep, $1, $2; sep = " " }')" \
