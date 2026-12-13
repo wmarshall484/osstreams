@@ -649,6 +649,449 @@ hash is the same in all runs of the hardened install.)
   `threaded_port` and `threaded_dynamic` and by +41% on `latency_threaded` p99, the
   same scatter as above.
 
+## Result: build options (semantic interposition, alignment, LTO, PGO)
+
+Which compiler and linker options make the runtime's hot path faster? Each
+candidate was built on its own and measured against the same base,
+`modernization` at `96b197b` with the default options (Release,
+`HARDENING=ON`): Cachegrind for the mechanism, the same-boot A/B/A gate for
+throughput and latency. Every install was built from scratch in a worktree
+with a path of the same length, in the same builder image
+(`streams-builder-modern:7`, rebuilt 2026-12-12 22:18 UTC), and each install's
+own `sc` compiled the benchmark applications. The options are CMake options of
+the runtime build now ([BUILDING.md](BUILDING.md#build-options-for-speed));
+the candidate builds are commits of `mod/build-opts` that differ from
+`96b197b` only in CMake files, built with one option set.
+
+**Result:** the TLS model is the only clear win, and a large one: with
+`-ftls-model=initial-exec` the runtime no longer calls `__tls_get_addr` for
+the operator tracker's thread-local variables: 11-33% fewer instructions per
+tuple, and the fused benchmarks run 19-97% faster, `windowed_aggregate` 26-32%
+(with the window header). It is the default now (`TLS_MODEL=initial-exec`).
+The threaded benchmarks stay within their scatter, except that
+`threaded_dynamic`, which a mere shift of the code moves by 17%, measured
+lower in more of its runs (below). PGO gains up to 14% on every
+benchmark, also on those it was not trained on; it needs a training run and
+fresh profiles whenever the code changes, so it is an opt-in build
+(`tools/pgo/build.sh`). Semantic interposition, function alignment and LTO
+add instructions or leave them unchanged and are not adopted; neither are
+the same options for the applications `sc` compiles.
+
+| option | instructions per tuple, `fused_pipeline` | fused benchmarks, A/B/A | verdict |
+|---|---:|---|---|
+| `TLS_MODEL=initial-exec` | 1483 → 1111 (-25%) | +19% to +97%, every run | **default** |
+| PGO (`tools/pgo/build.sh`) | 1483 → 1403 (-5%); on the new default 1110 → 1003 (-10%) | +5% to +14% (old default), +4% to +10% (new default), every run | opt-in |
+| `SEMANTIC_INTERPOSITION=OFF` | 1483 → 1527 (+3%) | -0.4% to +5.3% (code layout) | not adopted |
+| `ALIGN_FUNCTIONS=64 ALIGN_LOOPS=32` | 1483 → 1484 | +0.5% to +4.3% | not adopted |
+| `LTO=ON` | 1483 → 1603 (+8%) | -1.4% to +2.0% | not adopted |
+| applications: `-fno-semantic-interposition -flto=auto` | 1483 → 1481 | not run (no instruction difference) | not adopted |
+
+### Method
+
+- **A/B/A**: one boot on 2026-12-13 (2.30 GHz Xeon), pinned to CPUs 1-3, 5
+  runs per install unless noted, machine otherwise idle (load below 0.4 at the
+  start). "B vs A, A2" compares B's median with the mean of the A and A2
+  medians, "A2 drift" A2's median with A's; both are positive when better
+  (more throughput, less latency). The last column counts B's runs that are
+  better / worse than both the A and the A2 median. Raw results are in
+  `benchmark-results/20261213-buildopts-*.json`.
+- **Cachegrind**: the native PE of each application as in the sections above
+  (two tuple counts, the difference divided by the difference in tuples), with
+  the PE's JVM in interpreter mode (`JAVA_TOOL_OPTIONS=-Xint`, so no JIT
+  compilation runs during the measurement) and without the functions of
+  `libjvm.so` (the garbage collector still runs now and then). The count
+  covers everything else: runtime, operators, libc, libstdc++,
+  `__tls_get_addr`, `memcpy`.
+
+### Instructions per tuple
+
+| build | `fused_pipeline` | `fused_pipeline_nofacade` | `fused_pipeline_strings` | `threaded_port` | `windowed_aggregate` |
+|---|---:|---:|---:|---:|---:|
+| base (A, `96b197b`) | 1483 | 1121 | 3315 | 1698 | 2715 |
+| `TLS_MODEL=initial-exec` (`d062fc0`) | 1111 (-25.1%) | 749 (-33.2%) | 2942 (-11.2%) | 1282 (-24.5%) | 2325 (-14.4%) |
+| the new default: TLS model and window header (`a294ac6`) | 1110 (-25.1%) | 751 (-33.0%) | 2942 (-11.2%) | 1406 (-17.2%) | 2300 (-15.3%) |
+| the new default with PGO | 1003 (-32.4%) | 641 (-42.8%) | 2828 (-14.7%) | 1295 (-23.8%) | 2180 (-19.7%) |
+| PGO, old TLS model (`73a14a6`) | 1403 (-5.4%) | 1041 (-7.1%) | 3229 (-2.6%) | 1694 (-0.2%) | 2628 (-3.2%) |
+| `SEMANTIC_INTERPOSITION=OFF` (`ecb476e`) | 1527 (+3.0%) | 1167 (+4.1%) | 3358 (+1.3%) | 1753 (+3.2%) | 2743 (+1.0%) |
+| `ALIGN_FUNCTIONS=64 ALIGN_LOOPS=32` (`ecb476e`) | 1484 (+0.0%) | 1121 (+0.0%) | 3319 (+0.1%) | 1692 (-0.3%) | 2717 (+0.1%) |
+| `LTO=ON` (`3a2679c`) | 1603 (+8.1%) | 1244 (+10.9%) | 3437 (+3.7%) | 1803 (+6.2%) | 2800 (+3.1%) |
+| base, applications with `-fno-semantic-interposition -flto=auto` | 1481 (-0.1%) | 1124 (+0.3%) | 3303 (-0.4%) |  | 2717 (+0.1%) |
+
+`threaded_port`'s count includes the queue's lock, signal and wait calls,
+which depend on how the two threads interleave under Valgrind (about 60
+instructions per tuple between two builds of the same code); the others are
+reproducible to 0.5%.
+
+The base build spends 343 of `fused_pipeline`'s 1483 instructions per tuple
+in `__tls_get_addr` (384 in `windowed_aggregate`), plus the PLT stubs that
+lead there.
+
+### TLS model (adopted)
+
+Every tuple an operator receives passes through
+`OperatorTracker::setCurrentOperator` and `resetCurrentOperator`
+(`SPL/Runtime/Operator/OperatorTracker.cpp`), which read and write three
+`__thread` variables of `libstreams-spl-runtime.so`. In a shared library GCC
+uses the global-dynamic TLS model unless told otherwise: every access is a
+call to `__tls_get_addr`, three in `setCurrentOperator` and two in
+`resetCurrentOperator`, about 30 calls per tuple in `fused_pipeline`.
+`-ftls-model=initial-exec` turns each into a load of the variable's offset
+from the GOT and an access relative to `%fs`. The window templates compiled
+into applications read `WindowTracker::currentWindowStack_` the same way
+(another 26 instructions per tuple in `windowed_aggregate`); applications are
+not compiled with `-ftls-model` (see [BUILDING.md](BUILDING.md#initial-exec-tls-and-dlopen)),
+so that variable is declared `tls_model("initial-exec")` in its header.
+
+A library with initial-exec TLS must get its thread-local storage when the
+program starts, or, if loaded later with `dlopen`, from glibc's static TLS
+surplus. The processing elements and tools link the runtime libraries.
+`libstreams-spl-runtime.so` has 72 bytes of TLS and now carries the
+`STATIC_TLS` flag; it still loads into a running JVM with `System.load`, as
+the controller (subscription expressions) and Java operators do (tested with
+a JVM loading `libstreams-runtime.so`, `libstreams-spl-runtime.so` and
+`libstreams-sam-ltop.so`). No other runtime library has TLS.
+
+The TLS model alone (`d062fc0`, without the header change); raw results
+[A](benchmark-results/20261213-buildopts-tls-ab-base.json),
+[B](benchmark-results/20261213-buildopts-tls-ab-tls.json),
+[A2](benchmark-results/20261213-buildopts-tls-ab-base-2.json):
+
+| benchmark | metric | A | B | A2 | B vs A, A2 | A2 drift | CV A / B / A2 | B runs above / below both |
+|---|---|---:|---:|---:|---:|---:|---:|---:|
+| fused_pipeline | throughput | 9.438 M/s | 15.485 M/s | 9.413 M/s | +64.3% | -0.3% | 1.6 / 1.5 / 1.5% | 5 / 0 of 5 |
+| fused_pipeline_nofacade | throughput | 11.622 M/s | 22.538 M/s | 11.653 M/s | +93.7% | +0.3% | 1.1 / 1.1 / 1.4% | 5 / 0 of 5 |
+| fused_pipeline_strings | throughput | 4.533 M/s | 5.519 M/s | 4.496 M/s | +22.2% | -0.8% | 1.0 / 1.5 / 2.4% | 5 / 0 of 5 |
+| threaded_port | throughput | 5.537 M/s | 5.151 M/s | 4.901 M/s | -1.3% | -11.5% | 13.0 / 21.0 / 10.7% | 2 / 2 of 5 |
+| threaded_dynamic | throughput | 1.993 M/s | 1.730 M/s | 2.240 M/s | -18.3% | +12.4% | 9.6 / 26.6 / 19.3% | 1 / 4 of 5 |
+| windowed_aggregate | throughput | 5.038 M/s | 5.208 M/s | 4.769 M/s | +6.2% | -5.4% | 7.7 / 11.0 / 5.9% | 3 / 0 of 5 |
+| latency_fused | p90 | 248 ns | 155 ns | 144 ns | +20.9% | +41.9% | 7.2 / 27.1 / 31.2% | 2 / 0 of 5 |
+| latency_threaded | p99 | 35.5 us | 39.9 us | 43.8 us | -0.6% | -23.4% | 19.0 / 36.9 / 25.4% | 2 / 2 of 5 |
+| tcp_hop | throughput | 9.185 M/s | 9.347 M/s | 8.705 M/s | +4.5% | -5.2% | 14.2 / 7.3 / 9.8% | 4 / 1 of 5 |
+| latency_tcp | p90 | 20.1 us | 21.8 us | 19.9 us | -9.1% | +1.1% | 9.8 / 13.3 / 5.9% | 2 / 3 of 5 |
+
+The branch's default, the TLS model and the window header (`a294ac6`, which
+also has `modernization` up to `850bb0b` merged: formatting only, the code
+layout is identical, every function at the same address), A/B/A and in the
+reverse order (A = the default, B = the base); raw results
+[A](benchmark-results/20261213-buildopts-default-ab-base.json),
+[B](benchmark-results/20261213-buildopts-default-ab-default.json),
+[A2](benchmark-results/20261213-buildopts-default-ab-base-2.json) and
+[A](benchmark-results/20261213-buildopts-default-rev-ab-default.json),
+[B](benchmark-results/20261213-buildopts-default-rev-ab-base.json),
+[A2](benchmark-results/20261213-buildopts-default-rev-ab-default-2.json):
+
+A = base (`96b197b`), B = default (`a294ac6`):
+
+| benchmark | metric | A | B | A2 | B vs A, A2 | A2 drift | CV A / B / A2 | B runs above / below both |
+|---|---|---:|---:|---:|---:|---:|---:|---:|
+| fused_pipeline | throughput | 9.479 M/s | 15.369 M/s | 9.340 M/s | +63.3% | -1.5% | 1.1 / 1.3 / 1.3% | 5 / 0 of 5 |
+| fused_pipeline_nofacade | throughput | 11.594 M/s | 22.256 M/s | 11.573 M/s | +92.1% | -0.2% | 2.0 / 1.5 / 1.2% | 5 / 0 of 5 |
+| fused_pipeline_strings | throughput | 4.474 M/s | 5.537 M/s | 4.498 M/s | +23.4% | +0.5% | 2.2 / 1.7 / 1.0% | 5 / 0 of 5 |
+| threaded_port | throughput | 6.391 M/s | 4.787 M/s | 5.864 M/s | -21.9% | -8.2% | 18.9 / 22.3 / 11.6% | 1 / 4 of 5 |
+| threaded_dynamic | throughput | 2.073 M/s | 1.813 M/s | 2.137 M/s | -13.9% | +3.1% | 18.1 / 20.0 / 18.6% | 1 / 4 of 5 |
+| windowed_aggregate | throughput | 4.871 M/s | 6.181 M/s | 4.950 M/s | +25.9% | +1.6% | 6.6 / 3.8 / 4.5% | 5 / 0 of 5 |
+| latency_fused | p90 | 206 ns | 198 ns | 222 ns | +7.5% | -7.8% | 15.0 / 10.1 / 14.4% | 4 / 0 of 5 |
+| latency_threaded | p99 | 37.0 us | 34.1 us | 37.7 us | +8.7% | -1.8% | 23.1 / 14.5 / 27.8% | 4 / 1 of 5 |
+| tcp_hop | throughput | 8.625 M/s | 9.471 M/s | 8.868 M/s | +8.3% | +2.8% | 3.6 / 2.9 / 7.9% | 5 / 0 of 5 |
+| latency_tcp | p90 | 20.7 us | 21.2 us | 21.8 us | +0.2% | -5.1% | 8.9 / 8.0 / 10.3% | 2 / 2 of 5 |
+
+Reverse order, A = default, B = base (so here B's losses are the default's gains):
+
+| benchmark | metric | A | B | A2 | B vs A, A2 | A2 drift | CV A / B / A2 | B runs above / below both |
+|---|---|---:|---:|---:|---:|---:|---:|---:|
+| fused_pipeline | throughput | 15.275 M/s | 9.226 M/s | 14.700 M/s | -38.4% | -3.8% | 1.7 / 1.6 / 1.5% | 0 / 5 of 5 |
+| fused_pipeline_nofacade | throughput | 22.464 M/s | 11.192 M/s | 21.715 M/s | -49.3% | -3.3% | 2.6 / 2.3 / 1.0% | 0 / 5 of 5 |
+| fused_pipeline_strings | throughput | 5.390 M/s | 4.500 M/s | 5.309 M/s | -15.9% | -1.5% | 2.0 / 1.4 / 1.6% | 0 / 5 of 5 |
+| threaded_port | throughput | 5.134 M/s | 5.279 M/s | 4.171 M/s | +13.5% | -18.8% | 18.4 / 16.3 / 16.8% | 3 / 1 of 5 |
+| threaded_dynamic | throughput | 1.933 M/s | 1.892 M/s | 1.474 M/s | +11.1% | -23.7% | 19.6 / 21.6 / 12.5% | 2 / 0 of 5 |
+| windowed_aggregate | throughput | 6.155 M/s | 4.770 M/s | 6.400 M/s | -24.0% | +4.0% | 4.5 / 4.3 / 4.9% | 0 / 5 of 5 |
+| latency_fused | p90 | 213 ns | 260 ns | 202 ns | -25.3% | +5.2% | 3.6 / 5.7 / 14.0% | 0 / 5 of 5 |
+| latency_threaded | p99 | 41.2 us | 40.8 us | 37.0 us | -4.2% | +10.2% | 18.3 / 17.7 / 13.9% | 0 / 2 of 5 |
+| tcp_hop | throughput | 9.261 M/s | 8.558 M/s | 9.375 M/s | -8.2% | +1.2% | 5.3 / 4.0 / 4.8% | 0 / 5 of 5 |
+| latency_tcp | p90 | 22.7 us | 20.7 us | 23.5 us | +10.3% | -3.3% | 6.1 / 10.3 / 11.8% | 4 / 0 of 5 |
+
+The fused benchmarks gain much more than the instructions saved:
+`__tls_get_addr` is a call through the PLT, with a lookup in the dynamic
+thread vector, on the critical path of every submit. `windowed_aggregate`
+gains 6% with the runtime change alone and 26-32% with the window header too.
+`tcp_hop` gains 8-9%.
+
+**Threaded benchmarks.** `threaded_port` and `threaded_dynamic` scatter by
+±20% between runs of one install (CV 10-25%; A2 against A drifted by up to
+24%), so they were also measured with 10 runs per install, both orders,
+`threaded_port`, `threaded_dynamic` and `latency_threaded` only; raw results
+`20261213-buildopts-threaded-*.json`:
+
+A = base, B = default, 10 runs per install:
+
+| benchmark | metric | A | B | A2 | B vs A, A2 | A2 drift | CV A / B / A2 | B runs above / below both |
+|---|---|---:|---:|---:|---:|---:|---:|---:|
+| threaded_port | throughput | 5.704 M/s | 5.596 M/s | 5.205 M/s | +2.6% | -8.7% | 18.0 / 24.4 / 8.3% | 5 / 4 of 10 |
+| threaded_dynamic | throughput | 2.259 M/s | 2.136 M/s | 1.968 M/s | +1.1% | -12.9% | 22.9 / 18.7 / 14.5% | 3 / 4 of 10 |
+| latency_threaded | p99 | 36.3 us | 36.2 us | 42.8 us | +8.5% | -17.9% | 16.5 / 21.8 / 12.7% | 5 / 4 of 10 |
+
+A = default, B = base, 10 runs per install:
+
+| benchmark | metric | A | B | A2 | B vs A, A2 | A2 drift | CV A / B / A2 | B runs above / below both |
+|---|---|---:|---:|---:|---:|---:|---:|---:|
+| threaded_port | throughput | 5.437 M/s | 5.004 M/s | 5.800 M/s | -10.9% | +6.7% | 19.8 / 21.4 / 16.7% | 2 / 7 of 10 |
+| threaded_dynamic | throughput | 1.821 M/s | 1.959 M/s | 2.043 M/s | +1.4% | +12.2% | 15.5 / 20.9 / 13.8% | 4 / 4 of 10 |
+| latency_threaded | p99 | 34.4 us | 43.5 us | 35.6 us | -24.3% | -3.6% | 31.3 / 26.9 / 41.7% | 2 / 8 of 10 |
+
+Over all five runs that compared a TLS build with the base (the TLS-only
+gate, the default in both orders, the two 10-run gates), pooling the runs of
+each side: `threaded_port` -0.8% (50 against 55 runs), `latency_threaded`
+p99 11.5% lower, but `threaded_dynamic` -11.7% (median 1.82 against 2.06 M/s).
+`threaded_dynamic` is bimodal: 58% of the TLS builds' runs fall below
+1.9 M/s, against 33% of the base's in the same gates and 40% of the base's
+in the other gates of this boot, and those runs use more CPU per tuple
+(1453 against 1312 ns, median) although the work per tuple is smaller
+(`threaded_port`: 17-25% fewer instructions). Slow runs are the ones in which
+the two scheduler threads block most: sampled from `/proc` outside the
+harness, each scheduler thread made about 17,000 voluntary context switches
+in a 1.7 M/s run (base), against 3,000-8,000 in runs of 2.7-3.5 M/s of
+either build (the sampling missed the threads in some runs). A scheduler thread that finds no work
+waits with a timeout that grows tenfold each time, up to 100 ms
+(`ScheduledQueue::findWorkBlocking`), and new work does not wake it, so a
+thread that once outruns the source can stall the pipeline. Whether the
+faster TLS build falls into that mode more often, or the difference is
+layout, these runs cannot tell: moving the base's code by 1000 bytes, with
+no other change, measured `threaded_dynamic` 17.4% slower in one gate
+(below). The work per tuple is lower everywhere, so the TLS model stays the
+default; the dynamic
+threading model's behavior when its threads outrun the source is a separate
+issue (see [HANDOFF.md](HANDOFF.md)).
+
+### Semantic interposition (not adopted)
+
+`-fno-semantic-interposition` lets GCC inline, and call directly, a function
+of a shared library that is defined in the same source file. The per-tuple
+calls cross source files (`Operator::submit` → `PortSignal::submit` →
+`OperatorMetricsImpl`, `OperatorTracker`) and go through the PLT as before.
+What changes is that GCC now inlines the cold `OperatorTracker::init` into
+`setCurrentOperator` and `resetCurrentOperator`, which then save and restore
+two more registers on every call: 45 more instructions per tuple (+3%).
+
+A = base, B = `SEMANTIC_INTERPOSITION=OFF` (`ecb476e`); raw results `20261213-buildopts-nsip-ab-*.json`:
+
+| benchmark | metric | A | B | A2 | B vs A, A2 | A2 drift | CV A / B / A2 | B runs above / below both |
+|---|---|---:|---:|---:|---:|---:|---:|---:|
+| fused_pipeline | throughput | 9.358 M/s | 9.712 M/s | 9.245 M/s | +4.4% | -1.2% | 2.3 / 1.3 / 1.9% | 5 / 0 of 5 |
+| fused_pipeline_nofacade | throughput | 11.568 M/s | 12.012 M/s | 11.244 M/s | +5.3% | -2.8% | 0.5 / 2.1 / 0.7% | 5 / 0 of 5 |
+| fused_pipeline_strings | throughput | 4.525 M/s | 4.470 M/s | 4.449 M/s | -0.4% | -1.7% | 2.2 / 2.3 / 2.2% | 2 / 2 of 5 |
+| threaded_port | throughput | 5.622 M/s | 5.091 M/s | 5.274 M/s | -6.5% | -6.2% | 16.9 / 21.6 / 13.0% | 2 / 3 of 5 |
+| threaded_dynamic | throughput | 2.045 M/s | 1.970 M/s | 1.916 M/s | -0.6% | -6.3% | 16.0 / 19.5 / 13.0% | 2 / 2 of 5 |
+| windowed_aggregate | throughput | 4.732 M/s | 4.866 M/s | 4.717 M/s | +3.0% | -0.3% | 5.4 / 7.9 / 4.9% | 3 / 2 of 5 |
+| latency_fused | p90 | 245 ns | 245 ns | 243 ns | -0.4% | +0.8% | 5.9 / 3.6 / 3.4% | 2 / 2 of 5 |
+| latency_threaded | p99 | 31.6 us | 39.3 us | 35.9 us | -16.4% | -13.8% | 13.6 / 28.9 / 34.0% | 0 / 5 of 5 |
+| tcp_hop | throughput | 8.817 M/s | 8.736 M/s | 8.386 M/s | +1.6% | -4.9% | 4.6 / 4.6 / 4.8% | 2 / 1 of 5 |
+| latency_tcp | p90 | 20.4 us | 21.0 us | 23.5 us | +4.2% | -15.1% | 7.4 / 8.8 / 12.0% | 1 / 1 of 5 |
+
+The fused benchmarks were 4-5% faster in this run while executing 3-4% more
+instructions: code layout (the libraries' `.text` shrinks by 0.7-3.8%), the
+effect described in the auto_ptr/Boost section. Not adopted.
+
+Nothing in the runtime relies on interposition between its libraries. The
+symbols defined in more than one ELF file of the install are
+`instantiate_new_app` (a weak default in `libstreams-apputils.so` that every
+executable overrides; its source is compiled with `-fsemantic-interposition`,
+so it stays interposable even with LTO, which otherwise binds a weak
+definition locally), the adapters' `create` (looked up with `dlsym` on the
+handle), and the XSD-generated schema classes compiled into both
+`libstreams-runtime.so` and `libstreams-spl-compiler.so` from the same
+source.
+
+### Function and loop alignment (not adopted)
+
+`-falign-functions=64 -falign-loops=32` executes the same instructions (the
+padding between functions is never executed) and grows `.text` by 4.1%
+(`libstreams-spl-runtime.so`) and 6.0% (`libstreams-runtime.so`).
+
+A = base, B = `ALIGN_FUNCTIONS=64 ALIGN_LOOPS=32` (`ecb476e`); raw results `20261213-buildopts-align-ab-*.json`:
+
+| benchmark | metric | A | B | A2 | B vs A, A2 | A2 drift | CV A / B / A2 | B runs above / below both |
+|---|---|---:|---:|---:|---:|---:|---:|---:|
+| fused_pipeline | throughput | 9.466 M/s | 9.438 M/s | 9.319 M/s | +0.5% | -1.5% | 1.7 / 2.5 / 2.0% | 2 / 2 of 5 |
+| fused_pipeline_nofacade | throughput | 11.277 M/s | 11.855 M/s | 11.465 M/s | +4.3% | +1.7% | 1.6 / 2.0 / 2.0% | 5 / 0 of 5 |
+| fused_pipeline_strings | throughput | 4.404 M/s | 4.439 M/s | 4.382 M/s | +1.1% | -0.5% | 0.7 / 2.1 / 2.0% | 3 / 2 of 5 |
+| threaded_port | throughput | 4.782 M/s | 4.976 M/s | 4.936 M/s | +2.4% | +3.2% | 16.5 / 17.4 / 9.9% | 3 / 2 of 5 |
+| threaded_dynamic | throughput | 1.831 M/s | 1.973 M/s | 1.964 M/s | +4.0% | +7.3% | 14.4 / 10.5 / 16.3% | 3 / 2 of 5 |
+| windowed_aggregate | throughput | 4.530 M/s | 4.352 M/s | 4.733 M/s | -6.0% | +4.5% | 5.0 / 6.5 / 8.9% | 2 / 3 of 5 |
+| latency_fused | p90 | 262 ns | 251 ns | 231 ns | -1.8% | +11.8% | 8.6 / 12.0 / 20.1% | 1 / 2 of 5 |
+| latency_threaded | p99 | 36.2 us | 36.8 us | 40.3 us | +3.8% | -11.3% | 23.4 / 30.5 / 15.2% | 2 / 2 of 5 |
+| tcp_hop | throughput | 8.831 M/s | 8.668 M/s | 8.555 M/s | -0.3% | -3.1% | 2.6 / 3.4 / 4.0% | 1 / 2 of 5 |
+| latency_tcp | p90 | 21.0 us | 21.2 us | 18.7 us | -6.6% | +10.7% | 6.4 / 7.0 / 11.0% | 0 / 3 of 5 |
+
+The question was whether it makes A/B comparisons less sensitive to code
+layout. To test that, a second pair of builds moved every function of
+`libstreams-spl-runtime.so` by 1000 bytes (a function of that size linked
+first; the code is otherwise unchanged), without and with alignment, and
+compared each with its unmoved twin:
+
+Without alignment, A = base, B = base moved by 1000 bytes; raw results `20261213-buildopts-pad-ab-*.json`:
+
+| benchmark | metric | A | B | A2 | B vs A, A2 | A2 drift | CV A / B / A2 | B runs above / below both |
+|---|---|---:|---:|---:|---:|---:|---:|---:|
+| fused_pipeline | throughput | 9.514 M/s | 9.697 M/s | 9.433 M/s | +2.4% | -0.9% | 0.9 / 2.3 / 0.6% | 4 / 1 of 5 |
+| fused_pipeline_nofacade | throughput | 11.636 M/s | 12.076 M/s | 11.648 M/s | +3.7% | +0.1% | 0.2 / 3.2 / 2.2% | 4 / 1 of 5 |
+| fused_pipeline_strings | throughput | 4.534 M/s | 4.549 M/s | 4.512 M/s | +0.6% | -0.5% | 0.5 / 0.9 / 2.3% | 3 / 1 of 5 |
+| threaded_port | throughput | 4.915 M/s | 4.678 M/s | 4.970 M/s | -5.3% | +1.1% | 26.0 / 9.7 / 21.3% | 1 / 4 of 5 |
+| threaded_dynamic | throughput | 2.333 M/s | 1.821 M/s | 2.079 M/s | -17.4% | -10.9% | 23.3 / 11.3 / 27.8% | 0 / 4 of 5 |
+| windowed_aggregate | throughput | 4.894 M/s | 5.061 M/s | 4.751 M/s | +4.9% | -2.9% | 3.5 / 10.0 / 6.4% | 3 / 2 of 5 |
+| latency_fused | p90 | 244 ns | 240 ns | 240 ns | +0.8% | +1.6% | 8.2 / 3.6 / 5.1% | 2 / 2 of 5 |
+| latency_threaded | p99 | 35.7 us | 46.3 us | 36.0 us | -29.2% | -1.0% | 10.6 / 13.0 / 10.5% | 0 / 4 of 5 |
+| tcp_hop | throughput | 8.704 M/s | 8.681 M/s | 9.046 M/s | -2.2% | +3.9% | 4.3 / 1.4 / 2.2% | 0 / 3 of 5 |
+| latency_tcp | p90 | 19.2 us | 20.0 us | 19.3 us | -4.0% | -0.3% | 5.8 / 13.5 / 10.3% | 1 / 4 of 5 |
+
+With alignment, A = aligned base (`ecb476e`), B = the same moved by 1000 bytes; raw results `20261213-buildopts-pad-aligned-ab-*.json`:
+
+| benchmark | metric | A | B | A2 | B vs A, A2 | A2 drift | CV A / B / A2 | B runs above / below both |
+|---|---|---:|---:|---:|---:|---:|---:|---:|
+| fused_pipeline | throughput | 9.742 M/s | 9.641 M/s | 9.692 M/s | -0.8% | -0.5% | 0.9 / 1.4 / 1.8% | 1 / 3 of 5 |
+| fused_pipeline_nofacade | throughput | 12.193 M/s | 12.184 M/s | 11.930 M/s | +1.0% | -2.2% | 0.6 / 1.7 / 1.7% | 2 / 0 of 5 |
+| fused_pipeline_strings | throughput | 4.541 M/s | 4.556 M/s | 4.504 M/s | +0.7% | -0.8% | 1.7 / 1.4 / 0.7% | 4 / 0 of 5 |
+| threaded_port | throughput | 5.705 M/s | 5.943 M/s | 5.262 M/s | +8.4% | -7.8% | 9.3 / 18.3 / 15.2% | 3 / 2 of 5 |
+| threaded_dynamic | throughput | 2.260 M/s | 2.379 M/s | 1.950 M/s | +13.0% | -13.7% | 10.2 / 17.4 / 11.0% | 3 / 1 of 5 |
+| windowed_aggregate | throughput | 4.798 M/s | 4.805 M/s | 4.617 M/s | +2.1% | -3.8% | 3.5 / 3.8 / 7.7% | 3 / 1 of 5 |
+| latency_fused | p90 | 241 ns | 234 ns | 243 ns | +3.3% | -0.8% | 4.0 / 6.0 / 6.2% | 3 / 1 of 5 |
+| latency_threaded | p99 | 35.2 us | 30.9 us | 33.8 us | +10.3% | +3.9% | 8.1 / 6.4 / 27.0% | 4 / 0 of 5 |
+| tcp_hop | throughput | 8.942 M/s | 8.858 M/s | 8.664 M/s | +0.6% | -3.1% | 4.1 / 6.6 / 4.2% | 1 / 1 of 5 |
+| latency_tcp | p90 | 19.5 us | 20.9 us | 22.8 us | +1.3% | -16.6% | 5.4 / 7.5 / 7.6% | 2 / 0 of 5 |
+
+Moving the code changed the fused benchmarks by up to 3.7% without
+alignment (`fused_pipeline_nofacade`, 4 of 5 runs above both A medians) and
+by at most 1.0% with it; the threaded benchmarks moved by 5-17% either way,
+in both pairs. So 64-byte alignment does what it was meant to do for the
+fused paths, which are the layout-sensitive ones (this is one shift of one
+size, not a survey). It is not a throughput gain, costs 4-6% of `.text`,
+and the A/B/A comparisons of code changes can turn it on for both sides
+when layout is in doubt, as the auto_ptr/Boost and hardening sections did,
+so it stays an option (`ALIGN_FUNCTIONS=64 ALIGN_LOOPS=32`) rather than the
+default. Run-to-run CVs are the same with and without it.
+
+### LTO (not adopted)
+
+`-flto=auto -fno-fat-lto-objects` over each library and executable. GCC 13
+reports two false positives at the LTO link that `-Werror` turned into
+errors: maybe-uninitialized in the copy of a `boost::variant`
+(`FilterExpression::Literal`) and alloc-size-larger-than for `blist::swap`'s
+`int32_t` size (in three tests); with `LTO=ON`, warnings at the link stay
+warnings (the same warnings are errors at compile time without LTO). LTO
+shrinks `.text` by 14-15% but executes 3-11% more instructions per tuple: it
+inlines `PortSignal::submit` into `Operator::submit`, but outlines
+`DirectPortSignal::submit` and `OperatorMetricsImpl::updateSendCounters`,
+which were inlined before. Without `-fno-semantic-interposition` it may not
+inline any exported function across sources. The links of
+`libstreams-spl-runtime.so`, `libstreams-runtime.so` and
+`libstreams-spl-compiler.so` take 30, 23 and 58 s instead of under a second.
+
+A = base, B = `LTO=ON` (`3a2679c`); raw results `20261213-buildopts-lto-ab-*.json`:
+
+| benchmark | metric | A | B | A2 | B vs A, A2 | A2 drift | CV A / B / A2 | B runs above / below both |
+|---|---|---:|---:|---:|---:|---:|---:|---:|
+| fused_pipeline | throughput | 9.433 M/s | 9.537 M/s | 9.383 M/s | +1.4% | -0.5% | 0.8 / 2.2 / 1.0% | 4 / 1 of 5 |
+| fused_pipeline_nofacade | throughput | 11.613 M/s | 11.787 M/s | 11.497 M/s | +2.0% | -1.0% | 1.2 / 2.1 / 2.5% | 3 / 1 of 5 |
+| fused_pipeline_strings | throughput | 4.488 M/s | 4.438 M/s | 4.517 M/s | -1.4% | +0.7% | 1.5 / 2.0 / 1.4% | 1 / 4 of 5 |
+| threaded_port | throughput | 5.349 M/s | 4.859 M/s | 5.699 M/s | -12.0% | +6.6% | 5.2 / 15.9 / 17.5% | 1 / 4 of 5 |
+| threaded_dynamic | throughput | 1.743 M/s | 1.756 M/s | 2.015 M/s | -6.5% | +15.6% | 11.1 / 14.0 / 22.5% | 2 / 2 of 5 |
+| windowed_aggregate | throughput | 4.619 M/s | 4.856 M/s | 4.959 M/s | +1.4% | +7.4% | 4.6 / 5.1 / 3.6% | 1 / 1 of 5 |
+| latency_fused | p90 | 258 ns | 235 ns | 190 ns | -4.9% | +26.4% | 9.7 / 25.7 / 25.0% | 2 / 0 of 5 |
+| latency_threaded | p99 | 35.1 us | 36.8 us | 31.8 us | -9.9% | +9.4% | 14.6 / 14.0 / 19.6% | 0 / 3 of 5 |
+| tcp_hop | throughput | 8.785 M/s | 8.874 M/s | 8.897 M/s | +0.4% | +1.3% | 4.4 / 4.0 / 11.6% | 2 / 2 of 5 |
+| latency_tcp | p90 | 20.2 us | 20.7 us | 19.4 us | -4.3% | +4.0% | 2.6 / 8.4 / 11.9% | 1 / 3 of 5 |
+
+### PGO (opt-in build)
+
+`tools/pgo/build.sh` builds the runtime with `-fprofile-generate`
+(`-fprofile-update=prefer-atomic`, the runtime is multi-threaded), compiles
+and runs `fused_pipeline`, `threaded_port`, `windowed_aggregate` and
+`tcp_hop` at a fifth of their size as the training, and rebuilds with
+`-fprofile-use -fprofile-partial-training -fprofile-correction`. Three things
+had to be fixed for it: the shared libraries exported the profiling runtime
+(`libgcov`), so that test executables bound their profiling calls to
+`libstreams-spl-runtime-nrgdb.so` and then failed to resolve that library's
+undefined symbols (`-Wl,--exclude-libs,libgcov.a`); the counts around
+`fork()` in `ProcessLauncher` are not flow-consistent ("corrupted profile
+info", `-fprofile-correction`); and code the training does not run must not
+be optimized for size (`-fprofile-partial-training`).
+
+Against the base (PGO with the old TLS model, `73a14a6`), the untrained
+benchmarks gain as much as the trained ones:
+
+A = base, B = PGO (`73a14a6`); raw results `20261213-buildopts-pgo-ab-*.json`:
+
+| benchmark | metric | A | B | A2 | B vs A, A2 | A2 drift | CV A / B / A2 | B runs above / below both |
+|---|---|---:|---:|---:|---:|---:|---:|---:|
+| fused_pipeline | throughput | 9.442 M/s | 10.300 M/s | 9.147 M/s | +10.8% | -3.1% | 1.6 / 0.7 / 2.0% | 5 / 0 of 5 |
+| fused_pipeline_nofacade | throughput | 11.496 M/s | 12.891 M/s | 11.099 M/s | +14.1% | -3.5% | 1.7 / 1.0 / 1.3% | 5 / 0 of 5 |
+| fused_pipeline_strings | throughput | 4.497 M/s | 4.670 M/s | 4.425 M/s | +4.7% | -1.6% | 0.8 / 1.3 / 2.9% | 5 / 0 of 5 |
+| threaded_port | throughput | 5.217 M/s | 5.436 M/s | 5.095 M/s | +5.4% | -2.4% | 14.5 / 8.8 / 22.7% | 4 / 1 of 5 |
+| threaded_dynamic | throughput | 2.218 M/s | 2.323 M/s | 2.014 M/s | +9.8% | -9.2% | 14.4 / 24.6 / 23.2% | 3 / 1 of 5 |
+| windowed_aggregate | throughput | 4.820 M/s | 5.141 M/s | 4.551 M/s | +9.7% | -5.6% | 3.9 / 4.0 / 5.3% | 4 / 0 of 5 |
+| latency_fused | p90 | 254 ns | 225 ns | 265 ns | +13.3% | -4.3% | 10.8 / 12.5 / 10.5% | 4 / 1 of 5 |
+| latency_threaded | p99 | 36.0 us | 31.9 us | 38.0 us | +13.7% | -5.3% | 13.5 / 16.5 / 9.6% | 3 / 1 of 5 |
+| tcp_hop | throughput | 8.726 M/s | 9.017 M/s | 8.296 M/s | +5.9% | -4.9% | 14.2 / 5.3 / 5.9% | 4 / 0 of 5 |
+| latency_tcp | p90 | 21.2 us | 20.7 us | 20.7 us | +1.0% | +2.6% | 4.2 / 5.2 / 7.6% | 2 / 0 of 5 |
+
+On top of the new default (A = default `a294ac6`, B = the same built with
+`tools/pgo/build.sh`, end to end, A2 = default); raw results
+`20261213-buildopts-default-pgo-ab-*.json`:
+
+| benchmark | metric | A | B | A2 | B vs A, A2 | A2 drift | CV A / B / A2 | B runs above / below both |
+|---|---|---:|---:|---:|---:|---:|---:|---:|
+| fused_pipeline | throughput | 15.004 M/s | 16.432 M/s | 14.917 M/s | +9.8% | -0.6% | 1.0 / 2.3 / 2.2% | 5 / 0 of 5 |
+| fused_pipeline_nofacade | throughput | 21.908 M/s | 23.365 M/s | 21.393 M/s | +7.9% | -2.4% | 1.4 / 0.5 / 1.8% | 5 / 0 of 5 |
+| fused_pipeline_strings | throughput | 5.322 M/s | 5.515 M/s | 5.321 M/s | +3.6% | -0.0% | 1.6 / 1.6 / 4.5% | 5 / 0 of 5 |
+| threaded_port | throughput | 6.608 M/s | 7.069 M/s | 5.933 M/s | +12.7% | -10.2% | 21.0 / 12.5 / 17.1% | 3 / 1 of 5 |
+| threaded_dynamic | throughput | 2.017 M/s | 1.720 M/s | 1.594 M/s | -4.8% | -21.0% | 20.5 / 13.2 / 29.2% | 1 / 0 of 5 |
+| windowed_aggregate | throughput | 5.621 M/s | 6.154 M/s | 5.768 M/s | +8.1% | +2.6% | 5.0 / 4.6 / 5.2% | 4 / 0 of 5 |
+| latency_fused | p90 | 237 ns | 224 ns | 226 ns | +3.2% | +4.6% | 5.3 / 5.3 / 3.8% | 4 / 1 of 5 |
+| latency_threaded | p99 | 41.2 us | 44.7 us | 36.8 us | -14.6% | +10.9% | 10.7 / 16.9 / 18.1% | 1 / 4 of 5 |
+| tcp_hop | throughput | 9.495 M/s | 9.254 M/s | 8.947 M/s | +0.4% | -5.8% | 6.1 / 8.4 / 2.0% | 2 / 1 of 5 |
+| latency_tcp | p90 | 20.3 us | 22.3 us | 21.5 us | -6.9% | -6.0% | 14.1 / 8.3 / 9.5% | 1 / 4 of 5 |
+
+With the TLS model in place PGO still removes 4-15% of the instructions per
+tuple (the table above) and makes the fused and windowed benchmarks 4-10%
+faster in every run; the threaded and TCP benchmarks moved within their
+scatter, both ways. The script took 20 minutes on 4 cores (two full builds
+and one minute of training; the first build ran alongside the platform
+tests). PGO stays an opt-in: its profiles describe one version of the code
+and one workload, they must be regenerated whenever the runtime changes,
+and a release build would need the training in CI.
+
+### Generated applications (not adopted)
+
+`sc` puts its flags into `SPL_CXXFLAGS`, which every compile and link of an
+application uses. Each operator becomes a shared object of its own, with the
+tuple types it uses compiled in, and the per-tuple calls between operators go
+through the runtime (`Operator::submit`), so there is little for LTO or
+`-fno-semantic-interposition` to work on inside an application. With
+`--cxx-flags` giving both, `process()` is inlined into `processRaw()`, and
+the instructions per tuple stay the same (-0.4% to +0.3%, table above), while
+the compile takes as long (33-37 s for the five benchmark applications either way). No A/B/A run, no change to `sc`.
+`-ftls-model=initial-exec` is not given to applications either: an operator's
+own thread-local variables would then have to fit into glibc's static TLS
+surplus when the PE loads its shared object.
+
+### Build time and size
+
+`.text` of the two main runtime libraries, and the wall time of a clean
+`make runtime BUILD_TYPE=Release NPROC=4` (CMake, ninja, install, toolkit
+index; the machine was shared with another workstream's builds, load 1.5-3.5
+at the start):
+
+| build | `libstreams-spl-runtime.so` `.text` | `libstreams-runtime.so` `.text` | clean build |
+|---|---:|---:|---|
+| base | 5,236,853 | 4,610,194 | |
+| `TLS_MODEL=initial-exec` (the default) | 5,236,469 (-0.0%) | 4,610,194 | 425 s |
+| `SEMANTIC_INTERPOSITION=OFF` | 5,200,469 (-0.7%) | 4,434,498 (-3.8%) | |
+| `ALIGN_FUNCTIONS=64 ALIGN_LOOPS=32` | 5,451,973 (+4.1%) | 4,884,802 (+6.0%) | |
+| `LTO=ON` | 4,509,447 (-13.9%) | 3,930,738 (-14.7%) | 424 s; links of 30 s (`libstreams-spl-runtime.so`), 23 s (`libstreams-runtime.so`), 58 s (`libstreams-spl-compiler.so`) |
+| PGO (old TLS model) | 5,142,197 (-1.8%) | 4,593,186 (-0.4%) | `tools/pgo/build.sh`: 20 min (two builds and the training) |
+
+The semantic interposition, alignment and TLS builds compile the same
+sources with one more flag; their build times were not measured separately.
+
 ## Noise and how to get trustworthy numbers
 
 * **Absolute numbers need dedicated hardware.** On a shared or virtualized machine,
