@@ -135,8 +135,9 @@ define the fields; `crds/*.yaml` in the chart):
    touches. PEs connect to each other through the services the controller
    creates (port 10000 + input port index), and serve Prometheus metrics on
    port 9696.
-5. When all PEs are connected the job's `spec.status` becomes `Submitted`
-   (`kubectl get stj` shows it).
+5. When all of these resources exist, the pods included, the job's
+   `spec.status` becomes `Submitted` (`kubectl get stj` shows it). It does
+   not wait for the pods to be scheduled or to run.
 
 ### Controller restarts
 
@@ -335,6 +336,42 @@ kubectl -n streams exec deployment/osstreams -c repository -- \
 `deploy/examples/streams-job-oci.yaml` is such a job. On kind,
 `tests/e2e/oci.sh` sets up local registries on the kind network as kind's
 local registry guide does (see [End-to-end test](#end-to-end-test)).
+
+### Placement: operators, PEs, pods and nodes
+
+Operators run in processing elements (PEs), one process each; operators in
+the same PE pass tuples by function call, PEs over TCP through their
+services. The controller fuses the operators into PEs when the job is
+submitted (`spec.fusion`, see [Submitting a job](#submitting-a-job)) and
+creates one pod per PE, with one container. The Kubernetes scheduler places
+the pods on nodes; the controller turns the application's placement
+configuration into constraints in the pod spec:
+
+| SPL placement | Pod spec |
+|---|---|
+| `hostColocation(id)` | pod affinity (`kubernetes.io/hostname`): PEs with the same id run on the same node |
+| `hostExlocation(id)` | pod anti-affinity: PEs with the same id run on different nodes |
+| `hostIsolation` | pod anti-affinity: no other PE of the same job runs on the PE's node (pods of other jobs may) |
+| `host(pool)`, pool with tags | node affinity: nodes with every tag of the pool |
+| `host(pool)`, pool of named hosts; `host(pool[i])` | ignored: the scheduler chooses |
+
+A host pool's tags are conjunctive, as in Streams:
+`createPool({tags=["ib","blue"]}, Sys.Shared)` asks for nodes that carry both
+tags. A node carries the tag `T` if it has the label
+`tags.streams.ibm.com/T` (any value), or the label
+`streams.ibm.com/hostpool=T`, which earlier versions of the controller used
+and which gives a node one tag at most:
+
+```bash
+kubectl label node worker-1 tags.streams.ibm.com/ib= tags.streams.ibm.com/blue=
+```
+
+Tags must be valid label names (at most 63 characters: letters, digits, `-`,
+`_` and `.`, starting and ending with a letter or digit); the controller
+refuses to submit a job whose host pools have other tags (a
+`SubmissionFailed` event names the pool and the tag). A pool's `size` and
+`Sys.Exclusive` are not enforced: any number of PEs may run on a tagged
+node, alongside other jobs' PEs.
 
 ### Configuration of the controller
 
@@ -685,7 +722,8 @@ and `after` make it exit instead). The test then deletes the controller pod:
    `status.width` 3 and 5 PE pods; a PE whose AADL (content ID) did not
    change keeps its pod and launch count, one whose AADL changed was launched
    once more, the new channel once, and every channel delivers tuples of
-   width 3;
+   width 3 (in this application every PE is a channel or next to the region,
+   so all four are launched again);
 4. right after a foreground deletion of the job: the job, its PEs, pods,
    services, config maps and parallel region must go, and the job must not
    come back.
@@ -693,6 +731,18 @@ and `after` make it exit instead). The test then deletes the controller pod:
 The logs of all the controllers (saved before each deletion as
 `controller-<n>.log`) must not mention `NullPointerException`. The results of
 the steps are in `restart-summary.txt`.
+
+`tests/e2e/placement.sh` checks placement in a tagged host pool
+([Placement](#placement-operators-pes-pods-and-nodes)). In its application,
+`tests/e2e/placement` (`e2e.placement::Main`), the Beacon runs in a pool
+with the tags `ib` and `blue`; the job
+(`tests/e2e/manifests/placement-job.yaml`) has legacy fusion. With no tag on
+the node the Beacon's pod must be unschedulable and its node affinity must
+name both tag labels; with `tags.streams.ibm.com/ib` alone it must stay so
+(`SETTLE` seconds, default 15); once the node also has
+`streams.ibm.com/hostpool=blue` the pod must run there and the sink must
+print the Beacon's tuples. (The job is `Submitted` as soon as its pods
+exist, scheduled or not.)
 
 `tests/e2e/oci.sh` (needs `oras` too) runs the same application with its
 bundle in OCI registries. It starts two registries (distribution 3.1.4,
@@ -719,6 +769,7 @@ The CI workflow `.github/workflows/e2e-kind.yml` runs on pushes to
 `modernization` and `mod/k8s` and on demand: chart validation, then a
 Release build, the runtime image and the end-to-end test on kind node images
 1.37.0 and 1.29.14, the Python application, the OCI registries, the
-parallel region widths and the controller restarts on 1.37.0
+parallel region widths, the controller restarts and the placement in tagged
+host pools on 1.37.0
 (kind, kubectl, helm, kubeconform and oras pinned and checked by sha256),
 and uploads the logs and diagnostics as the `e2e-kind` artifact.

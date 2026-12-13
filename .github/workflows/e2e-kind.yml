@@ -286,6 +286,15 @@ jobs:
           [ -f "$SAB" ] || unset SAB
           tests/e2e/restart.sh
 
+      - name: End-to-end test, placement in tagged host pools
+        if: ${{ !cancelled() && steps.e2e-current.conclusion != 'skipped' }}
+        timeout-minutes: 30
+        env:
+          KIND_NODE_IMAGE: ${{ env.NODE_IMAGE_CURRENT }}
+          CLUSTER: e2e-placement
+          ARTIFACTS: build/e2e/placement
+        run: tests/e2e/placement.sh
+
       - name: Upload logs and diagnostics
         if: ${{ !cancelled() }}
         uses: actions/upload-artifact@v7

@@ -53,6 +53,7 @@ import com.ibm.streams.controller.instance.broker.ImportExportCommons;
 import com.ibm.streams.controller.instance.sam.InputPortLabel;
 import com.ibm.streams.controller.k8s.configmaps.ConfigMapFactory;
 import com.ibm.streams.controller.k8s.configmaps.ConfigMapStore;
+import com.ibm.streams.controller.k8s.pods.NodeAffinityMaker;
 import com.ibm.streams.controller.k8s.services.IServiceCoordinator;
 import com.ibm.streams.controller.k8s.services.ServiceFactory;
 import com.ibm.streams.controller.k8s.services.ServiceStore;
@@ -741,6 +742,10 @@ public class JobLauncher {
     var jobSpec = job.getSpec();
     var context = jobBridge.create(jobName, jobNamespace, jobSpec, jobId);
     /*
+     * The tags of its host pools become node labels in the affinity of its PE pods.
+     */
+    NodeAffinityMaker.validateTags(context.getHostPools());
+    /*
      * Since this is the first launch of this job, its generation ID is 0. Its status is the one of
      * a new JobSpec: `Submitting`.
      */
@@ -792,6 +797,7 @@ public class JobLauncher {
             peIdToOperators,
             priorWidths,
             currWidths);
+    NodeAffinityMaker.validateTags(context.getHostPools());
     /*
      * We use the same job ID, but we insist that the job state is `Submitting` - if the job
      * had been fully submitted, this ensures that we add the resources again. We also
@@ -910,6 +916,7 @@ public class JobLauncher {
   public void resume(Job job, Map<BigInteger, Set<String>> peIdToOperators) throws Exception {
     var jobName = job.getMetadata().getName();
     var context = rebuild(job, peIdToOperators);
+    NodeAffinityMaker.validateTags(context.getHostPools());
     var stats = getStatistics(context);
     var target = job;
     if (!toJson(stats).equals(toJson(job.getSpec().getStatistics()))) {

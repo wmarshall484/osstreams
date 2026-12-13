@@ -48,10 +48,11 @@ environment used so far. State as of 2026-12-12 22:30 UTC.
 | `mod/pr-scaling` | Width changes of parallel regions on Kubernetes applied one job generation at a time (fixes the job state machine dying on concurrent changes), widths below 1 and width changes of consistent-region jobs refused; `ParallelRegion` status and scale subresources, so `kubectl scale`, HPA and KEDA drive the width; kind e2e `tests/e2e/parallel.sh`; HPA/KEDA examples. See [KUBERNETES.md](KUBERNETES.md). |
 | `mod/runtime-jre` | Runtime image on `openjdk-17-jre-headless`; the PE bootstrap unpacks bundles with `unzip` (falls back to `jar`); the sdk image adds the JDK (`javac` for Java operators, `jar` for bundles). |
 | `mod/join-indent` | `Join_cpp.cgt`: braces for the equality-map inserts (a partitioned equality `Join` compiled with 4 `-Wmisleading-indentation` warnings, now none). |
+| `mod/hostpool-tags` | Host pool tags are conjunctive, as in Streams (the controller ORed them on one label key, so a node could carry one tag): nodes carry tags as `tags.streams.ibm.com/<tag>` labels (or, as before, `streams.ibm.com/hostpool=<tag>`), the PE's node affinity asks for every tag, tags that cannot be label names are refused at submission. Placement section in [KUBERNETES.md](KUBERNETES.md#placement-operators-pes-pods-and-nodes); kind e2e `tests/e2e/placement.sh`. |
 | `mod/spl-resource` | `spl-make-resource` finds the XLIFF converter (`icu4j-tools` jar, right class name), the ICU tools on the `PATH` and the XLIFF schemas the install now carries (`ext/etc/xliff`); `make messages-test` (CI) indexes `tests/toolkits/messageset` (English, German) and checks the header, Perl module and ICU bundle. |
 
 Test baselines on the modern toolchain:
-- `make platform-test`: 195 Java tests, 0 failed, 2 skipped (128 before the Kubernetes merge, 131 before the OCI bundle tests, 186 before the parallel region tests).
+- `make platform-test`: 198 Java tests, 0 failed, 2 skipped (128 before the Kubernetes merge, 131 before the OCI bundle tests, 186 before the parallel region tests, 195 before the host pool tag tests).
 - `make runtime-test`: 47/47 ctest (42 before the fuzzing merge added 5 corpus replays); 46 under the sanitizers.
 
 ## Open branches and the next step for each
