@@ -32,7 +32,10 @@
  *       BOOKMARK} events, and implements the {@code WatcherException} variant of {@code
  *       Watcher.onClose}.
  *   <li>{@link org.microbean.kubernetes.controller.Controller} takes a {@code Watchable}
- *       accordingly.
+ *       accordingly, and {@link
+ *       org.microbean.kubernetes.controller.Controller#awaitInitialConsumption(long,
+ *       java.util.concurrent.TimeUnit)} waits until its consumer has processed the first list (the
+ *       synchronization of the event queues only waits until the last of its resources is taken).
  *   <li>The event pump thread factory of {@link
  *       org.microbean.kubernetes.controller.EventDistributor} no longer consults the {@code
  *       SecurityManager} (deprecated for removal).

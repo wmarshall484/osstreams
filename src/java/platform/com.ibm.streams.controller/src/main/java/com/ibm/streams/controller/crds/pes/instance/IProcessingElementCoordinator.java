@@ -27,6 +27,13 @@ public interface IProcessingElementCoordinator extends IEventConsumerDelegate<Pr
 
   void incrementPeLaunchCount(ProcessingElement pe);
 
+  /*
+   * Launch the PE again if its launch count is still launchCount: whoever asks (the pod controller
+   * when the pod of that launch ends, the recovery of the job after a restart), a launch is
+   * launched again once. Asynchronous, as incrementPeLaunchCount.
+   */
+  void relaunchPe(ProcessingElement pe, int launchCount);
+
   void touchPe(Job job, ProcessingElement pe);
 
   void updatePeContentIdAndIncrementLaunchCount(Job job, ProcessingElement pe, String contentId);

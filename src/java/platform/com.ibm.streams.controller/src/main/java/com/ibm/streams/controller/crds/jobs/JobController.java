@@ -18,14 +18,12 @@ package com.ibm.streams.controller.crds.jobs;
 
 import static com.ibm.streams.controller.crds.ICustomResourceEvents.JOB_SUBMISSION_FAILURE;
 import static com.ibm.streams.controller.crds.ICustomResourceEvents.JOB_SUBMISSION_SUCCESS;
-import static com.ibm.streams.controller.crds.jobs.EJobSubmissionStatus.Submitting;
 
 import com.ibm.streams.controller.crds.prs.ParallelRegionReconciler;
 import com.ibm.streams.controller.events.GenericEventQueueConsumer;
 import com.ibm.streams.controller.instance.jobs.JobLauncher;
+import com.ibm.streams.controller.instance.jobs.JobRecovery;
 import com.ibm.streams.controller.k8s.utils.EventUtils;
-import com.ibm.streams.controller.k8s.utils.ResourceUtils;
-import com.ibm.streams.controller.k8s.utils.TimeUtils;
 import com.ibm.streams.controller.utils.CommonEnvironment;
 import io.fabric8.kubernetes.client.KubernetesClient;
 import java.io.IOException;
@@ -46,6 +44,7 @@ public class JobController extends GenericEventQueueConsumer<Job> {
   private final KubernetesClient client;
   private final JobFactory jobFactory;
   private final JobLauncher jobLauncher;
+  private final JobRecovery jobRecovery;
   private final ParallelRegionReconciler prReconciler;
   private final String ns;
   private final CommonEnvironment env;
@@ -59,6 +58,7 @@ public class JobController extends GenericEventQueueConsumer<Job> {
       JobFactory jobFactory,
       JobStore jobStore,
       JobLauncher jobLauncher,
+      JobRecovery jobRecovery,
       ParallelRegionReconciler prReconciler,
       String ns,
       CommonEnvironment env) {
@@ -73,6 +73,7 @@ public class JobController extends GenericEventQueueConsumer<Job> {
     this.client = client;
     this.jobFactory = jobFactory;
     this.jobLauncher = jobLauncher;
+    this.jobRecovery = jobRecovery;
     this.prReconciler = prReconciler;
     this.ns = ns;
     this.env = env;
@@ -80,7 +81,7 @@ public class JobController extends GenericEventQueueConsumer<Job> {
      * Create the controller.
      */
     this.controller =
-        new Controller<>(client.resources(Job.class, JobList.class).inNamespace(ns), this);
+        fedBy(new Controller<>(client.resources(Job.class, JobList.class).inNamespace(ns), this));
     this.currentJobId = BigInteger.ZERO;
   }
 
@@ -88,26 +89,15 @@ public class JobController extends GenericEventQueueConsumer<Job> {
   public void onAddition(AbstractEvent<? extends Job> event) {
     var job = event.getResource();
     /*
-     * If the event happenened before our creation time, skip it but catch-up with the job ID.
+     * A job of the first list that has an ID was launched by an earlier controller. Catch up with
+     * the job ID, and resume the job once the controllers have their first list of the resources:
+     * it may be running, being submitted or being deleted. A job created since then is launched,
+     * with an ID of this controller's.
      */
     var id = job.getSpec().getId();
-    if (id != null && TimeUtils.happenedBefore(job, this.creationTime)) {
-      currentJobId = currentJobId.compareTo(id) < 0 ? id.add(BigInteger.ONE) : currentJobId;
-      /*
-       * Ignore already submitted jobs.
-       */
-      var status = job.getSpec().getStatus();
-      if (status == EJobSubmissionStatus.Submitted) {
-        /*
-         * Widths of its parallel regions may have been asked for while no controller ran.
-         */
-        prReconciler.reconcileLater(job.getMetadata().getName());
-        return;
-      }
-      /*
-       * Delete partially-submitted jobs.
-       */
-      jobLauncher.delete(job);
+    if (id != null && !hasInitialList()) {
+      currentJobId = currentJobId.compareTo(id) <= 0 ? id.add(BigInteger.ONE) : currentJobId;
+      jobRecovery.recover(job.getMetadata().getName());
       return;
     }
     /*
@@ -169,19 +159,13 @@ public class JobController extends GenericEventQueueConsumer<Job> {
   @Override
   public void onDeletion(AbstractEvent<? extends Job> event) {
     /*
-     * We differentiate between voluntary deletion and deletion in order to handle failures during job submission
-     * by looking at the finalizer.
+     * The job's resources are owned by it and garbage-collected; delete them all the same, then
+     * forget the job.
      */
     Job job = event.getResource();
-    if (job.getSpec().getStatus() == Submitting
-        && ResourceUtils.resourceIsBeingGarbageCollected(job)) {
-      LOGGER.debug("Recreate job that failed during submission");
-      jobFactory.resetJob(job);
-    } else {
-      jobLauncher.deleteResources(job);
-      jobLauncher.forget(job.getMetadata().getName());
-      prReconciler.forget(job.getMetadata().getName());
-    }
+    jobLauncher.deleteResources(job);
+    jobLauncher.forget(job.getMetadata().getName());
+    prReconciler.forget(job.getMetadata().getName());
   }
 
   public void start() throws IOException {

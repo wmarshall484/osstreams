@@ -28,7 +28,6 @@ import com.ibm.streams.controller.crds.pes.ProcessingElementSpec;
 import com.ibm.streams.controller.crds.pes.ProcessingElementStore;
 import com.ibm.streams.controller.events.GenericEventQueueConsumer;
 import com.ibm.streams.controller.k8s.utils.ResourceUtils;
-import com.ibm.streams.controller.k8s.utils.TimeUtils;
 import io.fabric8.kubernetes.client.KubernetesClient;
 import java.io.IOException;
 import java.time.Instant;
@@ -70,9 +69,12 @@ public class ProcessingElementController extends GenericEventQueueConsumer<Proce
      * Create the controller.
      */
     controller =
-        new Controller<>(
-            client.resources(ProcessingElement.class, ProcessingElementList.class).inNamespace(ns),
-            this);
+        fedBy(
+            new Controller<>(
+                client
+                    .resources(ProcessingElement.class, ProcessingElementList.class)
+                    .inNamespace(ns),
+                this));
   }
 
   @Override
@@ -90,9 +92,11 @@ public class ProcessingElementController extends GenericEventQueueConsumer<Proce
         pe.getSpec().getLaunchCount(),
         pe.getSpec().getContentId());
     /*
-     * If the event happened before our creation time, skip it.
+     * A PE of the first list existed when the controller started: the recovery of its job
+     * (JobRecovery) launches it if the previous controller did not. A PE created since then is
+     * launched: its launch count goes from 0 to 1, or one more for a deleted PE that is restored.
      */
-    if (TimeUtils.happenedBefore(pe, this.creationTime)) {
+    if (!hasInitialList()) {
       return;
     }
     /*

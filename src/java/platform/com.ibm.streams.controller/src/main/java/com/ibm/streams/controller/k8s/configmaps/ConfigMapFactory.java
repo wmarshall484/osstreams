@@ -79,6 +79,25 @@ public class ConfigMapFactory {
     this.names.remove(name);
   }
 
+  /*
+   * True if the job's own config map (operator port labels, transport certificate) exists for its
+   * generation.
+   */
+  public boolean hasConfigMap(Job job) {
+    var cm =
+        client
+            .configMaps()
+            .inNamespace(job.getMetadata().getNamespace())
+            .withName(job.getMetadata().getName())
+            .get();
+    return cm != null
+        && cm.getMetadata().getLabels() != null
+        && job.getSpec()
+            .getGenerationId()
+            .toString()
+            .equals(cm.getMetadata().getLabels().get(STREAMS_GENERATION_LABEL_KEY));
+  }
+
   public void addConfigMap(Job job, Map<String, String> data) {
     /*
      * Build owner reference.

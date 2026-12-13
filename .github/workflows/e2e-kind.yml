@@ -16,7 +16,10 @@
 #         with credentials; the jobs name their bundle by an oci:// URL), and
 #         the width of a parallel region changed with kubectl scale, a patch
 #         of spec.width and a HorizontalPodAutoscaler (tests/e2e/parallel.sh:
-#         PE pods and the tuples of every channel follow the width).
+#         PE pods and the tuples of every channel follow the width), and the
+#         controller pod deleted while a job is submitted, runs, changes width
+#         and is deleted (tests/e2e/restart.sh: the job is resumed, running PEs
+#         are not restarted, no NullPointerException in the controller logs).
 #         Diagnostics are uploaded when it fails.
 #
 # The builder image is built as in build.yml, with the same GitHub Actions
@@ -269,6 +272,19 @@ jobs:
           CLUSTER: e2e-parallel
           ARTIFACTS: build/e2e/parallel
         run: tests/e2e/parallel.sh
+
+      - name: End-to-end test, controller restarts
+        if: ${{ !cancelled() && steps.e2e-current.conclusion != 'skipped' }}
+        timeout-minutes: 30
+        env:
+          KIND_NODE_IMAGE: ${{ env.NODE_IMAGE_CURRENT }}
+          CLUSTER: e2e-restart
+          ARTIFACTS: build/e2e/restart
+          # The bundle the parallel region step compiled.
+          SAB: build/e2e/parallel-app/output/e2e.parallel.Main.sab
+        run: |
+          [ -f "$SAB" ] || unset SAB
+          tests/e2e/restart.sh
 
       - name: End-to-end test, placement in tagged host pools
         if: ${{ !cancelled() && steps.e2e-current.conclusion != 'skipped' }}
