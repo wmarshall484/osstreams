@@ -14,6 +14,7 @@
  * limitations under the License.
  */
 
+#include <K8S/K8SRestAuth.h>
 #include <K8S/K8SRestClient.h>
 #include <curl/curl.h>
 
@@ -53,6 +54,11 @@ long K8SRestClient::del(std::string const& path)
     std::string url = m_svc + path;
     SPCDBG(L_TRACE, "DELETE " << url, K8S_GENERAL);
     /*
+     * Set the token of the REST API.
+     */
+    struct curl_slist* hs = appendRestAuthorization(NULL);
+    curl_easy_setopt(curl, CURLOPT_HTTPHEADER, hs);
+    /*
      * Set CURL options.
      */
     curl_easy_setopt(curl, CURLOPT_CUSTOMREQUEST, "DELETE");
@@ -65,14 +71,16 @@ long K8SRestClient::del(std::string const& path)
     CURLcode res = curl_easy_perform(curl);
     if (res == CURLE_OK) {
         curl_easy_getinfo(curl, CURLINFO_RESPONSE_CODE, &status);
-    } else {
-        SPCDBG(L_ERROR, curl_easy_strerror(res), K8S_GENERAL);
-        THROW(K8SIOServiceUnreachable, "PUT " << url << " failed");
     }
     /*
      * Clean-up.
      */
     curl_easy_cleanup(curl);
+    curl_slist_free_all(hs);
+    if (res != CURLE_OK) {
+        SPCDBG(L_ERROR, curl_easy_strerror(res), K8S_GENERAL);
+        THROW(K8SIOServiceUnreachable, "DELETE " << url << " failed");
+    }
     return status;
 }
 
@@ -88,9 +96,10 @@ long K8SRestClient::del(std::string const& path,
     std::string url = m_svc + path;
     SPCDBG(L_TRACE, "DELETE " << url, K8S_GENERAL);
     /*
-     * Set the content type.
+     * Set the content type and the token of the REST API.
      */
     struct curl_slist* hs = curl_slist_append(NULL, ("Content-Type: " + type).c_str());
+    hs = appendRestAuthorization(hs);
     curl_easy_setopt(curl, CURLOPT_HTTPHEADER, hs);
     /*
      * Set CURL options.
@@ -107,15 +116,16 @@ long K8SRestClient::del(std::string const& path,
     CURLcode res = curl_easy_perform(curl);
     if (res == CURLE_OK) {
         curl_easy_getinfo(curl, CURLINFO_RESPONSE_CODE, &status);
-    } else {
-        SPCDBG(L_ERROR, curl_easy_strerror(res), K8S_GENERAL);
-        THROW(K8SIOServiceUnreachable, "PUT " << url << " failed");
     }
     /*
      * Clean-up.
      */
     curl_easy_cleanup(curl);
     curl_slist_free_all(hs);
+    if (res != CURLE_OK) {
+        SPCDBG(L_ERROR, curl_easy_strerror(res), K8S_GENERAL);
+        THROW(K8SIOServiceUnreachable, "DELETE " << url << " failed");
+    }
     return status;
 }
 
@@ -128,6 +138,11 @@ long K8SRestClient::get(std::string const& path, std::ostream& response)
      */
     std::string url = m_svc + path;
     SPCDBG(L_TRACE, "GET " << url, K8S_GENERAL);
+    /*
+     * Set the token of the REST API.
+     */
+    struct curl_slist* hs = appendRestAuthorization(NULL);
+    curl_easy_setopt(curl, CURLOPT_HTTPHEADER, hs);
     /*
      * Set CURL options.
      */
@@ -142,14 +157,16 @@ long K8SRestClient::get(std::string const& path, std::ostream& response)
     CURLcode res = curl_easy_perform(curl);
     if (res == CURLE_OK) {
         curl_easy_getinfo(curl, CURLINFO_RESPONSE_CODE, &status);
-    } else {
-        SPCDBG(L_ERROR, curl_easy_strerror(res), K8S_GENERAL);
-        THROW(K8SIOServiceUnreachable, "GET " << url << " failed");
     }
     /*
      * Clean-up.
      */
     curl_easy_cleanup(curl);
+    curl_slist_free_all(hs);
+    if (res != CURLE_OK) {
+        SPCDBG(L_ERROR, curl_easy_strerror(res), K8S_GENERAL);
+        THROW(K8SIOServiceUnreachable, "GET " << url << " failed");
+    }
     return status;
 }
 
@@ -165,9 +182,10 @@ long K8SRestClient::patch(std::string const& path,
     std::string url = m_svc + path;
     SPCDBG(L_TRACE, "PATCH " << url, K8S_GENERAL);
     /*
-     * Set the content type.
+     * Set the content type and the token of the REST API.
      */
     struct curl_slist* hs = curl_slist_append(NULL, ("Content-Type: " + type).c_str());
+    hs = appendRestAuthorization(hs);
     curl_easy_setopt(curl, CURLOPT_HTTPHEADER, hs);
     /*
      * Set CURL options.
@@ -184,15 +202,16 @@ long K8SRestClient::patch(std::string const& path,
     CURLcode res = curl_easy_perform(curl);
     if (res == CURLE_OK) {
         curl_easy_getinfo(curl, CURLINFO_RESPONSE_CODE, &status);
-    } else {
-        SPCDBG(L_ERROR, curl_easy_strerror(res), K8S_GENERAL);
-        THROW(K8SIOServiceUnreachable, "PATCH " << url << " failed");
     }
     /*
      * Clean-up.
      */
     curl_easy_cleanup(curl);
     curl_slist_free_all(hs);
+    if (res != CURLE_OK) {
+        SPCDBG(L_ERROR, curl_easy_strerror(res), K8S_GENERAL);
+        THROW(K8SIOServiceUnreachable, "PATCH " << url << " failed");
+    }
     return status;
 }
 
@@ -209,9 +228,10 @@ long K8SRestClient::post(std::string const& path,
     std::string url = m_svc + path;
     SPCDBG(L_TRACE, "POST " << url, K8S_GENERAL);
     /*
-     * Set the content type.
+     * Set the content type and the token of the REST API.
      */
     struct curl_slist* hs = curl_slist_append(NULL, ("Content-Type: " + type).c_str());
+    hs = appendRestAuthorization(hs);
     curl_easy_setopt(curl, CURLOPT_HTTPHEADER, hs);
     /*
      * Set CURL options.
@@ -230,15 +250,16 @@ long K8SRestClient::post(std::string const& path,
     CURLcode res = curl_easy_perform(curl);
     if (res == CURLE_OK) {
         curl_easy_getinfo(curl, CURLINFO_RESPONSE_CODE, &status);
-    } else {
-        SPCDBG(L_ERROR, curl_easy_strerror(res), K8S_GENERAL);
-        THROW(K8SIOServiceUnreachable, "POST " << url << " failed");
     }
     /*
      * Clean-up.
      */
     curl_easy_cleanup(curl);
     curl_slist_free_all(hs);
+    if (res != CURLE_OK) {
+        SPCDBG(L_ERROR, curl_easy_strerror(res), K8S_GENERAL);
+        THROW(K8SIOServiceUnreachable, "POST " << url << " failed");
+    }
     return status;
 }
 
@@ -254,9 +275,10 @@ long K8SRestClient::put(std::string const& path,
     std::string url = m_svc + path;
     SPCDBG(L_TRACE, "PUT " << url, K8S_GENERAL);
     /*
-     * Set the content type.
+     * Set the content type and the token of the REST API.
      */
     struct curl_slist* hs = curl_slist_append(NULL, ("Content-Type: " + type).c_str());
+    hs = appendRestAuthorization(hs);
     curl_easy_setopt(curl, CURLOPT_HTTPHEADER, hs);
     /*
      * Set CURL options.
@@ -273,15 +295,16 @@ long K8SRestClient::put(std::string const& path,
     CURLcode res = curl_easy_perform(curl);
     if (res == CURLE_OK) {
         curl_easy_getinfo(curl, CURLINFO_RESPONSE_CODE, &status);
-    } else {
-        SPCDBG(L_ERROR, curl_easy_strerror(res), K8S_GENERAL);
-        THROW(K8SIOServiceUnreachable, "PUT " << url << " failed");
     }
     /*
      * Clean-up.
      */
     curl_easy_cleanup(curl);
     curl_slist_free_all(hs);
+    if (res != CURLE_OK) {
+        SPCDBG(L_ERROR, curl_easy_strerror(res), K8S_GENERAL);
+        THROW(K8SIOServiceUnreachable, "PUT " << url << " failed");
+    }
     return status;
 }
 

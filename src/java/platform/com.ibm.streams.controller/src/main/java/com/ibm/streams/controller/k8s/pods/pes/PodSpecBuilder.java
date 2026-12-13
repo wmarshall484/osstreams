@@ -23,6 +23,7 @@ import com.ibm.streams.controller.crds.hostpools.HostPool;
 import com.ibm.streams.controller.crds.jobs.Job;
 import com.ibm.streams.controller.crds.pes.ProcessingElement;
 import com.ibm.streams.controller.crds.pes.ProcessingElementSpec;
+import com.ibm.streams.controller.instance.rest.ApiToken;
 import com.ibm.streams.controller.k8s.pods.ConfigMapVolumeBinder;
 import com.ibm.streams.controller.k8s.pods.HostPathVolumeBinder;
 import com.ibm.streams.controller.k8s.pods.KubernetesLabels;
@@ -32,6 +33,7 @@ import com.ibm.streams.controller.k8s.pods.PodAffinityLabels;
 import com.ibm.streams.controller.k8s.pods.PodAntiAffinityLabels;
 import com.ibm.streams.controller.k8s.pods.SecretVolumeBinder;
 import com.ibm.streams.controller.k8s.pods.VolumeMountBinder;
+import com.ibm.streams.controller.k8s.utils.SecretEnvVars;
 import com.ibm.streams.controller.k8s.utils.SecurityContexts;
 import com.ibm.streams.controller.utils.CommonEnvironment;
 import io.fabric8.kubernetes.api.model.Affinity;
@@ -39,7 +41,6 @@ import io.fabric8.kubernetes.api.model.Capabilities;
 import io.fabric8.kubernetes.api.model.ConfigMap;
 import io.fabric8.kubernetes.api.model.Container;
 import io.fabric8.kubernetes.api.model.EnvVar;
-import io.fabric8.kubernetes.api.model.EnvVarBuilder;
 import io.fabric8.kubernetes.api.model.ExecAction;
 import io.fabric8.kubernetes.api.model.LocalObjectReference;
 import io.fabric8.kubernetes.api.model.ObjectMeta;
@@ -286,15 +287,16 @@ public class PodSpecBuilder {
         .ifPresent(
             secret ->
                 result.add(
-                    new EnvVarBuilder()
-                        .withName("REDISCLI_AUTH")
-                        .withNewValueFrom()
-                        .withNewSecretKeyRef()
-                        .withName(secret)
-                        .withKey(CommonEnvironment.REPOSITORY_SECRET_KEY)
-                        .endSecretKeyRef()
-                        .endValueFrom()
-                        .build()));
+                    SecretEnvVars.of(
+                        "REDISCLI_AUTH", secret, CommonEnvironment.REPOSITORY_SECRET_KEY)));
+    /*
+     * The token of the REST API, which the PE sends with every request to the controller and to
+     * the consistent region operator, from the start to the end: a reference to its secret, never
+     * the value. The bootstrap keeps it, so the application can read it too.
+     */
+    env.getApiSecret()
+        .ifPresent(
+            secret -> result.add(SecretEnvVars.of(ApiToken.ENV, secret, ApiToken.SECRET_KEY)));
     /*
      * Check if we need to append the trace level override. By default, the runtime:
      * 1. Uses the trace update in the AADL. If not present,

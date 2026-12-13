@@ -136,6 +136,7 @@ class K8SSubscriptionsThread : public UTILS_NAMESPACE::Thread
     std::atomic<bool> m_running;
     std::string m_service;
     CURL* m_curl;
+    curl_slist* m_headers;
     int m_shutdown_pipe[2];
     ExportSubscriptions m_exportSubscriptions;
     ImportSubscriptions m_importSubscriptions;

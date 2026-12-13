@@ -26,6 +26,8 @@ import static com.ibm.streams.controller.crds.ICustomResourceCommons.STREAMS_SVC
 import static com.ibm.streams.controller.crds.ICustomResourceCommons.STREAMS_SVC_LABEL_KEY;
 
 import com.ibm.streams.controller.crds.cros.ConsistentRegionOperator;
+import com.ibm.streams.controller.instance.rest.ApiToken;
+import com.ibm.streams.controller.k8s.utils.SecretEnvVars;
 import com.ibm.streams.controller.k8s.utils.SecurityContexts;
 import com.ibm.streams.controller.utils.CommonEnvironment;
 import io.fabric8.kubernetes.api.model.Container;
@@ -39,6 +41,7 @@ import io.fabric8.kubernetes.api.model.PodTemplateSpec;
 import io.fabric8.kubernetes.api.model.apps.Deployment;
 import io.fabric8.kubernetes.api.model.apps.DeploymentSpec;
 import io.fabric8.kubernetes.client.KubernetesClient;
+import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collections;
 import java.util.HashMap;
@@ -83,7 +86,15 @@ public class DeploymentFactory {
                   var.setValue(e[1]);
                   return var;
                 })
-            .collect(Collectors.toList());
+            .collect(Collectors.toCollection(ArrayList::new));
+    /*
+     * The token of the REST API, which the processing elements send to the operator's API too: a
+     * reference to its secret, never the value.
+     */
+    env.getApiSecret()
+        .ifPresent(
+            secret ->
+                containerEnv.add(SecretEnvVars.of(ApiToken.ENV, secret, ApiToken.SECRET_KEY)));
     /*
      * Build the container definition.
      */

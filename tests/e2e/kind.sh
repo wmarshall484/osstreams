@@ -11,6 +11,11 @@
 # must be refused (NOAUTH), an upgrade of the release must keep it, and it
 # must appear in no pod spec, job, event or log. The controller must not log
 # a "Jedis connection exception" (it waits for the repository at start).
+# The REST API wants a token: a pod of the namespace without it, or with a
+# wrong one, must get 401 whatever the path; with it, 200. The PEs must reach
+# full connectivity, which they report through the API, and the controller
+# must refuse none of their requests. The token too must survive an upgrade
+# and appear in no resource or log.
 #
 # Usage: tests/e2e/kind.sh
 #
@@ -280,6 +285,61 @@ repository_password_base64() {
   kn get secret "$(repository_secret)" -o jsonpath='{.data.password}'
 }
 
+# The secret of the REST API's token, as the controller has it.
+api_secret() {
+  kn get deployment "$RELEASE" \
+    -o jsonpath='{.spec.template.spec.containers[?(@.name=="controller")].env[?(@.name=="STREAMS_API_SECRET")].value}'
+}
+
+# The token, base64-encoded as in the secret.
+api_token_base64() {
+  kn get secret "$(api_secret)" -o jsonpath='{.data.token}'
+}
+
+# The header file that curl reads on its standard input (-H @-), so that the
+# token is on no command line: $1 is token (the secret's), wrong or none.
+api_authorization() {
+  case $1 in
+    token) printf 'Authorization: Bearer %s\n' "$(api_token_base64 | base64 -d)" ;;
+    wrong) printf 'Authorization: Bearer wrong-token\n' ;;
+    none) ;;
+    *) fail "api_authorization $1" ;;
+  esac
+}
+
+# A request to the REST API from this host, as a user makes it: through
+# kubectl port-forward to the service streams-api, with curl. Prints the HTTP
+# status, and the body to $API_BODY if set.
+#   api_request AUTH METHOD PATH [JSON BODY]   (AUTH: token, wrong or none)
+api_request() {
+  local auth=$1 method=$2 path=$3 body=${4:-} out pid port status _
+  out=$(mktemp)
+  k -n "$NAMESPACE" port-forward service/streams-api :10000 > "$out" 2>&1 &
+  pid=$!
+  for _ in $(seq 1 100); do
+    port=$(sed -n 's/^Forwarding from 127\.0\.0\.1:\([0-9]*\) .*/\1/p' "$out" | head -n 1)
+    [ -n "$port" ] && break
+    kill -0 "$pid" 2> /dev/null || break
+    sleep 0.2
+  done
+  if [ -z "$port" ]; then
+    kill "$pid" 2> /dev/null || true
+    cat "$out" >&2
+    rm -f "$out"
+    fail "kubectl port-forward to streams-api did not start"
+  fi
+  local args=(-s -o "${API_BODY:-/dev/null}" -w '%{http_code}' --noproxy '*' --max-time 30
+    -H @- -X "$method")
+  if [ -n "$body" ]; then
+    args+=(-H 'Content-Type: application/json' --data "$body")
+  fi
+  status=$(api_authorization "$auth" | curl "${args[@]}" "http://127.0.0.1:$port$path") || true
+  kill "$pid" 2> /dev/null || true
+  wait "$pid" 2> /dev/null || true
+  rm -f "$out"
+  echo "$status"
+}
+
 pod_completed() {
   case "$(kn get pod "$1" -o jsonpath='{.status.phase}')" in
     Succeeded | Failed) return 0 ;;
@@ -334,48 +394,172 @@ YAML
     || fail "a client without the password stored a bundle"
 }
 
-# An upgrade of the release keeps the password, and so the controller pod.
+# A pod of the namespace, without the token or with a wrong one, must get 401
+# and a Bearer challenge from the REST API, whatever the path; with the token
+# (from the secret, as the PEs get it), 200. Plain bash: the runtime image has
+# no HTTP client.
+check_api_auth() {
+  local pod=e2e-api-auth host=streams-api.$NAMESPACE out script line
+  log "Checking that the REST API refuses a client without the token"
+  # shellcheck disable=SC2016
+  script='
+req() {
+  local label=$1 method=$2 path=$3 auth=$4 body=4 status="" challenge="" line
+  if ! exec 3<> "/dev/tcp/$HOST/10000"; then
+    echo "$label: unreachable"
+    return
+  fi
+  {
+    printf "%s %s HTTP/1.1\r\nHost: %s\r\nConnection: close\r\n" "$method" "$path" "$HOST"
+    if [ -n "$auth" ]; then printf "Authorization: %s\r\n" "$auth"; fi
+    printf "Content-Type: application/json\r\nContent-Length: %s\r\n\r\n%s" "${#body}" "$body"
+  } >&3
+  IFS=" " read -r -t 30 _ status _ <&3
+  while IFS= read -r -t 30 line <&3; do
+    line=${line%$'"'"'\r'"'"'}
+    [ -z "$line" ] && break
+    case ${line,,} in
+      www-authenticate:*) challenge=${line#*: } ;;
+    esac
+  done
+  exec 3<&-
+  echo "$label: $status $challenge"
+}
+req none GET /api/state ""
+req unknown-path GET /api/no/such/path ""
+req width PUT /api/state/job/e2e/pr/none/width ""
+req pe GET /api/subscriptions/job/e2e-intruder/pe/0 ""
+req wrong GET /api/state "Bearer wrong-token"
+req basic GET /api/state "Basic dXNlcjpwYXNzd29yZA=="
+req token GET /api/state "Bearer $TOKEN"
+'
+  kn delete pod "$pod" --ignore-not-found --wait=true > /dev/null
+  kn apply -f - << YAML
+apiVersion: v1
+kind: Pod
+metadata:
+  name: $pod
+spec:
+  restartPolicy: Never
+  automountServiceAccountToken: false
+  securityContext:
+    runAsNonRoot: true
+    runAsUser: 2098
+    runAsGroup: 2015
+    seccompProfile:
+      type: RuntimeDefault
+  containers:
+    - name: client
+      image: $RUNTIME_IMAGE
+      imagePullPolicy: IfNotPresent
+      command:
+        - bash
+        - -c
+        - |
+$(sed 's/^/          /' <<< "$script")
+      env:
+        - name: HOST
+          value: $host
+        - name: TOKEN
+          valueFrom:
+            secretKeyRef:
+              name: $(api_secret)
+              key: token
+      securityContext:
+        allowPrivilegeEscalation: false
+        capabilities:
+          drop: ["ALL"]
+YAML
+  wait_for "pod $pod to complete" "$TIMEOUT" pod_completed "$pod"
+  out=$(kn logs "$pod")
+  echo "$out"
+  kn delete pod "$pod" --wait=false > /dev/null
+  for line in none unknown-path width pe basic; do
+    grep -qE "^$line: 401 Bearer realm=\"streams\"\$" <<< "$out" \
+      || fail "the REST API did not refuse a request without the token ($line)"
+  done
+  grep -qE '^wrong: 401 Bearer realm="streams", error="invalid_token"$' <<< "$out" \
+    || fail "the REST API did not refuse a wrong token"
+  grep -qE '^token: 200 *$' <<< "$out" || fail "the REST API refused its token"
+}
+
+# An upgrade of the release keeps the password and the token, and so the
+# controller pod.
 check_upgrade_keeps_password() {
-  local before after uid
-  log "Upgrading the release: the bundle repository's password must stay"
+  local before after token_before token_after uid
+  log "Upgrading the release: the bundle repository's password and the REST API's token must stay"
   before=$(repository_password_base64)
+  token_before=$(api_token_base64)
   uid=$(kn get pods -l app.kubernetes.io/component=controller -o jsonpath='{.items[0].metadata.uid}')
   helm_upgrade
   after=$(repository_password_base64)
+  token_after=$(api_token_base64)
   [ -n "$before" ] && [ "$before" = "$after" ] || fail "helm upgrade changed the bundle repository's password"
+  [ -n "$token_before" ] && [ "$token_before" = "$token_after" ] || fail "helm upgrade changed the REST API's token"
   [ "$(kn get pods -l app.kubernetes.io/component=controller -o jsonpath='{.items[0].metadata.uid}')" = "$uid" ] \
     || fail "helm upgrade replaced the controller pod"
-  echo "password in secret $(repository_secret) unchanged, controller pod $uid kept"
+  echo "password in secret $(repository_secret) and token in secret $(api_secret) unchanged, controller pod $uid kept"
 }
 
-# The PE pods get the password from the repository's secret, and the password
-# appears in no resource of the namespace (but its secret) and in no log.
+# The PE pods get the password from the repository's secret and the token
+# from the API's, and neither appears in a resource of the namespace (but its
+# secret) or in a log, in clear or in base64.
 check_password_hidden() {
-  local secret encoded password refs pod c found
-  log "Checking that the bundle repository's password does not leak"
+  local secret encoded password token_secret token_encoded token refs pod c found
+  log "Checking that the bundle repository's password and the REST API's token do not leak"
   secret=$(repository_secret)
   encoded=$(repository_password_base64)
   password=$(base64 -d <<< "$encoded")
   [ -n "$password" ] || fail "no password in secret $secret"
+  token_secret=$(api_secret)
+  token_encoded=$(api_token_base64)
+  token=$(base64 -d <<< "$token_encoded")
+  [ -n "$token" ] || fail "no token in secret $token_secret"
   refs=$(kn get pods -l "$PE_SELECTOR" \
     -o jsonpath='{range .items[*]}{.spec.containers[0].env[?(@.name=="REDISCLI_AUTH")].valueFrom.secretKeyRef.name}{"\n"}{end}' \
     | sort -u)
   [ "$refs" = "$secret" ] || fail "the PE pods do not get REDISCLI_AUTH from secret $secret: $refs"
+  refs=$(kn get pods -l "$PE_SELECTOR" \
+    -o jsonpath='{range .items[*]}{.spec.containers[0].env[?(@.name=="STREAMS_API_TOKEN")].valueFrom.secretKeyRef.name}{"\n"}{end}' \
+    | sort -u)
+  [ "$refs" = "$token_secret" ] || fail "the PE pods do not get STREAMS_API_TOKEN from secret $token_secret: $refs"
   found=$({
-    kn get deployments,replicasets,pods,services,configmaps,events,streamsjobs,streamspes,streamshostpools,streamsprs -o yaml
+    kn get deployments,replicasets,pods,services,configmaps,events,streamsjobs,streamspes,streamshostpools,streamsprs,streamsimports,streamsexports,streamscrs,streamscros -o yaml
     for pod in $(kn get pods -o name); do
       for c in $(kn get "$pod" -o jsonpath='{.spec.containers[*].name}'); do
         kn logs "$pod" -c "$c" --tail=-1 2>&1 || true
       done
     done
-  } | grep -cF -e "$password" -e "$encoded" || true)
-  [ "$found" -eq 0 ] || fail "the bundle repository's password appears in $found lines of resources or logs"
-  echo "PE pods get REDISCLI_AUTH from secret $secret; the password is in no resource or log"
+  } | grep -cF -e "$password" -e "$encoded" -e "$token" -e "$token_encoded" || true)
+  [ "$found" -eq 0 ] || fail "the bundle repository's password or the REST API's token appears in $found lines of resources or logs"
+  echo "PE pods get REDISCLI_AUTH from secret $secret and STREAMS_API_TOKEN from secret $token_secret;" \
+    "neither the password nor the token is in a resource or log"
+}
+
+# Every PE of the job reported full connectivity: through the REST API, with
+# the token.
+pes_fully_connected() {
+  local states
+  states=$(kn get streamspes -l "streams.ibm.com/job=$JOB" \
+    -o jsonpath='{range .items[*]}{.spec.connectivity}{"\n"}{end}')
+  [ -n "$states" ] && ! grep -qvx Full <<< "$states"
+}
+
+# The controller refused no request of a PE: their paths have /pe/<id> (each
+# refusal is logged at debug level, the level of the tests). check_api_auth's
+# own, for the job e2e-intruder, do not count.
+check_no_pe_refused() {
+  local logs refused
+  logs=$(kn logs "deployment/$RELEASE" -c controller --tail=-1 2>&1) || fail "cannot read the controller log"
+  refused=$(grep -E "Refused [A-Z]+ /api/[^ ]*/pe/[0-9]+" <<< "$logs" | grep -v "/job/e2e-intruder/" || true)
+  [ -z "$refused" ] || fail "the REST API refused requests of the PEs:
+$(head -n 5 <<< "$refused")"
 }
 
 # The controller waited for the bundle repository when it started instead of
-# failing to connect to it.
+# failing to connect to it, and refused no request of a PE.
 check_controller_log() {
+  check_no_pe_refused
   local logs n
   logs=$(kn logs "deployment/$RELEASE" -c controller --tail=-1 2>&1) || fail "cannot read the controller log"
   grep -E "The bundle repository .* (answers|does not answer)" <<< "$logs" || true
@@ -439,6 +623,10 @@ run_job() {
   processed=$(pe_metric_sum pe_input_n_tuples_processed)
   echo "PE metrics: pe_output_n_tuples_submitted=$submitted pe_input_n_tuples_processed=$processed"
   [ "$processed" -gt 0 ] || fail "no tuple crossed from one PE to the other (pe_input_n_tuples_processed=0)"
+  wait_for "every PE to report full connectivity through the REST API" "$TIMEOUT" pes_fully_connected
+  kn get streamspes -l "streams.ibm.com/job=$JOB" \
+    -o custom-columns=NAME:.metadata.name,CONNECTIVITY:.spec.connectivity
+  check_no_pe_refused
   check_password_hidden
   # Keep the evidence.
   mkdir -p "$ARTIFACTS"
@@ -463,6 +651,7 @@ main() {
   install_chart
   upload_bundle
   check_repository_auth
+  check_api_auth
   check_upgrade_keeps_password
   run_job
   check_controller_log

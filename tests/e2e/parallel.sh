@@ -15,7 +15,11 @@
 #  4. a HorizontalPodAutoscaler with minReplicas = maxReplicas = 2, which sets
 #     the width to 2 through the scale subresource (no metrics needed: the
 #     autoscaler brings the replicas within its bounds before it reads any);
-#  5. kubectl scale --replicas=0, which the CRD refuses.
+#  5. kubectl scale --replicas=0, which the CRD refuses;
+#  6. the controller's REST API, as a user calls it (kubectl port-forward and
+#     curl): PUT /api/state/job/<job>/pr/<alias>/width 3 is refused (401)
+#     without the token and with a wrong one, and applied with the token of
+#     the API's secret; GET .../width then answers 3.
 #
 # After each change the job must be resubmitted (Submitted, next generation),
 # the region's status.width and the scale subresource (kubectl get
@@ -206,6 +210,27 @@ YAML
     fail "the API server accepted width 0"
   fi
   [ "$(kn get streamspr "$PR" -o jsonpath='{.spec.width}')" = 2 ] || fail "spec.width changed"
+
+  # The REST API wants the token of its secret (kind.sh api_request: kubectl
+  # port-forward, and curl, which reads the header on its standard input).
+  local alias path status
+  alias=$(kn get streamspr "$PR" -o jsonpath='{.spec.alias}')
+  path=/api/state/job/$JOB/pr/$alias/width
+  log "PUT $path 3 through the REST API: refused without the token, applied with it"
+  status=$(api_request none PUT "$path" 3)
+  [ "$status" = 401 ] || fail "PUT $path without the token answered $status, not 401"
+  status=$(api_request wrong PUT "$path" 3)
+  [ "$status" = 401 ] || fail "PUT $path with a wrong token answered $status, not 401"
+  sleep 5
+  [ "$(kn get streamspr "$PR" -o jsonpath='{.spec.width}')" = 2 ] || fail "a refused request changed spec.width"
+  status=$(api_request token PUT "$path" 3)
+  [ "$status" = 204 ] || fail "PUT $path with the token answered $status, not 204"
+  check_width 3 $((generation + 2))
+  status=$(API_BODY=$ARTIFACTS/rest-width.txt api_request token GET "$path")
+  [ "$status" = 200 ] && [ "$(cat "$ARTIFACTS/rest-width.txt")" = 3 ] \
+    || fail "GET $path answered $status, $(cat "$ARTIFACTS/rest-width.txt" 2> /dev/null)"
+  echo "REST API: PUT $path refused without the token and with a wrong one (401), applied with it (204); GET answers 3" \
+    | tee -a "$SUMMARY"
 
   mkdir -p "$ARTIFACTS"
   kn logs -l "$PE_SELECTOR" -c pe --tail=-1 --prefix > "$ARTIFACTS/pe-logs.txt" 2>&1 || true

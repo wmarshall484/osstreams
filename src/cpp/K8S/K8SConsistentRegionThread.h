@@ -72,6 +72,7 @@ class K8SConsistentRegionThread : public UTILS_NAMESPACE::Thread
     bool connected;
     std::string m_service;
     CURL* m_curl;
+    curl_slist* m_headers;
     int m_shutdown_pipe[2];
     Notifications m_notifications;
     std::string m_body;

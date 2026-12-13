@@ -55,6 +55,10 @@ fi
 #
 unset REDISCLI_AUTH
 
+# STREAMS_API_TOKEN, the token of the REST API, stays: the PE sends it with
+# every request to the controller and to the consistent region operator for
+# as long as it runs. Never name it in this script: set -x would print it.
+
 # Unpack the SAB, a zip archive: with unzip where the image has it (the
 # modern runtime image has a JRE, without jar), else with jar.
 #

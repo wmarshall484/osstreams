@@ -15,6 +15,7 @@
  */
 
 #include <K8S/K8SConsistentRegionThread.h>
+#include <K8S/K8SRestAuth.h>
 #include <SPL/Runtime/ProcessingElement/BasePEImpl.h>
 #include <UTILS/SupportFunctions.h>
 #include <boost/property_tree/json_parser.hpp>
@@ -38,6 +39,7 @@ K8SConsistentRegionThread::K8SConsistentRegionThread(PE const& pe,
   , connected(false)
   , m_service()
   , m_curl(curl_easy_init())
+  , m_headers(appendRestAuthorization(NULL))
   , m_shutdown_pipe()
   , m_body()
 {
@@ -56,6 +58,7 @@ K8SConsistentRegionThread::K8SConsistentRegionThread(PE const& pe,
     curl_easy_setopt(m_curl, CURLOPT_WRITEFUNCTION, K8SConsistentRegionThread::callback);
     curl_easy_setopt(m_curl, CURLOPT_WRITEDATA, (void*)this);
     curl_easy_setopt(m_curl, CURLOPT_USERAGENT, "libcurl-agent/1.0");
+    curl_easy_setopt(m_curl, CURLOPT_HTTPHEADER, m_headers);
     /*
      * Create the shutdown pipe.
      */
@@ -68,6 +71,7 @@ K8SConsistentRegionThread::K8SConsistentRegionThread(PE const& pe,
 K8SConsistentRegionThread::~K8SConsistentRegionThread()
 {
     curl_easy_cleanup(m_curl);
+    curl_slist_free_all(m_headers);
     close(m_shutdown_pipe[0]);
     close(m_shutdown_pipe[1]);
 }
