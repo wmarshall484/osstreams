@@ -22,6 +22,7 @@ import static com.ibm.streams.controller.crds.ICustomResourceCommons.STREAMS_RED
 import com.ibm.streams.controller.bundle.oci.BundlePin;
 import com.ibm.streams.controller.bundle.oci.OciBundleLoader;
 import com.ibm.streams.controller.bundle.oci.OciReference;
+import com.ibm.streams.controller.bundle.oci.RegistryHttp;
 import com.ibm.streams.controller.crds.hostpools.HostPool;
 import com.ibm.streams.controller.crds.jobs.Job;
 import com.ibm.streams.controller.crds.pes.CheckpointDataStoreSpec;
@@ -93,6 +94,13 @@ public class PodSpecBuilder {
   public static final String REGISTRY_CREDENTIALS_FILE =
       REGISTRY_CREDENTIALS_DIRECTORY + "/config.json";
   private static final String DOCKER_CONFIG_JSON = ".dockerconfigjson";
+  /*
+   * The CA certificates of registries (the controller's config map or secret): a volume that the
+   * init container alone mounts.
+   */
+  public static final String REGISTRY_CA_VOLUME = "registry-ca-volume";
+  public static final String REGISTRY_CA_DIRECTORY = "/etc/streams/registry-ca";
+  public static final String REGISTRY_CA_FILE = REGISTRY_CA_DIRECTORY + "/ca.crt";
 
   private final KubernetesClient client;
   private final ProcessingElementSpec peSpec;
@@ -137,7 +145,8 @@ public class PodSpecBuilder {
     /*
      * The bundle of a job pinned to a bundle of a registry: pulled by the pod, by digest.
      */
-    this.bundlePin = JobLauncher.getBundlePin(job);
+    this.bundlePin =
+        env.pesPullBundles() ? JobLauncher.getBundlePin(job) : Optional.<BundlePin>empty();
     this.registrySecret =
         Optional.ofNullable(job.getSpec().getBundle())
             .map(b -> b.getSecret())
@@ -322,6 +331,7 @@ public class PodSpecBuilder {
                       .endItem()
                       .endSecret()
                       .build()));
+      registryCaVolume().ifPresent(volumes::add);
     }
     volumes.add(peConfigVolume.build());
     volumes.add(jobConfigVolume.build());
@@ -500,10 +510,47 @@ public class PodSpecBuilder {
   }
 
   /*
+   * The volume of the registries' CA certificates, if the controller has some: optional, so that
+   * an init container without them says why it cannot pull.
+   */
+  private Optional<Volume> registryCaVolume() {
+    var key = env.getRegistryCaKey();
+    var configMap = env.getRegistryCaConfigMap();
+    if (configMap.isPresent()) {
+      return Optional.of(
+          new VolumeBuilder()
+              .withName(REGISTRY_CA_VOLUME)
+              .withNewConfigMap()
+              .withName(configMap.get())
+              .withOptional(true)
+              .addNewItem()
+              .withKey(key)
+              .withPath("ca.crt")
+              .endItem()
+              .endConfigMap()
+              .build());
+    }
+    return env.getRegistryCaSecret()
+        .map(
+            secret ->
+                new VolumeBuilder()
+                    .withName(REGISTRY_CA_VOLUME)
+                    .withNewSecret()
+                    .withSecretName(secret)
+                    .withOptional(true)
+                    .addNewItem()
+                    .withKey(key)
+                    .withPath("ca.crt")
+                    .endItem()
+                    .endSecret()
+                    .build());
+  }
+
+  /*
    * The init container of a PE pod of a job pinned to a bundle of a registry: it pulls the bundle by
    * its digest into the bundle volume, checks it against the digest and size of the pin, and fails,
    * saying why, otherwise (the pod fails, and the PE is launched again as after any failure). The
-   * runtime image's Java client of the registry (the controller's), with the job's registry
+   * controller's image and Java client of the registry, with the job's registry
    * credentials as a file of a secret volume that only this container mounts: neither the PE
    * container nor the application sees them, and they are in no argument or variable. It runs as
    * the PE, with the restricted security context and a read-only root file system.
@@ -535,14 +582,37 @@ public class PodSpecBuilder {
               .withReadOnly(true)
               .build());
     }
+    /*
+     * The controller's settings of the registries: insecure registries, CA certificates, proxy.
+     */
+    var vars = new ArrayList<EnvVar>();
+    env.getInsecureRegistries()
+        .ifPresent(r -> vars.add(new EnvVar(OciBundleLoader.INSECURE_REGISTRIES_ENV, r, null)));
+    if (registryCaVolume().isPresent()) {
+      vars.add(new EnvVar(RegistryHttp.CA_FILE_ENV, REGISTRY_CA_FILE, null));
+      mounts.add(
+          new VolumeMountBuilder()
+              .withName(REGISTRY_CA_VOLUME)
+              .withMountPath(REGISTRY_CA_DIRECTORY)
+              .withReadOnly(true)
+              .build());
+    }
+    env.getRegistryHttpsProxy()
+        .ifPresent(p -> vars.add(new EnvVar(RegistryHttp.HTTPS_PROXY_ENV, p, null)));
+    env.getRegistryNoProxy()
+        .ifPresent(p -> vars.add(new EnvVar(RegistryHttp.NO_PROXY_ENV, p, null)));
     var c = new Container();
     c.setName(BUNDLE_INIT_CONTAINER);
-    c.setImage(getContainerImage());
-    c.setImagePullPolicy(getImagePullPolicy());
+    /*
+     * The controller's image, whose bundle puller is the controller's version: never a job's own PE
+     * image, which may be older.
+     */
+    c.setImage(env.getControllerImage());
+    c.setImagePullPolicy(env.getImagePullPolicy());
     c.setArgs(args);
-    env.getInsecureRegistries()
-        .ifPresent(
-            r -> c.setEnv(List.of(new EnvVar(OciBundleLoader.INSECURE_REGISTRIES_ENV, r, null))));
+    if (!vars.isEmpty()) {
+      c.setEnv(vars);
+    }
     c.setVolumeMounts(mounts);
     c.setResources(peSpec.getResources());
     c.setTerminationMessagePolicy("FallbackToLogsOnError");

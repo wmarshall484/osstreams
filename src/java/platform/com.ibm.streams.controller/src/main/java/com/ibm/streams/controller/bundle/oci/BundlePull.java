@@ -24,10 +24,12 @@ import java.util.Set;
  * of the PE pods of a job pinned to a bundle of a registry ({@code streams-k8s-bundle-pull} in the
  * runtime image). It pulls the blob of the pin by its digest (no manifest: neither a tag that moved
  * nor the registry's manifest rate limits matter), with the controller's registry client, so with
- * its rules: HTTPS unless the registry is one of {@code STREAMS_INSECURE_REGISTRIES}, credentials
- * for the registry only and never over plain HTTP but to an insecure registry, redirects without
- * them, the size limit of bundles, timeouts. The bundle goes to a temporary file next to the output
- * file, and becomes the output file once its size and digest are the pin's.
+ * its rules: HTTPS unless the registry is one of {@code STREAMS_INSECURE_REGISTRIES}; the
+ * credentials sent to the registry and to the token service its challenge names (which may be
+ * another host), never over plain HTTP but to an insecure registry, and not along redirects that
+ * leave the origin; the size limit of bundles; timeouts. The registries' CA certificates and proxy
+ * are those of the controller ({@link RegistryHttp}). The bundle goes to a temporary file next to
+ * the output file, and becomes the output file once its size and digest are the pin's.
  *
  * <pre>
  * streams-k8s-bundle-pull --reference oci://&lt;registry&gt;/&lt;repository&gt;@&lt;manifest digest&gt;
@@ -43,7 +45,6 @@ public final class BundlePull {
 
   static final String PROGRAM = "streams-k8s-bundle-pull";
 
-  private static final Duration CONNECT_TIMEOUT = Duration.ofSeconds(10);
   private static final Duration TIMEOUT = Duration.ofSeconds(60);
   private static final Duration BLOB_TIMEOUT = Duration.ofMinutes(10);
   private static final List<String> OPTIONS =
@@ -52,11 +53,14 @@ public final class BundlePull {
   private BundlePull() {}
 
   public static void main(String[] args) {
-    var http =
-        HttpClient.newBuilder()
-            .connectTimeout(CONNECT_TIMEOUT)
-            .followRedirects(HttpClient.Redirect.NEVER)
-            .build();
+    HttpClient http;
+    try {
+      http = RegistryHttp.client(System.getenv());
+    } catch (IllegalArgumentException e) {
+      System.err.println(PROGRAM + ": " + e.getMessage());
+      System.exit(1);
+      return;
+    }
     var status =
         run(
             args,
