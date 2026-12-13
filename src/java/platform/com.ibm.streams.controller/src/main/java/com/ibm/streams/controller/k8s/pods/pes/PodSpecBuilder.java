@@ -16,6 +16,8 @@
 
 package com.ibm.streams.controller.k8s.pods.pes;
 
+import static com.ibm.streams.controller.crds.ICustomResourceCommons.STREAMS_CHECKPOINT_MOUNT_PATH;
+import static com.ibm.streams.controller.crds.ICustomResourceCommons.STREAMS_DOMAIN_ID;
 import static com.ibm.streams.controller.crds.ICustomResourceCommons.STREAMS_JOB_LABEL_KEY;
 import static com.ibm.streams.controller.crds.ICustomResourceCommons.STREAMS_REDIS_CONFIG_ANNOTATION_KEY;
 
@@ -135,15 +137,15 @@ public class PodSpecBuilder {
       if (ckptStore.getFileSystem().getVolumeClaim() != null) {
         var c = ckptStore.getFileSystem().getVolumeClaim();
         var b = new PersistentVolumeClaimBinder("checkpoint-volume", c.getName());
-        var v = b.addMount("/checkpoint", c.getSubPath());
+        var v = b.addMount(STREAMS_CHECKPOINT_MOUNT_PATH, c.getSubPath());
         this.checkpointVolume = Optional.of(v);
       } else if (ckptStore.getFileSystem().getPath() != null) {
         var b = new HostPathVolumeBinder("checkpoint-volume", ckptStore.getFileSystem().getPath());
-        var v = b.addMount("/checkpoint");
+        var v = b.addMount(STREAMS_CHECKPOINT_MOUNT_PATH);
         this.checkpointVolume = Optional.of(v);
       } else if (env.getCheckpointPath().isPresent()) {
         var b = new HostPathVolumeBinder("checkpoint-volume", env.getCheckpointPath().get());
-        var v = b.addMount("/checkpoint");
+        var v = b.addMount(STREAMS_CHECKPOINT_MOUNT_PATH);
         this.checkpointVolume = Optional.of(v);
       } else {
         this.checkpointVolume = Optional.empty();
@@ -153,7 +155,7 @@ public class PodSpecBuilder {
        * A job that names no checkpoint store checkpoints to the controller's host path, if any.
        */
       var b = new HostPathVolumeBinder("checkpoint-volume", env.getCheckpointPath().get());
-      var v = b.addMount("/checkpoint");
+      var v = b.addMount(STREAMS_CHECKPOINT_MOUNT_PATH);
       this.checkpointVolume = Optional.of(v);
     } else {
       this.checkpointVolume = Optional.empty();
@@ -272,7 +274,7 @@ public class PodSpecBuilder {
     var result =
         Arrays.stream(
                 new String[][] {
-                  {"STREAMS_DOMAIN_ID", "kubernetes"},
+                  {"STREAMS_DOMAIN_ID", STREAMS_DOMAIN_ID},
                   {"STREAMS_INITIAL_TRACE_LEVEL", peSpec.getRuntimeTraceLevel()},
                   {"STREAMS_INSTALL", env.getStreamsInstall()},
                   {"STREAMS_INSTANCE_ID", peMeta.getNamespace()},
@@ -319,19 +321,19 @@ public class PodSpecBuilder {
      */
     var ckptStore = peSpec.getCheckpointDataStore();
     if (usesDefaultCheckpointPath(ckptStore)) {
-      var configuration = "{ \"Dir\" : \"/checkpoint\" }";
+      var configuration = "{ \"Dir\" : \"" + STREAMS_CHECKPOINT_MOUNT_PATH + "\" }";
       result.add(new EnvVar("STREAMS_CHECKPOINT_REPOSITORY", "fileSystem", null));
       result.add(new EnvVar("STREAMS_CHECKPOINT_REPOSITORY_CONFIGURATION", configuration, null));
     } else if (ckptStore != null) {
       if (ckptStore.getFileSystem() != null) {
-        var configuration = "{ \"Dir\" : \"/checkpoint\" }";
+        var configuration = "{ \"Dir\" : \"" + STREAMS_CHECKPOINT_MOUNT_PATH + "\" }";
         result.add(new EnvVar("STREAMS_CHECKPOINT_REPOSITORY", "fileSystem", null));
         result.add(new EnvVar("STREAMS_CHECKPOINT_REPOSITORY_CONFIGURATION", configuration, null));
       } else if (ckptStore.getRedis() != null && this.redisConfig != null) {
         result.add(new EnvVar("STREAMS_CHECKPOINT_REPOSITORY", "redis", null));
         result.add(new EnvVar("STREAMS_CHECKPOINT_REPOSITORY_CONFIGURATION", redisConfig, null));
       } else if (env.getCheckpointPath().isPresent()) {
-        var configuration = "{ \"Dir\" : \"/checkpoint\" }";
+        var configuration = "{ \"Dir\" : \"" + STREAMS_CHECKPOINT_MOUNT_PATH + "\" }";
         result.add(new EnvVar("STREAMS_CHECKPOINT_REPOSITORY", "fileSystem", null));
         result.add(new EnvVar("STREAMS_CHECKPOINT_REPOSITORY_CONFIGURATION", configuration, null));
       }
