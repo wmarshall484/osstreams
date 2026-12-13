@@ -427,9 +427,12 @@ public class KubernetesServer implements HttpHandler {
     var attr1 = attributesExtractor.fromResource(rsrc);
     var feat = AttributeSet.merge(attr0, attr1);
     /*
-     * Check if there is any conflict.
+     * Check if there is any conflict: as an API server, a resource of that kind and name in the
+     * namespace, whatever its labels.
      */
-    if (!doGet(feat).isEmpty()) {
+    var rawPath = URI.create(path).getRawPath();
+    var named = attributesExtractor.fromPath(rawPath + "/" + meta.getMetadata().getName());
+    if (meta.getMetadata().getName() != null && !doGet(named).isEmpty()) {
       LOGGER.debug("Cannot create {} {}, conflict", meta.getKind(), meta.getMetadata().getName());
       ex.sendResponseHeaders(HttpURLConnection.HTTP_CONFLICT, -1);
       return;

@@ -752,9 +752,16 @@ public class JobLauncher {
 
   public void launch(Job job, BigInteger jobId) throws Exception {
     /*
-     * Create the job models (logical, topological and final fusion).
+     * The job config map is named after the job: it would replace the controller's.
      */
     var jobName = job.getMetadata().getName();
+    if (JobIds.NAME.equals(jobName)) {
+      throw new IllegalArgumentException(
+          "the job name " + jobName + " is reserved: the controller keeps the next job ID there");
+    }
+    /*
+     * Create the job models (logical, topological and final fusion).
+     */
     var jobNamespace = job.getMetadata().getNamespace();
     var jobSpec = job.getSpec();
     /*

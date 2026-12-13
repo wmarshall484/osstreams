@@ -57,6 +57,9 @@ import org.slf4j.LoggerFactory;
  * processed its first list of the resources:
  *
  *  - a job being deleted is left to its deletion, which completes without the controller;
+ *  - the checkpoints of every job are recorded, to be deleted with the job (CheckpointCleanup), if
+ *    the previous controller did not; the cleanups of deleted jobs start once the stores are
+ *    complete;
  *  - a job being submitted (its first generation or a width change) is submitted again with the
  *    same generation: the launcher builds the generation's model again, keeps the resources of the
  *    generation that exist and creates those that are missing, then the job state machine starts
@@ -104,6 +107,7 @@ public class JobRecovery {
   private final IProcessingElementCoordinator peCoordinator;
   private final PodStore podStore;
   private final ProcessingElementRelauncher relauncher;
+  private final CheckpointCleanup checkpointCleanup;
   private final CountDownLatch ready;
   private final ScheduledExecutorService executor;
 
@@ -119,7 +123,8 @@ public class JobRecovery {
       ProcessingElementStore peStore,
       IProcessingElementCoordinator peCoordinator,
       PodStore podStore,
-      ProcessingElementRelauncher relauncher) {
+      ProcessingElementRelauncher relauncher,
+      CheckpointCleanup checkpointCleanup) {
     this.client = client;
     this.ns = ns;
     this.jobStore = jobStore;
@@ -132,6 +137,7 @@ public class JobRecovery {
     this.peCoordinator = peCoordinator;
     this.podStore = podStore;
     this.relauncher = relauncher;
+    this.checkpointCleanup = checkpointCleanup;
     this.ready = new CountDownLatch(1);
     this.executor =
         Executors.newSingleThreadScheduledExecutor(
@@ -160,9 +166,11 @@ public class JobRecovery {
             LOGGER.info("The controllers have their first list of the resources");
             ready.countDown();
             /*
-             * The PEs that wait to be launched again are launched from the stores, now complete.
+             * The PEs that wait to be launched again are launched from the stores, now complete;
+             * the checkpoints of the jobs deleted are deleted once the stores say they are gone.
              */
             relauncher.start();
+            checkpointCleanup.start();
           } catch (InterruptedException e) {
             Thread.currentThread().interrupt();
           }
@@ -222,6 +230,7 @@ public class JobRecovery {
   private void resume(Job job) throws Exception {
     var jobName = job.getMetadata().getName();
     var generationId = job.getSpec().getGenerationId();
+    checkpointCleanup.record(job);
     if (job.getMetadata().getDeletionTimestamp() != null) {
       LOGGER.info("Job {} is being deleted", jobName);
       jobLauncher.setResuming(jobName, false);

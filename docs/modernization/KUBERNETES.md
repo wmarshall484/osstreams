@@ -83,6 +83,7 @@ processing elements, pods, services and config maps.
 | Bundle repository | `redis-server` with a password, a second container of the controller pod | runtime image (has `redis-server`) | `sh -c`, which execs `redis-server -` with the password on its standard input |
 | Processing element (PE) | one pod per PE, created by the controller | runtime image | `$STREAMS_INSTALL/system/impl/bin/streams-k8s-bootstrap` (shell, `src/cpp/K8S`), which execs `streams-k8s-pe`; for a bundle from an OCI registry, an init container runs `streams-k8s-bundle-pull` first (see [Bundle sources](#bundle-sources)) |
 | Consistent region operator | one Deployment per job with consistent regions, created by the controller (see [Consistent regions](#consistent-regions)) | runtime image | `java ... com.ibm.streams.controller.consistent.Main` |
+| Checkpoint cleanup | one Job (batch/v1) per deleted job whose checkpoints are on a persistent volume claim, created by the controller (see [Consistent regions](#consistent-regions)) | runtime image | `/bin/sh -c` (`rm -rf` of the job's directory) |
 
 The controller is a set of watch-based controllers (vendored microbean
 `Controller`/`Reflector`, see [JAVA-DEPS.md](JAVA-DEPS.md)) over the Streams
@@ -210,6 +211,17 @@ as a new job, even if it has an ID.
 - **A job being deleted** is left to its deletion, which the garbage
   collector completes; the controller deletes what is left when the job is
   gone.
+- **Job IDs and checkpoints.** Before it launches any job, the controller
+  reads the next job ID (the config map `streams-job-ids`) and the records of
+  the checkpoints of the jobs; it waits for the API server until it can
+  (a warning says why, and it tries again after 1 s, then less and less
+  often, at least every 30 s). Job IDs never go back, so a new job never
+  gets the ID, and the checkpoint directory, of an earlier one. The
+  checkpoints of a running job on a claim are recorded if the previous
+  controller did not; those of a job deleted before or while no controller
+  ran are deleted once its pods are gone; a cleanup Job that runs, or
+  finished meanwhile, is reported (see
+  [Consistent regions](#consistent-regions)).
 - **The consistent region operator** of a job runs on, and its regions with
   it (see [Consistent regions](#consistent-regions)). If its deployment or
   service is missing (the previous controller stopped after it created the
@@ -783,7 +795,10 @@ What the controller calls (fabric8 kubernetes-client 7.9, JDK HTTP client):
   eight Streams resources, pods, services, config maps and deployments
   (apps/v1); get, update and patch `streamsprs/status`; create and update
   events; get secrets (the one a job names in `spec.bundle.secret`: a GitHub
-  token or registry credentials).
+  token or registry credentials); create and list Jobs (batch/v1) and get
+  persistent volume claims, for the checkpoints of deleted jobs: the Job that
+  deletes them, and the claim they are on, which must exist (see
+  [Consistent regions](#consistent-regions); their records are config maps).
   Owner references set `blockOwnerDeletion`, which needs `update` on
   `<owner>/finalizers` where the `OwnerReferencesPermissionEnforcement`
   admission plugin is on (OpenShift).
@@ -793,7 +808,8 @@ What the controller calls (fabric8 kubernetes-client 7.9, JDK HTTP client):
 - The consistent region operator watches ConsistentRegion, PE and pod
   resources of its job; it runs as the controller's service account.
 - PEs never call the Kubernetes API: their pods do not mount a service
-  account token. The PE pods of a job pinned to a bundle of a registry mount
+  account token; nor do the pods of the Jobs that delete the checkpoints of
+  deleted jobs. The PE pods of a job pinned to a bundle of a registry mount
   the job's registry secret (into their init container): the kubelet reads
   it, as for the secrets below.
 - The secrets of the bundle repository's password and of the REST API's
@@ -1015,6 +1031,116 @@ A job with consistent regions and none of these is refused (a
 `SubmissionFailed` event on the job says why): the operators of its regions
 would fail as their PEs start, at every launch.
 
+**The checkpoints of a deleted job** are deleted from a claim
+(`fileSystem.volumeClaim`), and only those of a deleted job: deleted pods,
+evictions, PEs launched again and restarts of the controller keep them. A PE
+cannot tell the deletion of its job from the deletion of its pod (both are a
+SIGTERM, and a PE stops as a PE, see [PEs that fail](#pes-that-fail)), so the
+controller deletes them (`CheckpointCleanup`):
+
+1. When the job gets its ID, the controller records its checkpoints: a config
+   map `<job>-checkpoints-<the first 8 characters of the job's UID>` (labels
+   `app=streams`, `svc=checkpoint-cleanup`, `streams.ibm.com/job-id`,
+   `streams.ibm.com/job-uid`) with the job's name, UID and ID, the claim and
+   its `subPath`. The job does not own it: it outlives the job.
+2. Once the job is gone (from the controller's stores and from the API
+   server), no PE or running pod is left of it, nor of another deleted job
+   with its ID (a pod that terminates may still write, and jobs with the
+   same ID share the directory), no job has its ID (the API server's list of
+   the jobs says so too), and the claim exists, the controller creates a Job
+   with the record's name. Its pod runs
+   the controller's runtime image (`STREAMS_RUNTIME_IMAGE`, with the job's
+   `imagePullSecret`) with the PEs' pod security (`restricted`: uid 2098, no
+   capability, no service account token) and a read-only root file system,
+   mounts the claim at `/checkpoint` as the PEs do (with the same `subPath`),
+   and deletes `/checkpoint/kubernetes/<namespace>/<job ID>`, the job's
+   directory and nothing else. The controller computes that path from its
+   own namespace and the job's ID, a number, and checks every part (no empty,
+   `.` or `..` part, no `/` in one, never the root of the store), and the
+   script gets it as an argument. The PEs of every job of the namespace write
+   below the mount, so any part of the path could be a symbolic link: the
+   script moves to the parent directory (`cd -P`) and goes on only if it is
+   the path itself (`pwd -P`), no link on the way; otherwise it refuses
+   (exit 2: `refusing to delete ...`, and the Job fails). From there a link
+   made elsewhere changes nothing, and `rm` follows none (a link in the
+   job's directory, or the directory itself if it is one, is deleted, not
+   what it points to). The Job has `backoffLimit` 3, `activeDeadlineSeconds`
+   600 (a claim that cannot be mounted fails it) and
+   `ttlSecondsAfterFinished` 3600.
+3. When the Job completes or fails, the controller reports it and deletes the
+   record. A failed cleanup is not tried again: delete the directory by hand.
+   A claim that is gone (or being deleted) has nothing to delete: the record
+   is deleted with an event that says so.
+
+Each step is an event on the job (`CheckpointCleanup`; `CheckpointsDeleted`,
+or the warning `CheckpointCleanupFailed`) and a line in the controller's
+log. The events outlive the job: `kubectl get events --field-selector
+involvedObject.name=<job>`.
+
+There is no finalizer on the job: its deletion never waits for the cleanup,
+nor for a controller (a job with a finalizer would stay `Terminating`, its
+PEs running, while no controller runs, and would hold up the deletion of the
+namespace once the chart is uninstalled). The record, made before the job
+can be deleted, is what survives the controller: a controller that starts
+reads the records before it launches any job, and goes on with them once its
+first lists are in (see [Controller restarts](#controller-restarts)). A job
+deleted while no controller ran is cleaned up by the next one, and a cleanup
+Job that finished meanwhile is reported.
+
+**Job IDs never go back.** A job's checkpoints are in a directory named by
+its ID, so a new job must never get the ID of an earlier one: it would find
+its checkpoints (a cleanup that failed, a host path or Redis store), or lose
+its own to that job's cleanup. The controller keeps the next job ID in the
+config map `streams-job-ids` (labels `app=streams`, `svc=job-ids`), which it
+writes before a job gets its ID; without it (an upgrade), the first ID is
+past those of the jobs and of the records. The job config map of a job is
+named after the job, so a job may not be named `streams-job-ids` (a
+`SubmissionFailed` event says so). A job whose ID cannot be written gets
+none, as when its submission fails.
+
+**Names.** A record and its cleanup Job are the controller's only with its
+labels (`svc=checkpoint-cleanup`) and the job's UID: a config map or a Job of
+that name that is not (another job named like a record, say) is neither
+taken for its own nor deleted. A record is deleted with its resource version
+as a precondition. A Job name that is taken fails the cleanup
+(`CheckpointCleanupFailed`).
+
+**Who can delete checkpoints.** The records are config maps of the
+namespace, and the controller trusts the job name, UID, ID, claim and
+sub-path it finds in them, after it checked their form. So whoever can
+create or change config maps in the namespace can have the controller
+delete `kubernetes/<namespace>/<ID>` under the sub-path of any claim of the
+namespace, for an ID that no job has. As for the REST API's token, the
+namespace is the boundary.
+
+There is no switch to keep the checkpoints of deleted jobs: a new job does
+not resume from them (it gets another ID), and a later job given the same ID
+would read them. To keep those of a job, copy them before you delete it.
+
+From the end-to-end test (`tests/e2e/consistent.sh`, step 7), where the
+controller pod is deleted with the job: the new controller, which started 3
+seconds later, found the record and created the cleanup Job a second after
+that; the checkpoints were gone 7 seconds after the deletion:
+
+```bash
+$ kubectl -n streams get configmaps -l svc=checkpoint-cleanup    # the job runs
+NAME                      DATA   AGE
+cr-checkpoints-979e8236   5      3m29s
+$ kubectl -n streams delete stj cr
+$ kubectl -n streams get jobs -l svc=checkpoint-cleanup
+NAME                      STATUS     COMPLETIONS   DURATION   AGE
+cr-checkpoints-979e8236   Complete   1/1           2s         3s
+$ kubectl -n streams logs job/cr-checkpoints-979e8236
+deleted /checkpoint/kubernetes/streams/0 (46 files)
+$ kubectl -n streams get events --field-selector involvedObject.name=cr | grep Checkpoint
+10s   Normal   CheckpointCleanup    job/cr   Job deleted: deleting its checkpoints, /checkpoint/kubernetes/streams/0 on the claim cr-checkpoints, Job cr-checkpoints-979e8236
+6s    Normal   CheckpointsDeleted   job/cr   Deleted the checkpoints of the job, /checkpoint/kubernetes/streams/0 on the claim cr-checkpoints
+```
+
+Host path stores (`fileSystem.path`, the controller's `STREAMS_CHECKPOINT_PATH`)
+and the Redis store are not cleaned up (see [Limitations](#limitations)); the
+controller logs that their checkpoints stay when it sees such a job deleted.
+
 **PEs that fail.** A PE whose pod fails is launched again, in a new pod, if
 the PE is restartable (`restartable` in SPL, the default; the job's
 `spec.processingElement.restartFailedPod` overrides it); one whose pod is
@@ -1049,6 +1175,7 @@ tests of the state machine (`ConsistentRegionStateMachineTest`):
 | `maxConsecutiveResetAttempts` | yes (unit): the region stops in `MAXIMUM_RESET_ATTEMPTS_REACHED`; the PEs get a `resetFailed` notification, on which the runtime does nothing (`ConsistentRegionEventHandler`), and a forced reset (`PUT /api/consistentregion/region/<index>/reset` with `{"request": {"force": "true"}}`) allows as many attempts again |
 | non-blocking checkpoints (`CHECKPOINT_PENDING`) | implemented, not tested |
 | width changes of parallel regions in jobs with consistent regions | refused (see [Parallel regions](#parallel-regions-width-and-autoscaling)) |
+| checkpoints deleted with their job | yes, on a claim (e2e, unit: `CheckpointCleanupTest`, `CheckpointRecordTest`); not in a host path or Redis store |
 
 ## Helm chart
 
@@ -1059,7 +1186,11 @@ tests of the state machine (`ConsistentRegionStateMachineTest`):
   `kubectl apply -f deploy/helm/osstreams/crds/`. The controller's tests read
   them from here too.
 - ServiceAccount, Role/RoleBinding and ClusterRole/ClusterRoleBinding (see
-  above).
+  above). `helm uninstall` leaves the Streams resources, the next job ID
+  (config map `streams-job-ids`), the records of the jobs' checkpoints
+  (config maps with `svc=checkpoint-cleanup`) and the cleanup Jobs (deleted
+  an hour after they finish): a controller installed again goes on with
+  them.
 - Secret `<fullname>-repository` with the bundle repository's password
   (random when installed, kept when upgraded), unless
   `repository.auth.existingSecret` names one; secret `<fullname>-api` with
@@ -1116,8 +1247,9 @@ the password's secret, and the controller alone to the token's.
 
 ### Pod security
 
-The controller pod, the PE pods and the consistent region operator pods
-satisfy the `restricted` Pod Security Standard: uid 2098, `runAsNonRoot`,
+The controller pod, the PE pods, the consistent region operator pods and
+the pods that delete the checkpoints of deleted jobs satisfy the
+`restricted` Pod Security Standard: uid 2098, `runAsNonRoot`,
 `RuntimeDefault` seccomp profile, no privilege escalation, all capabilities
 dropped. The exception is a job that asks for `allowPtrace` or
 `runWithValgrind` (debugging): its PEs get `SYS_PTRACE` and `SYS_ADMIN` and
@@ -1159,13 +1291,26 @@ and `restricted` forbid.
   (as in the controller).
 - One controller per namespace, one replica.
 - Consistent regions (see [Consistent regions](#consistent-regions)):
-  - The checkpoints of a deleted job stay in its checkpoint store: a PE
-    cannot tell the deletion of its job from the deletion of its pod (both
-    are a SIGTERM), and only the PEs reach the store. Delete them with the
-    claim, or by hand (`<domain>/<instance>/<job ID>` under the claim's
-    root). A later job that gets the same job ID overwrites them.
-    For the same reason `ProcessingElement::isJobCancelling()` is always
-    false on Kubernetes: operators that clean up on job cancellation do
+  - The controller deletes the checkpoints of a deleted job on a claim
+    (see [Consistent regions](#consistent-regions)), but not those in a
+    host path (`fileSystem.path`, `STREAMS_CHECKPOINT_PATH`: they are on the
+    nodes its PEs ran on, which the controller no longer knows) or in the
+    Redis store (the servers' passwords are in the job's restricted
+    properties): delete them by hand (`kubernetes/<namespace>/<job ID>`
+    under the host path; the Redis keys `Mkubernetes/<namespace>/<job ID>/*`
+    and `Dkubernetes/<namespace>/<job ID>/*` on every server). Nor does it
+    try a failed cleanup again (a `CheckpointCleanupFailed` event), and a
+    job deleted with its claim has nothing left to delete. Their IDs are
+    never given again, so no new job finds these checkpoints.
+  - Two windows: a job that gets its ID and is deleted before its record is
+    written, with no controller running in between (the controller stopped
+    right after it gave the ID), keeps its checkpoints (its ID is not given
+    again). And the controller knows the PEs and pods of a job from its
+    watches: a pod of a deleted job that it has not seen yet could write
+    after the cleanup, into the deleted job's directory only.
+  - `ProcessingElement::isJobCancelling()` is always false on Kubernetes: a
+    PE cannot tell the deletion of its job from the deletion of its pod
+    (both are a SIGTERM), so operators that clean up on job cancellation do
     not.
   - The checkpoints of a claim are shared by the PEs of its jobs: PEs on
     several nodes need a `ReadWriteMany` claim. `hostPath` stores keep
@@ -1373,8 +1518,17 @@ region with a Beacon that makes it consistent every 100 tuples
    `spec.consecutiveFailures`, and its region must not give up. Once the
    bundle is back, the PE's next launch must run, and the region reset,
    replay and checkpoint, with the checks of step 3;
-7. deletes the job: its PEs, pods, consistent regions, operator,
-   deployment, service and config maps must go.
+7. checks that the job's checkpoints stayed through steps 3 to 6: recorded
+   (a config map), files in `/checkpoint/kubernetes/streams/<job ID>`, no
+   cleanup Job; then deletes the job and, at once, the controller pod: its
+   PEs, pods, consistent regions, operator, deployment, service and config
+   maps must go, the cleanup Job must complete (its log says how many files
+   it deleted), its record be deleted, a `CheckpointsDeleted` event be on the
+   job, and the job's directory be gone from the claim (a pod that mounts it
+   lists `/checkpoint/kubernetes/streams`), and the next job ID (config map
+   `streams-job-ids`) must be past the job's. Whichever controller sees the
+   deletion, the old or the new one, the checkpoints are deleted; the
+   summary says which one created the cleanup Job.
 
 After each step, the sinks' output must have every sequence number from 0
 to the last, without a gap, and every tuple consistent with the state of the
@@ -1390,7 +1544,8 @@ PE. The results of the steps are in `consistent-summary.txt`, the sinks'
 output in `sink-*.txt`, the logs in `controller-*.log` and `cro.log`, and
 those of every PE pod, the pods of failed PEs included (the controller
 deletes them), in `pe-logs/`, and the PE of step 6 with its events in
-`backoff-pe.txt`. It takes about 5 minutes; `MIN_TUPLES`
+`backoff-pe.txt`, the cleanup (its record, Job, log and events) in `cleanup.txt`. It takes
+about 5 minutes; `MIN_TUPLES`
 (default 100) is how far each sink must go past where it was after each
 step.
 
