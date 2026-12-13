@@ -644,6 +644,17 @@ results of the steps are in `parallel-summary.txt`, the PEs' metrics at each
 width in `parallel-metrics.txt`. It reuses `kind.sh`, with `APP_DIR`,
 `MAIN_COMPOSITE` and `APP_OUT` for the application to compile.
 
+`tests/e2e/placement.sh` checks placement in a tagged host pool
+([Placement](#placement-operators-pes-pods-and-nodes)). In its application,
+`tests/e2e/placement` (`e2e.placement::Main`), the Beacon runs in a pool
+with the tags `ib` and `blue`; the job
+(`tests/e2e/manifests/placement-job.yaml`) has legacy fusion. With no tag on
+the node the Beacon's pod must be unschedulable and its node affinity must
+name both tag labels; with `tags.streams.ibm.com/ib` alone it must stay so
+(`SETTLE` seconds, default 15); once the node also has
+`streams.ibm.com/hostpool=blue` the pod must run there, the job must be
+`Submitted` and the sink must print the Beacon's tuples.
+
 `tests/e2e/oci.sh` (needs `oras` too) runs the same application with its
 bundle in OCI registries. It starts two registries (distribution 3.1.4,
 pinned by digest; the second wants the user name and password of
@@ -668,7 +679,7 @@ tails. `KEEP=1` keeps the cluster.
 The CI workflow `.github/workflows/e2e-kind.yml` runs on pushes to
 `modernization` and `mod/k8s` and on demand: chart validation, then a
 Release build, the runtime image and the end-to-end test on kind node images
-1.37.0 and 1.29.14, the Python application, the OCI registries and the
-parallel region widths on 1.37.0
+1.37.0 and 1.29.14, the Python application, the OCI registries, the
+parallel region widths and the placement in tagged host pools on 1.37.0
 (kind, kubectl, helm, kubeconform and oras pinned and checked by sha256),
 and uploads the logs and diagnostics as the `e2e-kind` artifact.
