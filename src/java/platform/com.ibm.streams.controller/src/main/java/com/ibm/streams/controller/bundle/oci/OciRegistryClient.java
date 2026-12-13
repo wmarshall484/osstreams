@@ -15,7 +15,11 @@ import java.net.http.HttpHeaders;
 import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
 import java.nio.ByteBuffer;
+import java.nio.channels.FileChannel;
 import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.nio.file.StandardOpenOption;
 import java.time.Duration;
 import java.util.List;
 import java.util.Locale;
@@ -100,7 +104,8 @@ public class OciRegistryClient {
    */
   public OciManifest getManifest() {
     var uri = repositoryUri().resolve("manifests/" + ref.manifestReference());
-    var response = get(uri, String.join(", ", OciManifest.ACCEPT), MAX_MANIFEST_SIZE, timeout);
+    var response =
+        get(uri, String.join(", ", OciManifest.ACCEPT), MAX_MANIFEST_SIZE, timeout, null);
     if (response.statusCode() != 200) {
       throw failure("manifest", uri, response);
     }
@@ -130,7 +135,7 @@ public class OciRegistryClient {
           "the bundle of " + ref + " is too large: " + blob.size() + " bytes");
     }
     var uri = repositoryUri().resolve("blobs/" + blob.digest());
-    var response = get(uri, "*/*", blob.size(), blobTimeout);
+    var response = get(uri, "*/*", blob.size(), blobTimeout, null);
     if (response.statusCode() != 200) {
       throw failure("bundle " + blob.digest(), uri, response);
     }
@@ -159,6 +164,63 @@ public class OciRegistryClient {
     return body;
   }
 
+  /**
+   * Downloads a blob of the repository into a file, as it comes (the blob is never in memory
+   * whole), and checks it against the descriptor's size and digest. The file is deleted if the
+   * download fails or does not match.
+   *
+   * @throws BundleLoadException if it cannot be pulled, or does not match
+   */
+  public void getBlob(OciManifest.Descriptor blob, Path file) {
+    if (blob.size() > MAX_BLOB_SIZE) {
+      throw new BundleLoadException(
+          "the bundle of " + ref + " is too large: " + blob.size() + " bytes");
+    }
+    var uri = repositoryUri().resolve("blobs/" + blob.digest());
+    try {
+      var response = get(uri, "*/*", blob.size(), blobTimeout, file);
+      if (response.statusCode() != 200) {
+        throw failure("bundle " + blob.digest(), uri, response);
+      }
+      long size;
+      Digest digest;
+      try {
+        size = Files.size(file);
+        digest = Digest.of(blob.digest().algorithm(), file);
+      } catch (IOException e) {
+        throw new BundleLoadException("cannot read " + file + ": " + e.getMessage(), e);
+      }
+      if (size != blob.size()) {
+        throw new BundleLoadException(
+            "the bundle of "
+                + ref
+                + " ("
+                + blob.digest()
+                + ") has "
+                + size
+                + " bytes instead of "
+                + blob.size());
+      }
+      if (!digest.equals(blob.digest())) {
+        throw new BundleLoadException(
+            "the bundle of "
+                + ref
+                + " does not match its digest "
+                + blob.digest()
+                + " (it is "
+                + digest
+                + ")");
+      }
+    } catch (BundleLoadException e) {
+      try {
+        Files.deleteIfExists(file);
+      } catch (IOException ignored) {
+        // The error that matters is the download's.
+      }
+      throw e;
+    }
+  }
+
   private BundleLoadException failure(String what, URI uri, HttpResponse<byte[]> response) {
     var status = response.statusCode();
     var reason =
@@ -176,13 +238,17 @@ public class OciRegistryClient {
         "cannot pull the " + what + " of " + ref + ": " + reason + " (GET " + uri + ")");
   }
 
-  /** GET, answering one authentication challenge of the registry. */
-  private HttpResponse<byte[]> get(URI uri, String accept, long limit, Duration timeout) {
-    var response = exchange(uri, accept, limit, timeout, authorization);
+  /**
+   * GET, answering one authentication challenge of the registry. The body of a successful response
+   * goes to the file if there is one (the response then has an empty body), else in memory.
+   */
+  private HttpResponse<byte[]> get(
+      URI uri, String accept, long limit, Duration timeout, Path file) {
+    var response = exchange(uri, accept, limit, timeout, authorization, file);
     if (response.statusCode() == 401) {
       var challenges = AuthChallenge.parse(response.headers().allValues("WWW-Authenticate"));
       authorization = authenticate(challenges);
-      response = exchange(uri, accept, limit, timeout, authorization);
+      response = exchange(uri, accept, limit, timeout, authorization, file);
     }
     return response;
   }
@@ -244,7 +310,8 @@ public class OciRegistryClient {
             "application/json",
             MAX_TOKEN_SIZE,
             timeout,
-            credentials.map(RegistryCredentials::basicAuthorization).orElse(null));
+            credentials.map(RegistryCredentials::basicAuthorization).orElse(null),
+            null);
     if (response.statusCode() != 200) {
       throw failure("token", uri, response);
     }
@@ -305,7 +372,7 @@ public class OciRegistryClient {
 
   /** GET, following redirects; the Authorization header stays with the first origin. */
   private HttpResponse<byte[]> exchange(
-      URI uri, String accept, long limit, Duration timeout, String auth) {
+      URI uri, String accept, long limit, Duration timeout, String auth, Path file) {
     var current = uri;
     for (int redirects = 0; ; redirects += 1) {
       checkScheme(current);
@@ -313,7 +380,7 @@ public class OciRegistryClient {
       if (auth != null) {
         builder.header("Authorization", auth);
       }
-      var response = send(builder.build(), limit, timeout);
+      var response = send(builder.build(), limit, timeout, file);
       var status = response.statusCode();
       if (status != 301 && status != 302 && status != 303 && status != 307 && status != 308) {
         return response;
@@ -344,12 +411,15 @@ public class OciRegistryClient {
     }
   }
 
-  private HttpResponse<byte[]> send(HttpRequest request, long limit, Duration timeout) {
+  private HttpResponse<byte[]> send(HttpRequest request, long limit, Duration timeout, Path file) {
     LOGGER.debug("GET {}", request.uri());
     var future =
         http.sendAsync(
             request,
-            info -> new LimitedBody(info.statusCode() == 200 ? limit : MAX_ERROR_SIZE, info));
+            info ->
+                info.statusCode() == 200 && file != null
+                    ? new FileBody(limit, info, file)
+                    : new LimitedBody(info.statusCode() == 200 ? limit : MAX_ERROR_SIZE, info));
     try {
       return future.get(timeout.toMillis(), TimeUnit.MILLISECONDS);
     } catch (TimeoutException e) {
@@ -377,6 +447,113 @@ public class OciRegistryClient {
               : "";
       throw new BundleLoadException(
           "GET " + request.uri() + " for " + ref + " failed: " + message + hint, cause);
+    }
+  }
+
+  /**
+   * Writes the body of a successful response, of at most {@code limit} bytes, to a file (created or
+   * truncated), and fails beyond. The response's body is then empty.
+   */
+  private static final class FileBody implements HttpResponse.BodySubscriber<byte[]> {
+    private final long limit;
+    private final Path file;
+    private final CompletableFuture<byte[]> result = new CompletableFuture<>();
+    private FileChannel channel;
+    private long written;
+    private Flow.Subscription subscription;
+
+    FileBody(long limit, HttpResponse.ResponseInfo info, Path file) {
+      this.limit = limit;
+      this.file = file;
+      var length = info.headers().firstValueAsLong("Content-Length");
+      if (length.isPresent() && length.getAsLong() > limit) {
+        result.completeExceptionally(
+            new IOException(
+                "the response has " + length.getAsLong() + " bytes, more than " + limit));
+      }
+    }
+
+    @Override
+    public CompletionStage<byte[]> getBody() {
+      return result;
+    }
+
+    @Override
+    public void onSubscribe(Flow.Subscription subscription) {
+      this.subscription = subscription;
+      if (!result.isDone()) {
+        try {
+          channel =
+              FileChannel.open(
+                  file,
+                  StandardOpenOption.CREATE,
+                  StandardOpenOption.TRUNCATE_EXISTING,
+                  StandardOpenOption.WRITE);
+        } catch (IOException e) {
+          result.completeExceptionally(e);
+        }
+      }
+      if (result.isDone()) {
+        subscription.cancel();
+      } else {
+        subscription.request(Long.MAX_VALUE);
+      }
+    }
+
+    @Override
+    public void onNext(List<ByteBuffer> items) {
+      if (result.isDone()) {
+        return;
+      }
+      try {
+        for (var buffer : items) {
+          written += buffer.remaining();
+          if (written > limit) {
+            fail(new IOException("the response has more than " + limit + " bytes"));
+            return;
+          }
+          while (buffer.hasRemaining()) {
+            channel.write(buffer);
+          }
+        }
+      } catch (IOException e) {
+        fail(e);
+      }
+    }
+
+    private void fail(IOException e) {
+      subscription.cancel();
+      close();
+      result.completeExceptionally(e);
+    }
+
+    private void close() {
+      try {
+        if (channel != null) {
+          channel.close();
+        }
+      } catch (IOException ignored) {
+        // Reported by the download that failed, or by the checks of the file.
+      }
+    }
+
+    @Override
+    public void onError(Throwable throwable) {
+      close();
+      result.completeExceptionally(throwable);
+    }
+
+    @Override
+    public void onComplete() {
+      if (result.isDone()) {
+        return;
+      }
+      try {
+        channel.close();
+        result.complete(new byte[0]);
+      } catch (IOException e) {
+        result.completeExceptionally(e);
+      }
     }
   }
 

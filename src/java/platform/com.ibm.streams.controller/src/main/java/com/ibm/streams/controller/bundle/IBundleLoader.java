@@ -16,10 +16,25 @@
 
 package com.ibm.streams.controller.bundle;
 
+import com.ibm.streams.controller.bundle.oci.BundlePin;
 import com.ibm.streams.controller.crds.jobs.BundleSpec;
 import java.util.Optional;
 
 public interface IBundleLoader {
 
-  Optional<Bundle> load(BundleSpec bundleSpec, String namespace);
+  /**
+   * The bundle of a job. With a pin (a job from an OCI registry, once submitted), the pinned
+   * bundle, whatever the reference names now; without, what the spec names now, and for an OCI
+   * registry the pin of what was loaded ({@link Bundle#getPin()}).
+   */
+  Optional<Bundle> load(BundleSpec bundleSpec, String namespace, Optional<BundlePin> pin);
+
+  /**
+   * The pin of the bundle of a job from an OCI registry that was not pinned when it was submitted
+   * (an earlier controller submitted it): see {@link
+   * com.ibm.streams.controller.bundle.oci.OciBundleLoader#resolvePin}. Empty for other bundles.
+   */
+  default Optional<BundlePin> resolvePin(BundleSpec bundleSpec, String namespace) {
+    return Optional.empty();
+  }
 }

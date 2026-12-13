@@ -18,6 +18,7 @@ package com.ibm.streams.controller.utils;
 
 import com.ibm.streams.controller.bundle.Bundle;
 import com.ibm.streams.controller.bundle.IBundleLoader;
+import com.ibm.streams.controller.bundle.oci.OciBundleLoader;
 import com.ibm.streams.controller.instance.rest.ApiToken;
 import com.ibm.streams.controller.k8s.pods.pes.RelaunchBackoff;
 import java.util.Optional;
@@ -102,6 +103,15 @@ public abstract class CommonEnvironment {
    */
   public Optional<String> getApiSecret() {
     return getNonEmptyEnv(ApiToken.SECRET_ENV);
+  }
+
+  /*
+   * The OCI registries reached with plain HTTP (host[:port], comma-separated):
+   * STREAMS_INSECURE_REGISTRIES. The controller pulls bundles from them, and so do the init
+   * containers of the PE pods, which get the same value.
+   */
+  public Optional<String> getInsecureRegistries() {
+    return getNonEmptyEnv(OciBundleLoader.INSECURE_REGISTRIES_ENV);
   }
 
   /*

@@ -39,9 +39,10 @@ controller:
   # not allowed by the baseline and restricted Pod Security Standards.
   checkpointHostPath: ""
   dataHostPath: ""
-  # OCI registries that the controller pulls job bundles (spec.bundle.url
-  # oci://...) from over plain HTTP, as host[:port] exactly as in the URL,
-  # e.g. ["kind-registry:5000"]. Every other registry is reached with HTTPS.
+  # OCI registries that the controller, and the init containers of the PE
+  # pods, pull job bundles (spec.bundle.url oci://...) from over plain HTTP,
+  # as host[:port] exactly as in the URL, e.g. ["kind-registry:5000"]. Every
+  # other registry is reached with HTTPS.
   # Credentials and bundles cross the network unprotected: only for test
   # registries on a trusted network.
   insecureRegistries: []

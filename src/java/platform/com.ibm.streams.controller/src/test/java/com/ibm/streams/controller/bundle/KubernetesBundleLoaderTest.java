@@ -10,6 +10,7 @@ import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertThrows;
 import static org.junit.Assert.assertTrue;
 
+import com.ibm.streams.controller.bundle.oci.Digest;
 import com.ibm.streams.controller.bundle.oci.FakeRegistry;
 import com.ibm.streams.controller.bundle.oci.OciBundleLoader;
 import com.ibm.streams.controller.bundle.oci.OciManifest;
@@ -25,6 +26,7 @@ import java.nio.charset.StandardCharsets;
 import java.time.Duration;
 import java.util.Base64;
 import java.util.Map;
+import java.util.Optional;
 import java.util.Set;
 import org.junit.After;
 import org.junit.Before;
@@ -77,7 +79,10 @@ public class KubernetesBundleLoaderTest {
   @Test
   public void namedBundle() {
     registry.push("e2e/app", "1.0", SAB, OciManifest.SAB_MEDIA_TYPE);
-    var bundle = loader.load(spec("e2e.Main.sab", registry.url("e2e/app:1.0")), "streams").get();
+    var bundle =
+        loader
+            .load(spec("e2e.Main.sab", registry.url("e2e/app:1.0")), "streams", Optional.empty())
+            .get();
     assertEquals("e2e.Main.sab", bundle.getName());
     assertArrayEquals(SAB, bundle.getContent());
     assertArrayEquals(SAB, repository.bundles.get("e2e.Main.sab"));
@@ -87,13 +92,14 @@ public class KubernetesBundleLoaderTest {
   @Test
   public void bundleInRepository() {
     repository.bundles.put("e2e.Main.sab", SAB);
-    var bundle = loader.load(spec("e2e.Main.sab", null), "streams").get();
+    var bundle = loader.load(spec("e2e.Main.sab", null), "streams", Optional.empty()).get();
     assertEquals("e2e.Main.sab", bundle.getName());
     assertArrayEquals(SAB, bundle.getContent());
     assertEquals(0, repository.puts.get());
     var e =
         assertThrows(
-            BundleLoadException.class, () -> loader.load(spec("other.sab", null), "streams"));
+            BundleLoadException.class,
+            () -> loader.load(spec("other.sab", null), "streams", Optional.empty()));
     assertEquals(
         "the bundle other.sab is not in the bundle repository (Redis hash apps)", e.getMessage());
   }
@@ -104,9 +110,36 @@ public class KubernetesBundleLoaderTest {
     var spec = spec(null, registry.url("e2e/app:1.0"));
     var expected = OciReference.parse(spec.getUrl()).defaultBundleName();
     assertEquals(expected, spec.effectiveName());
-    var bundle = loader.load(spec, "streams").get();
+    var bundle = loader.load(spec, "streams", Optional.empty()).get();
     assertEquals(expected, bundle.getName());
     assertEquals(Set.of(expected), repository.bundles.keySet());
+  }
+
+  /*
+   * A pinned job: the pinned bundle, by digest, whatever its URL names now (another bundle, another
+   * repository); the pin of a job that has none.
+   */
+  @Test
+  public void pinnedBundle() {
+    registry.push("e2e/app", "1.0", SAB, OciManifest.SAB_MEDIA_TYPE);
+    var spec = spec(null, registry.url("e2e/app:1.0"));
+    var pin = loader.load(spec, "streams", Optional.empty()).get().getPin().orElseThrow();
+    assertEquals(Digest.sha256(SAB), pin.blob());
+    assertEquals(Optional.of(pin), loader.resolvePin(spec, "streams"));
+    var other = "PK\u0003\u0004 another bundle".getBytes(StandardCharsets.UTF_8);
+    registry.push("e2e/app", "1.0", other, OciManifest.SAB_MEDIA_TYPE);
+    repository.bundles.clear();
+    var bundle = loader.load(spec, "streams", Optional.of(pin)).get();
+    assertArrayEquals(SAB, bundle.getContent());
+    assertEquals(Optional.of(pin), bundle.getPin());
+    assertEquals(spec.effectiveName(), bundle.getName());
+    spec.setUrl(registry.url("e2e/other:2.0"));
+    assertArrayEquals(SAB, loader.load(spec, "streams", Optional.of(pin)).get().getContent());
+    assertTrue(repository.bundles.isEmpty());
+    /* No pin but for registries. */
+    assertEquals(Optional.empty(), loader.resolvePin(spec("a.sab", null), "streams"));
+    assertEquals(
+        Optional.empty(), loader.resolvePin(spec("a.sab", "https://api.github.com/x"), "streams"));
   }
 
   @Test
@@ -122,7 +155,9 @@ public class KubernetesBundleLoaderTest {
     var e =
         assertThrows(
             BundleLoadException.class,
-            () -> loader.load(spec("a.sab", "oci://registry.example.com/app"), "streams"));
+            () ->
+                loader.load(
+                    spec("a.sab", "oci://registry.example.com/app"), "streams", Optional.empty()));
     assertTrue(e.getMessage(), e.getMessage().startsWith("spec.bundle.url: no tag or digest"));
   }
 

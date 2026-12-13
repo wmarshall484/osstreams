@@ -73,4 +73,9 @@ public interface ICustomResourceCommons {
    */
   String STREAMS_PARALLEL_REGION_WIDTHS_ANNOTATION_KEY = GROUP("parallelRegionWidths");
   String STREAMS_PARALLEL_REGION_CHANGE_ANNOTATION_KEY = GROUP("parallelRegionWidthChange");
+  /*
+   * On a Job whose bundle comes from an OCI registry: what the bundle is pinned to (BundlePin, JSON),
+   * which every PE pod of the job pulls.
+   */
+  String STREAMS_BUNDLE_ANNOTATION_KEY = GROUP("bundle");
 }

@@ -16,6 +16,7 @@
 
 package com.ibm.streams.controller.instance.jobs;
 
+import static com.ibm.streams.controller.crds.ICustomResourceCommons.STREAMS_BUNDLE_ANNOTATION_KEY;
 import static com.ibm.streams.controller.crds.ICustomResourceCommons.STREAMS_CONTENT_ID_ANNOTATION_KEY;
 import static com.ibm.streams.controller.crds.ICustomResourceCommons.STREAMS_PARALLEL_REGION_CHANGE_ANNOTATION_KEY;
 import static com.ibm.streams.controller.crds.ICustomResourceCommons.STREAMS_PARALLEL_REGION_WIDTHS_ANNOTATION_KEY;
@@ -26,6 +27,8 @@ import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.core.type.TypeReference;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.ibm.streams.control.internal.server.consistent.ConsistentRegion;
+import com.ibm.streams.controller.bundle.oci.BundlePin;
+import com.ibm.streams.controller.bundle.oci.OciReference;
 import com.ibm.streams.controller.crds.cros.ConsistentRegionOperatorFactory;
 import com.ibm.streams.controller.crds.crs.ConsistentRegionFactory;
 import com.ibm.streams.controller.crds.exports.ExportFactory;
@@ -600,6 +603,12 @@ public class JobLauncher {
   private static Map<String, String> getGenerationAnnotations(
       JobModelContext context, String region, Map<String, BigInteger> priorWidths) {
     var annotations = new HashMap<String, String>();
+    /*
+     * The pin of a bundle from a registry: what every later load of the bundle, the controller's
+     * and the PE pods', uses. None for other bundles.
+     */
+    annotations.put(
+        STREAMS_BUNDLE_ANNOTATION_KEY, context.getBundlePin().map(BundlePin::toJson).orElse(null));
     annotations.put(
         STREAMS_PARALLEL_REGION_WIDTHS_ANNOTATION_KEY,
         toJson(new TreeMap<>(context.getParallelRegionWidths())));
@@ -740,7 +749,11 @@ public class JobLauncher {
     var jobName = job.getMetadata().getName();
     var jobNamespace = job.getMetadata().getNamespace();
     var jobSpec = job.getSpec();
-    var context = jobBridge.create(jobName, jobNamespace, jobSpec, jobId);
+    /*
+     * A new job is pinned to what its bundle's reference names now, whatever pin its annotations
+     * have (a job copied from another): getGenerationAnnotations records the pin.
+     */
+    var context = jobBridge.create(jobName, jobNamespace, jobSpec, jobId, Optional.empty());
     /*
      * The tags of its host pools become node labels in the affinity of its PE pods.
      */
@@ -823,7 +836,8 @@ public class JobLauncher {
             regionName,
             peIdToOperators,
             priorWidths,
-            currWidths);
+            currWidths,
+            getBundlePin(job));
     NodeAffinityMaker.validateTags(context.getHostPools());
     /*
      * We use the same job ID, but we insist that the job state is `Submitting` - if the job
@@ -867,6 +881,56 @@ public class JobLauncher {
   }
 
   /*
+   * What the job's bundle is pinned to, if it comes from a registry and the job was submitted by a
+   * controller that pins bundles: the annotation streams.ibm.com/bundle. An annotation that is not a
+   * valid pin is ignored (and replaced at the next load of the bundle).
+   */
+  public static Optional<BundlePin> getBundlePin(Job job) {
+    var annotations = job.getMetadata().getAnnotations();
+    var value = annotations == null ? null : annotations.get(STREAMS_BUNDLE_ANNOTATION_KEY);
+    if (value == null) {
+      return Optional.empty();
+    }
+    try {
+      return Optional.of(BundlePin.parse(value));
+    } catch (IllegalArgumentException e) {
+      LOGGER.warn(
+          "Job {}: annotation {} is not a bundle pin ({}): {}",
+          job.getMetadata().getName(),
+          STREAMS_BUNDLE_ANNOTATION_KEY,
+          e.getMessage(),
+          value);
+      return Optional.empty();
+    }
+  }
+
+  /*
+   * Pin the bundle of a running job from a registry that an earlier controller submitted without
+   * pinning it: to the bundle the bundle repository holds for it if the controller pulled it from
+   * the job's reference (what its PEs fetched), else to what the reference names in the registry
+   * now (IBundleLoader.resolvePin). From then on its PE pods pull that bundle by digest. Returns the
+   * pin recorded, if any.
+   *
+   * Throws if the bundle cannot be resolved: the job's PE pods then fetch the bundle from the
+   * repository, as before, until its next load (a width change) pins it.
+   */
+  public Optional<BundlePin> pinBundle(Job job) {
+    var bundle = job.getSpec().getBundle();
+    if (getBundlePin(job).isPresent() || bundle == null || !OciReference.isOci(bundle.getUrl())) {
+      return Optional.empty();
+    }
+    var pin = env.getBundleLoader().resolvePin(bundle, job.getMetadata().getNamespace());
+    pin.ifPresent(
+        p -> {
+          LOGGER.info("Job {}: bundle {}", job.getMetadata().getName(), p);
+          executor.execute(
+              EExecutionCommand.UPDATE_JOB,
+              () -> jobFactory.annotate(job, STREAMS_BUNDLE_ANNOTATION_KEY, p.toJson()));
+        });
+    return pin;
+  }
+
+  /*
    * Build the model of the job's generation again. The first generation is built from the job's
    * spec. A later one changed the width of a parallel region: it is built as the width change did,
    * from the widths of the generation before and of this one, and with the PE IDs of the generation
@@ -878,8 +942,9 @@ public class JobLauncher {
     var jobName = job.getMetadata().getName();
     var jobNamespace = job.getMetadata().getNamespace();
     var jobSpec = job.getSpec();
+    var pin = getBundlePin(job);
     if (jobSpec.getGenerationId().signum() == 0) {
-      return jobBridge.create(jobName, jobNamespace, jobSpec, jobSpec.getId());
+      return jobBridge.create(jobName, jobNamespace, jobSpec, jobSpec.getId(), pin);
     }
     var currWidths = getGenerationWidths(job);
     var change =
@@ -892,7 +957,14 @@ public class JobLauncher {
     var region = tree.path("region").asText();
     Map<String, BigInteger> priorWidths = MAPPER.convertValue(tree.path("priorWidths"), WIDTHS);
     return jobBridge.updateParallelWidth(
-        jobName, jobNamespace, jobSpec, region, peIdToOperators, priorWidths, currWidths.get());
+        jobName,
+        jobNamespace,
+        jobSpec,
+        region,
+        peIdToOperators,
+        priorWidths,
+        currWidths.get(),
+        pin);
   }
 
   /*
@@ -930,7 +1002,8 @@ public class JobLauncher {
         region != null ? region : currWidths.firstKey(),
         peIdToOperators,
         priorWidths,
-        currWidths);
+        currWidths,
+        getBundlePin(job));
   }
 
   /*
@@ -946,7 +1019,16 @@ public class JobLauncher {
     NodeAffinityMaker.validateTags(context.getHostPools());
     var stats = getStatistics(context);
     var target = job;
-    if (!toJson(stats).equals(toJson(job.getSpec().getStatistics()))) {
+    /*
+     * A job of an earlier controller is pinned by this load of its bundle.
+     */
+    var annotations = new HashMap<String, String>();
+    if (context.getBundlePin().isPresent() && !context.getBundlePin().equals(getBundlePin(job))) {
+      LOGGER.info("Job {}: bundle {}", jobName, context.getBundlePin().get());
+      annotations.put(STREAMS_BUNDLE_ANNOTATION_KEY, context.getBundlePin().get().toJson());
+    }
+    var statsChanged = !toJson(stats).equals(toJson(job.getSpec().getStatistics()));
+    if (statsChanged) {
       /*
        * The job state machine waits for the counts of the statistics.
        */
@@ -955,6 +1037,8 @@ public class JobLauncher {
           jobName,
           toJson(stats),
           toJson(job.getSpec().getStatistics()));
+    }
+    if (statsChanged || !annotations.isEmpty()) {
       jobFactory.updateJob(
           job,
           job.getSpec().getId(),
@@ -963,9 +1047,15 @@ public class JobLauncher {
           stats,
           context.getApplicationName(),
           context.getApplicationScope(),
-          Map.of());
+          annotations);
       target = ObjectUtils.deepCopy(job, Job.class).orElseThrow();
       target.getSpec().setStatistics(stats);
+      var targetAnnotations =
+          Optional.ofNullable(target.getMetadata().getAnnotations())
+              .map(a -> new HashMap<>(a))
+              .orElseGet(HashMap::new);
+      targetAnnotations.putAll(annotations);
+      target.getMetadata().setAnnotations(targetAnnotations);
     }
     transitionalContexts.put(jobName, context);
     appliedWidths.put(jobName, Map.copyOf(context.getParallelRegionWidths()));

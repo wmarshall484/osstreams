@@ -19,6 +19,7 @@ package com.ibm.streams.mock.instance;
 import static org.junit.Assert.assertNotNull;
 import static org.junit.Assert.fail;
 
+import com.ibm.streams.controller.bundle.IBundleLoader;
 import com.ibm.streams.controller.crds.cros.ConsistentRegionOperator;
 import com.ibm.streams.controller.crds.cros.ConsistentRegionOperatorList;
 import com.ibm.streams.controller.crds.crs.ConsistentRegion;
@@ -91,6 +92,7 @@ import java.io.IOException;
 import java.math.BigInteger;
 import java.time.Instant;
 import java.util.concurrent.TimeUnit;
+import java.util.function.Function;
 import org.apache.log4j.Level;
 import org.apache.log4j.LogManager;
 import org.microbean.kubernetes.controller.Controller;
@@ -153,6 +155,8 @@ public class MockResource extends MockResourceBase {
   private MockEnvironment env;
   private volatile String checkpointPath;
   private volatile RelaunchBackoff relaunchBackoff = RelaunchBackoff.DEFAULT;
+  /* The bundle loader of the controllers, given the controller's client: the mock one if null. */
+  private volatile Function<KubernetesClient, IBundleLoader> bundleLoader;
 
   public MockResource() {}
 
@@ -218,14 +222,17 @@ public class MockResource extends MockResourceBase {
      * Create the mock environment.
      */
     var cTime = Instant.now();
+    controllerClient = server.createClient();
     env = new MockEnvironment(APPS_PATH);
     env.setCheckpointPath(checkpointPath);
     env.setRelaunchBackoff(relaunchBackoff);
+    if (bundleLoader != null) {
+      env.setBundleLoader(bundleLoader.apply(controllerClient));
+    }
     /*
      * Create the instance.
      */
     this.executor = executor;
-    controllerClient = server.createClient();
     instance = new StreamsInstance(controllerClient, executor, KUBE_NAMESPACE, env, cTime);
     /*
      * Start the controllers. They may throw an exception.
@@ -294,6 +301,30 @@ public class MockResource extends MockResourceBase {
     if (env != null) {
       env.setCheckpointPath(path);
     }
+  }
+
+  /*
+   * The bundle loader of the controller that runs and of those that start later, made with the
+   * controller's client: the mock loader (the bundle's name gives its ADL) unless set.
+   */
+  public void setBundleLoader(Function<KubernetesClient, IBundleLoader> loader) {
+    bundleLoader = loader;
+    if (env != null && controllerClient != null) {
+      env.setBundleLoader(loader.apply(controllerClient));
+    }
+  }
+
+  /* STREAMS_INSECURE_REGISTRIES of the controller that runs. */
+  public void setInsecureRegistries(String registries) {
+    if (env != null) {
+      env.setInsecureRegistries(registries);
+    }
+  }
+
+  /* The client of the tests (not the controller's). */
+  public KubernetesClient getClient() {
+    assertNotNull(client);
+    return client;
   }
 
   /*

@@ -18,36 +18,58 @@
 
 set -xe
 
-# Fetch the SAB from the repository. redis-cli authenticates with the
-# password in REDISCLI_AUTH (from the repository's secret), which never
-# appears on a command line. It exits with 0 when Redis answers with an error
-# (NOAUTH, WRONGPASS...), and writes the error where the bundle would be.
-#
-REPOSITORY_URL=streams-api.${STREAMS_INSTANCE_ID}
-FETCHED=0
-
-for i in `seq 0 29`
-do
-    if redis-cli -h ${REPOSITORY_URL} --raw HGET apps ${STREAMS_SAB_NAME} > /tmp/${STREAMS_SAB_NAME}
-    then
-        FETCHED=1
-        break
-    fi
-    sleep 1
-done
-
-if [ ${FETCHED} = 0 ]
+if [ -n "${STREAMS_SAB_FILE:-}" ]
 then
-    echo "Cannot reach redis, aborting"
-    exit 1
+    # A job whose bundle comes from an OCI registry: the init container of
+    # the pod pulled the bundle the job is pinned to, by digest, and checked
+    # it against that digest. Neither the bundle repository nor its password
+    # is needed.
+    #
+    SAB=${STREAMS_SAB_FILE}
+    if [ ! -f "${SAB}" ]
+    then
+        echo "The bundle ${SAB} is missing: the init container did not pull it"
+        exit 1
+    fi
+else
+    # Fetch the SAB from the repository. redis-cli authenticates with the
+    # password in REDISCLI_AUTH (from the repository's secret), which never
+    # appears on a command line. It exits with 0 when Redis answers with an
+    # error (NOAUTH, WRONGPASS...), and writes the error where the bundle
+    # would be.
+    #
+    REPOSITORY_URL=streams-api.${STREAMS_INSTANCE_ID}
+    SAB=/tmp/${STREAMS_SAB_NAME}
+    FETCHED=0
+
+    for i in `seq 0 29`
+    do
+        if redis-cli -h ${REPOSITORY_URL} --raw HGET apps ${STREAMS_SAB_NAME} > ${SAB}
+        then
+            FETCHED=1
+            break
+        fi
+        sleep 1
+    done
+
+    if [ ${FETCHED} = 0 ]
+    then
+        echo "Cannot reach redis, aborting"
+        exit 1
+    fi
 fi
 
 # A bundle is a zip archive. Anything else is Redis's error, or the empty
 # line of a bundle that is not in the repository.
 #
-if [ "$(head -c 2 /tmp/${STREAMS_SAB_NAME})" != "PK" ]
+if [ "$(head -c 2 ${SAB})" != "PK" ]
 then
-    echo "Cannot fetch ${STREAMS_SAB_NAME} from the repository: $(head -n 1 /tmp/${STREAMS_SAB_NAME} | head -c 200)"
+    if [ -n "${STREAMS_SAB_FILE:-}" ]
+    then
+        echo "The bundle ${SAB} (${STREAMS_SAB_NAME}) is not a zip archive"
+    else
+        echo "Cannot fetch ${STREAMS_SAB_NAME} from the repository: $(head -n 1 ${SAB} | head -c 200)"
+    fi
     exit 1
 fi
 
@@ -65,9 +87,9 @@ unset REDISCLI_AUTH
 mkdir /tmp/assets && cd /tmp/assets
 if command -v unzip > /dev/null
 then
-    unzip -q /tmp/${STREAMS_SAB_NAME}
+    unzip -q ${SAB}
 else
-    ${JAVA_HOME}/bin/jar -xf /tmp/${STREAMS_SAB_NAME}
+    ${JAVA_HOME}/bin/jar -xf ${SAB}
 fi
 
 # Unpack the bundle

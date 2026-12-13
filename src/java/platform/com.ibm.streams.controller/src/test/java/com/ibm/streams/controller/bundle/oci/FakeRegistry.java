@@ -52,6 +52,8 @@ public class FakeRegistry implements AutoCloseable {
   public volatile boolean accessToken = false;
   /* Blobs are redirected to this base URL (another server) when set. */
   public volatile String blobRedirect;
+  /* Answers every request with 503 (an outage) when set. */
+  public volatile boolean down = false;
 
   public final AtomicInteger manifestRequests = new AtomicInteger();
   public final AtomicInteger blobRequests = new AtomicInteger();
@@ -213,6 +215,10 @@ public class FakeRegistry implements AutoCloseable {
   }
 
   private void registry(HttpExchange ex) throws IOException {
+    if (down) {
+      error(ex, 503, "UNAVAILABLE");
+      return;
+    }
     var path = ex.getRequestURI().getPath().substring("/v2/".length());
     var m = path.lastIndexOf("/manifests/");
     var b = path.lastIndexOf("/blobs/");
