@@ -959,6 +959,9 @@ and `restricted` forbid.
     are a SIGTERM), and only the PEs reach the store. Delete them with the
     claim, or by hand (`<domain>/<instance>/<job ID>` under the claim's
     root). A later job that gets the same job ID overwrites them.
+    For the same reason `ProcessingElement::isJobCancelling()` is always
+    false on Kubernetes: operators that clean up on job cancellation do
+    not.
   - The checkpoints of a claim are shared by the PEs of its jobs: PEs on
     several nodes need a `ReadWriteMany` claim. `hostPath` stores keep
     the checkpoints on one node.
