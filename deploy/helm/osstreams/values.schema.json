@@ -62,6 +62,13 @@
       "additionalProperties": false,
       "properties": {
         "image": { "$ref": "#/definitions/image" },
+        "auth": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "existingSecret": { "type": "string" }
+          }
+        },
         "resources": { "type": "object" },
         "securityContext": { "type": "object" },
         "persistence": {
