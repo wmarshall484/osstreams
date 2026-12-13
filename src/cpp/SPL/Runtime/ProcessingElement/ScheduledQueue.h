@@ -48,6 +48,15 @@ class ScheduledQueue
   private:
     class ScheduleThread;
 
+    // What remains to do after SPSCEnforcer::push.
+    enum PushResult
+    {
+        Pushed,     // nothing: the item is queued and no thread is idle, or the port's queue is
+                    // off and the item went to the operator directly
+        PushedIdle, // the item is queued and a scheduler thread is idle: wake it
+        Refused     // the producer lock is taken, the queue is full, or it is draining
+    };
+
   public:
     ScheduledQueue(uint32_t minThreads,
                    uint32_t maxThreads,
@@ -72,16 +81,18 @@ class ScheduledQueue
     {
         SPSCEnforcer* mq = _queues[data.port()->getQueueIndex()];
 
-        if (!mq->push(data)) {
-            reSchedule(mq, data);
-        }
-
-        // Wake a scheduler thread that found no work and sleeps (waitForWork). A relaxed load
-        // is enough: the push took and released the queue's producer lock, and a thread puts
-        // itself on the idle list before it examines the queue under the same lock, so either
-        // that thread saw this item or this load sees the thread on the list.
-        if (UNLIKELY(_idleCount.load(std::memory_order_relaxed) != 0)) {
-            wakeIdleThread();
+        // Wake a scheduler thread that found no work and sleeps (waitForWork) if the item went
+        // into the queue; not if the port was called directly (elasticity turned its queue off),
+        // which leaves no work for the threads. The push checks the idle list's size while it
+        // holds the producer lock (SPSCEnforcer::push).
+        PushResult result = mq->push(data, _idleCount);
+        if (UNLIKELY(result != Pushed)) {
+            if (result == Refused) {
+                result = reSchedule(mq, data);
+            }
+            if (result == PushedIdle) {
+                wakeIdleThread();
+            }
         }
     }
 
@@ -131,7 +142,8 @@ class ScheduledQueue
 
     class SPSCEnforcer;
 
-    void reSchedule(SPSCEnforcer* mq, ScheduledData& data)
+    // Returns how the item was finally pushed (Refused if the PE finished first).
+    PushResult reSchedule(SPSCEnforcer* mq, ScheduledData& data)
     {
         // We're blocked from proceeding because mq->queue is full. So we will loop on trying to
         // push into it, and in the body, we will try to get exclusive consume access to that very
@@ -142,7 +154,8 @@ class ScheduledQueue
         // Also note that even after we drain mq->queue, we have to check the result of pushing into
         // it. This is a multi-producer queue, so it's possible that the queue re-fills back up
         // after we partially drain it.
-        while (!mq->push(data) && !isFinished()) {
+        PushResult result;
+        while ((result = mq->push(data, _idleCount)) == Refused && !isFinished()) {
             if (mq->tryLockConsumer()) {
                 ProcessSignal* port = data.port();
                 if (port->shouldSkipScheduledPort() && port->tryDrain()) {
@@ -171,6 +184,7 @@ class ScheduledQueue
                 mq->unLockConsumer();
             }
         }
+        return result;
     }
 
     void execute(ScheduledData& schedData)
@@ -415,7 +429,10 @@ class ScheduledQueue
           , _consumerLocked(other._consumerLocked.load())
         {}
 
-        bool push(ScheduledData& data)
+        // A scheduler thread that found no work puts itself on the idle list (idleCount) before
+        // it examines the queue under the producer lock, so after taking the lock this push
+        // either sees the thread on the list or the thread sees the item.
+        PushResult push(ScheduledData& data, const std::atomic<uint32_t>& idleCount)
         {
             if (tryLockProducer()) {
                 ProcessSignal* port = data.port();
@@ -428,26 +445,26 @@ class ScheduledQueue
                             port->submit(actualData.getPunctuation());
                         }
                         unLockProducer();
-                        return true;
+                        return Pushed;
                     } else {
                         unLockProducer();
-                        return false;
+                        return Refused;
                     }
                 } else {
                     size_t queueLength;
                     if (_queue->full(&queueLength)) {
                         data.incrementWaitCounter();
                         unLockProducer();
-                        return false;
+                        return Refused;
                     }
                     _queue->rear().copy(data);
                     _queue->push_back();
                     data.incrementQueueCounter((int64_t)queueLength + 1);
                     unLockProducer();
-                    return true;
+                    return idleCount.load(std::memory_order_relaxed) != 0 ? PushedIdle : Pushed;
                 }
             }
-            return false;
+            return Refused;
         }
 
         bool front(ScheduledData& data)
