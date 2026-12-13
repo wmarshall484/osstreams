@@ -80,6 +80,18 @@ controller:
 repository:
   # Overrides of `image`; the image needs redis-server.
   image: {}
+  # Redis requires a password (requirepass) of every client: the controller,
+  # the processing elements, and redis-cli in the repository container (it
+  # finds the password in REDISCLI_AUTH, so `kubectl exec ... -c repository --
+  # redis-cli ...` needs no option). The password is the key `password` of a
+  # Secret: by default <fullname>-repository, which the chart creates with a
+  # random password on install and keeps on upgrade.
+  auth:
+    # Name of an existing Secret in the release namespace with the password
+    # under the key `password`, instead. Use one where the chart is rendered
+    # without access to the cluster (helm template, GitOps tools): there the
+    # chart cannot read the password back and would make a new one each time.
+    existingSecret: ""
   resources:
     requests:
       cpu: 50m
@@ -129,8 +141,8 @@ rbac:
   create: true
 
 # Restrict ingress to the controller pod (REST API and bundle repository) to
-# pods of the release namespace. Needs a network plugin that enforces
-# NetworkPolicy.
+# pods of the release namespace: the REST API has no authentication. Needs a
+# network plugin that enforces NetworkPolicy.
 networkPolicy:
   enabled: false
 

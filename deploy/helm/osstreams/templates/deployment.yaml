@@ -69,6 +69,15 @@ spec:
               value: {{ include "osstreams.image" (dict "root" . "override" .Values.processingElements.image) | quote }}
             - name: STREAMS_IMAGE_PULL_POLICY
               value: {{ .Values.processingElements.imagePullPolicy | quote }}
+            # The bundle repository's password: the controller's, and the
+            # secret that the PE pods get it from.
+            - name: STREAMS_REPOSITORY_SECRET
+              value: {{ include "osstreams.repositorySecretName" . | quote }}
+            - name: STREAMS_REPOSITORY_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: {{ include "osstreams.repositorySecretName" . }}
+                  key: password
             {{- with .Values.controller.checkpointHostPath }}
             - name: STREAMS_CHECKPOINT_PATH
               value: {{ . | quote }}
@@ -119,8 +128,24 @@ spec:
         - name: repository
           image: {{ include "osstreams.image" (dict "root" . "override" .Values.repository.image) | quote }}
           imagePullPolicy: {{ include "osstreams.pullPolicy" (dict "root" . "override" .Values.repository.image) }}
+          # redis-server gets its password (requirepass) on its standard
+          # input, as configuration, never on a command line; hex escapes
+          # keep every byte of it. The other options follow "-".
           command:
+            - sh
+            - -c
+            - |
+              set -eu
+              hex=$(printf '%s' "$REDISCLI_AUTH" | od -An -v -tx1 | tr -d ' \n' | sed 's/../\\x&/g')
+              if [ -z "$hex" ]; then
+                echo "the bundle repository has no password" >&2
+                exit 1
+              fi
+              exec redis-server - "$@" <<EOF
+              requirepass "$hex"
+              EOF
             - redis-server
+          args:
             - --port
             - "6379"
             - --protected-mode
@@ -131,6 +156,14 @@ spec:
             - ""
             - --appendonly
             - {{ ternary "yes" "no" .Values.repository.persistence.enabled | quote }}
+          env:
+            # The password, for redis-server and for every redis-cli in this
+            # container: the probe's, and those of `kubectl exec`.
+            - name: REDISCLI_AUTH
+              valueFrom:
+                secretKeyRef:
+                  name: {{ include "osstreams.repositorySecretName" . }}
+                  key: password
           ports:
             - name: redis
               containerPort: 6379

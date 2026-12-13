@@ -7,6 +7,11 @@
 # pass tuples to each other. Then deletes the job and checks that the
 # controller removes its pods. On failure it prints and saves diagnostics.
 #
+# The bundle repository wants a password: a pod of the namespace without it
+# must be refused (NOAUTH), an upgrade of the release must keep it, and it
+# must appear in no pod spec, job, event or log. The controller must not log
+# a "Jedis connection exception" (it waits for the repository at start).
+#
 # Usage: tests/e2e/kind.sh
 #
 # Needs docker, kind, kubectl and helm on PATH (or KIND, KUBECTL, HELM), the
@@ -219,6 +224,19 @@ install_chart() {
   log "Loading $RUNTIME_IMAGE into the cluster"
   "$KIND" load docker-image "$RUNTIME_IMAGE" --name "$CLUSTER"
 
+  log "Installing the chart in namespace $NAMESPACE"
+  k create namespace "$NAMESPACE" --dry-run=client -o yaml | k apply -f -
+  if [ -n "$POD_SECURITY" ]; then
+    k label namespace "$NAMESPACE" --overwrite \
+      "pod-security.kubernetes.io/enforce=$POD_SECURITY" \
+      "pod-security.kubernetes.io/warn=$POD_SECURITY"
+  fi
+  helm_upgrade
+  kn get all
+}
+
+# helm upgrade --install of the release, with the runtime image and CHART_SET.
+helm_upgrade() {
   # registry/repository:tag
   local ref=$RUNTIME_IMAGE registry repository tag
   tag=${ref##*:}
@@ -232,13 +250,6 @@ install_chart() {
     extra+=(--set "$kv")
   done
 
-  log "Installing the chart in namespace $NAMESPACE"
-  k create namespace "$NAMESPACE" --dry-run=client -o yaml | k apply -f -
-  if [ -n "$POD_SECURITY" ]; then
-    k label namespace "$NAMESPACE" --overwrite \
-      "pod-security.kubernetes.io/enforce=$POD_SECURITY" \
-      "pod-security.kubernetes.io/warn=$POD_SECURITY"
-  fi
   "$HELM" --kube-context "kind-$CLUSTER" upgrade --install "$RELEASE" \
     "$ROOT/deploy/helm/osstreams" --namespace "$NAMESPACE" \
     --set image.registry="$registry" \
@@ -247,15 +258,130 @@ install_chart() {
     --set controller.logLevel=DEBUG \
     "${extra[@]}" \
     --wait --timeout "${TIMEOUT}s"
-  kn get all
 }
 
+# The redis-cli of the repository container has the password (REDISCLI_AUTH).
 upload_bundle() {
   log "Uploading $(basename "$SAB") ($(stat -c %s "$SAB") bytes) to the bundle repository as $SAB_NAME"
   kn exec -i "deployment/$RELEASE" -c repository -- redis-cli -x HSET apps "$SAB_NAME" < "$SAB"
   local stored
   stored=$(kn exec "deployment/$RELEASE" -c repository -- redis-cli HSTRLEN apps "$SAB_NAME")
   [ "$stored" = "$(stat -c %s "$SAB")" ] || fail "repository holds $stored bytes of $SAB_NAME"
+}
+
+# The secret of the bundle repository's password, as the controller has it.
+repository_secret() {
+  kn get deployment "$RELEASE" \
+    -o jsonpath='{.spec.template.spec.containers[?(@.name=="controller")].env[?(@.name=="STREAMS_REPOSITORY_SECRET")].value}'
+}
+
+# The password, base64-encoded as in the secret.
+repository_password_base64() {
+  kn get secret "$(repository_secret)" -o jsonpath='{.data.password}'
+}
+
+pod_completed() {
+  case "$(kn get pod "$1" -o jsonpath='{.status.phase}')" in
+    Succeeded | Failed) return 0 ;;
+    *) return 1 ;;
+  esac
+}
+
+# A pod of the namespace without the password (redis-cli without
+# REDISCLI_AUTH sends no AUTH) must be refused every command, and must not
+# have stored anything.
+check_repository_auth() {
+  local pod=e2e-repository-noauth host=streams-api.$NAMESPACE out refused
+  log "Checking that the bundle repository refuses a client without the password"
+  kn delete pod "$pod" --ignore-not-found --wait=true > /dev/null
+  kn apply -f - << YAML
+apiVersion: v1
+kind: Pod
+metadata:
+  name: $pod
+spec:
+  restartPolicy: Never
+  automountServiceAccountToken: false
+  securityContext:
+    runAsNonRoot: true
+    runAsUser: 2098
+    runAsGroup: 2015
+    seccompProfile:
+      type: RuntimeDefault
+  containers:
+    - name: redis-cli
+      image: $RUNTIME_IMAGE
+      imagePullPolicy: IfNotPresent
+      command:
+        - sh
+        - -c
+        - |
+          echo "PING: \$(redis-cli -h $host PING 2>&1)"
+          echo "HGET: \$(redis-cli -h $host HGET apps $SAB_NAME 2>&1 | head -c 100)"
+          echo "HSET: \$(redis-cli -h $host HSET apps e2e-intruder.sab x 2>&1)"
+      securityContext:
+        allowPrivilegeEscalation: false
+        capabilities:
+          drop: ["ALL"]
+YAML
+  wait_for "pod $pod to complete" "$TIMEOUT" pod_completed "$pod"
+  out=$(kn logs "$pod")
+  echo "$out"
+  kn delete pod "$pod" --wait=false > /dev/null
+  refused=$(grep -c ': NOAUTH Authentication required' <<< "$out" || true)
+  [ "$refused" -eq 3 ] || fail "the bundle repository answered a client without the password"
+  [ "$(kn exec "deployment/$RELEASE" -c repository -- redis-cli HEXISTS apps e2e-intruder.sab)" = 0 ] \
+    || fail "a client without the password stored a bundle"
+}
+
+# An upgrade of the release keeps the password, and so the controller pod.
+check_upgrade_keeps_password() {
+  local before after uid
+  log "Upgrading the release: the bundle repository's password must stay"
+  before=$(repository_password_base64)
+  uid=$(kn get pods -l app.kubernetes.io/component=controller -o jsonpath='{.items[0].metadata.uid}')
+  helm_upgrade
+  after=$(repository_password_base64)
+  [ -n "$before" ] && [ "$before" = "$after" ] || fail "helm upgrade changed the bundle repository's password"
+  [ "$(kn get pods -l app.kubernetes.io/component=controller -o jsonpath='{.items[0].metadata.uid}')" = "$uid" ] \
+    || fail "helm upgrade replaced the controller pod"
+  echo "password in secret $(repository_secret) unchanged, controller pod $uid kept"
+}
+
+# The PE pods get the password from the repository's secret, and the password
+# appears in no resource of the namespace (but its secret) and in no log.
+check_password_hidden() {
+  local secret encoded password refs pod c found
+  log "Checking that the bundle repository's password does not leak"
+  secret=$(repository_secret)
+  encoded=$(repository_password_base64)
+  password=$(base64 -d <<< "$encoded")
+  [ -n "$password" ] || fail "no password in secret $secret"
+  refs=$(kn get pods -l "$PE_SELECTOR" \
+    -o jsonpath='{range .items[*]}{.spec.containers[0].env[?(@.name=="REDISCLI_AUTH")].valueFrom.secretKeyRef.name}{"\n"}{end}' \
+    | sort -u)
+  [ "$refs" = "$secret" ] || fail "the PE pods do not get REDISCLI_AUTH from secret $secret: $refs"
+  found=$({
+    kn get deployments,replicasets,pods,services,configmaps,events,streamsjobs,streamspes,streamshostpools,streamsprs -o yaml
+    for pod in $(kn get pods -o name); do
+      for c in $(kn get "$pod" -o jsonpath='{.spec.containers[*].name}'); do
+        kn logs "$pod" -c "$c" --tail=-1 2>&1 || true
+      done
+    done
+  } | grep -cF -e "$password" -e "$encoded" || true)
+  [ "$found" -eq 0 ] || fail "the bundle repository's password appears in $found lines of resources or logs"
+  echo "PE pods get REDISCLI_AUTH from secret $secret; the password is in no resource or log"
+}
+
+# The controller waited for the bundle repository when it started instead of
+# failing to connect to it.
+check_controller_log() {
+  local logs n
+  logs=$(kn logs "deployment/$RELEASE" -c controller --tail=-1 2>&1) || fail "cannot read the controller log"
+  grep -E "The bundle repository .* (answers|does not answer)" <<< "$logs" || true
+  n=$(grep -c "Jedis connection exception" <<< "$logs" || true)
+  grep -m 5 "Jedis connection exception" <<< "$logs" || true
+  [ "$n" -eq 0 ] || fail "$n lines of the controller log mention a Jedis connection exception"
 }
 
 job_submitted() {
@@ -313,6 +439,7 @@ run_job() {
   processed=$(pe_metric_sum pe_input_n_tuples_processed)
   echo "PE metrics: pe_output_n_tuples_submitted=$submitted pe_input_n_tuples_processed=$processed"
   [ "$processed" -gt 0 ] || fail "no tuple crossed from one PE to the other (pe_input_n_tuples_processed=0)"
+  check_password_hidden
   # Keep the evidence.
   mkdir -p "$ARTIFACTS"
   kn logs -l "$PE_SELECTOR" -c pe --tail=-1 --prefix > "$ARTIFACTS/pe-logs.txt" 2>&1 || true
@@ -335,7 +462,10 @@ main() {
   create_cluster
   install_chart
   upload_bundle
+  check_repository_auth
+  check_upgrade_keeps_password
   run_job
+  check_controller_log
   if [ "$KEEP" != 1 ]; then
     log "Uninstalling the chart"
     "$HELM" --kube-context "kind-$CLUSTER" uninstall "$RELEASE" --namespace "$NAMESPACE" --wait
