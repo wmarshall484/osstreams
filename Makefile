@@ -108,7 +108,7 @@ in_builder = docker run --rm $(DOCKER_TTY) \
 	$(BUILDER_IMAGE) $(BUILDER_ENTRY) $(call shell_quote,$(1))
 
 BUILDER_TARGETS := platform platform-test runtime runtime-doc runtime-test format lint \
-	python-toolkit python-test messages-test
+	python-toolkit python-test messages-test threading-test
 # Targets that run in FUZZ_IMAGE instead of BUILDER_IMAGE.
 FUZZ_TARGETS_IN_IMAGE := fuzz-build fuzz-run
 
@@ -195,6 +195,11 @@ python-test:
 
 messages-test:
 	@STREAMS_INSTALL=$(shell tools/build-info --installdir) tests/toolkits/messageset/test.sh
+
+# End-to-end test of the threading models: compile tests/runtime/threading with sc and
+# run each application standalone (LOOP=n repeats the runs).
+threading-test:
+	@STREAMS_INSTALL=$(shell tools/build-info --installdir) tests/runtime/threading/test.sh
 
 # libFuzzer builds of the fuzz targets, against the runtime built by
 # `make runtime` (docs/modernization/FUZZING.md).

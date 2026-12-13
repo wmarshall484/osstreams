@@ -219,6 +219,16 @@ jobs:
         timeout-minutes: 10
         run: make messages-test 2>&1 | tee "$LOG_DIR/messages-test.log"
 
+      # Threading models end to end (tests/runtime/threading): bursts of tuples
+      # with idle gaps through dynamic threading (fixed and elastic) and
+      # threaded ports; every tuple must arrive once and in order, and the
+      # dynamic model's idle threads must wake for new work.
+      - name: Test threading models
+        id: threading-test
+        if: ${{ !cancelled() && steps.runtime.outcome == 'success' }}
+        timeout-minutes: 15
+        run: make threading-test 2>&1 | tee "$LOG_DIR/threading-test.log"
+
       # Python applications (contrib/streamsx.topology): build the toolkit
       # into the install tree, compile samples/pipeline.py into a bundle and
       # run it standalone, checking what its sink prints.
@@ -271,6 +281,10 @@ jobs:
             grep -h -E '^(=== PASS|FAIL)' "$LOG_DIR/messages-test.log" 2> /dev/null \
               || echo "not run"
             echo
+            echo "### Threading models"
+            grep -h -E '^(=== |FAIL|[a-z]+ run [0-9]+:)' "$LOG_DIR/threading-test.log" 2> /dev/null \
+              || echo "not run"
+            echo
             echo "### Python application (standalone)"
             grep -h -E '^(=== PASS|FAIL)' "$LOG_DIR/python-test.log" 2> /dev/null \
               || echo "not run"
@@ -291,6 +305,7 @@ jobs:
             build/python/standalone/*.log
             build/python/standalone/*.txt
             build/messageset/index.log
+            build/threading-test/*.log
             build/targets/*/surefire-reports/
             build/objects/Testing/Temporary/
             build/objects/CMakeFiles/CMakeOutput.log

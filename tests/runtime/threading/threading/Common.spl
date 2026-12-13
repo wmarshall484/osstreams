@@ -1,0 +1,133 @@
+// SPDX-License-Identifier: Apache-2.0
+//
+// End-to-end test of the threading models: a source sends bursts of tuples with idle
+// gaps of 0.2, 2 and 20 ms between them, through a Functor and a Filter, to a sink that
+// checks that every tuple arrives, in order, and measures how long the first tuple of
+// each burst took (the threads that run the pipeline were idle before it). See test.sh.
+
+namespace threading;
+
+type SeqT = tuple<int64 seq, int64 burst, boolean first, int64 sentNs, float64 val, int32 flag>;
+
+stateful int64 nowNs() {
+    timestamp t = getTimestamp();
+    return getSeconds(t) * 1000000000l + (int64)getNanoseconds(t);
+}
+
+// The number of tuples in a burst: 1 to $maxBurst.
+int64 burstSize(int64 burst, int64 maxBurst) {
+    return 1l + (burst * 7919l) % maxBurst;
+}
+
+// The Filter drops every fifth tuple, except the first of a burst.
+boolean dropped(int64 seq, boolean first) {
+    return seq % 5l == 3l && !first;
+}
+
+public composite BurstSource(output Out) {
+    param
+        expression<int64> $bursts;
+        expression<int64> $maxBurst;
+        // Multiplies the gaps; and the source idles this long after the last burst (both
+        // for measuring the CPU time of idle threads).
+        expression<float64> $gapScale : (float64)getSubmissionTimeValue("gapScale", "1");
+        expression<float64> $idleSeconds : (float64)getSubmissionTimeValue("idleSeconds", "0");
+    graph
+        stream<SeqT> Out = Custom() {
+            logic
+                onProcess : {
+                    list<float64> gaps = [0.0002, 0.002, 0.02];
+                    mutable int64 seq = 0l;
+                    mutable int64 b = 0l;
+                    while (b < $bursts) {
+                        int64 size = burstSize(b, $maxBurst);
+                        mutable int64 i = 0l;
+                        while (i < size) {
+                            submit({seq = seq, burst = b, first = i == 0l, sentNs = nowNs(),
+                                    val = (float64)seq, flag = 0}, Out);
+                            seq++;
+                            i++;
+                        }
+                        block(gaps[(int32)(b % 3l)] * $gapScale);
+                        b++;
+                    }
+                    if ($idleSeconds > 0.0) {
+                        block($idleSeconds);
+                    }
+                }
+        }
+}
+
+public composite CheckSink(input In) {
+    param
+        expression<rstring> $name;
+        expression<int64> $bursts;
+        expression<int64> $maxBurst;
+    graph
+        () as Check = Custom(In) {
+            logic
+                state : {
+                    mutable int64 last = -1l;
+                    mutable int64 received = 0l;
+                    mutable int64 outOfOrder = 0l;
+                    mutable int64 wrong = 0l;
+                    mutable list<int64> firstNs;
+                }
+                onTuple In : {
+                    if (seq <= last) {
+                        outOfOrder++;
+                    }
+                    if (dropped(seq, first) || val != (float64)seq * 1.5 + 1.0) {
+                        wrong++;
+                    }
+                    last = seq;
+                    received++;
+                    if (first) {
+                        appendM(firstNs, nowNs() - sentNs);
+                    }
+                }
+                onPunct In : {
+                    if (currentPunct() == Sys.FinalMarker) {
+                        mutable int64 expected = 0l;
+                        mutable int64 s = 0l;
+                        mutable int64 b = 0l;
+                        while (b < $bursts) {
+                            int64 n = burstSize(b, $maxBurst);
+                            mutable int64 i = 0l;
+                            while (i < n) {
+                                if (!dropped(s, i == 0l)) {
+                                    expected++;
+                                }
+                                s++;
+                                i++;
+                            }
+                            b++;
+                        }
+                        mutable list<int64> lat = sort(firstNs);
+                        if (size(lat) == 0) {
+                            appendM(lat, -1l);
+                        }
+                        int32 n = size(lat);
+                        printStringLn("THREADING-TEST " + $name + " received=" + (rstring)received
+                                      + " expected=" + (rstring)expected
+                                      + " outOfOrder=" + (rstring)outOfOrder
+                                      + " wrong=" + (rstring)wrong
+                                      + " bursts=" + (rstring)n
+                                      + " firstLatencyUs.p50=" + (rstring)(lat[n / 2] / 1000l)
+                                      + " p90=" + (rstring)(lat[(n * 9) / 10] / 1000l)
+                                      + " max=" + (rstring)(lat[n - 1] / 1000l));
+                    }
+                }
+        }
+}
+
+public composite Pipeline(input In; output Kept) {
+    graph
+        stream<SeqT> Mapped = Functor(In) {
+            output Mapped : val = In.val * 1.5 + 1.0,
+                            flag = dropped(In.seq, In.first) ? 3 : 0;
+        }
+        stream<SeqT> Kept = Filter(Mapped) {
+            param filter : flag != 3;
+        }
+}

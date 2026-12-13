@@ -48,6 +48,15 @@ class ScheduledQueue
   private:
     class ScheduleThread;
 
+    // What remains to do after SPSCEnforcer::push.
+    enum PushResult
+    {
+        Pushed,     // nothing: the item is queued and no thread is idle, or the port's queue is
+                    // off and the item went to the operator directly
+        PushedIdle, // the item is queued and a scheduler thread is idle: wake it
+        Refused     // the producer lock is taken, the queue is full, or it is draining
+    };
+
   public:
     ScheduledQueue(uint32_t minThreads,
                    uint32_t maxThreads,
@@ -72,8 +81,18 @@ class ScheduledQueue
     {
         SPSCEnforcer* mq = _queues[data.port()->getQueueIndex()];
 
-        if (!mq->push(data)) {
-            reSchedule(mq, data);
+        // Wake a scheduler thread that found no work and sleeps (waitForWork) if the item went
+        // into the queue; not if the port was called directly (elasticity turned its queue off),
+        // which leaves no work for the threads. The push checks the idle list's size while it
+        // holds the producer lock (SPSCEnforcer::push).
+        PushResult result = mq->push(data, _idleCount);
+        if (UNLIKELY(result != Pushed)) {
+            if (result == Refused) {
+                result = reSchedule(mq, data);
+            }
+            if (result == PushedIdle) {
+                wakeIdleThread();
+            }
         }
     }
 
@@ -91,6 +110,10 @@ class ScheduledQueue
   private:
     void createNewThread();
     void createNewThreads(uint32_t toCreate);
+    void waitForWork();
+    bool queuesMayHaveWork();
+    __attribute__((noinline)) void wakeIdleThread();
+    void wakeAllIdleThreads();
     void suspendThreads(uint32_t toSuspend);
     void wakeupThreads(uint32_t toWakeup);
     void increaseMinThreads(uint32_t newMin);
@@ -119,7 +142,8 @@ class ScheduledQueue
 
     class SPSCEnforcer;
 
-    void reSchedule(SPSCEnforcer* mq, ScheduledData& data)
+    // Returns how the item was finally pushed (Refused if the PE finished first).
+    PushResult reSchedule(SPSCEnforcer* mq, ScheduledData& data)
     {
         // We're blocked from proceeding because mq->queue is full. So we will loop on trying to
         // push into it, and in the body, we will try to get exclusive consume access to that very
@@ -130,7 +154,8 @@ class ScheduledQueue
         // Also note that even after we drain mq->queue, we have to check the result of pushing into
         // it. This is a multi-producer queue, so it's possible that the queue re-fills back up
         // after we partially drain it.
-        while (!mq->push(data) && !isFinished()) {
+        PushResult result;
+        while ((result = mq->push(data, _idleCount)) == Refused && !isFinished()) {
             if (mq->tryLockConsumer()) {
                 ProcessSignal* port = data.port();
                 if (port->shouldSkipScheduledPort() && port->tryDrain()) {
@@ -159,6 +184,7 @@ class ScheduledQueue
                 mq->unLockConsumer();
             }
         }
+        return result;
     }
 
     void execute(ScheduledData& schedData)
@@ -255,9 +281,14 @@ class ScheduledQueue
                 return true;
             }
 
-            _thisThread->block(nsDelay);
-            if (nsDelay < 100 * ONE_MILLISECOND) {
+            // Short sleeps first, growing tenfold: work that arrives meanwhile waits for the
+            // thread and is then run in a batch, and producers pay nothing. Then a sleep that
+            // the next push ends.
+            if (nsDelay < WAKEABLE_SLEEP) {
+                _thisThread->waitForWork(nsDelay);
                 nsDelay *= 10;
+            } else {
+                waitForWork();
             }
         }
 
@@ -343,7 +374,8 @@ class ScheduledQueue
         ~ScheduleThread();
         void* run(void* threadArgs);
         void suspend();
-        void block(long nsDelay);
+        void waitForWork(long nsTimeout);
+        void notifyWork();
         void notifySuspended();
         void notifyWakeup();
         void notifyShutdown();
@@ -364,9 +396,10 @@ class ScheduledQueue
         void resetActive() { _active.store(false, std::memory_order_release); }
 
       private:
-        // for graceful thread suspension
+        // for graceful thread suspension, and for waiting for work
         Distillery::Mutex _mutex;
         Distillery::CV _cv;
+        bool _workNotified; // guarded by _mutex
 
         // for lock-free notifications
         std::atomic<bool> _suspended;
@@ -396,7 +429,10 @@ class ScheduledQueue
           , _consumerLocked(other._consumerLocked.load())
         {}
 
-        bool push(ScheduledData& data)
+        // A scheduler thread that found no work puts itself on the idle list (idleCount) before
+        // it examines the queue under the producer lock, so after taking the lock this push
+        // either sees the thread on the list or the thread sees the item.
+        PushResult push(ScheduledData& data, const std::atomic<uint32_t>& idleCount)
         {
             if (tryLockProducer()) {
                 ProcessSignal* port = data.port();
@@ -409,26 +445,26 @@ class ScheduledQueue
                             port->submit(actualData.getPunctuation());
                         }
                         unLockProducer();
-                        return true;
+                        return Pushed;
                     } else {
                         unLockProducer();
-                        return false;
+                        return Refused;
                     }
                 } else {
                     size_t queueLength;
                     if (_queue->full(&queueLength)) {
                         data.incrementWaitCounter();
                         unLockProducer();
-                        return false;
+                        return Refused;
                     }
                     _queue->rear().copy(data);
                     _queue->push_back();
                     data.incrementQueueCounter((int64_t)queueLength + 1);
                     unLockProducer();
-                    return true;
+                    return idleCount.load(std::memory_order_relaxed) != 0 ? PushedIdle : Pushed;
                 }
             }
-            return false;
+            return Refused;
         }
 
         bool front(ScheduledData& data)
@@ -460,6 +496,16 @@ class ScheduledQueue
 
         void unLockProducer() { _producerLocked.store(false, std::memory_order_release); }
 
+        bool isProducerLocked() const { return _producerLocked.load(std::memory_order_relaxed); }
+
+        // True if the queue holds items and no thread holds its consumer lock (a thread that
+        // holds it looks at the queue again before it goes idle). Call with the producer lock.
+        bool hasUnclaimedWork()
+        {
+            assert(_producerLocked == true);
+            return !_queue->empty() && !_consumerLocked.load(std::memory_order_acquire);
+        }
+
         // We can't make this the destructor because we copy these objects into vectors
         void freeQueue() { delete _queue; }
 
@@ -470,6 +516,7 @@ class ScheduledQueue
     };
 
     std::vector<SPSCEnforcer*> _queues;
+    std::vector<ProcessSignal*> _queuePorts; // the port of each queue, same index as _queues
     boost::lockfree::queue<ProcessSignal*, boost::lockfree::fixed_sized<true>>* _freePorts;
     std::vector<ProcessSignal*> _startupFreePorts;
     std::vector<ScheduleThread*> _threads;
@@ -487,6 +534,12 @@ class ScheduledQueue
     Distillery::CV _cv;
     Distillery::Mutex _cvMutex;
 
+    // Scheduler threads that found no work and wait for a producer to wake them (waitForWork),
+    // most recently idle last. _idleCount is the size of _idleThreads, for the producers' check.
+    Distillery::Mutex _idleMutex;
+    std::vector<ScheduleThread*> _idleThreads; // guarded by _idleMutex
+    std::atomic<uint32_t> _idleCount;
+
     volatile size_t _portsClosed; // only accessed when _cvMutex is acquired
     uint32_t _allInputPorts;
     std::atomic<bool> _globalIsShutdown;
@@ -495,6 +548,8 @@ class ScheduledQueue
     double _prevThroughput;
 
     static const long ONE_MILLISECOND;
+    static const long IDLE_TIMEOUT;
+    static const long WAKEABLE_SLEEP;
     static const uint32_t queueSize;
 
     // for adjusting scheduler queues

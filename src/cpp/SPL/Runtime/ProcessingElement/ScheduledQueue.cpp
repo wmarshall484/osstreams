@@ -18,11 +18,19 @@
 #include <SPL/Runtime/ProcessingElement/PEImpl.h>
 #include <SPL/Runtime/ProcessingElement/ScheduledQueue.h>
 
+#include <algorithm>
 #include <time.h>
 
 using namespace SPL;
 
 const long ScheduledQueue::ONE_MILLISECOND = 1000000;
+// An idle scheduler thread is woken by new work (push), and also at least this often, so
+// that it notices a suspension request and counts as runnable for thread elasticity
+// (someThreadsRunnable).
+const long ScheduledQueue::IDLE_TIMEOUT = 100 * ScheduledQueue::ONE_MILLISECOND;
+// A scheduler thread that found no work sleeps for 1 ns, 10 ns, ..., 100 us, as it always did;
+// from here on its sleep ends with the next push (waitForWork).
+const long ScheduledQueue::WAKEABLE_SLEEP = ScheduledQueue::ONE_MILLISECOND;
 const uint32_t ScheduledQueue::queueSize = 1000;
 const int64_t ADAPT_PERIOD = 10;
 const double THRESHOLD = 0.05;
@@ -36,7 +44,9 @@ ScheduledQueue::ScheduleThread::ScheduleThread()
   , _shutdown(false)
   , _allPortsClosed(false)
   , _active(false)
-{}
+{
+    _workNotified = false;
+}
 ScheduledQueue::ScheduleThread::~ScheduleThread() {}
 
 void* ScheduledQueue::ScheduleThread::run(void* threadArgs)
@@ -80,13 +90,23 @@ void ScheduledQueue::ScheduleThread::suspend()
     APPTRC(L_DEBUG, "Dynamic thread waking up", SPL_PE_DBG);
 }
 
-void ScheduledQueue::ScheduleThread::block(long ns)
+void ScheduledQueue::ScheduleThread::waitForWork(long ns)
 {
     Distillery::AutoMutex am(_mutex);
-    timespec delay;
-    delay.tv_sec = 0;
-    delay.tv_nsec = ns;
-    _cv.waitFor(_mutex, delay);
+    if (!_workNotified && !_shutdown && !_allPortsClosed && !_suspended) {
+        timespec delay;
+        delay.tv_sec = ns / 1000000000;
+        delay.tv_nsec = ns % 1000000000;
+        _cv.waitFor(_mutex, delay);
+    }
+    _workNotified = false;
+}
+
+void ScheduledQueue::ScheduleThread::notifyWork()
+{
+    Distillery::AutoMutex am(_mutex);
+    _workNotified = true;
+    _cv.signal();
 }
 
 void ScheduledQueue::ScheduleThread::notifySuspended()
@@ -169,6 +189,7 @@ ScheduledQueue::ScheduledQueue(uint32_t minThreads,
   , _unSuspendableThreads(0)
   , _adapter()
   , _adaptThread(NULL)
+  , _idleCount(0)
   , _portsClosed(0)
   , _allInputPorts(allInputPorts)
   , _globalIsShutdown(false)
@@ -255,6 +276,7 @@ void ScheduledQueue::registerOperatorPort(ProcessSignal* sig,
     uint32_t queueIndex = static_cast<uint32_t>(_queues.size());
     sig->setQueueIndex(queueIndex);
     _queues.push_back(new SPSCEnforcer(queue));
+    _queuePorts.push_back(sig);
     opm.setQueueSize(port, queueSize);
 
     operatorSigMap[sig->getOperatorIndex()].push_back(sig);
@@ -329,6 +351,97 @@ void ScheduledQueue::createNewThreads(uint32_t toCreate)
 {
     for (size_t i = 0; i < toCreate; ++i) {
         createNewThread();
+    }
+}
+
+static inline void cpuRelax()
+{
+#if defined(__i386__) || defined(__x86_64__)
+    __builtin_ia32_pause();
+#endif
+}
+
+// Called by a scheduler thread that found no work (findWorkBlocking). It puts itself on the
+// idle list, then looks at every queue under the queue's producer lock. A producer takes that
+// lock to push, then checks _idleCount (push()). If the producer took the lock first, this
+// thread sees its item; otherwise the producer sees this thread on the list and wakes it. The
+// thread waits until a producer wakes it, the PE shuts down, or IDLE_TIMEOUT passes.
+void ScheduledQueue::waitForWork()
+{
+    ScheduleThread* self = _thisThread.get();
+    {
+        Distillery::AutoMutex am(_idleMutex);
+        _idleThreads.push_back(self);
+        _idleCount.store(static_cast<uint32_t>(_idleThreads.size()), std::memory_order_relaxed);
+    }
+
+    if (!queuesMayHaveWork()) {
+        self->waitForWork(IDLE_TIMEOUT);
+    }
+
+    // A producer that woke this thread took it off the list already.
+    Distillery::AutoMutex am(_idleMutex);
+    std::vector<ScheduleThread*>::iterator it =
+      std::find(_idleThreads.begin(), _idleThreads.end(), self);
+    if (it != _idleThreads.end()) {
+        _idleThreads.erase(it);
+        _idleCount.store(static_cast<uint32_t>(_idleThreads.size()), std::memory_order_relaxed);
+    }
+}
+
+// False if no queue has work that this thread could take: each queue is empty, or another
+// thread holds its consumer lock (and looks at the queue again when it releases it), or its
+// port is called directly (elastic mode turned the queue off, and it is drained).
+bool ScheduledQueue::queuesMayHaveWork()
+{
+    for (size_t i = 0; i < _queues.size(); ++i) {
+        SPSCEnforcer* q = _queues[i];
+        ProcessSignal* port = _queuePorts[i];
+        // A producer holds the lock for one push, unless the port is called directly: then it
+        // holds it while the downstream operator runs, but pushes nothing into the queue.
+        while (!(port->shouldSkipScheduledPort() && port->hasDrained())) {
+            if (!q->isProducerLocked() && q->tryLockProducer()) {
+                bool work = q->hasUnclaimedWork();
+                q->unLockProducer();
+                if (work) {
+                    return true;
+                }
+                break;
+            }
+            if (isFinished()) {
+                return true;
+            }
+            cpuRelax();
+        }
+    }
+    return false;
+}
+
+void ScheduledQueue::wakeIdleThread()
+{
+    ScheduleThread* thread;
+    {
+        Distillery::AutoMutex am(_idleMutex);
+        if (_idleThreads.empty()) {
+            return;
+        }
+        thread = _idleThreads.back();
+        _idleThreads.pop_back();
+        _idleCount.store(static_cast<uint32_t>(_idleThreads.size()), std::memory_order_relaxed);
+    }
+    thread->notifyWork();
+}
+
+void ScheduledQueue::wakeAllIdleThreads()
+{
+    std::vector<ScheduleThread*> threads;
+    {
+        Distillery::AutoMutex am(_idleMutex);
+        threads.swap(_idleThreads);
+        _idleCount.store(0, std::memory_order_relaxed);
+    }
+    for (size_t i = 0; i < threads.size(); ++i) {
+        threads[i]->notifyWork();
     }
 }
 
@@ -760,6 +873,8 @@ void ScheduledQueue::turnOnScheduledPort(std::vector<uint32_t>& operators, std::
                "turn on " << changed << " scheduled ports, found " << toChange - changed
                           << " non changable ports",
                SPL_PE_DBG);
+        // Idle threads ignored these ports' queues while the ports were called directly.
+        wakeAllIdleThreads();
     }
     _adaptCount = 0;
 }
@@ -831,6 +946,8 @@ void ScheduledQueue::turnOffScheduledPort(std::vector<uint32_t>& operators, std:
                "turn off " << changed << " scheduled ports, found " << toChange - changed
                            << " non changable ports",
                SPL_PE_DBG);
+        // The queues of these ports must be drained (schedule()).
+        wakeAllIdleThreads();
     }
 
     _adaptCount = 0;
@@ -903,6 +1020,8 @@ void ScheduledQueue::turnOffScheduledPort(std::set<uint32_t>& operators)
                "turn off " << changed << " scheduled ports, found " << toChange - changed
                            << " non changable ports",
                SPL_PE_DBG);
+        // The queues of these ports must be drained (schedule()).
+        wakeAllIdleThreads();
     }
 
     _adaptCount = 0;
