@@ -482,9 +482,25 @@ public class MockResource extends MockResourceBase {
     Probe.watchUntil("PodSize", 60, () -> getPodClient().list().getItems().size(), size);
   }
 
+  /*
+   * The config maps of the jobs: not those the controller keeps for itself (the next job ID, the
+   * records of the checkpoints to delete).
+   */
   public void assertConfigMapSize(int size) {
     Probe.watchUntil(
-        "ConfigMapSize", 60, () -> getConfigMapClient().list().getItems().size(), size);
+        "ConfigMapSize",
+        60,
+        () ->
+            (int)
+                getConfigMapClient().list().getItems().stream()
+                    .filter(
+                        cm -> {
+                          var labels = cm.getMetadata().getLabels();
+                          var svc = labels == null ? null : labels.get("svc");
+                          return !"job-ids".equals(svc) && !"checkpoint-cleanup".equals(svc);
+                        })
+                    .count(),
+        size);
   }
 
   public void assertServiceSize(int size) {
