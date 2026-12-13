@@ -240,6 +240,29 @@ public class JobControllerTest {
         });
   }
 
+  /*
+   * PE pods get the token of the REST API (STREAMS_API_TOKEN), which they send with every request
+   * to the controller and the consistent region operator, from the API's secret: a reference to
+   * the secret, never the value.
+   */
+  @Test
+  public void peApiToken() {
+    var job = JobUtils.makeJob("peApiToken", JobUtils.parallelSab, 2);
+    var containers = submitAndGetPeContainers(job, 2);
+    containers.forEach(
+        c -> {
+          var token =
+              c.getEnv().stream()
+                  .filter(e -> e.getName().equals("STREAMS_API_TOKEN"))
+                  .collect(Collectors.toList());
+          assertEquals(1, token.size());
+          assertNull(token.get(0).getValue());
+          var ref = token.get(0).getValueFrom().getSecretKeyRef();
+          assertEquals(MockEnvironment.API_SECRET, ref.getName());
+          assertEquals("token", ref.getKey());
+        });
+  }
+
   @Test
   public void peImageFromJob() {
     var job = JobUtils.makeJob("peImageJob", JobUtils.parallelSab, 1);
