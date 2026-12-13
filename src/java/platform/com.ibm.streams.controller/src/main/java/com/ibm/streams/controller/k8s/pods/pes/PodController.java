@@ -37,7 +37,6 @@ import com.ibm.streams.controller.k8s.pods.EPodPhase;
 import com.ibm.streams.controller.k8s.pods.PodFactory;
 import com.ibm.streams.controller.k8s.pods.PodStore;
 import com.ibm.streams.controller.k8s.utils.ResourceUtils;
-import com.ibm.streams.controller.k8s.utils.TimeUtils;
 import io.fabric8.kubernetes.api.model.Pod;
 import io.fabric8.kubernetes.client.KubernetesClient;
 import java.io.IOException;
@@ -97,13 +96,14 @@ public class PodController extends GenericEventQueueConsumer<Pod> {
      * Create the controller.
      */
     controller =
-        new Controller<>(
-            client
-                .pods()
-                .inNamespace(ns)
-                .withLabel(STREAMS_APP_LABEL_KEY, STREAMS_APP_LABEL_VALUE)
-                .withLabel(STREAMS_SVC_LABEL_KEY, STREAMS_SVC_PE_LABEL_VALUE),
-            this);
+        fedBy(
+            new Controller<>(
+                client
+                    .pods()
+                    .inNamespace(ns)
+                    .withLabel(STREAMS_APP_LABEL_KEY, STREAMS_APP_LABEL_VALUE)
+                    .withLabel(STREAMS_SVC_LABEL_KEY, STREAMS_SVC_PE_LABEL_VALUE),
+                this));
   }
 
   private boolean peAndPodHashDiffer(ProcessingElement pe, Pod pod) {
@@ -115,7 +115,8 @@ public class PodController extends GenericEventQueueConsumer<Pod> {
   /*
    * NOTE: if any action is eventually taken here, the creation time much be checked
    * and compared with the creation time of the controller. Events that are anterior to
-   * the creation of the controller should be ignored.
+   * the creation of the controller should be ignored. The names of all pods are registered, so that
+   * a new pod never takes the name of one that exists.
    */
 
   @Override
@@ -129,9 +130,6 @@ public class PodController extends GenericEventQueueConsumer<Pod> {
             + pod.getMetadata().getName()
             + "/"
             + pod.getMetadata().getAnnotations().get(STREAMS_CONTENT_ID_ANNOTATION_KEY));
-    if (TimeUtils.happenedBefore(pod, this.creationTime)) {
-      return;
-    }
     factory.registerPodName(pod.getMetadata().getName());
   }
 

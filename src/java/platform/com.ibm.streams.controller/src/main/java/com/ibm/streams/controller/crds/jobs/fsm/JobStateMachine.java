@@ -16,6 +16,7 @@
 
 package com.ibm.streams.controller.crds.jobs.fsm;
 
+import static com.ibm.streams.controller.crds.ICustomResourceCommons.STREAMS_GENERATION_LABEL_KEY;
 import static com.ibm.streams.controller.crds.ICustomResourceCommons.STREAMS_JOB_LABEL_KEY;
 import static com.ibm.streams.controller.crds.jobs.EJobSubmissionStatus.Submitted;
 import static com.ibm.streams.controller.crds.jobs.EJobSubmissionStatus.Submitting;
@@ -48,6 +49,7 @@ import io.fabric8.kubernetes.api.model.HasMetadata;
 import java.math.BigInteger;
 import java.time.Duration;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Optional;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.LinkedBlockingQueue;
@@ -195,6 +197,21 @@ public class JobStateMachine implements Runnable, IEventConsumerDelegate<HasMeta
 
   public void terminate() {
     keepRunning.set(false);
+  }
+
+  /*
+   * A job that the controller found being submitted when it started, and whose generation was
+   * submitted again (JobLauncher.resume): start over, every count is checked again.
+   */
+  public void resume(Job job) {
+    var name = job.getMetadata().getName();
+    var timeOut = Duration.ofSeconds(job.getSpec().getSubmissionTimeOutInSeconds());
+    this.states.put(name, new JobProgress(timeOut, EJobState.SUBMITTING));
+    try {
+      eventQueue.put(job);
+    } catch (InterruptedException e) {
+      Thread.currentThread().interrupt();
+    }
   }
 
   /*
@@ -449,9 +466,23 @@ public class JobStateMachine implements Runnable, IEventConsumerDelegate<HasMeta
   @Override
   public void onModification(AbstractEvent<? extends HasMetadata> event) {
     /*
-     * Only check modifications for Jobs.
+     * A resource that moved to another generation of the job (a PE or a pod moved to the next
+     * one) can complete a count: check the counts again. Other modifications of resources do not
+     * change them.
      */
     if (!(event.getResource() instanceof Job)) {
+      var pre = event.getPriorResource().getMetadata().getLabels();
+      var cur = event.getResource().getMetadata().getLabels();
+      if (pre != null
+          && cur != null
+          && !Objects.equals(
+              pre.get(STREAMS_GENERATION_LABEL_KEY), cur.get(STREAMS_GENERATION_LABEL_KEY))) {
+        try {
+          eventQueue.put(event.getResource());
+        } catch (InterruptedException e) {
+          Thread.currentThread().interrupt();
+        }
+      }
       return;
     }
     var pri = (Job) event.getPriorResource();

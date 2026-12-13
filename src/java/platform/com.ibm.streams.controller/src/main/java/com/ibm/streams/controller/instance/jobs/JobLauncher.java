@@ -16,8 +16,15 @@
 
 package com.ibm.streams.controller.instance.jobs;
 
+import static com.ibm.streams.controller.crds.ICustomResourceCommons.STREAMS_CONTENT_ID_ANNOTATION_KEY;
+import static com.ibm.streams.controller.crds.ICustomResourceCommons.STREAMS_PARALLEL_REGION_CHANGE_ANNOTATION_KEY;
+import static com.ibm.streams.controller.crds.ICustomResourceCommons.STREAMS_PARALLEL_REGION_WIDTHS_ANNOTATION_KEY;
+import static com.ibm.streams.controller.crds.ICustomResourceCommons.STREAMS_PE_LABEL_KEY;
 import static com.ibm.streams.controller.crds.jobs.EJobSubmissionStatus.Submitting;
 
+import com.fasterxml.jackson.core.JsonProcessingException;
+import com.fasterxml.jackson.core.type.TypeReference;
+import com.fasterxml.jackson.databind.ObjectMapper;
 import com.ibm.streams.control.internal.server.consistent.ConsistentRegion;
 import com.ibm.streams.controller.crds.cros.ConsistentRegionOperatorFactory;
 import com.ibm.streams.controller.crds.crs.ConsistentRegionFactory;
@@ -45,12 +52,14 @@ import com.ibm.streams.controller.executor.IExecutor;
 import com.ibm.streams.controller.instance.broker.ImportExportCommons;
 import com.ibm.streams.controller.instance.sam.InputPortLabel;
 import com.ibm.streams.controller.k8s.configmaps.ConfigMapFactory;
+import com.ibm.streams.controller.k8s.configmaps.ConfigMapStore;
 import com.ibm.streams.controller.k8s.services.IServiceCoordinator;
 import com.ibm.streams.controller.k8s.services.ServiceFactory;
 import com.ibm.streams.controller.k8s.services.ServiceStore;
 import com.ibm.streams.controller.k8s.utils.ResourceRequirementsUtils;
 import com.ibm.streams.controller.security.Certificate;
 import com.ibm.streams.controller.utils.CommonEnvironment;
+import com.ibm.streams.controller.utils.ObjectUtils;
 import com.ibm.streams.instance.sam.model.InputPort;
 import com.ibm.streams.instance.sam.model.OutputPort;
 import io.fabric8.kubernetes.api.model.ResourceRequirements;
@@ -71,6 +80,7 @@ import java.util.Map;
 import java.util.Optional;
 import java.util.Properties;
 import java.util.Set;
+import java.util.TreeMap;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.function.Function;
 import java.util.stream.Collectors;
@@ -81,8 +91,12 @@ import org.slf4j.LoggerFactory;
 public class JobLauncher {
 
   private static final Logger LOGGER = LoggerFactory.getLogger(JobLauncher.class);
+  private static final ObjectMapper MAPPER = new ObjectMapper();
+  private static final TypeReference<Map<String, BigInteger>> WIDTHS =
+      new TypeReference<Map<String, BigInteger>>() {};
 
   private final ConfigMapFactory cmFactory;
+  private final ConfigMapStore cmStore;
   private final ExportFactory expFactory;
   private final ExportStore expStore;
   private final IExportCoordinator expCoordinator;
@@ -128,12 +142,14 @@ public class JobLauncher {
       ConsistentRegionFactory crFactory,
       ConsistentRegionOperatorFactory consistentRegionOperatorFactory,
       ConfigMapFactory cmFactory,
+      ConfigMapStore cmStore,
       ServiceFactory svcFactory,
       ServiceStore svcStore,
       IServiceCoordinator svcCoordinator,
       IExecutor executor,
       CommonEnvironment env) {
     this.cmFactory = cmFactory;
+    this.cmStore = cmStore;
     this.expFactory = expFactory;
     this.expStore = expStore;
     this.expCoordinator = expCoordinator;
@@ -178,6 +194,27 @@ public class JobLauncher {
 
   private void addConfigMaps(Job job, JobModelContext context) {
     /*
+     * The job's config map. A generation submitted again keeps it: its PEs may run with its
+     * certificate.
+     */
+    if (!cmFactory.hasConfigMap(job)) {
+      addJobConfigMap(job, context);
+    }
+    /*
+     * Add per-pe config maps.
+     */
+    context
+        .getAadls()
+        .forEach(
+            (id, aadl) -> {
+              var hash = DigestUtils.sha256Hex(aadl);
+              var name = JobUtils.getProcessingElementName(job, id);
+              cmFactory.addConfigMap(job, name, id, aadl, hash);
+            });
+  }
+
+  private void addJobConfigMap(Job job, JobModelContext context) {
+    /*
      * Build the properties object.
      */
     var portLabels = context.getPortLabels();
@@ -217,17 +254,6 @@ public class JobLauncher {
     } catch (Exception e) {
       LOGGER.error(e.getMessage());
     }
-    /*
-     * Add per-pe config maps.
-     */
-    context
-        .getAadls()
-        .forEach(
-            (id, aadl) -> {
-              var hash = DigestUtils.sha256Hex(aadl);
-              var name = JobUtils.getProcessingElementName(job, id);
-              cmFactory.addConfigMap(job, name, id, aadl, hash);
-            });
   }
 
   private void addServices(Job job, JobModelContext context) {
@@ -235,6 +261,9 @@ public class JobLauncher {
   }
 
   private void addService(Job job, BigInteger peId, List<InputPortLabel> ports) {
+    if (svcStore.getServiceWithJobAndPeId(job, peId).isPresent()) {
+      return;
+    }
     var old = svcStore.getServiceWithJobPeIdAndPreviousGenerationId(job, peId);
     if (old.isPresent()) {
       this.svcCoordinator.updateService(job, old.get(), ports);
@@ -259,6 +288,10 @@ public class JobLauncher {
     var oldExports =
         expStore.getExportsWithJobAndPreviousGenerationId(job).stream()
             .collect(Collectors.toMap(exp -> exp.getMetadata().getName(), Function.identity()));
+    var currentExports =
+        expStore.getExportsWithJob(job).stream()
+            .map(exp -> exp.getMetadata().getName())
+            .collect(Collectors.toSet());
     /*
      * Then, touch the existing exports.
      */
@@ -270,6 +303,7 @@ public class JobLauncher {
      */
     newExports.entrySet().stream()
         .filter(e -> !oldExports.containsKey(e.getKey()))
+        .filter(e -> !currentExports.contains(e.getKey()))
         .forEach(e -> this.expFactory.addExport(job, peId, e.getValue()));
   }
 
@@ -289,6 +323,10 @@ public class JobLauncher {
     var oldImports =
         impStore.getImportsWithJobAndPreviousGenerationId(job).stream()
             .collect(Collectors.toMap(imp -> imp.getMetadata().getName(), Function.identity()));
+    var currentImports =
+        impStore.getImportsWithJob(job).stream()
+            .map(imp -> imp.getMetadata().getName())
+            .collect(Collectors.toSet());
     /*
      * Then, touch the existing exports.
      */
@@ -300,6 +338,7 @@ public class JobLauncher {
      */
     newImports.entrySet().stream()
         .filter(e -> !oldImports.containsKey(e.getKey()))
+        .filter(e -> !currentImports.contains(e.getKey()))
         .forEach(e -> this.impFactory.addImport(job, peId, e.getValue()));
   }
 
@@ -349,16 +388,35 @@ public class JobLauncher {
     /*
      * For PEs that are not already running, we will create a new spec for them based off
      * of the PE spec given in the job spec. We do this operation first as it is asynchronous.
+     * The PEs of the previous generation are moved to this one below. Those of this generation
+     * exist when it is submitted again: they are kept.
      */
     var peMap = peStore.getPreviousPesWithJob(job);
+    var current = peStore.getPesWithJob(job);
     context.getAadls().entrySet().stream()
         .filter(e -> !peMap.containsKey(e.getKey()))
+        .filter(e -> !current.containsKey(e.getKey()))
         .map(
             e ->
                 createProcessingElementSpec(
                     job, context, e.getKey(), e.getValue(), crRegions.get(e.getKey())))
         .sorted((e1, e2) -> mostRestrictiveFirst.compare(e1.getPlacement(), e2.getPlacement()))
         .forEach(e -> addPe(job, e));
+    /*
+     * A PE of this generation whose AADL is not the model's (a model built again differs from the
+     * first one): update it as below.
+     */
+    context.getAadls().entrySet().stream()
+        .filter(e -> current.containsKey(e.getKey()))
+        .map(
+            e ->
+                new AbstractMap.SimpleEntry<>(
+                    current.get(e.getKey()), DigestUtils.sha256Hex(e.getValue())))
+        .filter(e -> !e.getKey().getSpec().getContentId().equals(e.getValue()))
+        .forEach(
+            e ->
+                peCoordinator.updatePeContentIdAndIncrementLaunchCount(
+                    job, e.getKey(), e.getValue()));
     /*
      * If any of the PEs are already running and they have the same content ID, update their generation ID.
      * We use the processing element coordinator to do that synchronously.
@@ -471,8 +529,15 @@ public class JobLauncher {
      */
     var crMap = context.getConsistentRegions();
     if (crMap.size() > 0) {
-      consistentRegionOperatorFactory.addConsistentRegionOperator(job, crMap.size(), env);
-      crMap.forEach((k, v) -> crFactory.addConsistentRegion(job, k, v));
+      /*
+       * A generation submitted again keeps them: they hold the state of the regions.
+       */
+      if (!consistentRegionOperatorFactory.hasConsistentRegionOperator(job)) {
+        consistentRegionOperatorFactory.addConsistentRegionOperator(job, crMap.size(), env);
+      }
+      crMap.entrySet().stream()
+          .filter(e -> !crFactory.hasConsistentRegion(job, e.getKey()))
+          .forEach(e -> crFactory.addConsistentRegion(job, e.getKey(), e.getValue()));
     }
   }
 
@@ -497,12 +562,50 @@ public class JobLauncher {
   }
 
   /*
-   * If the update method is not provided with an explicit job status, we use what is currently
-   * present in the job spec. For newly constructed JobSpecs, the status is `Submitting`.
+   * The counts of the resources of the model, that the job state machine waits for.
    */
-  private void update(Job job, BigInteger jobId, BigInteger generationId, JobModelContext context)
-      throws Exception {
-    update(job, jobId, generationId, job.getSpec().getStatus(), context);
+  private static JobStatisticsSpec getStatistics(JobModelContext context) {
+    var jobStat = new JobStatisticsSpec();
+    jobStat.setConfigMapCount(context.getAadls().size());
+    jobStat.setConsistentRegionCount(context.getConsistentRegions().size());
+    jobStat.setExportCount(context.getExports().values().stream().mapToInt(Collection::size).sum());
+    jobStat.setHostPoolCount(context.getHostPools().size());
+    jobStat.setImportCount(context.getImports().values().stream().mapToInt(Collection::size).sum());
+    jobStat.setParallelRegionCount(context.getParallelRegions().size());
+    jobStat.setProcessingElementCount(context.getAadls().size());
+    jobStat.setServiceCount(
+        context.getAadls().size() + (context.getConsistentRegions().size() > 0 ? 1 : 0));
+    return jobStat;
+  }
+
+  private static String toJson(Object value) {
+    try {
+      return MAPPER.writeValueAsString(value);
+    } catch (JsonProcessingException e) {
+      throw new IllegalStateException(e);
+    }
+  }
+
+  /*
+   * The annotations from which a controller that starts while this generation is being submitted
+   * builds its model again: the widths of the parallel regions, and for a width change the region
+   * and the widths of the generation before.
+   */
+  private static Map<String, String> getGenerationAnnotations(
+      JobModelContext context, String region, Map<String, BigInteger> priorWidths) {
+    var annotations = new HashMap<String, String>();
+    annotations.put(
+        STREAMS_PARALLEL_REGION_WIDTHS_ANNOTATION_KEY,
+        toJson(new TreeMap<>(context.getParallelRegionWidths())));
+    if (region == null) {
+      annotations.put(STREAMS_PARALLEL_REGION_CHANGE_ANNOTATION_KEY, null);
+    } else {
+      var change = new TreeMap<String, Object>();
+      change.put("region", region);
+      change.put("priorWidths", new TreeMap<>(priorWidths));
+      annotations.put(STREAMS_PARALLEL_REGION_CHANGE_ANNOTATION_KEY, toJson(change));
+    }
+    return annotations;
   }
 
   private void update(
@@ -510,7 +613,8 @@ public class JobLauncher {
       BigInteger jobId,
       BigInteger generationId,
       EJobSubmissionStatus jobStatus,
-      JobModelContext context)
+      JobModelContext context,
+      Map<String, String> annotations)
       throws Exception {
     /*
      * Create the transitional context. It stays until the job is submitted with this generation:
@@ -523,16 +627,7 @@ public class JobLauncher {
     /*
      * Initialize the job's statistics.
      */
-    var jobStat = new JobStatisticsSpec();
-    jobStat.setConfigMapCount(context.getAadls().size());
-    jobStat.setConsistentRegionCount(context.getConsistentRegions().size());
-    jobStat.setExportCount(context.getExports().values().stream().mapToInt(Collection::size).sum());
-    jobStat.setHostPoolCount(context.getHostPools().size());
-    jobStat.setImportCount(context.getImports().values().stream().mapToInt(Collection::size).sum());
-    jobStat.setParallelRegionCount(context.getParallelRegions().size());
-    jobStat.setProcessingElementCount(context.getAadls().size());
-    jobStat.setServiceCount(
-        context.getAadls().size() + (context.getConsistentRegions().size() > 0 ? 1 : 0));
+    var jobStat = getStatistics(context);
     /*
      * Update the job. If that fails, the job keeps running the generation it had.
      */
@@ -547,7 +642,8 @@ public class JobLauncher {
                   jobStatus,
                   jobStat,
                   context.getApplicationName(),
-                  context.getApplicationScope()));
+                  context.getApplicationScope(),
+                  annotations));
     } catch (RuntimeException e) {
       transitionalContexts.remove(jobName);
       if (previousWidths != null) {
@@ -628,9 +724,16 @@ public class JobLauncher {
     var jobSpec = job.getSpec();
     var context = jobBridge.create(jobName, jobNamespace, jobSpec, jobId);
     /*
-     * Since this is the first launch of this job, its generation ID is 0.
+     * Since this is the first launch of this job, its generation ID is 0. Its status is the one of
+     * a new JobSpec: `Submitting`.
      */
-    update(job, jobId, BigInteger.valueOf(0), context);
+    update(
+        job,
+        jobId,
+        BigInteger.ZERO,
+        jobSpec.getStatus(),
+        context,
+        getGenerationAnnotations(context, null, null));
   }
 
   /*
@@ -679,12 +782,183 @@ public class JobLauncher {
      */
     var jobId = job.getSpec().getId();
     var generationId = job.getSpec().getGenerationId().add(BigInteger.ONE);
-    update(job, jobId, generationId, Submitting, context);
+    update(
+        job,
+        jobId,
+        generationId,
+        Submitting,
+        context,
+        getGenerationAnnotations(context, regionName, priorWidths));
   }
 
-  public void delete(Job job) {
-    forget(job.getMetadata().getName());
-    jobFactory.deleteJob(job);
+  /*
+   * The parallel region widths in an annotation of the job, if it has it.
+   */
+  private static Optional<Map<String, BigInteger>> readWidths(Job job, String key) {
+    var annotations = job.getMetadata().getAnnotations();
+    var value = annotations == null ? null : annotations.get(key);
+    if (value == null) {
+      return Optional.empty();
+    }
+    try {
+      return Optional.of(MAPPER.readValue(value, WIDTHS));
+    } catch (JsonProcessingException e) {
+      LOGGER.warn("Job {}: cannot read annotation {}: {}", job.getMetadata().getName(), key, value);
+      return Optional.empty();
+    }
+  }
+
+  /*
+   * The widths of the parallel regions of the job's generation, as the annotation written with the
+   * generation gives them.
+   */
+  public static Optional<Map<String, BigInteger>> getGenerationWidths(Job job) {
+    return readWidths(job, STREAMS_PARALLEL_REGION_WIDTHS_ANNOTATION_KEY);
+  }
+
+  /*
+   * Build the model of the job's generation again. The first generation is built from the job's
+   * spec. A later one changed the width of a parallel region: it is built as the width change did,
+   * from the widths of the generation before and of this one, and with the PE IDs of the generation
+   * before (peIdToOperators: PE ID -> names of its operators, from the config maps of both
+   * generations).
+   */
+  public JobModelContext rebuild(Job job, Map<BigInteger, Set<String>> peIdToOperators)
+      throws Exception {
+    var jobName = job.getMetadata().getName();
+    var jobNamespace = job.getMetadata().getNamespace();
+    var jobSpec = job.getSpec();
+    if (jobSpec.getGenerationId().signum() == 0) {
+      return jobBridge.create(jobName, jobNamespace, jobSpec, jobSpec.getId());
+    }
+    var currWidths = getGenerationWidths(job);
+    var change =
+        Optional.ofNullable(job.getMetadata().getAnnotations())
+            .map(a -> a.get(STREAMS_PARALLEL_REGION_CHANGE_ANNOTATION_KEY));
+    if (currWidths.isEmpty() || change.isEmpty()) {
+      return rebuildFromParallelRegions(job, peIdToOperators);
+    }
+    var tree = MAPPER.readTree(change.get());
+    var region = tree.path("region").asText();
+    Map<String, BigInteger> priorWidths = MAPPER.convertValue(tree.path("priorWidths"), WIDTHS);
+    return jobBridge.updateParallelWidth(
+        jobName, jobNamespace, jobSpec, region, peIdToOperators, priorWidths, currWidths.get());
+  }
+
+  /*
+   * A job whose width change started before the annotations existed: the widths it runs with are
+   * in the status of its parallel regions, the widths asked for in their spec.
+   */
+  private JobModelContext rebuildFromParallelRegions(
+      Job job, Map<BigInteger, Set<String>> peIdToOperators) throws Exception {
+    var jobName = job.getMetadata().getName();
+    LOGGER.warn(
+        "Job {} has no {} annotation: the widths of its parallel regions give its model",
+        jobName,
+        STREAMS_PARALLEL_REGION_CHANGE_ANNOTATION_KEY);
+    var priorWidths = new TreeMap<String, BigInteger>();
+    var currWidths = new TreeMap<String, BigInteger>();
+    String region = null;
+    for (var pr : prStore.getParallelRegionsWithJobName(jobName)) {
+      var alias = pr.getSpec().getAlias();
+      var asked = pr.getSpec().getWidth();
+      var status = pr.getStatus();
+      var running = status != null && status.getWidth() != null ? status.getWidth() : asked;
+      priorWidths.put(alias, running);
+      currWidths.put(alias, asked);
+      if (region == null && !running.equals(asked)) {
+        region = alias;
+      }
+    }
+    if (currWidths.isEmpty()) {
+      throw new IllegalStateException("job " + jobName + " has no parallel region");
+    }
+    return jobBridge.updateParallelWidth(
+        jobName,
+        job.getMetadata().getNamespace(),
+        job.getSpec(),
+        region != null ? region : currWidths.firstKey(),
+        peIdToOperators,
+        priorWidths,
+        currWidths);
+  }
+
+  /*
+   * Submit again the generation of a job that was being submitted when the previous controller
+   * stopped: build its model again, then add the resources as the first attempt did. The resources
+   * of the generation that exist are kept, those of the generation before are moved to it, and the
+   * missing ones are created. Resources of the generation that the model does not have are
+   * deleted.
+   */
+  public void resume(Job job, Map<BigInteger, Set<String>> peIdToOperators) throws Exception {
+    var jobName = job.getMetadata().getName();
+    var context = rebuild(job, peIdToOperators);
+    var stats = getStatistics(context);
+    var target = job;
+    if (!toJson(stats).equals(toJson(job.getSpec().getStatistics()))) {
+      /*
+       * The job state machine waits for the counts of the statistics.
+       */
+      LOGGER.warn(
+          "Job {}: the model built again has other statistics: {}, was {}",
+          jobName,
+          toJson(stats),
+          toJson(job.getSpec().getStatistics()));
+      jobFactory.updateJob(
+          job,
+          job.getSpec().getId(),
+          job.getSpec().getGenerationId(),
+          job.getSpec().getStatus(),
+          stats,
+          context.getApplicationName(),
+          context.getApplicationScope(),
+          Map.of());
+      target = ObjectUtils.deepCopy(job, Job.class).orElseThrow();
+      target.getSpec().setStatistics(stats);
+    }
+    transitionalContexts.put(jobName, context);
+    appliedWidths.put(jobName, Map.copyOf(context.getParallelRegionWidths()));
+    deleteResourcesNotInModel(target, context);
+    addResources(target);
+  }
+
+  /*
+   * Delete the PEs, services and PE config maps of the job's generation that the model does not
+   * have: the job state machine waits for the counts of the model.
+   */
+  private void deleteResourcesNotInModel(Job job, JobModelContext context) {
+    var aadls = context.getAadls();
+    for (var cm : cmStore.getConfigMapsForJob(job)) {
+      var peId = new BigInteger(cm.getMetadata().getLabels().get(STREAMS_PE_LABEL_KEY));
+      var aadl = aadls.get(peId);
+      var hash = cm.getMetadata().getAnnotations().get(STREAMS_CONTENT_ID_ANNOTATION_KEY);
+      if (aadl == null || !DigestUtils.sha256Hex(aadl).equals(hash)) {
+        LOGGER.info("Deleting ConfigMap {}, not in the model", cm.getMetadata().getName());
+        cmFactory.deleteConfigMap(cm);
+      }
+    }
+    for (var svc : svcStore.getServicesWithJob(job)) {
+      var peId = svc.getMetadata().getLabels().get(STREAMS_PE_LABEL_KEY);
+      if (peId != null && !aadls.containsKey(new BigInteger(peId))) {
+        LOGGER.info("Deleting Service {}, not in the model", svc.getMetadata().getName());
+        svcFactory.deleteService(svc);
+      }
+    }
+    peStore.getPesWithJob(job).entrySet().stream()
+        .filter(e -> !aadls.containsKey(e.getKey()))
+        .forEach(
+            e -> {
+              LOGGER.info("Deleting PE {}, not in the model", e.getValue().getMetadata().getName());
+              peFactory.deletePe(e.getValue());
+            });
+  }
+
+  /*
+   * A job that was submitted when the controller started: the widths it runs with.
+   */
+  public void restoreAppliedWidths(Job job) {
+    getGenerationWidths(job)
+        .ifPresent(widths -> appliedWidths.put(job.getMetadata().getName(), Map.copyOf(widths)));
   }
 
   /*

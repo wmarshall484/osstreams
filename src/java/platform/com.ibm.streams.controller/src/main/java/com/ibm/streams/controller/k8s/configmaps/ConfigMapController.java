@@ -75,13 +75,14 @@ public class ConfigMapController extends GenericEventQueueConsumer<ConfigMap> {
      * to ProcessingElements. Any other ConfigMap are ignored.
      */
     controller =
-        new Controller<>(
-            client
-                .configMaps()
-                .inNamespace(ns)
-                .withLabel(STREAMS_APP_LABEL_KEY, STREAMS_APP_LABEL_VALUE)
-                .withLabel(STREAMS_SVC_LABEL_KEY, STREAMS_SVC_PE_LABEL_VALUE),
-            this);
+        fedBy(
+            new Controller<>(
+                client
+                    .configMaps()
+                    .inNamespace(ns)
+                    .withLabel(STREAMS_APP_LABEL_KEY, STREAMS_APP_LABEL_VALUE)
+                    .withLabel(STREAMS_SVC_LABEL_KEY, STREAMS_SVC_PE_LABEL_VALUE),
+                this));
     /*
      * Create the unmarshaller for the AADLs.
      */

@@ -18,6 +18,7 @@ package com.ibm.streams.controller.crds.prs;
 
 import static com.ibm.streams.controller.crds.ICustomResourceCommons.STREAMS_APP_LABEL_KEY;
 import static com.ibm.streams.controller.crds.ICustomResourceCommons.STREAMS_APP_LABEL_VALUE;
+import static com.ibm.streams.controller.crds.ICustomResourceCommons.STREAMS_GENERATION_LABEL_KEY;
 import static com.ibm.streams.controller.crds.ICustomResourceCommons.STREAMS_JOB_LABEL_KEY;
 import static com.ibm.streams.controller.crds.ICustomResourceCommons.STREAMS_PE_LABEL_KEY;
 import static com.ibm.streams.controller.crds.ICustomResourceCommons.STREAMS_SVC_LABEL_KEY;
@@ -39,13 +40,11 @@ import io.fabric8.kubernetes.client.KubernetesClient;
 import java.math.BigInteger;
 import java.util.Collection;
 import java.util.HashMap;
+import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
-import java.util.concurrent.Executors;
-import java.util.concurrent.ScheduledExecutorService;
-import java.util.concurrent.TimeUnit;
 import java.util.stream.Collectors;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -66,11 +65,6 @@ public class ParallelRegionReconciler {
 
   private static final Logger LOGGER = LoggerFactory.getLogger(ParallelRegionReconciler.class);
   private static final String COMPONENT_NAME = "streams-parallelregion-controller";
-  /*
-   * Delay of the check of the jobs found running when the controller starts: the stores need
-   * their first list of the resources.
-   */
-  private static final long STARTUP_DELAY_SECONDS = 15;
 
   private final KubernetesClient client;
   private final String ns;
@@ -86,8 +80,6 @@ public class ParallelRegionReconciler {
    * until another width is asked for.
    */
   private final Map<String, BigInteger> failedWidths;
-  private final Set<String> scheduled;
-  private final ScheduledExecutorService scheduler;
 
   public ParallelRegionReconciler(
       KubernetesClient client,
@@ -109,14 +101,6 @@ public class ParallelRegionReconciler {
     this.cmStore = cmStore;
     this.env = env;
     this.failedWidths = new ConcurrentHashMap<>();
-    this.scheduled = ConcurrentHashMap.newKeySet();
-    this.scheduler =
-        Executors.newSingleThreadScheduledExecutor(
-            r -> {
-              var t = new Thread(r, "parallel-region-reconciler");
-              t.setDaemon(true);
-              return t;
-            });
   }
 
   /*
@@ -202,26 +186,6 @@ public class ParallelRegionReconciler {
   }
 
   /*
-   * Check a job found running when the controller started, once the stores are filled.
-   */
-  public void reconcileLater(String jobName) {
-    if (!scheduled.add(jobName)) {
-      return;
-    }
-    scheduler.schedule(
-        () -> {
-          scheduled.remove(jobName);
-          try {
-            reconcile(jobName, Map.of());
-          } catch (RuntimeException e) {
-            LOGGER.warn("Cannot check the parallel regions of job {}", jobName, e);
-          }
-        },
-        STARTUP_DELAY_SECONDS,
-        TimeUnit.SECONDS);
-  }
-
-  /*
    * Apply the width asked for in one parallel region of the job that does not run with it, if the
    * job is not being submitted. priorWidths: alias -> width the job runs with, for the parallel
    * regions whose width this controller does not know otherwise (the previous spec.width of a
@@ -231,6 +195,10 @@ public class ParallelRegionReconciler {
     var job = jobStore.getJobWithName(jobName);
     if (!job.isPresent()) {
       LOGGER.debug("Job {} not found", jobName);
+      return;
+    }
+    if (job.get().getMetadata().getDeletionTimestamp() != null) {
+      LOGGER.debug("Job {} is being deleted", jobName);
       return;
     }
     if (job.get().getSpec().getStatus() != Submitted || jobLauncher.isSubmitting(jobName)) {
@@ -313,18 +281,34 @@ public class ParallelRegionReconciler {
    * the PEs.
    */
   private Map<BigInteger, Set<String>> getPeIdToOperatorNames(Job job) {
-    var configMapUidToPeId =
-        cmStore.getConfigMapsForJob(job).stream()
-            .collect(
-                Collectors.toMap(
-                    cm -> cm.getMetadata().getUid(),
-                    cm -> cm.getMetadata().getLabels().get(STREAMS_PE_LABEL_KEY)));
-    return cmCache.entrySet().stream()
-        .filter(e -> configMapUidToPeId.containsKey(e.getKey()))
-        .collect(
-            Collectors.toMap(
-                e -> new BigInteger(configMapUidToPeId.get(e.getKey())),
-                e -> Pipeline.getOperatorNames(e.getValue())));
+    return getPeIdToOperatorNames(
+        job.getMetadata().getName(), List.of(job.getSpec().getGenerationId().toString()));
+  }
+
+  /*
+   * PE ID -> operator names, from the config maps of the job's generations: those of the first
+   * generation in the list first. A PE that has a config map in two generations runs the same
+   * operators in both: its ID was kept because it does.
+   */
+  public Map<BigInteger, Set<String>> getPeIdToOperatorNames(
+      String jobName, List<String> generationIds) {
+    var result = new HashMap<BigInteger, Set<String>>();
+    for (var generationId : generationIds) {
+      for (var cm : cmStore.values()) {
+        var labels = cm.getMetadata().getLabels();
+        if (!jobName.equals(labels.get(STREAMS_JOB_LABEL_KEY))
+            || !generationId.equals(labels.get(STREAMS_GENERATION_LABEL_KEY))
+            || !labels.containsKey(STREAMS_PE_LABEL_KEY)) {
+          continue;
+        }
+        var aadl = cmCache.get(cm.getMetadata().getUid());
+        if (aadl != null) {
+          result.putIfAbsent(
+              new BigInteger(labels.get(STREAMS_PE_LABEL_KEY)), Pipeline.getOperatorNames(aadl));
+        }
+      }
+    }
+    return result;
   }
 
   /*
@@ -341,9 +325,5 @@ public class ParallelRegionReconciler {
                         pr ->
                             jobName.equals(pr.getMetadata().getLabels().get(STREAMS_JOB_LABEL_KEY)))
                     .orElse(true));
-  }
-
-  public void close() {
-    scheduler.shutdownNow();
   }
 }

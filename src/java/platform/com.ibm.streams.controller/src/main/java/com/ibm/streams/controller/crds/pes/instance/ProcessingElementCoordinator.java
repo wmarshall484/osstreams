@@ -48,6 +48,11 @@ public class ProcessingElementCoordinator
     this.peFactory = peFactory;
   }
 
+  private static boolean hasGeneration(ProcessingElement pe, BigInteger jobGenerationId) {
+    var label = pe.getMetadata().getLabels().get(STREAMS_GENERATION_LABEL_KEY);
+    return label != null && new BigInteger(label).equals(jobGenerationId);
+  }
+
   private class UpdateConnectivityCommand
       extends Command<ProcessingElement, ProcessingElementCommandStatus> {
 
@@ -193,6 +198,13 @@ public class ProcessingElementCoordinator
         return Action.Remove;
       }
       /*
+       * Nothing to wait for if the PE has the generation already.
+       */
+      if (hasGeneration(pe.get(), jobGenerationId)) {
+        set(ProcessingElementCommandStatus.NoChangeNeeded);
+        return Action.Remove;
+      }
+      /*
        * Simply touch the PE (update its generation ID).
        */
       LOGGER.debug("Updating PE {} generation ID", peName);
@@ -246,6 +258,14 @@ public class ProcessingElementCoordinator
       if (!pe.isPresent()) {
         LOGGER.debug("PE {} not found", peName);
         set(ProcessingElementCommandStatus.ProcessingElementNotFound);
+        return Action.Remove;
+      }
+      /*
+       * Nothing to wait for if the PE has the generation and the content already.
+       */
+      if (hasGeneration(pe.get(), jobGenerationId)
+          && pe.get().getSpec().getContentId().equals(contentId)) {
+        set(ProcessingElementCommandStatus.NoChangeNeeded);
         return Action.Remove;
       }
       /*

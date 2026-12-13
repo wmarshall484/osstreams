@@ -69,11 +69,12 @@ public class ConsistentRegionOperatorController
      * Create the controller.
      */
     controller =
-        new Controller<>(
-            client
-                .resources(ConsistentRegionOperator.class, ConsistentRegionOperatorList.class)
-                .inNamespace(ns),
-            this);
+        fedBy(
+            new Controller<>(
+                client
+                    .resources(ConsistentRegionOperator.class, ConsistentRegionOperatorList.class)
+                    .inNamespace(ns),
+                this));
   }
 
   @Override

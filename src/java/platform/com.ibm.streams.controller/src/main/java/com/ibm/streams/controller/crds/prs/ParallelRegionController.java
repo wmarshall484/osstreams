@@ -22,7 +22,6 @@ import static com.ibm.streams.controller.crds.ICustomResourceCommons.STREAMS_JOB
 import com.ibm.streams.controller.crds.jobs.JobStore;
 import com.ibm.streams.controller.events.GenericEventQueueConsumer;
 import com.ibm.streams.controller.k8s.utils.ResourceUtils;
-import com.ibm.streams.controller.k8s.utils.TimeUtils;
 import io.fabric8.kubernetes.client.KubernetesClient;
 import java.io.IOException;
 import java.math.BigInteger;
@@ -65,26 +64,19 @@ public class ParallelRegionController extends GenericEventQueueConsumer<Parallel
      * Create the controller.
      */
     controller =
-        new Controller<>(
-            client.resources(ParallelRegion.class, ParallelRegionList.class).inNamespace(ns), this);
+        fedBy(
+            new Controller<>(
+                client.resources(ParallelRegion.class, ParallelRegionList.class).inNamespace(ns),
+                this));
   }
 
   @Override
   public void onAddition(AbstractEvent<? extends ParallelRegion> event) {
     var pr = event.getResource();
     /*
-     * A parallel region from before our creation: a width may have been asked for while no
-     * controller ran.
-     */
-    if (TimeUtils.happenedBefore(pr, this.creationTime)) {
-      var jobName = pr.getMetadata().getLabels().get(STREAMS_JOB_LABEL_KEY);
-      if (jobName != null) {
-        reconciler.reconcileLater(jobName);
-      }
-      return;
-    }
-    /*
-     * Print some information.
+     * Print some information. The widths of a parallel region found when the controller starts,
+     * which may have been asked for while no controller ran, are applied once its job is resumed
+     * (JobRecovery).
      */
     LOGGER.debug("ADD {}", pr.getMetadata().getName());
   }

@@ -26,8 +26,10 @@ import com.ibm.streams.controller.crds.jobs.Job;
 import com.ibm.streams.controller.crds.pes.ProcessingElement;
 import io.fabric8.kubernetes.api.model.Pod;
 import java.math.BigInteger;
+import java.util.List;
 import java.util.Optional;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.stream.Collectors;
 
 public class PodStore extends ConcurrentHashMap<Object, Pod> {
 
@@ -60,6 +62,13 @@ public class PodStore extends ConcurrentHashMap<Object, Pod> {
                     .equals(launchCount.toString()))
         .filter(p -> p.getMetadata().getOwnerReferences().get(0).getUid().equals(peUid))
         .findAny();
+  }
+
+  public List<Pod> getPodsWithJobNameAndPeId(String jobName, String peId) {
+    return values().stream()
+        .filter(p -> jobName.equals(p.getMetadata().getLabels().get(STREAMS_JOB_LABEL_KEY)))
+        .filter(p -> peId.equals(p.getMetadata().getLabels().get(STREAMS_PE_LABEL_KEY)))
+        .collect(Collectors.toList());
   }
 
   public long countPodsWithJob(Job job) {

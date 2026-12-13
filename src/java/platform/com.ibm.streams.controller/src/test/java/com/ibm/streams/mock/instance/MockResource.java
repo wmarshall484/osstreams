@@ -54,9 +54,9 @@ import com.ibm.streams.controller.crds.prs.ParallelRegionStore;
 import com.ibm.streams.controller.events.GenericEventQueueConsumer;
 import com.ibm.streams.controller.executor.DefaultExecutor;
 import com.ibm.streams.controller.executor.IExecutor;
-import com.ibm.streams.controller.executor.Utils;
 import com.ibm.streams.controller.instance.StreamsInstance;
 import com.ibm.streams.controller.instance.jobs.JobLauncher;
+import com.ibm.streams.controller.instance.jobs.JobRecovery;
 import com.ibm.streams.controller.k8s.configmaps.ConfigMapController;
 import com.ibm.streams.controller.k8s.configmaps.ConfigMapFactory;
 import com.ibm.streams.controller.k8s.pods.PodStore;
@@ -124,6 +124,7 @@ public class MockResource extends MockResourceBase {
     LogManager.getLogger(ImportCoordinator.class).setLevel(Level.DEBUG);
     LogManager.getLogger(JobController.class).setLevel(Level.DEBUG);
     LogManager.getLogger(JobLauncher.class).setLevel(Level.DEBUG);
+    LogManager.getLogger(JobRecovery.class).setLevel(Level.DEBUG);
     LogManager.getLogger(JobStateMachine.class).setLevel(Level.DEBUG);
     LogManager.getLogger(KubernetesServer.class).setLevel(Level.INFO);
     LogManager.getLogger(ParallelRegionController.class).setLevel(Level.DEBUG);
@@ -144,6 +145,8 @@ public class MockResource extends MockResourceBase {
   private KubernetesClient client;
 
   private StreamsInstance instance;
+  private KubernetesClient controllerClient;
+  private IExecutor executor;
 
   private void loadAndCreateCustomResourceDefinition(String fn) {
     client.apiextensions().v1().customResourceDefinitions().load(CRDS_PATH + fn).create();
@@ -151,11 +154,6 @@ public class MockResource extends MockResourceBase {
 
   @Override
   protected void before() throws IOException {
-    /*
-     * Creathe the mock environment.
-     */
-    var cTime = Instant.now();
-    var env = new MockEnvironment(APPS_PATH);
     /*
      * Create the mock client and server.
      */
@@ -175,11 +173,43 @@ public class MockResource extends MockResourceBase {
     loadAndCreateCustomResourceDefinition("streams-pe.yaml");
     loadAndCreateCustomResourceDefinition("streams-pr.yaml");
     /*
+     * Create and start the instance.
+     */
+    startController(new DefaultExecutor());
+  }
+
+  @Override
+  protected void after() {
+    /*
+     * Close the instance and stop the server.
+     */
+    stopController();
+    server.stop();
+    /*
+     * Hint the JVM to start a garbage collection.
+     */
+    System.gc();
+  }
+
+  /*
+   * Start a controller (a Streams instance with its own client, stores and state machines) over
+   * the resources of the mock server, as a new controller pod would.
+   */
+  public void startController(IExecutor executor) {
+    if (instance != null) {
+      fail("A controller runs already");
+    }
+    /*
+     * Create the mock environment.
+     */
+    var cTime = Instant.now();
+    var env = new MockEnvironment(APPS_PATH);
+    /*
      * Create the instance.
      */
-    var executor =
-        Utils.instantiate("com.ibm.streams.controller.executor.DefaultExecutor", IExecutor.class);
-    instance = new StreamsInstance(client, executor, KUBE_NAMESPACE, env, cTime);
+    this.executor = executor;
+    controllerClient = server.createClient();
+    instance = new StreamsInstance(controllerClient, executor, KUBE_NAMESPACE, env, cTime);
     /*
      * Start the controllers. They may throw an exception.
      */
@@ -190,28 +220,52 @@ public class MockResource extends MockResourceBase {
     }
     /*
      * We sleep for one second because sometimes the JobController creation time ends up being the same.
+     * The jobs that exist are resumed once the controllers have their first list.
      */
     try {
       TimeUnit.SECONDS.sleep(1);
+      if (!instance.getJobRecovery().awaitReady(60, TimeUnit.SECONDS)) {
+        fail("The controllers did not get their first list");
+      }
     } catch (InterruptedException ignored) {
     }
   }
 
-  @Override
-  protected void after() {
-    /*
-     * Close the instance and stop the server.
-     */
+  /*
+   * Stop the controller, as when its pod is deleted: its watches and state machines stop, and what
+   * it has not done yet is never done. The steps a PausingExecutor holds fail.
+   */
+  public void stopController() {
+    if (instance == null) {
+      return;
+    }
     try {
       instance.close();
-      server.stop();
     } catch (IOException e) {
       fail("Exception on instance stop: " + e);
     }
-    /*
-     * Hint the JVM to start a garbage collection.
-     */
-    System.gc();
+    if (executor instanceof PausingExecutor) {
+      ((PausingExecutor) executor).stop();
+    }
+    controllerClient.close();
+    instance = null;
+  }
+
+  /*
+   * Replace the controller by a new one, after a second: what a restart of the controller pod
+   * does. The new controller finds the resources the previous one left.
+   */
+  public void restartController(IExecutor executor) {
+    stopController();
+    try {
+      TimeUnit.SECONDS.sleep(1);
+    } catch (InterruptedException ignored) {
+    }
+    startController(executor);
+  }
+
+  public void restartController() {
+    restartController(new DefaultExecutor());
   }
 
   public NonNamespaceOperation<Export, ExportList, Resource<Export>> getExportClient() {
@@ -275,8 +329,7 @@ public class MockResource extends MockResourceBase {
     return client.pods().inNamespace(KUBE_NAMESPACE);
   }
 
-  private NonNamespaceOperation<ConfigMap, ConfigMapList, Resource<ConfigMap>>
-      getConfigMapClient() {
+  public NonNamespaceOperation<ConfigMap, ConfigMapList, Resource<ConfigMap>> getConfigMapClient() {
     assertNotNull(client);
     return client.configMaps().inNamespace(KUBE_NAMESPACE);
   }
