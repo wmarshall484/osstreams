@@ -125,7 +125,8 @@ public class KubernetesBundleLoaderTest {
     var spec = spec(null, registry.url("e2e/app:1.0"));
     var pin = loader.load(spec, "streams", Optional.empty()).get().getPin().orElseThrow();
     assertEquals(Digest.sha256(SAB), pin.blob());
-    assertEquals(Optional.of(pin), loader.resolvePin(spec, "streams"));
+    assertEquals(
+        Optional.of(pin), loader.resolvePin(spec, "streams", content -> Optional.empty()).pin());
     var other = "PK\u0003\u0004 another bundle".getBytes(StandardCharsets.UTF_8);
     registry.push("e2e/app", "1.0", other, OciManifest.SAB_MEDIA_TYPE);
     repository.bundles.clear();
@@ -137,9 +138,14 @@ public class KubernetesBundleLoaderTest {
     assertArrayEquals(SAB, loader.load(spec, "streams", Optional.of(pin)).get().getContent());
     assertTrue(repository.bundles.isEmpty());
     /* No pin but for registries. */
-    assertEquals(Optional.empty(), loader.resolvePin(spec("a.sab", null), "streams"));
     assertEquals(
-        Optional.empty(), loader.resolvePin(spec("a.sab", "https://api.github.com/x"), "streams"));
+        Optional.empty(),
+        loader.resolvePin(spec("a.sab", null), "streams", content -> Optional.empty()).pin());
+    assertEquals(
+        Optional.empty(),
+        loader
+            .resolvePin(spec("a.sab", "https://api.github.com/x"), "streams", c -> Optional.empty())
+            .pin());
   }
 
   @Test

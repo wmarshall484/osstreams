@@ -34,6 +34,7 @@ import java.util.Optional;
 import java.util.Set;
 import java.util.SortedSet;
 import lombok.Getter;
+import lombok.Setter;
 
 /*
  * The JobBridge returns JobModelContext instances back to the JobLauncher, and the
@@ -119,8 +120,14 @@ public class JobModelContext {
   @Getter private final Map<BigInteger, PoolLocation> pesHostPoolLocation;
   /*
    * The pin of the job's bundle, if it comes from an OCI registry: what the model was built from.
+   * Dropped (set to empty) when the job runs another bundle and must not be pinned to this one.
    */
-  @Getter private final Optional<BundlePin> bundlePin;
+  @Getter @Setter private Optional<BundlePin> bundlePin;
+  /*
+   * The build ID of the bundle the model was built from (the SHA-224 of its bundle.tar, which the
+   * AADLs carry): it identifies the bundle's content.
+   */
+  @Getter private final String buildId;
 
   public JobModelContext(
       Pipeline sam,
@@ -130,6 +137,7 @@ public class JobModelContext {
       Optional<BundlePin> bundlePin)
       throws Exception {
     this.bundlePin = bundlePin;
+    this.buildId = jobModel.getBuildId();
     this.applicationName = jobModel.getApplicationName();
     this.applicationScope = jobModel.getApplicationScope();
     /*

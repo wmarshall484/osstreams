@@ -21,6 +21,8 @@ import static com.ibm.streams.controller.crds.ICustomResourceCommons.STREAMS_CON
 import static com.ibm.streams.controller.crds.ICustomResourceCommons.STREAMS_PARALLEL_REGION_CHANGE_ANNOTATION_KEY;
 import static com.ibm.streams.controller.crds.ICustomResourceCommons.STREAMS_PARALLEL_REGION_WIDTHS_ANNOTATION_KEY;
 import static com.ibm.streams.controller.crds.ICustomResourceCommons.STREAMS_PE_LABEL_KEY;
+import static com.ibm.streams.controller.crds.ICustomResourceEvents.BUNDLE_NOT_PINNED;
+import static com.ibm.streams.controller.crds.ICustomResourceEvents.BUNDLE_PIN_IGNORED;
 import static com.ibm.streams.controller.crds.jobs.EJobSubmissionStatus.Submitting;
 
 import com.fasterxml.jackson.core.JsonProcessingException;
@@ -29,6 +31,7 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import com.ibm.streams.control.internal.server.consistent.ConsistentRegion;
 import com.ibm.streams.controller.bundle.oci.BundlePin;
 import com.ibm.streams.controller.bundle.oci.OciReference;
+import com.ibm.streams.controller.bundle.oci.PinResolution;
 import com.ibm.streams.controller.crds.cros.ConsistentRegionOperatorFactory;
 import com.ibm.streams.controller.crds.crs.ConsistentRegionFactory;
 import com.ibm.streams.controller.crds.exports.ExportFactory;
@@ -53,6 +56,7 @@ import com.ibm.streams.controller.crds.prs.ParallelRegionStore;
 import com.ibm.streams.controller.executor.EExecutionCommand;
 import com.ibm.streams.controller.executor.IExecutor;
 import com.ibm.streams.controller.instance.broker.ImportExportCommons;
+import com.ibm.streams.controller.instance.sam.ADLUtils;
 import com.ibm.streams.controller.instance.sam.InputPortLabel;
 import com.ibm.streams.controller.k8s.configmaps.ConfigMapFactory;
 import com.ibm.streams.controller.k8s.configmaps.ConfigMapStore;
@@ -60,6 +64,7 @@ import com.ibm.streams.controller.k8s.pods.NodeAffinityMaker;
 import com.ibm.streams.controller.k8s.services.IServiceCoordinator;
 import com.ibm.streams.controller.k8s.services.ServiceFactory;
 import com.ibm.streams.controller.k8s.services.ServiceStore;
+import com.ibm.streams.controller.k8s.utils.ConfigMapUtils;
 import com.ibm.streams.controller.k8s.utils.ResourceRequirementsUtils;
 import com.ibm.streams.controller.security.Certificate;
 import com.ibm.streams.controller.utils.CommonEnvironment;
@@ -81,12 +86,15 @@ import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Optional;
 import java.util.Properties;
 import java.util.Set;
 import java.util.TreeMap;
+import java.util.TreeSet;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.function.Function;
+import java.util.regex.Pattern;
 import java.util.stream.Collectors;
 import org.apache.commons.codec.digest.DigestUtils;
 import org.slf4j.Logger;
@@ -838,6 +846,8 @@ public class JobLauncher {
             priorWidths,
             currWidths,
             getBundlePin(job));
+    reportIgnoredPin(job);
+    checkNewPin(job, context);
     NodeAffinityMaker.validateTags(context.getHostPools());
     /*
      * We use the same job ID, but we insist that the job state is `Submitting` - if the job
@@ -880,12 +890,8 @@ public class JobLauncher {
     return readWidths(job, STREAMS_PARALLEL_REGION_WIDTHS_ANNOTATION_KEY);
   }
 
-  /*
-   * What the job's bundle is pinned to, if it comes from a registry and the job was submitted by a
-   * controller that pins bundles: the annotation streams.ibm.com/bundle. An annotation that is not a
-   * valid pin is ignored (and replaced at the next load of the bundle).
-   */
-  public static Optional<BundlePin> getBundlePin(Job job) {
+  /* The pin of the job's annotation as written, if it has one that parses. */
+  private static Optional<BundlePin> annotatedPin(Job job, boolean log) {
     var annotations = job.getMetadata().getAnnotations();
     var value = annotations == null ? null : annotations.get(STREAMS_BUNDLE_ANNOTATION_KEY);
     if (value == null) {
@@ -894,40 +900,203 @@ public class JobLauncher {
     try {
       return Optional.of(BundlePin.parse(value));
     } catch (IllegalArgumentException e) {
-      LOGGER.warn(
-          "Job {}: annotation {} is not a bundle pin ({}): {}",
-          job.getMetadata().getName(),
-          STREAMS_BUNDLE_ANNOTATION_KEY,
-          e.getMessage(),
-          value);
+      if (log) {
+        LOGGER.warn(
+            "Job {}: annotation {} is not a bundle pin ({}): {}",
+            job.getMetadata().getName(),
+            STREAMS_BUNDLE_ANNOTATION_KEY,
+            e.getMessage(),
+            value);
+      }
       return Optional.empty();
     }
   }
 
   /*
-   * Pin the bundle of a running job from a registry that an earlier controller submitted without
-   * pinning it: to the bundle the bundle repository holds for it if the controller pulled it from
-   * the job's reference (what its PEs fetched), else to what the reference names in the registry
-   * now (IBundleLoader.resolvePin). From then on its PE pods pull that bundle by digest. Returns the
-   * pin recorded, if any.
-   *
-   * Throws if the bundle cannot be resolved: the job's PE pods then fetch the bundle from the
-   * repository, as before, until its next load (a width change) pins it.
+   * Why the pin does not belong to the job's spec.bundle, if it does not: the job's URL must be an
+   * oci:// reference of the pin's registry, repository and tag, and if it names a digest, that must
+   * be the pin's manifest. A job whose spec.bundle changed, or that is not a job of a registry,
+   * never uses the pin.
    */
-  public Optional<BundlePin> pinBundle(Job job) {
+  public static Optional<String> pinMismatch(Job job, BundlePin pin) {
     var bundle = job.getSpec().getBundle();
-    if (getBundlePin(job).isPresent() || bundle == null || !OciReference.isOci(bundle.getUrl())) {
+    var url = bundle == null ? null : bundle.getUrl();
+    if (!OciReference.isOci(url)) {
+      return Optional.of("its spec.bundle.url is not an oci:// reference");
+    }
+    OciReference ref;
+    try {
+      ref = OciReference.parse(url);
+    } catch (IllegalArgumentException e) {
+      return Optional.of("spec.bundle.url: " + e.getMessage());
+    }
+    var pinned = pin.reference();
+    if (!ref.registry().equals(pinned.registry())
+        || !ref.repository().equals(pinned.repository())
+        || !Objects.equals(ref.tag(), pinned.tag())) {
+      return Optional.of("the pin is for " + pinned + ", the job names " + ref);
+    }
+    if (ref.digest() != null && !ref.digest().equals(pin.manifest())) {
+      return Optional.of(
+          "the pin is for manifest " + pin.manifest() + ", the job names " + ref.digest());
+    }
+    return Optional.empty();
+  }
+
+  /*
+   * What the job's bundle is pinned to, if it comes from a registry and the job was submitted by a
+   * controller that pins bundles: the annotation streams.ibm.com/bundle, if it is a valid pin of
+   * the job's spec.bundle (pinMismatch). Otherwise none (and the job is pinned again, by the rules of
+   * jobs that have no pin, at its next load).
+   */
+  public static Optional<BundlePin> getBundlePin(Job job) {
+    var pin = annotatedPin(job, true);
+    if (pin.isEmpty()) {
+      return pin;
+    }
+    var mismatch = pinMismatch(job, pin.get());
+    if (mismatch.isPresent()) {
+      LOGGER.warn(
+          "Job {}: its bundle pin is ignored: {}", job.getMetadata().getName(), mismatch.get());
       return Optional.empty();
     }
-    var pin = env.getBundleLoader().resolvePin(bundle, job.getMetadata().getNamespace());
-    pin.ifPresent(
-        p -> {
-          LOGGER.info("Job {}: bundle {}", job.getMetadata().getName(), p);
-          executor.execute(
-              EExecutionCommand.UPDATE_JOB,
-              () -> jobFactory.annotate(job, STREAMS_BUNDLE_ANNOTATION_KEY, p.toJson()));
-        });
     return pin;
+  }
+
+  /*
+   * A warning event on the job if it has a pin annotation that it does not use (invalid, or not of
+   * its spec.bundle).
+   */
+  private void reportIgnoredPin(Job job) {
+    var annotations = job.getMetadata().getAnnotations();
+    if (annotations == null || !annotations.containsKey(STREAMS_BUNDLE_ANNOTATION_KEY)) {
+      return;
+    }
+    var pin = annotatedPin(job, false);
+    var reason =
+        pin.isEmpty()
+            ? Optional.of("the annotation is not a bundle pin")
+            : pinMismatch(job, pin.get());
+    reason.ifPresent(
+        r ->
+            jobFactory.warn(
+                job,
+                BUNDLE_PIN_IGNORED,
+                "The job's bundle pin (annotation "
+                    + STREAMS_BUNDLE_ANNOTATION_KEY
+                    + ") is ignored: "
+                    + r
+                    + ". The job is pinned again by the rules of jobs that have no pin."));
+  }
+
+  /* The build ID an AADL carries (the bundle's, see ADLUtils.getBuildId). */
+  private static final Pattern AADL_BUILD_ID = Pattern.compile("\\bbuildId=\"([^\"]*)\"");
+
+  static Optional<String> aadlBuildId(String aadl) {
+    var m = AADL_BUILD_ID.matcher(aadl);
+    return m.find() && !m.group(1).isEmpty() ? Optional.of(m.group(1)) : Optional.empty();
+  }
+
+  /*
+   * The build IDs of the bundles the job's PEs run: those of the AADLs of the config maps of its
+   * generation and of the one before. Empty if it has none.
+   */
+  Set<String> runningBuildIds(Job job) {
+    var maps = new ArrayList<>(cmStore.getConfigMapsForJob(job));
+    maps.addAll(cmStore.getConfigMapsWithJobAndPreviousGenerationId(job));
+    return maps.stream()
+        .map(ConfigMapUtils::getAadl)
+        .filter(Objects::nonNull)
+        .map(JobLauncher::aadlBuildId)
+        .flatMap(Optional::stream)
+        .collect(Collectors.toCollection(TreeSet::new));
+  }
+
+  /*
+   * Why a bundle of that build ID is not the one the job's PEs run, if it is not.
+   */
+  private static Optional<String> buildMismatch(Set<String> running, Optional<String> buildId) {
+    if (running.isEmpty() || (buildId.isPresent() && running.equals(Set.of(buildId.get())))) {
+      return Optional.empty();
+    }
+    return Optional.of(
+        "is build "
+            + buildId.orElse("(unknown)")
+            + ", the job's PEs run build "
+            + String.join(", ", running));
+  }
+
+  /*
+   * The positive evidence that a bundle is the one the job's PEs run: its build ID is the one of
+   * their AADLs.
+   */
+  private PinResolution.Evidence evidence(Job job) {
+    var running = runningBuildIds(job);
+    return content -> buildMismatch(running, ADLUtils.getBuildId(content));
+  }
+
+  /*
+   * A job that has no (valid) pin and whose bundle was loaded for a width change or a resumed
+   * submission: the load gives a pin, which the job takes only if the bundle is the one its PEs
+   * run (the build ID of their AADLs). Otherwise the pin is dropped and a warning event says why
+   * and what to do: the job runs on unpinned, as an earlier controller ran it.
+   */
+  private void checkNewPin(Job job, JobModelContext context) {
+    if (context.getBundlePin().isEmpty() || getBundlePin(job).isPresent()) {
+      return;
+    }
+    var mismatch = buildMismatch(runningBuildIds(job), Optional.ofNullable(context.getBuildId()));
+    if (mismatch.isEmpty()) {
+      return;
+    }
+    var pin = context.getBundlePin().get();
+    context.setBundlePin(Optional.empty());
+    var message =
+        notPinnedMessage(pin.reference() + " names " + pin.blob() + ", which " + mismatch.get());
+    LOGGER.warn("Job {}: {}", job.getMetadata().getName(), message);
+    jobFactory.warn(job, BUNDLE_NOT_PINNED, message);
+  }
+
+  /* The message of a job that cannot be pinned, with what to do. */
+  public static String notPinnedMessage(String reason) {
+    return "The job's bundle is not pinned: "
+        + reason
+        + ". Its PEs fetch the bundle from the bundle repository by name, as before. To pin the job,"
+        + " submit it again, or name its bundle by digest (oci://<registry>/<repository>@sha256:...).";
+  }
+
+  /*
+   * Pin the bundle of a running job from a registry that has no (valid) pin (an earlier controller
+   * submitted it), with positive evidence that the bundle is the one its PEs run
+   * (IBundleLoader.resolvePin: the bundle repository's if the controller pulled it from the job's
+   * reference, else what the reference names now, if its build ID is the one of the job's AADLs).
+   * From then on its PE pods pull that bundle by digest.
+   *
+   * Returns nothing if there is nothing to do (the job is pinned, or not a job of a registry), else
+   * the resolution: pinned (the annotation is written), or not pinned and why (final: no evidence).
+   * Throws if the registry cannot be asked: try again later.
+   */
+  public Optional<PinResolution> pinBundle(Job job) {
+    if (getBundlePin(job).isPresent()) {
+      return Optional.empty();
+    }
+    reportIgnoredPin(job);
+    var bundle = job.getSpec().getBundle();
+    if (bundle == null || !OciReference.isOci(bundle.getUrl())) {
+      return Optional.empty();
+    }
+    var resolution =
+        env.getBundleLoader().resolvePin(bundle, job.getMetadata().getNamespace(), evidence(job));
+    resolution
+        .pin()
+        .ifPresent(
+            p -> {
+              LOGGER.info("Job {}: bundle {}", job.getMetadata().getName(), p);
+              executor.execute(
+                  EExecutionCommand.UPDATE_JOB,
+                  () -> jobFactory.annotate(job, STREAMS_BUNDLE_ANNOTATION_KEY, p.toJson()));
+            });
+    return Optional.of(resolution);
   }
 
   /*
@@ -1016,11 +1185,13 @@ public class JobLauncher {
   public void resume(Job job, Map<BigInteger, Set<String>> peIdToOperators) throws Exception {
     var jobName = job.getMetadata().getName();
     var context = rebuild(job, peIdToOperators);
+    reportIgnoredPin(job);
+    checkNewPin(job, context);
     NodeAffinityMaker.validateTags(context.getHostPools());
     var stats = getStatistics(context);
     var target = job;
     /*
-     * A job of an earlier controller is pinned by this load of its bundle.
+     * A job of an earlier controller is pinned by this load of its bundle, if it runs it.
      */
     var annotations = new HashMap<String, String>();
     if (context.getBundlePin().isPresent() && !context.getBundlePin().equals(getBundlePin(job))) {
