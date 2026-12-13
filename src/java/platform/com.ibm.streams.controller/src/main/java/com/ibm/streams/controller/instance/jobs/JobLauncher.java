@@ -745,6 +745,7 @@ public class JobLauncher {
      * The tags of its host pools become node labels in the affinity of its PE pods.
      */
     NodeAffinityMaker.validateTags(context.getHostPools());
+    validateCheckpointStore(job, context);
     /*
      * Since this is the first launch of this job, its generation ID is 0. Its status is the one of
      * a new JobSpec: `Submitting`.
@@ -756,6 +757,32 @@ public class JobLauncher {
         jobSpec.getStatus(),
         context,
         getGenerationAnnotations(context, null, null));
+  }
+
+  /*
+   * The operators of a consistent region checkpoint to the job's checkpoint store
+   * (spec.processingElement.checkpointDataStore, or the controller's STREAMS_CHECKPOINT_PATH):
+   * without one, their PEs would fail as they start, and again at each launch. The job is refused.
+   */
+  private void validateCheckpointStore(Job job, JobModelContext context) {
+    var regions = context.getConsistentRegions().size();
+    if (regions == 0 || env.getCheckpointPath().isPresent()) {
+      return;
+    }
+    var store =
+        Optional.ofNullable(job.getSpec().getProcessingElement())
+            .map(ProcessingElementSpec::getCheckpointDataStore);
+    if (store.map(s -> s.getFileSystem() != null || s.getRedis() != null).orElse(false)) {
+      return;
+    }
+    throw new IllegalArgumentException(
+        "job "
+            + job.getMetadata().getName()
+            + " has "
+            + regions
+            + " consistent region(s) and no checkpoint store: set"
+            + " spec.processingElement.checkpointDataStore, e.g. fileSystem.volumeClaim.name, a"
+            + " persistent volume claim for the checkpoints");
   }
 
   /*
