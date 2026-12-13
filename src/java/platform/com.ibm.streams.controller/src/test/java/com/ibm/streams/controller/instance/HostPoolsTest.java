@@ -17,13 +17,20 @@
 package com.ibm.streams.controller.instance;
 
 import static org.junit.Assert.assertEquals;
+import static org.junit.Assert.assertFalse;
+import static org.junit.Assert.assertThrows;
 import static org.junit.Assert.assertTrue;
 
 import com.ibm.streams.controller.crds.jobs.Job;
 import com.ibm.streams.controller.instance.utils.JobUtils;
+import com.ibm.streams.controller.k8s.pods.NodeAffinityMaker;
+import com.ibm.streams.instance.sam.model.topology.Hostpool;
 import com.ibm.streams.mock.instance.MockResource;
+import io.fabric8.kubernetes.api.model.NodeAffinity;
 import io.fabric8.kubernetes.client.dsl.NonDeletingOperation;
+import java.math.BigInteger;
 import java.util.List;
+import java.util.Map;
 import java.util.stream.Collectors;
 import org.junit.Rule;
 import org.junit.Test;
@@ -76,5 +83,108 @@ public class HostPoolsTest {
 
     assertTrue(tags.contains("sink_hosts"));
     assertTrue(tags.contains("source_hosts"));
+    /*
+     * The pods also accept nodes labelled tags.streams.ibm.com/<tag>.
+     */
+    List<String> tagLabels =
+        pes.values().stream()
+            .map(pe -> mock.getPodStore().getPodForProcessingElement(pe).get().getSpec())
+            .filter(spec -> spec.getAffinity() != null)
+            .map(spec -> spec.getAffinity().getNodeAffinity())
+            .filter(nodeAffinity -> nodeAffinity != null)
+            .flatMap(
+                nodeAffinity ->
+                    nodeAffinity.getRequiredDuringSchedulingIgnoredDuringExecution()
+                        .getNodeSelectorTerms().stream())
+            .flatMap(term -> term.getMatchExpressions().stream())
+            .filter(exp -> exp.getOperator().equals("Exists"))
+            .map(exp -> exp.getKey())
+            .collect(Collectors.toList());
+    assertTrue(tagLabels.contains("tags.streams.ibm.com/sink_hosts"));
+    assertTrue(tagLabels.contains("tags.streams.ibm.com/source_hosts"));
+  }
+
+  /*
+   * Whether a node with the given labels satisfies the affinity: terms are ORed, the expressions
+   * of a term ANDed.
+   */
+  private static boolean schedulable(NodeAffinity affinity, Map<String, String> labels) {
+    return affinity.getRequiredDuringSchedulingIgnoredDuringExecution().getNodeSelectorTerms()
+        .stream()
+        .anyMatch(
+            term ->
+                term.getMatchExpressions().stream()
+                    .allMatch(
+                        exp -> {
+                          switch (exp.getOperator()) {
+                            case "Exists":
+                              return labels.containsKey(exp.getKey());
+                            case "In":
+                              return exp.getValues().contains(labels.get(exp.getKey()));
+                            default:
+                              throw new AssertionError("operator " + exp.getOperator());
+                          }
+                        }));
+  }
+
+  @Test
+  public void tagsAreConjunctive() {
+    var affinity = new NodeAffinityMaker().add("ib").add("blue").build();
+    /*
+     * Both tags, as tag labels, or one of them through the hostpool label.
+     */
+    assertTrue(
+        schedulable(
+            affinity, Map.of("tags.streams.ibm.com/ib", "", "tags.streams.ibm.com/blue", "true")));
+    assertTrue(
+        schedulable(
+            affinity, Map.of("streams.ibm.com/hostpool", "ib", "tags.streams.ibm.com/blue", "")));
+    assertTrue(
+        schedulable(
+            affinity, Map.of("streams.ibm.com/hostpool", "blue", "tags.streams.ibm.com/ib", "")));
+    /*
+     * One of the tags is not enough.
+     */
+    assertFalse(schedulable(affinity, Map.of("tags.streams.ibm.com/ib", "")));
+    assertFalse(schedulable(affinity, Map.of("streams.ibm.com/hostpool", "blue")));
+    assertFalse(
+        schedulable(
+            affinity, Map.of("streams.ibm.com/hostpool", "blue", "tags.streams.ibm.com/blue", "")));
+    assertFalse(schedulable(affinity, Map.of("tags.streams.ibm.com/red", "")));
+  }
+
+  @Test
+  public void singleTagMatchesBothLabels() {
+    var affinity = new NodeAffinityMaker().add("ingest").build();
+    assertTrue(schedulable(affinity, Map.of("tags.streams.ibm.com/ingest", "")));
+    assertTrue(schedulable(affinity, Map.of("streams.ibm.com/hostpool", "ingest")));
+    assertFalse(schedulable(affinity, Map.of("streams.ibm.com/hostpool", "other")));
+    assertFalse(schedulable(affinity, Map.of()));
+  }
+
+  @Test
+  public void tagsMustBeLabelNames() {
+    assertTrue(NodeAffinityMaker.isValidTag("a"));
+    assertTrue(NodeAffinityMaker.isValidTag("source_hosts"));
+    assertTrue(NodeAffinityMaker.isValidTag("gpu.v100-2"));
+    assertTrue(NodeAffinityMaker.isValidTag("x".repeat(63)));
+    assertFalse(NodeAffinityMaker.isValidTag("x".repeat(64)));
+    assertFalse(NodeAffinityMaker.isValidTag(""));
+    assertFalse(NodeAffinityMaker.isValidTag("has space"));
+    assertFalse(NodeAffinityMaker.isValidTag("-leading"));
+    assertFalse(NodeAffinityMaker.isValidTag("trailing."));
+    assertFalse(NodeAffinityMaker.isValidTag("a/b"));
+
+    var pool = new Hostpool();
+    pool.setName("ComputingPool");
+    pool.getTags().add("ib");
+    pool.getTags().add("not valid");
+    var error =
+        assertThrows(
+            IllegalArgumentException.class,
+            () -> NodeAffinityMaker.validateTags(Map.of(BigInteger.ZERO, pool)));
+    assertTrue(error.getMessage().contains("ComputingPool"));
+    assertTrue(error.getMessage().contains("'not valid'"));
+    assertThrows(IllegalArgumentException.class, () -> new NodeAffinityMaker().add("not valid"));
   }
 }

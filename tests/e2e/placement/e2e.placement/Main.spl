@@ -1,0 +1,28 @@
+// SPDX-License-Identifier: Apache-2.0
+namespace e2e.placement;
+
+// Application of the placement end-to-end test (tests/e2e/placement.sh). The
+// Beacon runs in the host pool Tagged, whose tags are ib and blue: only on
+// nodes that carry both. The sink, unconstrained, prints every tuple.
+// Submitted with legacy fusion, each operator runs in its own processing
+// element.
+composite Main {
+  graph
+    stream<uint64 seq> Numbers = Beacon() {
+      param
+        period : 0.05;
+      output
+        Numbers : seq = IterationCount();
+      config
+        placement : host(Tagged);
+    }
+
+    () as Sink = Custom(Numbers) {
+      logic
+        onTuple Numbers :
+          printStringLn("PLACEMENT received seq=" + (rstring)seq);
+    }
+
+  config
+    hostPool : Tagged = createPool({tags = ["ib", "blue"]}, Sys.Shared);
+}
