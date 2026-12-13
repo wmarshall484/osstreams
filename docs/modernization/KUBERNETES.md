@@ -268,7 +268,9 @@ backoff, as the kubelet restarts a container in `CrashLoopBackOff`:
   each failure in a row after it (20 s, 40 s, 80 s, 160 s), up to 5 minutes;
 - a launch that ran for 10 minutes ends the series: its failure counts as the
   first again, and the controller forgets the failures of a launch once it
-  has run that long.
+  has run that long. The run time is the PE container's: a pod whose init
+  container (the pull of a pinned bundle, see [Bundle sources](#bundle-sources))
+  failed did not run, however long the pull took.
 
 These are the kubelet's delays (a launch, which creates a pod and fetches
 and unpacks the bundle, costs more than the restart of a container), and
@@ -556,7 +558,7 @@ Harbor, Zot, GHCR, Docker Hub, Quay, the cloud providers' registries...):
   digest, and the blob against the size and digest (sha256 or sha512) of its
   descriptor: a digest reference pins the bundle's exact content. Redirects
   (blobs are often served from object storage) are followed, without the
-  credentials once they leave the registry, and never from HTTPS to HTTP.
+  credentials once they leave the origin, and never from HTTPS to HTTP.
   Bundles are limited to 512 MiB (a Redis string); requests time out after
   60 s, the blob's after 10 minutes.
 - **Authentication**: anonymous at first. When the registry answers 401 the
@@ -564,7 +566,10 @@ Harbor, Zot, GHCR, Docker Hub, Quay, the cloud providers' registries...):
   with the credentials; `Bearer` (the token authentication of Docker Hub,
   GHCR, distribution, Harbor...) with a token from the challenge's realm,
   for its service and scope, requested with the credentials if there are any
-  (public repositories give anonymous tokens). The credentials come from the
+  (public repositories give anonymous tokens). So the credentials go to the
+  registry and to the token service its challenge names, which may be
+  another host (Docker Hub's is `auth.docker.io`), over HTTPS (plain HTTP
+  only to an insecure registry). The credentials come from the
   secret `spec.bundle.secret`, of type `kubernetes.io/dockerconfigjson`
   (`kubectl create secret docker-registry`): its `auths` entry for the
   registry gives `username` and `password`, or `auth`. Keys match by host and
@@ -574,14 +579,24 @@ Harbor, Zot, GHCR, Docker Hub, Quay, the cloud providers' registries...):
   longest match wins. A secret without an entry for the registry means
   anonymous. Identity tokens (`identitytoken`) and credential helpers are
   not supported.
-- **HTTPS** by default, verified with the JVM's trust store (for a private
-  CA, point `controller.javaOptions` at a trust store with
-  `-Djavax.net.ssl.trustStore=...` and mount it). Plain HTTP only for the
-  registries in the chart's `controller.insecureRegistries`
+- **HTTPS** by default, verified with the JVM's trust store and the
+  certificates of the chart's `controller.registryCA` (PEM, the key `key`,
+  `ca.crt` by default, of a config map or of a secret of the release
+  namespace): the controller mounts it (`STREAMS_REGISTRY_CA_FILE`) and
+  mounts the same key into the init containers of the PE pods, which trust
+  it too. A registry with a private CA needs nothing else. Plain HTTP only
+  for the registries in the chart's `controller.insecureRegistries`
   (`STREAMS_INSECURE_REGISTRIES`), written `host[:port]` as in the URL. They
   are meant for test registries such as kind's local registry: bundles and
   credentials then cross the network unprotected. The error of an HTTPS
   request to a plain-HTTP registry says so.
+- **Proxy**: `controller.registryProxy.httpsProxy` (`http://host:port`;
+  HTTPS goes through `CONNECT`) and `noProxy` (comma-separated `host`,
+  `host:port`, `.domain`, `*`) apply to the controller and to the init
+  containers (`STREAMS_REGISTRY_HTTPS_PROXY`, `STREAMS_REGISTRY_NO_PROXY`).
+  Proxy credentials are not supported. Without them the controller keeps
+  its JVM's proxy settings (`controller.javaOptions`), which the PEs do not
+  have.
 - **Name in the repository**: `spec.bundle.name`, or, without one, a name
   derived from the reference: the repository's last component and the tag,
   plus 8 hex digits of the sha256 of `<registry>/<repository>` so that tags
@@ -596,9 +611,12 @@ Harbor, Zot, GHCR, Docker Hub, Quay, the cloud providers' registries...):
   from in the repository's hash `apps:sources` (JSON with the reference, the
   manifest digest and the blob digest).
   - `IfNotPresent` (default): the bundle in the repository is used without
-    asking the registry if it was pulled from the same reference (for a
-    digest reference: the same manifest) and has not changed since (its
-    digest is the recorded one). Otherwise it is pulled as with `Always`.
+    pulling it again if it was pulled from the same reference (for a
+    digest reference: the same manifest), has not changed since (its
+    digest is the recorded one), and the registry still has its manifest
+    and blob (`HEAD` requests: a registry may garbage-collect what no tag
+    names any more, and the PEs pull the blob). Otherwise it is pulled as
+    with `Always`.
     A tag that moves in the registry is therefore not followed by new jobs:
     use `Always`, a new tag or a digest.
   - `Always`: the manifest is fetched every time a job is submitted; the
@@ -618,30 +636,44 @@ $ kubectl -n streams get stj my-app -o jsonpath='{.metadata.annotations.streams\
 
 Every later load of the job's bundle uses the pin, never the tag again: a
 width change and a resumed submission (after a controller restart) take the
-bundle from the repository if it holds that digest, else pull the blob by
-its digest from the registry (no manifest is asked for, and what is pulled is
-not stored: the repository's entry for the name follows the submissions); and
-every PE pod pulls it by digest (below). So all the PEs of a job run the
-bundle it was submitted with, whatever the tag names later, whatever another
-job pulled into the repository under the same name, and the model of a width
-change matches the running PEs. The pin holds for the life of the job, even
-if its `spec.bundle` is edited: to run another bundle, submit a new job (or
-delete and create it again). A new job is pinned afresh, whatever annotation
-it was created with. The annotation is part of the job like `spec.id`; do
-not edit it.
+bundle from the repository if it holds that digest (and the registry still
+has the blob, which their new PE pods pull; else the load fails and says to
+submit the job again), else pull the blob by its digest from the registry
+(no manifest is asked for, and what is pulled is not stored: the
+repository's entry for the name follows the submissions); and every PE pod
+pulls it by digest (below). So all the PEs of a job run the bundle it was
+submitted with, whatever the tag names later, whatever another job pulled
+into the repository under the same name, and the model of a width change
+matches the running PEs. To run another bundle, submit a new job (or delete
+and create it again). A new job is pinned afresh, whatever annotation it was
+created with. The annotation is part of the job like `spec.id`; do not edit
+it.
+
+A pin is used only if it belongs to the job's `spec.bundle.url`: an `oci://`
+reference with the pin's registry, repository and tag, and, if the URL has a
+digest, the pin's manifest. A pin of another reference (the URL was edited,
+or the job is not one of a registry any more) is ignored everywhere (pod
+specs, loads), a `BundlePinIgnored` warning event says so, and the job is
+pinned again by the rules of jobs that have no pin (below).
 
 **PEs pull the bundle.** A PE pod of a pinned job has an init container,
 `bundle`, that pulls the bundle before the PE starts:
 
-- It runs `streams-k8s-bundle-pull` of the runtime image (the PE's image,
-  pull policy and resources): the controller's registry client in a short
-  Java process (`com.ibm.streams.controller.bundle.oci.BundlePull`), with the
-  controller's rules: HTTPS unless the registry is one of
-  `STREAMS_INSECURE_REGISTRIES` (the controller passes its value to the init
-  container), the credentials for their registry only, never over plain HTTP
-  but to an insecure registry, redirects followed without them and never
-  from HTTPS to HTTP, the 512 MiB limit, timeouts of 60 s (10 minutes for the
-  blob). It pulls the blob by its digest (`GET /v2/<repository>/blobs/<digest>`,
+- It runs `streams-k8s-bundle-pull` of the controller's own image
+  (`STREAMS_CONTROLLER_IMAGE`, which the chart sets to the controller
+  container's image; never the job's `spec.processingElement.image` or
+  `processingElements.image`, which may be an older runtime), with the
+  instance's image pull policy, the PE's resources and the PE pod's image
+  pull secret: the controller's registry client in a short Java process
+  (`com.ibm.streams.controller.bundle.oci.BundlePull`), with the
+  controller's rules and settings: HTTPS unless the registry is one of
+  `STREAMS_INSECURE_REGISTRIES`, the CA certificates of
+  `controller.registryCA` and the proxy of `controller.registryProxy` (the
+  controller passes them to the init container); the credentials sent to
+  the registry and to the token service its challenge names, never over
+  plain HTTP but to an insecure registry, redirects followed without them
+  once they leave the origin and never from HTTPS to HTTP; the 512 MiB
+  limit; timeouts of 60 s (10 minutes for the blob). It pulls the blob by its digest (`GET /v2/<repository>/blobs/<digest>`,
   no manifest), streams it to a file of an `emptyDir` volume mounted at
   `/bundle`, checks its size and digest against the pin, and only then
   renames it to `/bundle/bundle.sab`.
@@ -665,6 +697,17 @@ not edit it.
 So a PE starts without the bundle repository and without the controller pod:
 it needs the registry. (The PE then needs the controller's REST API to run,
 as every PE.)
+
+**Turning PE pulls off.** `processingElements.pullBundles: false`
+(`STREAMS_PE_PULL_BUNDLES=false`) makes the PE pods of pinned jobs fetch the
+bundle from the repository by name, as before, without an init container.
+Jobs are still pinned, so width changes and resumed submissions load the
+bundle the job was submitted with; but a PE that restarts reads what the
+repository holds under the name then, and depends on the repository and the
+controller pod again. Use it where the PE pods cannot reach the registries
+and the controller can (egress rules or network policies that only allow the
+controller out, a proxy that only the controller may use), or to go back to
+the earlier behaviour.
 
 **Credentials.** The job's `spec.bundle.secret` is mounted, as a file
 (`/etc/streams/registry/config.json`, its `.dockerconfigjson` key alone),
@@ -690,20 +733,37 @@ by that registry's URL. The init container's log line gives each pull's
 size and time.
 
 **Upgrades: jobs not pinned yet.** Jobs that an older controller submitted
-have no pin, and their PE pods fetch the bundle from the repository. A
-controller that finds such a job running when it starts pins it: to the
-bundle the repository holds for it if the controller pulled that from the
-job's reference and it is unchanged since (what its PEs fetched), else to
-what the reference names in the registry now (its manifest; no blob is
-pulled). From then on its PE pods pull that bundle; the pods that run keep
-running. If neither the repository nor the registry answers, the job runs
-on, a `BundlePinFailed` warning event on the job says why, its PE pods fetch
-the bundle from the repository as before, and its next load (a width change)
-pins it. A job that was being submitted is pinned by its resumed submission.
-PE pods that an older controller created keep working: they read the
-repository, where the controller still stores registry bundles at
-submission. A job pinned by this controller should not go back to an older
-controller (whose PE pods would read the repository).
+have no pin, and their PE pods fetch the bundle from the repository. Such a
+job is pinned only with positive evidence that the bundle is the one its PEs
+run: the bundle's build ID (the `buildId` of its `bundleInfo.xml`, the
+SHA-224 of its `bundle.tar`, which changes with any change of the
+application's code, and which every AADL carries) must be the build ID of
+the AADLs of the job's config maps. A controller that finds such a job
+running when it starts tries, before it launches any of its PEs again:
+
+1. the bundle that the repository holds under the job's bundle name, if the
+   controller pulled it from the job's reference, it is unchanged since, and
+   the registry still has it;
+2. else what the reference names in the registry now (its blob is pulled,
+   to read its build ID, and not stored).
+
+With evidence, the job is pinned, the controller waits until its stores have
+the pin, and the PE pods it creates from then on pull that bundle; the pods
+that run keep running. Without (the repository lost the bundle, the tag
+moved to another build), the job is not pinned: it runs on as before, its
+PE pods fetch the bundle from the repository, and a `BundleNotPinned`
+warning event on the job says why and what to do: submit it again, or name
+its bundle by digest (`oci://<registry>/<repository>@sha256:...`). If the
+registry cannot be asked, the job runs on unpinned meanwhile, a
+`BundlePinFailed` warning event says so, and the pin is tried again after 10
+seconds, then less and less often, at least once a minute. A width change
+or a resumed submission of a job without a pin loads its bundle by the pull
+policy, as an older controller did, and pins the job only if that bundle's
+build ID is the one of its AADLs (else a `BundleNotPinned` event). PE pods
+that an older controller created keep working: they read the repository,
+where the controller still stores registry bundles at submission. A job
+pinned by this controller should not go back to an older controller (whose
+PE pods would read the repository).
 
 Example: a private registry, a pinned bundle.
 
@@ -782,6 +842,11 @@ Environment variables (the chart sets them):
 | `DOCKER_REGISTRY`, `DOCKER_NAMESPACE` | `docker.io`, `openstreams` | the default image name |
 | `STREAMS_CHECKPOINT_PATH`, `STREAMS_DATA_PATH` | unset | host paths mounted into every PE at `/checkpoint` and `/data`; the first is the checkpoint store of the jobs that name none (see [Consistent regions](#consistent-regions)) |
 | `STREAMS_INSECURE_REGISTRIES` | unset | OCI registries (`host[:port]`, comma-separated) that bundles are pulled from over plain HTTP, by the controller and by the init containers of the PE pods (which get the same value); see [Bundle sources](#bundle-sources) |
+| `STREAMS_REGISTRY_CA_FILE` | unset | PEM certificates that registries' TLS certificates may chain to, trusted besides the JVM's trust store |
+| `STREAMS_REGISTRY_CA_CONFIG_MAP`, `STREAMS_REGISTRY_CA_SECRET`, `STREAMS_REGISTRY_CA_KEY` | unset, unset, `ca.crt` | the config map (or secret) and key of those certificates, which the controller mounts into the init containers of PE pods (as their `STREAMS_REGISTRY_CA_FILE`) |
+| `STREAMS_REGISTRY_HTTPS_PROXY`, `STREAMS_REGISTRY_NO_PROXY` | unset | the HTTP proxy of the requests to registries and the hosts reached without it, for the controller and the init containers |
+| `STREAMS_CONTROLLER_IMAGE` | the default runtime image | the controller's own image, which the init containers that pull bundles run |
+| `STREAMS_PE_PULL_BUNDLES` | `true` | `false`: the PE pods of pinned jobs fetch the bundle from the repository |
 | `STREAMS_REPOSITORY_PASSWORD` | unset (no `AUTH`) | the bundle repository's password (the chart sets it from the repository's secret); see [Bundle repository](#bundle-repository) |
 | `STREAMS_REPOSITORY_SECRET` | unset (PE pods get no password) | the secret in the controller's namespace with the repository's password under the key `password`: PE pods get `REDISCLI_AUTH` from it |
 | `STREAMS_API_TOKEN` | required | the token that every request to the REST API must carry (the chart sets it from the API's secret); see [REST API](#rest-api) |
@@ -1216,12 +1281,15 @@ Main values (all in `values.yaml`, checked by `values.schema.json`):
 | `image.registry`, `image.repository`, `image.tag`, `image.pullPolicy` | `docker.io`, `openstreams/streams-runtime`, `7.x86_64.release`, `IfNotPresent` | the runtime image, for every container |
 | `controller.image`, `repository.image`, `processingElements.image` | `{}` | per-component overrides of `image` |
 | `processingElements.imagePullPolicy` | `IfNotPresent` | `STREAMS_IMAGE_PULL_POLICY` |
+| `processingElements.pullBundles` | `true` | the PE pods of jobs pinned to a bundle of a registry pull it in an init container; `false`: from the repository (`STREAMS_PE_PULL_BUNDLES`), see [Bundle sources](#bundle-sources) |
 | `imagePullSecrets` | `[]` | for the controller pod (jobs set `spec.imagePullSecret`) |
 | `controller.logLevel` | `INFO` | |
 | `controller.resources`, `repository.resources` | requests 250m/384Mi and 50m/64Mi | |
 | `controller.javaOptions` | `-XX:MaxRAMPercentage=75` | `JDK_JAVA_OPTIONS` |
 | `controller.checkpointHostPath`, `controller.dataHostPath` | empty | see `STREAMS_CHECKPOINT_PATH` |
 | `controller.insecureRegistries` | `[]` | registries that bundles are pulled from over plain HTTP, by the controller and the PE pods (`STREAMS_INSECURE_REGISTRIES`), e.g. `["kind-registry:5000"]` |
+| `controller.registryCA.configMap`, `.secret`, `.key` | empty, empty, `ca.crt` | PEM certificates of the CAs of registries, for the controller and the PEs' init containers |
+| `controller.registryProxy.httpsProxy`, `.noProxy` | empty | HTTP proxy of the requests to registries, for the controller and the PEs' init containers |
 | `serviceAccount.create`, `serviceAccount.name`, `rbac.create` | `true`, generated, `true` | |
 | `repository.persistence.*` | disabled | keep bundles across controller restarts |
 | `repository.auth.existingSecret` | empty | secret with the bundle repository's password under the key `password`; empty: the chart's `<fullname>-repository`, see [Bundle repository](#bundle-repository) |
@@ -1282,13 +1350,18 @@ and `restricted` forbid.
 - The PE pods of a job from a registry need the registry for every start,
   and the registry must keep the pinned manifest and blob for as long as the
   job runs: a registry that garbage-collects untagged manifests after the
-  tag moved breaks the job's relaunches and width changes. Each PE start is
+  tag moved breaks the job's relaunches (their init containers fail, and say
+  why) and width changes (which check the blob and fail). Each PE start is
   a pull (see Cost under [Bundle sources](#bundle-sources)). The init
-  container verifies HTTPS with the runtime image's trust store and uses no
-  HTTP proxy: a registry with a private CA, or one behind a proxy, cannot be
-  pulled from by the PEs yet (the controller's `controller.javaOptions` do
-  not reach them). Identity tokens and credential helpers are not supported
-  (as in the controller).
+  containers get the registries' CA and proxy from the chart's
+  `controller.registryCA` and `controller.registryProxy`, not from
+  `controller.javaOptions`; proxy credentials, identity tokens and
+  credential helpers are not supported. `processingElements.pullBundles:
+  false` brings back the earlier behaviour for the PEs.
+- A job submitted by an older controller is pinned only with evidence that
+  the bundle is the one its PEs run (its build ID): after an upgrade that
+  lost the repository's bundle while the tag moved to another build, it
+  stays unpinned (a `BundleNotPinned` event) until it is submitted again.
 - One controller per namespace, one replica.
 - Consistent regions (see [Consistent regions](#consistent-regions)):
   - The controller deletes the checkpoints of a deleted job on a claim
@@ -1554,12 +1627,16 @@ bundle in OCI registries. It starts two registries (distribution 3.1.4,
 pinned by digest; the second wants the user name and password of
 `tests/e2e/registry/htpasswd`), pushes the bundle to both with `oras push
 ... e2e.Main.sab:application/vnd.osstreams.sab.v1+zip`, connects them to the
-kind network as `kind-registry:5000` and `kind-registry-auth:5000`, installs
-the chart with both in `controller.insecureRegistries` and checks that the
-bundle repository is empty. Then it runs two jobs:
-`tests/e2e/manifests/oci-job.yaml` (a tag, anonymous, no bundle name) and
-one with the digest of the second registry's manifest, a
-`kubernetes.io/dockerconfigjson` secret and `pullPolicy: Always`. Each must
+kind network as `kind-registry:5000` and `kind-registry-auth:5000`, and a
+third one served with HTTPS, `kind-registry-tls:5000`, whose certificate a
+CA that the test generates (openssl) signs; installs the chart with the
+first two in `controller.insecureRegistries` and the CA in a config map
+named by `controller.registryCA`, and checks that the bundle repository is
+empty. Then it runs three jobs: `tests/e2e/manifests/oci-job.yaml` (a tag,
+anonymous, no bundle name), one with the digest of the second registry's
+manifest, a `kubernetes.io/dockerconfigjson` secret and `pullPolicy:
+Always`, and one of the TLS registry by tag (the controller and the init
+containers must trust its CA, which only the init containers mount). Each must
 run its two PEs and pass tuples, as in `kind.sh`; the job must be pinned to
 the expected manifest and to the bundle's sha256 and size (its annotation
 `streams.ibm.com/bundle`), every PE pod must pull that bundle in its init
