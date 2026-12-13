@@ -30,7 +30,6 @@ import static com.ibm.streams.controller.crds.ICustomResourceCommons.STREAMS_SVC
 import com.ibm.streams.controller.crds.CustomResourceContexts;
 import com.ibm.streams.controller.instance.utils.RedisServiceConfigurator;
 import com.ibm.streams.controller.utils.ObjectUtils;
-import io.fabric8.kubernetes.api.model.DeletionPropagation;
 import io.fabric8.kubernetes.client.KubernetesClient;
 import io.fabric8.kubernetes.client.KubernetesClientException;
 import io.fabric8.kubernetes.client.dsl.base.CustomResourceDefinitionContext;
@@ -39,6 +38,7 @@ import io.fabric8.kubernetes.client.dsl.base.PatchType;
 import java.math.BigInteger;
 import java.net.HttpURLConnection;
 import java.util.HashMap;
+import java.util.Map;
 import java.util.Optional;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -69,31 +69,6 @@ public class JobFactory {
 
   public CustomResourceDefinitionContext getContext() {
     return context;
-  }
-
-  /*
-   * Add/delete job, called from the Job launcher.
-   */
-
-  public void deleteJob(Job job) {
-    LOGGER.debug("DEL {}", job.getMetadata().getName());
-    /*
-     * Execute a Foreground deletion request.
-     *
-     * We need to make sure that the deletion uses cascading garbage collection.
-     *
-     * See https://kubernetes.io/docs/concepts/workloads/controllers/garbage-collection/#controlling-how-the-garbage-collector-deletes-dependents
-     * for more information about garbage collection.
-     *
-     * FIXME(regression) https://github.com/fabric8io/kubernetes-client/issues/2745
-     */
-    var rsrc =
-        client
-            .resources(Job.class, JobList.class)
-            .inNamespace(job.getMetadata().getNamespace())
-            .withName(job.getMetadata().getName())
-            .get();
-    client.resource(rsrc).withPropagationPolicy(DeletionPropagation.FOREGROUND).delete();
   }
 
   /*
@@ -132,6 +107,10 @@ public class JobFactory {
     }
   }
 
+  /*
+   * Set the job's ID, generation, status and statistics, and annotations: those of the given map
+   * with a null value are removed.
+   */
   public void updateJob(
       Job job,
       BigInteger id,
@@ -139,7 +118,8 @@ public class JobFactory {
       EJobSubmissionStatus status,
       JobStatisticsSpec stats,
       String appName,
-      String appScope) {
+      String appScope,
+      Map<String, String> extraAnnotations) {
     /*
      * Duplicate the Job.
      */
@@ -154,6 +134,14 @@ public class JobFactory {
                       .orElse(new HashMap<>());
               annotations.put(STREAMS_APP_NAME_ANNOTATION_KEY, appName);
               annotations.put(STREAMS_APP_SCOPE_ANNOTATION_KEY, appScope);
+              extraAnnotations.forEach(
+                  (key, value) -> {
+                    if (value == null) {
+                      annotations.remove(key);
+                    } else {
+                      annotations.put(key, value);
+                    }
+                  });
               /*
                * If we are using a Redis cluster for checkpointing, make sure it's valid.
                */
@@ -225,32 +213,5 @@ public class JobFactory {
         }
       }
     }
-  }
-
-  /*
-   * Reset Job, called from the Job controller.
-   */
-
-  void resetJob(Job job) {
-    /*
-     * Duplicate the Job.
-     */
-    ObjectUtils.deepCopy(job, Job.class)
-        .ifPresent(
-            target -> {
-              /*
-               * Update the width.
-               */
-              target.getSpec().setId(null);
-              /*
-               * Patch the Job.
-               */
-              LOGGER.debug("RST {}", job.getMetadata().getName());
-              client
-                  .resources(Job.class, JobList.class)
-                  .inNamespace(job.getMetadata().getNamespace())
-                  .resource(target)
-                  .create();
-            });
   }
 }

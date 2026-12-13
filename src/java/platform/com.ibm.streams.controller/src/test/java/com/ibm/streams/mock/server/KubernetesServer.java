@@ -234,16 +234,27 @@ public class KubernetesServer implements HttpHandler {
     return result.toString();
   }
 
-  private String composeListResponse(List<ResourceLog> collection) throws JsonProcessingException {
+  /*
+   * The resource version of a list is the latest version of the resources the query matches,
+   * deleted ones included, as an API server gives the version of the collection: a watch from it
+   * reports only the changes made after the list. (The smallest version of the listed resources
+   * made a watch replay older states of the others, and of deleted resources, after the list.)
+   */
+  private String composeListResponse(List<ResourceLog> collection, AttributeSet query)
+      throws JsonProcessingException {
     var node = mapper.createObjectNode();
     node.put("apiVersion", "v1");
     node.put("kind", "List");
     var meta = node.putObject("metadata");
-    var version =
-        collection.stream()
-            .min(Comparator.comparing(ResourceLog::getVersion))
-            .map(ResourceLog::getVersion)
-            .orElse(0);
+    int version;
+    synchronized (lock) {
+      version =
+          resources.values().stream()
+              .filter(log -> log.getFeatures().matches(query))
+              .map(ResourceLog::getVersion)
+              .max(Comparator.naturalOrder())
+              .orElse(0);
+    }
     meta.put("resourceVersion", version);
     var items = node.putArray("items");
     collection.stream().map(ResourceLog::getContentAsTree).forEach(items::add);
@@ -564,12 +575,18 @@ public class KubernetesServer implements HttpHandler {
        */
       var meta = mapper.readValue(content, HasMetadata.class);
       /*
-       * If we are dealing with pods, we need to carry the status through.
+       * If we are dealing with pods, we need to carry the status through, unless the status is
+       * what is updated (as the kubelet does).
        */
       if (meta.getKind().equals("Pod")) {
         var pre = mapper.readValue(content, Pod.class);
         var cur = mapper.readValue(payload, Pod.class);
-        cur.setStatus(pre.getStatus());
+        if ("status".equals(getSubresource(path))) {
+          pre.setStatus(cur.getStatus());
+          cur = pre;
+        } else {
+          cur.setStatus(pre.getStatus());
+        }
         payload = mapper.writeValueAsString(cur);
       }
       /*
@@ -792,7 +809,9 @@ public class KubernetesServer implements HttpHandler {
      * Return the response.
      */
     var body =
-        returnSingletonForQuery(query) ? items.get(0).getContent() : composeListResponse(items);
+        returnSingletonForQuery(query)
+            ? items.get(0).getContent()
+            : composeListResponse(items, query);
     ex.getResponseHeaders().set("Content-Type", "application/json");
     ex.sendResponseHeaders(HttpURLConnection.HTTP_OK, body.length());
     /*

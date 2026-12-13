@@ -53,7 +53,9 @@ public class ImportController extends GenericEventQueueConsumer<Import> {
      * Create the controller.
      */
     controller =
-        new Controller<>(client.resources(Import.class, ImportList.class).inNamespace(ns), this);
+        fedBy(
+            new Controller<>(
+                client.resources(Import.class, ImportList.class).inNamespace(ns), this));
   }
 
   @Override
