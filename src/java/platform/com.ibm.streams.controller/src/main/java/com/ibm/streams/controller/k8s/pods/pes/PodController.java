@@ -21,6 +21,7 @@ import static com.ibm.streams.controller.crds.ICustomResourceCommons.STREAMS_APP
 import static com.ibm.streams.controller.crds.ICustomResourceCommons.STREAMS_CONTENT_ID_ANNOTATION_KEY;
 import static com.ibm.streams.controller.crds.ICustomResourceCommons.STREAMS_GENERATION_LABEL_KEY;
 import static com.ibm.streams.controller.crds.ICustomResourceCommons.STREAMS_JOB_LABEL_KEY;
+import static com.ibm.streams.controller.crds.ICustomResourceCommons.STREAMS_LAUNCH_COUNT_LABEL_KEY;
 import static com.ibm.streams.controller.crds.ICustomResourceCommons.STREAMS_PE_LABEL_KEY;
 import static com.ibm.streams.controller.crds.ICustomResourceCommons.STREAMS_SVC_LABEL_KEY;
 import static com.ibm.streams.controller.crds.ICustomResourceCommons.STREAMS_SVC_PE_LABEL_VALUE;
@@ -37,7 +38,6 @@ import com.ibm.streams.controller.k8s.pods.EPodPhase;
 import com.ibm.streams.controller.k8s.pods.PodFactory;
 import com.ibm.streams.controller.k8s.pods.PodStore;
 import com.ibm.streams.controller.k8s.utils.ResourceUtils;
-import com.ibm.streams.controller.k8s.utils.TimeUtils;
 import io.fabric8.kubernetes.api.model.Pod;
 import io.fabric8.kubernetes.client.KubernetesClient;
 import java.io.IOException;
@@ -97,13 +97,14 @@ public class PodController extends GenericEventQueueConsumer<Pod> {
      * Create the controller.
      */
     controller =
-        new Controller<>(
-            client
-                .pods()
-                .inNamespace(ns)
-                .withLabel(STREAMS_APP_LABEL_KEY, STREAMS_APP_LABEL_VALUE)
-                .withLabel(STREAMS_SVC_LABEL_KEY, STREAMS_SVC_PE_LABEL_VALUE),
-            this);
+        fedBy(
+            new Controller<>(
+                client
+                    .pods()
+                    .inNamespace(ns)
+                    .withLabel(STREAMS_APP_LABEL_KEY, STREAMS_APP_LABEL_VALUE)
+                    .withLabel(STREAMS_SVC_LABEL_KEY, STREAMS_SVC_PE_LABEL_VALUE),
+                this));
   }
 
   private boolean peAndPodHashDiffer(ProcessingElement pe, Pod pod) {
@@ -115,7 +116,8 @@ public class PodController extends GenericEventQueueConsumer<Pod> {
   /*
    * NOTE: if any action is eventually taken here, the creation time much be checked
    * and compared with the creation time of the controller. Events that are anterior to
-   * the creation of the controller should be ignored.
+   * the creation of the controller should be ignored. The names of all pods are registered, so that
+   * a new pod never takes the name of one that exists.
    */
 
   @Override
@@ -129,9 +131,6 @@ public class PodController extends GenericEventQueueConsumer<Pod> {
             + pod.getMetadata().getName()
             + "/"
             + pod.getMetadata().getAnnotations().get(STREAMS_CONTENT_ID_ANNOTATION_KEY));
-    if (TimeUtils.happenedBefore(pod, this.creationTime)) {
-      return;
-    }
     factory.registerPodName(pod.getMetadata().getName());
   }
 
@@ -229,7 +228,7 @@ public class PodController extends GenericEventQueueConsumer<Pod> {
                   {
                     if (pe.getSpec().getRestartFailedPod()) {
                       LOGGER.debug("Restart failed Pod {}", cur.getMetadata().getName());
-                      peCoordinator.incrementPeLaunchCount(pe);
+                      relaunch(pe, cur);
                     }
                     break;
                   }
@@ -250,7 +249,7 @@ public class PodController extends GenericEventQueueConsumer<Pod> {
                      */
                     if (pe.getSpec().isRestartCompletedPod()) {
                       LOGGER.debug("Restart deleted Pod {}", cur.getMetadata().getName());
-                      peCoordinator.incrementPeLaunchCount(pe);
+                      relaunch(pe, cur);
                     }
                     break;
                   }
@@ -346,9 +345,23 @@ public class PodController extends GenericEventQueueConsumer<Pod> {
                */
               if (pe.getSpec().isRestartDeletedPod()) {
                 LOGGER.debug("Increment PE {} launch count", pod.getMetadata().getName());
-                peCoordinator.incrementPeLaunchCount(pe);
+                relaunch(pe, pod);
               }
             });
+  }
+
+  /*
+   * Launch the PE again, if the pod is the one of its current launch: the pod of an earlier launch
+   * that ends or goes (the PE was launched again meanwhile, or the recovery of its job after a
+   * restart launched it again) is not.
+   */
+  private void relaunch(ProcessingElement pe, Pod pod) {
+    var launchCount = pod.getMetadata().getLabels().get(STREAMS_LAUNCH_COUNT_LABEL_KEY);
+    if (launchCount == null) {
+      peCoordinator.incrementPeLaunchCount(pe);
+    } else {
+      peCoordinator.relaunchPe(pe, Integer.parseInt(launchCount));
+    }
   }
 
   public void start() throws IOException {

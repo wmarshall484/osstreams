@@ -67,6 +67,22 @@ public class ConsistentRegionFactory {
    * Add ConsistentRegion, called from the Job launcher.
    */
 
+  private static String getName(Job job, Integer regionIndex) {
+    return job.getMetadata().getName() + "-cr" + regionIndex.toString();
+  }
+
+  /*
+   * True if the consistent region of the job exists.
+   */
+  public boolean hasConsistentRegion(Job job, Integer regionIndex) {
+    return client
+            .resources(ConsistentRegion.class, ConsistentRegionList.class)
+            .inNamespace(job.getMetadata().getNamespace())
+            .withName(getName(job, regionIndex))
+            .get()
+        != null;
+  }
+
   public void addConsistentRegion(
       Job job,
       Integer regionIndex,
@@ -102,7 +118,7 @@ public class ConsistentRegionFactory {
     /*
      * Build the labels.
      */
-    String name = job.getMetadata().getName() + "-cr" + regionIndex.toString();
+    String name = getName(job, regionIndex);
     Map<String, String> labels = new HashMap<>();
     labels.put(STREAMS_JOB_LABEL_KEY, job.getMetadata().getName());
     labels.put(STREAMS_GENERATION_LABEL_KEY, job.getSpec().getGenerationId().toString());

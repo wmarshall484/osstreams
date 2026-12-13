@@ -57,8 +57,10 @@ behavior are unchanged.
   and ported: the `Reflector` lists and watches through `Listable`/`Watchable`
   with `ListOptions`, handles `BOOKMARK` events and the `WatcherException`
   form of `onClose`; the documentation-only `net.jcip` and
-  `org.microbean.development` annotations are removed. See its
-  `package-info.java`.
+  `org.microbean.development` annotations are removed. `Controller` can wait
+  until its consumer has processed the first list
+  (`awaitInitialConsumption`), which a restarted controller needs before it
+  resumes jobs. See its `package-info.java`.
 - **Custom resources** use the annotation model: each class is a
   `CustomResource<Spec, Void>` with `@Group`, `@Version`, `@Kind`, `@Plural`
   and `@Singular`, and implements `Namespaced`. The `Doneable*` classes and
@@ -86,9 +88,10 @@ Behavior notes:
 
 - In 7.x, `CustomResource.equals`/`hashCode` compare metadata, spec and status
   (4.x used identity). No controller code depends on either.
-- `JobFactory.resetJob` recreates a Job with its old `resourceVersion` set;
-  this predates the migration and is unchanged (a real API server rejects a
-  create with a resource version).
+- `JobFactory.resetJob` recreated a Job with its old `resourceVersion` set,
+  which a real API server rejects: a job that a restarted controller found in
+  `Submitting` was deleted and never came back. It is gone; restarted
+  controllers resume such jobs (see KUBERNETES.md, "Controller restarts").
 
 ### Test mock server
 
@@ -104,6 +107,14 @@ The controller tests run against an in-process mock API server
   publish resource version N + 1 before N: a watch then resumed after N + 1
   and never reported N, so jobs stayed in `Submitting` under load. Writes and
   reads now hold one lock.
+- A list gave the smallest resource version of its items, so a watch from it
+  replayed older states of the other items (a running pod reported Pending
+  again, a launched PE with launch count 0). Nothing noticed while every test
+  started its controller on an empty server; a controller started over
+  existing resources (`ControllerRestartTest`) relaunched PEs. A list now
+  gives the latest version of the resources it matches, deleted ones
+  included, as an API server gives the version of the collection. The status
+  of a pod can be written (`.../pods/<name>/status`), as the kubelet does.
 
 One controller bug surfaced with the new client: the pod state machine
 (`PodStateMachine`) counted HostPool events and let a pod continue once the

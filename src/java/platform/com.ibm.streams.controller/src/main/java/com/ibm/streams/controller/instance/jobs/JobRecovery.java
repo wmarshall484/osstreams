@@ -1,0 +1,323 @@
+/*
+ * Copyright 2021 IBM Corporation
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *
+ *     http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ */
+
+package com.ibm.streams.controller.instance.jobs;
+
+import static com.ibm.streams.controller.crds.ICustomResourceCommons.STREAMS_LAUNCH_COUNT_LABEL_KEY;
+import static com.ibm.streams.controller.crds.ICustomResourceEvents.JOB_SUBMISSION_FAILURE;
+import static com.ibm.streams.controller.crds.jobs.EJobSubmissionStatus.Submitting;
+
+import com.ibm.streams.controller.crds.jobs.Job;
+import com.ibm.streams.controller.crds.jobs.JobStore;
+import com.ibm.streams.controller.crds.jobs.fsm.JobStateMachine;
+import com.ibm.streams.controller.crds.pes.ProcessingElementStore;
+import com.ibm.streams.controller.crds.pes.instance.IProcessingElementCoordinator;
+import com.ibm.streams.controller.crds.prs.ParallelRegionReconciler;
+import com.ibm.streams.controller.crds.prs.ParallelRegionStore;
+import com.ibm.streams.controller.events.GenericEventQueueConsumer;
+import com.ibm.streams.controller.k8s.pods.EPodPhase;
+import com.ibm.streams.controller.k8s.pods.PodStore;
+import com.ibm.streams.controller.k8s.pods.pes.fsm.PodStateMachine;
+import com.ibm.streams.controller.k8s.utils.EventUtils;
+import io.fabric8.kubernetes.client.KubernetesClient;
+import java.math.BigInteger;
+import java.util.ArrayList;
+import java.util.Collection;
+import java.util.List;
+import java.util.Objects;
+import java.util.Optional;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.Executors;
+import java.util.concurrent.ScheduledExecutorService;
+import java.util.concurrent.TimeUnit;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+
+/*
+ * Resumes the jobs that a controller finds when it starts: a restart of the controller must neither
+ * lose nor break them. The controller keeps the state of a submission in memory only, so the jobs
+ * that have an ID (an earlier controller launched them) are resumed here, once every controller has
+ * processed its first list of the resources:
+ *
+ *  - a job being deleted is left to its deletion, which completes without the controller;
+ *  - a job being submitted (its first generation or a width change) is submitted again with the
+ *    same generation: the launcher builds the generation's model again, keeps the resources of the
+ *    generation that exist and creates those that are missing, then the job state machine starts
+ *    over (JobLauncher.resume);
+ *  - the pod state machine learns the job and creates the pods its PEs miss; running pods are left
+ *    alone;
+ *  - a PE whose pod ended while no controller ran is launched again, as the pod controller would
+ *    have done;
+ *  - widths asked for while no controller ran are applied once the job is submitted.
+ */
+public class JobRecovery {
+
+  private static final Logger LOGGER = LoggerFactory.getLogger(JobRecovery.class);
+  private static final String COMPONENT_NAME = "streams-job-controller";
+  /*
+   * How often to report a controller that has not processed its first list yet. Jobs are not
+   * resumed before every controller has: from incomplete stores, the recovery would create PEs,
+   * pods and services that exist.
+   */
+  private static final long FIRST_LIST_WARNING_SECONDS = 120;
+  /*
+   * A job that cannot be resumed (its bundle cannot be loaded, the API server fails) is tried
+   * again, after this delay times the number of attempts, at most MAX_RETRY_DELAY_SECONDS.
+   */
+  private static final long RETRY_DELAY_SECONDS = 10;
+  private static final long MAX_RETRY_DELAY_SECONDS = 60;
+
+  private final KubernetesClient client;
+  private final String ns;
+  private final JobStore jobStore;
+  private final JobLauncher jobLauncher;
+  private final JobStateMachine jobStateMachine;
+  private final PodStateMachine podStateMachine;
+  private final ParallelRegionReconciler prReconciler;
+  private final ParallelRegionStore prStore;
+  private final ProcessingElementStore peStore;
+  private final IProcessingElementCoordinator peCoordinator;
+  private final PodStore podStore;
+  private final CountDownLatch ready;
+  private final ScheduledExecutorService executor;
+
+  public JobRecovery(
+      KubernetesClient client,
+      String ns,
+      JobStore jobStore,
+      JobLauncher jobLauncher,
+      JobStateMachine jobStateMachine,
+      PodStateMachine podStateMachine,
+      ParallelRegionReconciler prReconciler,
+      ParallelRegionStore prStore,
+      ProcessingElementStore peStore,
+      IProcessingElementCoordinator peCoordinator,
+      PodStore podStore) {
+    this.client = client;
+    this.ns = ns;
+    this.jobStore = jobStore;
+    this.jobLauncher = jobLauncher;
+    this.jobStateMachine = jobStateMachine;
+    this.podStateMachine = podStateMachine;
+    this.prReconciler = prReconciler;
+    this.prStore = prStore;
+    this.peStore = peStore;
+    this.peCoordinator = peCoordinator;
+    this.podStore = podStore;
+    this.ready = new CountDownLatch(1);
+    this.executor =
+        Executors.newSingleThreadScheduledExecutor(
+            r -> {
+              var t = new Thread(r, "job-recovery");
+              t.setDaemon(true);
+              return t;
+            });
+  }
+
+  /*
+   * Wait, in the background, for the first list of the controllers: jobs are resumed after that.
+   */
+  public void start(Collection<? extends GenericEventQueueConsumer<?>> consumers) {
+    var pending = new ArrayList<>(consumers);
+    executor.execute(
+        () -> {
+          try {
+            for (var consumer : pending) {
+              while (!consumer.awaitInitialList(FIRST_LIST_WARNING_SECONDS, TimeUnit.SECONDS)) {
+                LOGGER.warn(
+                    "{} has not processed its first list yet: the jobs found at start wait",
+                    consumer.getName());
+              }
+            }
+            LOGGER.info("The controllers have their first list of the resources");
+            ready.countDown();
+          } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+          }
+        });
+  }
+
+  /*
+   * True once the jobs found at start can be resumed, false if the time elapsed first.
+   */
+  public boolean awaitReady(long timeout, TimeUnit unit) throws InterruptedException {
+    return ready.await(timeout, unit);
+  }
+
+  /*
+   * Resume a job launched by an earlier controller. Called by the job controller when it finds it.
+   * Until then, the job's width changes wait.
+   */
+  public void recover(String jobName) {
+    jobLauncher.setResuming(jobName, true);
+    executor.execute(() -> recover(jobName, 1));
+  }
+
+  private void recover(String jobName, int attempt) {
+    try {
+      ready.await();
+    } catch (InterruptedException e) {
+      Thread.currentThread().interrupt();
+      return;
+    }
+    var job = jobStore.getJobWithName(jobName);
+    if (!job.isPresent()) {
+      LOGGER.debug("Job {} is gone", jobName);
+      jobLauncher.setResuming(jobName, false);
+      return;
+    }
+    try {
+      resume(job.get());
+    } catch (Exception e) {
+      if (executor.isShutdown()) {
+        LOGGER.debug("Resuming job {} stopped with the controller", jobName);
+        return;
+      }
+      var delay = Math.min(RETRY_DELAY_SECONDS * attempt, MAX_RETRY_DELAY_SECONDS);
+      LOGGER.error("Cannot resume job {}, trying again in {} s", jobName, delay, e);
+      EventUtils.sendEvent(
+          client,
+          COMPONENT_NAME,
+          ns,
+          job.get(),
+          JOB_SUBMISSION_FAILURE,
+          "Warning",
+          "Cannot resume the job after a restart of the controller: " + e.getMessage());
+      executor.schedule(() -> recover(jobName, attempt + 1), delay, TimeUnit.SECONDS);
+    }
+  }
+
+  private void resume(Job job) throws Exception {
+    var jobName = job.getMetadata().getName();
+    var generationId = job.getSpec().getGenerationId();
+    if (job.getMetadata().getDeletionTimestamp() != null) {
+      LOGGER.info("Job {} is being deleted", jobName);
+      jobLauncher.setResuming(jobName, false);
+      return;
+    }
+    /*
+     * Before the submission is resumed: only PEs of the first list (their coordinator queues exist)
+     * are launched here, those that the resumed submission creates are launched by the PE
+     * controller.
+     */
+    launchPesNotLaunched(job);
+    if (job.getSpec().getStatus() == Submitting) {
+      LOGGER.info("Resuming the submission of job {}, generation {}", jobName, generationId);
+      var generations = new ArrayList<String>();
+      if (generationId.signum() > 0) {
+        generations.add(generationId.subtract(BigInteger.ONE).toString());
+      }
+      generations.add(generationId.toString());
+      /*
+       * From here on, the job is being submitted (JobLauncher.isSubmitting).
+       */
+      jobLauncher.resume(job, prReconciler.getPeIdToOperatorNames(jobName, generations));
+      jobLauncher.setResuming(jobName, false);
+      podStateMachine.recover(jobName);
+      relaunchEndedPes(job);
+      jobStateMachine.resume(job);
+      return;
+    }
+    LOGGER.info("Job {} runs, generation {}", jobName, generationId);
+    podStateMachine.recover(jobName);
+    relaunchEndedPes(job);
+    jobLauncher.restoreAppliedWidths(job);
+    /*
+     * The status of the parallel regions: the previous controller may have stopped before it
+     * reported the widths of the generation.
+     */
+    var widths = JobLauncher.getGenerationWidths(job);
+    var reported =
+        widths
+            .map(
+                w ->
+                    prStore.getParallelRegionsWithJobName(jobName).stream()
+                        .allMatch(
+                            pr ->
+                                pr.getStatus() != null
+                                    && Objects.equals(
+                                        pr.getStatus().getWidth(), w.get(pr.getSpec().getAlias()))))
+            .orElse(true);
+    Optional<JobModelContext> context = Optional.empty();
+    if (!reported) {
+      try {
+        context =
+            Optional.of(
+                jobLauncher.rebuild(
+                    job,
+                    prReconciler.getPeIdToOperatorNames(
+                        jobName, List.of(generationId.toString()))));
+      } catch (Exception e) {
+        LOGGER.warn("Cannot report the widths of the parallel regions of job {}", jobName, e);
+      }
+    }
+    jobLauncher.setResuming(jobName, false);
+    prReconciler.jobSubmitted(job, context);
+  }
+
+  /*
+   * The PEs of the job that the previous controller created but did not launch (launch count 0):
+   * launch them, as the PE controller does with a new PE.
+   */
+  private void launchPesNotLaunched(Job job) {
+    peStore.getPesWithJob(job).values().stream()
+        .filter(pe -> pe.getSpec().getLaunchCount() == 0)
+        .forEach(
+            pe -> {
+              LOGGER.info("Launching PE {}", pe.getMetadata().getName());
+              peCoordinator.relaunchPe(pe, 0);
+            });
+  }
+
+  /*
+   * The PEs of the job whose pod ended while no controller ran: launch them again if their policy
+   * says so, as the pod controller does when it sees the pod end.
+   */
+  private void relaunchEndedPes(Job job) {
+    var jobName = job.getMetadata().getName();
+    for (var pe : peStore.getPesWithJob(job).values()) {
+      var launchCount = Integer.toString(pe.getSpec().getLaunchCount());
+      for (var pod : podStore.getPodsWithJobNameAndPeId(jobName, pe.getSpec().getId().toString())) {
+        var refs = pod.getMetadata().getOwnerReferences();
+        if (refs == null
+            || refs.isEmpty()
+            || !pe.getMetadata().getUid().equals(refs.get(0).getUid())
+            || !launchCount.equals(
+                pod.getMetadata().getLabels().get(STREAMS_LAUNCH_COUNT_LABEL_KEY))
+            || pod.getStatus() == null
+            || pod.getStatus().getPhase() == null) {
+          continue;
+        }
+        var phase = EPodPhase.valueOf(pod.getStatus().getPhase());
+        var restartFailed =
+            phase == EPodPhase.Failed && Boolean.TRUE.equals(pe.getSpec().getRestartFailedPod());
+        var restartCompleted = phase == EPodPhase.Succeeded && pe.getSpec().isRestartCompletedPod();
+        if (restartFailed || restartCompleted) {
+          LOGGER.info(
+              "Pod {} of PE {} ended ({}) while no controller ran: launching the PE again",
+              pod.getMetadata().getName(),
+              pe.getMetadata().getName(),
+              phase);
+          peCoordinator.relaunchPe(pe, pe.getSpec().getLaunchCount());
+        }
+      }
+    }
+  }
+
+  public void close() {
+    executor.shutdownNow();
+  }
+}
