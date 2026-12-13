@@ -53,10 +53,30 @@ void PortSignal::submit(Tuple& tuple)
     if (kind_ == Direct) {
         static_cast<DirectPortSignal*>(this)->submit(tuple);
     } else if (kind_ == Active) {
-        static_cast<ActiveQueue*>(this)->submit(tuple);
+        submitToActiveQueue(tuple);
     } else {
-        static_cast<ScheduledPort*>(this)->submit(tuple);
+        submitToScheduledPort(tuple);
     }
+}
+
+void PortSignal::submitToActiveQueue(Tuple& tuple)
+{
+    static_cast<ActiveQueue*>(this)->submit(tuple);
+}
+
+void PortSignal::submitToScheduledPort(Tuple& tuple)
+{
+    static_cast<ScheduledPort*>(this)->submit(tuple);
+}
+
+void PortSignal::submitToActiveQueue(Punctuation& punct)
+{
+    static_cast<ActiveQueue*>(this)->submit(punct);
+}
+
+void PortSignal::submitToScheduledPort(Punctuation& punct)
+{
+    static_cast<ScheduledPort*>(this)->submit(punct);
 }
 
 void PortSignal::submit(Punctuation& punct)
@@ -64,9 +84,9 @@ void PortSignal::submit(Punctuation& punct)
     if (kind_ == Direct) {
         static_cast<DirectPortSignal*>(this)->submit(punct);
     } else if (kind_ == Active) {
-        static_cast<ActiveQueue*>(this)->submit(punct);
+        submitToActiveQueue(punct);
     } else {
-        static_cast<ScheduledPort*>(this)->submit(punct);
+        submitToScheduledPort(punct);
     }
 }
 
