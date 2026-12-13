@@ -52,6 +52,8 @@ import com.ibm.streams.controller.crds.prs.ParallelRegionReconciler;
 import com.ibm.streams.controller.crds.prs.ParallelRegionStore;
 import com.ibm.streams.controller.executor.IExecutor;
 import com.ibm.streams.controller.instance.broker.ImportExportBroker;
+import com.ibm.streams.controller.instance.jobs.CheckpointCleanup;
+import com.ibm.streams.controller.instance.jobs.JobIds;
 import com.ibm.streams.controller.instance.jobs.JobLauncher;
 import com.ibm.streams.controller.instance.jobs.JobRecovery;
 import com.ibm.streams.controller.k8s.configmaps.ConfigMapCache;
@@ -73,6 +75,7 @@ import com.ibm.streams.controller.state.capture.CaptureConverter;
 import com.ibm.streams.controller.state.subscription.SubscriptionBoard;
 import com.ibm.streams.controller.utils.CommonEnvironment;
 import io.fabric8.kubernetes.client.KubernetesClient;
+import io.fabric8.kubernetes.client.KubernetesClientException;
 import java.io.IOException;
 import java.time.Clock;
 import java.time.Instant;
@@ -86,6 +89,7 @@ public class StreamsInstance implements IStreamsInstance {
 
   private static final Logger LOGGER = LoggerFactory.getLogger(StreamsInstance.class);
   private static final long STATE_MACHINE_JOIN_SECONDS = 10;
+  private static final long MAX_LOAD_DELAY_SECONDS = 30;
 
   @Getter private final ConfigMapCache configMapCache;
   @Getter private final ConfigMapStore configMapStore;
@@ -126,6 +130,8 @@ public class StreamsInstance implements IStreamsInstance {
   @Getter private final Thread jobStateMachineThread;
   @Getter private final JobLauncher jobLauncher;
   @Getter private final JobRecovery jobRecovery;
+  @Getter private final CheckpointCleanup checkpointCleanup;
+  @Getter private final JobIds jobIds;
 
   @Getter private final PodStateMachine podStateMachine;
   @Getter private final ProcessingElementRelauncher processingElementRelauncher;
@@ -303,6 +309,9 @@ public class StreamsInstance implements IStreamsInstance {
             configMapCache,
             configMapStore,
             env);
+    this.checkpointCleanup =
+        new CheckpointCleanup(client, ns, env, jobStore, processingElementStore, podStore);
+    this.jobIds = new JobIds(client, ns);
     this.jobRecovery =
         new JobRecovery(
             client,
@@ -316,7 +325,8 @@ public class StreamsInstance implements IStreamsInstance {
             processingElementStore,
             processingElementCoordinator,
             podStore,
-            processingElementRelauncher);
+            processingElementRelauncher,
+            checkpointCleanup);
     this.jobController =
         new JobController(
             creationTime,
@@ -325,6 +335,8 @@ public class StreamsInstance implements IStreamsInstance {
             jobStore,
             jobLauncher,
             jobRecovery,
+            checkpointCleanup,
+            jobIds,
             parallelRegionReconciler,
             ns,
             env);
@@ -394,7 +406,36 @@ public class StreamsInstance implements IStreamsInstance {
     this.serviceController.addListener(serviceCoordinator);
   }
 
+  /*
+   * Read the IDs given to jobs and the records of the checkpoints to delete, before the job
+   * controller launches a job: a new job gets none of their IDs. Without the API server the
+   * controller can do nothing: wait for it, trying again after 1 s, then less and less often (at
+   * least every MAX_LOAD_DELAY_SECONDS).
+   */
+  private void loadJobIds() throws IOException {
+    for (long delay = 1; ; delay = Math.min(delay * 2, MAX_LOAD_DELAY_SECONDS)) {
+      try {
+        checkpointCleanup.load();
+        jobIds.load();
+        return;
+      } catch (KubernetesClientException e) {
+        LOGGER.warn(
+            "Cannot read the job IDs and the checkpoint records ({}): no job is launched until"
+                + " they are read; trying again in {} s",
+            e.getMessage(),
+            delay);
+      }
+      try {
+        TimeUnit.SECONDS.sleep(delay);
+      } catch (InterruptedException e) {
+        Thread.currentThread().interrupt();
+        throw new IOException("Interrupted while reading the job IDs", e);
+      }
+    }
+  }
+
   public void start() throws IOException {
+    loadJobIds();
     /*
      * The jobs found at start are resumed once every controller has its first list.
      */
@@ -438,6 +479,7 @@ public class StreamsInstance implements IStreamsInstance {
     importController.close();
     jobController.close();
     jobRecovery.close();
+    checkpointCleanup.close();
     processingElementRelauncher.close();
     processingElementController.close();
     podController.close();

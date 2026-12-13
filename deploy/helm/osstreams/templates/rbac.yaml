@@ -45,6 +45,16 @@ rules:
   - apiGroups: [""]
     resources: ["events"]
     verbs: ["get", "create", "update", "patch"]
+  # The checkpoints of a deleted job on a persistent volume claim: a Job that
+  # deletes them, which the controller creates and follows (the Job deletes
+  # itself once finished, ttlSecondsAfterFinished), and the claim, to know it
+  # still exists. Their records are config maps.
+  - apiGroups: ["batch"]
+    resources: ["jobs"]
+    verbs: ["create", "list"]
+  - apiGroups: [""]
+    resources: ["persistentvolumeclaims"]
+    verbs: ["get"]
   # A job's spec.bundle.secret: the token to download its bundle, or the
   # credentials (kubernetes.io/dockerconfigjson) of the OCI registry to pull it
   # from. Only get: the controller reads the one secret a job names.
