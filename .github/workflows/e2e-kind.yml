@@ -20,12 +20,15 @@
 #         controller pod deleted while a job is submitted, runs, changes width
 #         and is deleted (tests/e2e/restart.sh: the job is resumed, running PEs
 #         are not restarted, no NullPointerException in the controller logs),
-#         the placement in tagged host pools (tests/e2e/placement.sh), and two
+#         the placement in tagged host pools (tests/e2e/placement.sh), two
 #         jobs connected by an exported and an imported stream
-#         (tests/e2e/importexport.sh). The bundle repository and the REST API
-#         must refuse clients without their password and token, and the PEs,
-#         which use both, must not be refused. Diagnostics are uploaded when
-#         it fails.
+#         (tests/e2e/importexport.sh), and consistent regions
+#         (tests/e2e/consistent.sh: checkpoints on a persistent volume claim,
+#         PE pods deleted mid-stream, a controller restart and an operator
+#         restart; the regions reset and the sinks miss no tuple). The bundle
+#         repository and the REST APIs must refuse clients without their
+#         password and token, and the PEs, which use both, must not be
+#         refused. Diagnostics are uploaded when it fails.
 #
 # The builder image is built as in build.yml, with the same GitHub Actions
 # cache scope. Tools are pinned and checked against their sha256.
@@ -308,6 +311,15 @@ jobs:
           CLUSTER: e2e-importexport
           ARTIFACTS: build/e2e/importexport
         run: tests/e2e/importexport.sh
+
+      - name: End-to-end test, consistent regions
+        if: ${{ !cancelled() && steps.e2e-current.conclusion != 'skipped' }}
+        timeout-minutes: 30
+        env:
+          KIND_NODE_IMAGE: ${{ env.NODE_IMAGE_CURRENT }}
+          CLUSTER: e2e-consistent
+          ARTIFACTS: build/e2e/consistent
+        run: tests/e2e/consistent.sh
 
       - name: Upload logs and diagnostics
         if: ${{ !cancelled() }}

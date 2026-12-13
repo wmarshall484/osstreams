@@ -294,7 +294,9 @@ public class ParallelRegionScalingTest {
   @Test
   public void widthOfJobWithConsistentRegionsDoesNotChange() {
     final String jobName = "consistent";
-    Job job = JobUtils.makeJob(jobName, "apps.consistent.ConsistentRegion.sab", 1);
+    Job job =
+        JobUtils.withCheckpointVolumeClaim(
+            JobUtils.makeJob(jobName, "apps.consistent.ConsistentRegion.sab", 1), "checkpoints");
     mock.getJobClient().resource(job).createOr(NonDeletingOperation::update);
     mock.assertJobSubmitted(jobName, BigInteger.ZERO, 600);
     /*

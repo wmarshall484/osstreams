@@ -148,28 +148,94 @@ public class ConsistentRegionStateMachine implements Runnable {
         }
       }
       n = notificationQueue.poll();
-
-      if (n != null) {
-        Integer regionIndex = n.getRegionIndex();
-        crStore
-            .getWithJobNameAndRegionId(jobName, regionIndex)
-            .ifPresent(
-                cr -> {
-                  curCR = cr;
-                  spec = null;
-                  handleNotification(n);
-                  // set signal
-                  if (spec != null) {
-                    synchronized (fsmSignal) {
-                      waitOnModification.set(true);
-                      fsmSignal.set(false);
-                    }
-                    crFactory.addConsistentRegion(cr, spec);
-                  }
-                });
-      } else {
+      if (n == null) {
         break;
       }
+      var cr = crStore.getWithJobNameAndRegionId(jobName, n.getRegionIndex());
+      if (cr.isPresent()) {
+        process(cr.get(), n);
+      } else {
+        logger.warn(
+            "Job {}: no consistent region {}, {} notification ignored",
+            jobName,
+            n.getRegionIndex(),
+            n.getType());
+      }
+    }
+  }
+
+  /*
+   * Handle a notification for the region cr, and write the new state of the region, if any. The
+   * notifications it calls for are sent to the region's PEs once the store has the new state (the
+   * modification of the ConsistentRegion comes back to ConsistentRegionController); meanwhile, the
+   * next notifications wait. A notification that the state machine refuses (an unexpected sequence
+   * ID or completion) is logged and ignored, as the controller of Streams refused the request: it
+   * must not stop the state machine, which handles every region of the job.
+   */
+  void process(ConsistentRegion cr, Notification n) {
+    Integer regionIndex = n.getRegionIndex();
+    curCR = cr;
+    spec = null;
+    try {
+      handleNotification(n);
+    } catch (RuntimeException e) {
+      logger.error(
+          "Job {} region {}: {} notification ignored: {}",
+          jobName,
+          regionIndex,
+          n.getType(),
+          e.toString());
+      spec = null;
+      pendingNotifications.remove(regionIndex);
+      return;
+    }
+    if (spec == null) {
+      return;
+    }
+    synchronized (fsmSignal) {
+      waitOnModification.set(true);
+      fsmSignal.set(false);
+    }
+    ConsistentRegion written;
+    try {
+      written = crFactory.addConsistentRegion(cr, spec);
+    } catch (RuntimeException e) {
+      /*
+       * The new state is lost (the timers it set run, and resolve it): do not wait for it.
+       */
+      logger.error(
+          "Job {} region {}: cannot write the state of the region: {}",
+          jobName,
+          regionIndex,
+          e.toString());
+      pendingNotifications.remove(regionIndex);
+      resume();
+      return;
+    }
+    /*
+     * The API server does not change a resource that a write leaves as it was: no modification
+     * comes back, and the notifications are sent now.
+     */
+    if (written != null
+        && written.getMetadata() != null
+        && cr.getMetadata().getResourceVersion() != null
+        && cr.getMetadata()
+            .getResourceVersion()
+            .equals(written.getMetadata().getResourceVersion())) {
+      logger.debug("Job {} region {}: state unchanged", jobName, regionIndex);
+      sendPendingNotification(spec);
+      resume();
+    }
+  }
+
+  /*
+   * Process the next notifications without waiting for a modification of the region.
+   */
+  private void resume() {
+    synchronized (fsmSignal) {
+      waitOnModification.set(false);
+      fsmSignal.set(true);
+      fsmSignal.notify();
     }
   }
 
@@ -413,8 +479,9 @@ public class ConsistentRegionStateMachine implements Runnable {
 
     logger.debug("checkpointCompleted invoked. peId: " + peId + " seqId: " + sequenceId);
 
-    // Error checks
+    // Error checks: a completion that the region does not wait for changes nothing
     if (!spec.getPesInRegion().contains(peId)) {
+      spec = null;
       return;
     }
 
@@ -423,21 +490,20 @@ public class ConsistentRegionStateMachine implements Runnable {
     long pendingSeqID = spec.getPendingSeqID();
     if (state == EConsistentRegionState.DRAINING) {
       if (sequenceId != currentSeqID) {
-        logger.error("Unexpected seqId processed: " + sequenceId);
         throw new IllegalStateException("Unexpected seqId processed: " + sequenceId);
       }
     } else if (state == EConsistentRegionState.CHECKPOINT_PENDING) {
       if (sequenceId != pendingSeqID) {
-        logger.error("Unexpected seqId processed: " + sequenceId);
         throw new IllegalStateException("Unexpected seqId processed: " + sequenceId);
       }
     } else {
+      logger.debug("checkpointCompleted ignored in state " + state);
+      spec = null;
       return;
     }
 
     Map<BigInteger, EPeStatus> peToCompletion = spec.getPeToCompletion();
     if (peToCompletion.get(peId) == EPeStatus.CheckpointDone) {
-      logger.error("Duplicate completion notification from PE " + peId);
       throw new IllegalStateException("Duplicate completion notification from PE " + peId);
     }
     // Add PE to completed and remove from the set of PEs that have completed
@@ -553,20 +619,24 @@ public class ConsistentRegionStateMachine implements Runnable {
     int resetAttempt = progress.getResetAttempt();
     logger.info("restoreCompleted invoked. PE ID: " + peId + " sequenceId: " + sequenceId);
 
-    // Error checks
-    if (!spec.getPesInRegion().contains(peId)) {
-      return;
-    }
-    if (spec.getState() != EConsistentRegionState.RESETTING) {
-      return;
-    }
-    if (sequenceId != spec.getLastCompletedSeqID()
+    // Error checks: a reset that the region does not wait for (another reset attempt, one that
+    // timed out) changes nothing
+    if (!spec.getPesInRegion().contains(peId)
+        || spec.getState() != EConsistentRegionState.RESETTING
+        || sequenceId != spec.getLastCompletedSeqID()
         || resetAttempt != spec.getCurrentResetAttempt() - 1) {
+      logger.debug(
+          "resetCompleted ignored: state "
+              + spec.getState()
+              + ", lastCompletedSeqID "
+              + spec.getLastCompletedSeqID()
+              + ", reset attempt "
+              + (spec.getCurrentResetAttempt() - 1));
+      spec = null;
       return;
     }
 
-    if (spec.getPeToCompletion().get(peId).equals(EPeStatus.ResetDone)) {
-      logger.error("Duplicate completion notification from PE " + peId);
+    if (spec.getPeToCompletion().get(peId) == EPeStatus.ResetDone) {
       throw new IllegalStateException("Duplicate completion notification from PE " + peId);
     }
     spec.getPeToCompletion().put(peId, EPeStatus.ResetDone);
@@ -610,22 +680,25 @@ public class ConsistentRegionStateMachine implements Runnable {
     long pendingSeqID = spec.getPendingSeqID();
     logger.debug("blockingCheckpointCompleted invoked. peId: " + peId + " seqId: " + sequenceId);
 
+    if (!spec.getPesInRegion().contains(peId)) {
+      spec = null;
+      return;
+    }
     if (state == EConsistentRegionState.DRAINING) {
       if (sequenceId != currentSeqID) {
-        logger.error("Unexpected seqId processed: " + sequenceId);
         throw new IllegalStateException("Unexpected seqId processed: " + sequenceId);
       }
     } else if (state == EConsistentRegionState.CHECKPOINT_PENDING) {
       if (sequenceId != pendingSeqID) {
-        logger.error("Unexpected seqId processed: " + sequenceId);
         throw new IllegalStateException("Unexpected seqId processed: " + sequenceId);
       }
     } else {
+      logger.debug("blockingCheckpointCompleted ignored in state " + state);
+      spec = null;
       return;
     }
 
-    if (spec.getPeToCompletion().get(peId).equals(EPeStatus.BlockingCheckpointDone)) {
-      logger.error("Duplicate completion notification from PE " + peId);
+    if (spec.getPeToCompletion().get(peId) == EPeStatus.BlockingCheckpointDone) {
       throw new IllegalStateException("Duplicate completion notification from PE " + peId);
     }
 
