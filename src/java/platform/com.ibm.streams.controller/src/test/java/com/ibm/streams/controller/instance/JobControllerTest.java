@@ -18,6 +18,7 @@ package com.ibm.streams.controller.instance;
 
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
+import static org.junit.Assert.assertNull;
 import static org.junit.Assert.assertTrue;
 
 import com.ibm.streams.controller.crds.jobs.Job;
@@ -215,6 +216,28 @@ public class JobControllerTest {
             spec ->
                 assertEquals(
                     "RuntimeDefault", spec.getSecurityContext().getSeccompProfile().getType()));
+  }
+
+  /*
+   * PE pods get the password of the bundle repository, for the redis-cli of their bootstrap
+   * (REDISCLI_AUTH), from the repository's secret: a reference to the secret, never the value.
+   */
+  @Test
+  public void peRepositoryPassword() {
+    var job = JobUtils.makeJob("peRepositoryPassword", JobUtils.parallelSab, 2);
+    var containers = submitAndGetPeContainers(job, 2);
+    containers.forEach(
+        c -> {
+          var auth =
+              c.getEnv().stream()
+                  .filter(e -> e.getName().equals("REDISCLI_AUTH"))
+                  .collect(Collectors.toList());
+          assertEquals(1, auth.size());
+          assertNull(auth.get(0).getValue());
+          var ref = auth.get(0).getValueFrom().getSecretKeyRef();
+          assertEquals(MockEnvironment.REPOSITORY_SECRET, ref.getName());
+          assertEquals("password", ref.getKey());
+        });
   }
 
   @Test
