@@ -283,6 +283,42 @@ kubectl -n streams exec deployment/osstreams -c repository -- \
 `tests/e2e/oci.sh` sets up local registries on the kind network as kind's
 local registry guide does (see [End-to-end test](#end-to-end-test)).
 
+### Placement: operators, PEs, pods and nodes
+
+Operators run in processing elements (PEs), one process each; operators in
+the same PE pass tuples by function call, PEs over TCP through their
+services. The controller fuses the operators into PEs when the job is
+submitted (`spec.fusion`, see [Submitting a job](#submitting-a-job)) and
+creates one pod per PE, with one container. The Kubernetes scheduler places
+the pods on nodes; the controller turns the application's placement
+configuration into constraints in the pod spec:
+
+| SPL placement | Pod spec |
+|---|---|
+| `hostColocation(id)` | pod affinity (`kubernetes.io/hostname`): PEs with the same id run on the same node |
+| `hostExlocation(id)` | pod anti-affinity: PEs with the same id run on different nodes |
+| `hostIsolation` | pod anti-affinity: no other PE of the same job runs on the PE's node (pods of other jobs may) |
+| `host(pool)`, pool with tags | node affinity: nodes with every tag of the pool |
+| `host(pool)`, pool of named hosts; `host(pool[i])` | ignored: the scheduler chooses |
+
+A host pool's tags are conjunctive, as in Streams:
+`createPool({tags=["ib","blue"]}, Sys.Shared)` asks for nodes that carry both
+tags. A node carries the tag `T` if it has the label
+`tags.streams.ibm.com/T` (any value), or the label
+`streams.ibm.com/hostpool=T`, which earlier versions of the controller used
+and which gives a node one tag at most:
+
+```bash
+kubectl label node worker-1 tags.streams.ibm.com/ib= tags.streams.ibm.com/blue=
+```
+
+Tags must be valid label names (at most 63 characters: letters, digits, `-`,
+`_` and `.`, starting and ending with a letter or digit); the controller
+refuses to submit a job whose host pools have other tags (a
+`SubmissionFailed` event names the pool and the tag). A pool's `size` and
+`Sys.Exclusive` are not enforced: any number of PEs may run on a tagged
+node, alongside other jobs' PEs.
+
 ### Configuration of the controller
 
 Environment variables (the chart sets them):
