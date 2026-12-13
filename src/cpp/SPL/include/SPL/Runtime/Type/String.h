@@ -117,11 +117,25 @@ typedef std::string RString;   // original/old definition of base class
         /// @param o rstring to copy
         rstring(const rstring & o) = default;
 
+        /// Move constructor
+        /// @param o rstring to move from; left empty
+        rstring(rstring && o) noexcept = default;
+
+        /// Move constructor from the base string (e.g. the result of a concatenation)
+        /// @param str string to move from; left empty
+        rstring(RString && str) noexcept : RString(static_cast<RString &&>(str)) {}
+
         /// Assignment operator
         /// @param o rstring to assign from
         /// @return this
         const rstring & operator=(const rstring & o)
             { RString::operator=(o); return *this; }
+
+        /// Move assignment operator
+        /// @param o rstring to move from; left empty
+        /// @return this
+        const rstring & operator=(rstring && o) noexcept
+            { RString::operator=(static_cast<RString &&>(o)); return *this; }
 
 #if USE_VSTRING_AS_RSTRING_BASE == 1
         /// Convert to a constant std::string
