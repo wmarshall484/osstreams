@@ -31,7 +31,9 @@
 #
 # After each restart the new controller must have resumed the job (its log
 # says so). The logs of all the controllers, saved before each deletion in
-# $ARTIFACTS/controller-<n>.log, must not contain NullPointerException.
+# $ARTIFACTS/controller-<n>.log, must not contain NullPointerException. The
+# job's config maps (the AADLs of its PEs) are saved before each restart and
+# once the PEs run again (configmaps-*.yaml).
 #
 # Failure injection: when the config map instance-operator-failure-configs
 # exists, the next controller that starts stops at the steps it names, here
@@ -112,12 +114,18 @@ save_controller_log() {
   } > "$ARTIFACTS/controller-$RESTARTS.log"
 }
 
+# Save the job's config maps (the AADLs of its PEs) as configmaps-<name>.yaml.
+save_configmaps() {
+  kn get configmaps -l "$JOB_SELECTOR" -o yaml > "$ARTIFACTS/configmaps-$1.yaml" 2>&1 || true
+}
+
 # Delete the controller pod, as a node drain or an upgrade does, and wait for
-# its replacement; its log is saved first.
+# its replacement; its log and the job's config maps are saved first.
 restart_controller() {
   local pod
   pod=$(controller_pod)
   save_controller_log
+  save_configmaps "before-restart-$RESTARTS"
   log "Deleting the controller pod $pod (restart $RESTARTS)"
   kn delete pod "$pod" --wait=false
   wait_for "a new controller pod" "$TIMEOUT" controller_replaced "$pod"
@@ -183,6 +191,7 @@ count() {
 assert_resources() {
   local pes=$1 states pods
   wait_for "$pes running PE pods" "$TIMEOUT" pes_running "$pes"
+  save_configmaps "after-restart-$RESTARTS"
   states=$(pe_states)
   echo "$states"
   [ "$(count streamspes)" -eq "$pes" ] || fail "$(count streamspes) PEs, not $pes"
