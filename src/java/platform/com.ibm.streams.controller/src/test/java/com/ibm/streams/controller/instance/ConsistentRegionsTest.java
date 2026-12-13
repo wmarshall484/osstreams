@@ -148,6 +148,29 @@ public class ConsistentRegionsTest {
   }
 
   /*
+   * A controller that stopped after it created the consistent region operator of a job, before it
+   * created its deployment and service: the next controller creates them.
+   */
+  @Test
+  public void missingOperatorDeploymentIsCreatedAtStart() {
+    mock.getJobClient().resource(consistentJob("lost")).createOr(NonDeletingOperation::update);
+    mock.assertJobSubmitted("lost", 600);
+    var deployment = "lost-consistent-region-operator";
+    var service = "streams-lost-consistentregion-api";
+    assertNotNull(mock.getDeployment(deployment));
+    assertNotNull(mock.getServiceClient().withName(service).get());
+    mock.stopController();
+    mock.deleteDeployment(deployment);
+    mock.getServiceClient().withName(service).delete();
+    Probe.watchUntil("DeploymentDeleted", 60, () -> mock.getDeployment(deployment) == null, true);
+    mock.restartController();
+    Probe.watchUntil("Deployment", 60, () -> mock.getDeployment(deployment) != null, true);
+    Probe.watchUntil(
+        "Service", 60, () -> mock.getServiceClient().withName(service).get() != null, true);
+    assertEquals(1, mock.getCROClient().list().getItems().size());
+  }
+
+  /*
    * The consistent region operator checks the token of the REST API, which the PEs send to its API
    * too: it gets it from the API's secret, a reference to the secret, never the value.
    */

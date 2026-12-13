@@ -58,6 +58,23 @@ public class DeploymentFactory {
     this.env = env;
   }
 
+  private static String getDeploymentName(ConsistentRegionOperator cro) {
+    return cro.getMetadata().getLabels().get(STREAMS_JOB_LABEL_KEY) + "-consistent-region-operator";
+  }
+
+  /*
+   * True if the deployment of the consistent region operator exists.
+   */
+  public boolean hasDeployment(ConsistentRegionOperator cro) {
+    return client
+            .apps()
+            .deployments()
+            .inNamespace(cro.getMetadata().getNamespace())
+            .withName(getDeploymentName(cro))
+            .get()
+        != null;
+  }
+
   public void addDeployment(ConsistentRegionOperator cro) {
     /*
      * Grab the namespace;
@@ -134,7 +151,7 @@ public class DeploymentFactory {
      */
     var jobName = cro.getMetadata().getLabels().get(STREAMS_JOB_LABEL_KEY);
     var jobGenerationId = cro.getMetadata().getLabels().get(STREAMS_GENERATION_LABEL_KEY);
-    var deploymentName = jobName + "-consistent-region-operator";
+    var deploymentName = getDeploymentName(cro);
     /*
      * Build the labels.
      */

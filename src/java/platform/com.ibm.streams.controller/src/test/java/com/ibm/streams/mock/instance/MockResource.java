@@ -367,6 +367,11 @@ public class MockResource extends MockResourceBase {
     return client.apps().deployments().inNamespace(KUBE_NAMESPACE).withName(name).get();
   }
 
+  public void deleteDeployment(String name) {
+    assertNotNull(client);
+    client.apps().deployments().inNamespace(KUBE_NAMESPACE).withName(name).delete();
+  }
+
   public void assertParallelRegionWidth(String jobName, String alias, int width) {
     Probe.watchUntil(
         "ParallelRegionWidth",
