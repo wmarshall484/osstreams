@@ -1737,8 +1737,8 @@ CPU, against 27 to 30 times and no CPU in A; B's source thread switched 8,000 to
 37,000 times (A: 0 or 1), waiting for the mutexes of the wakeup. B's limit is wide
 because its own runs scatter (CV 20%). The other benchmarks pass, as they should:
 `threaded_dynamic` has no direct calls, and in `elastic_adapt` B's slow first 10 s
-(450,000 to 600,000 wakeups per scheduler thread, runs 3-8 s longer) fall into the
-warm-up, after which both builds run the same code.
+(450,000 to 600,000 context switches per scheduler thread, runs about 5 s longer)
+fall into the warm-up, after which both builds run the same code.
 
 ## Noise and how to get trustworthy numbers
 
