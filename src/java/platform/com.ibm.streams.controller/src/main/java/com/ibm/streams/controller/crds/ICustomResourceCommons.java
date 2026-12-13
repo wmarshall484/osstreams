@@ -47,18 +47,38 @@ public interface ICustomResourceCommons {
   String STREAMS_SVC_RUNNER_LABEL_VALUE = "runner";
   String STREAMS_SVC_ZOMBIE_LABEL_VALUE = "zombie";
   String STREAMS_SVC_CR_LABEL_VALUE = "consistent-region-operator";
+  /*
+   * The record of the checkpoints of a job (a config map) and the Kubernetes Job that deletes them
+   * once the job is deleted (CheckpointCleanup).
+   */
+  String STREAMS_SVC_CHECKPOINT_CLEANUP_LABEL_VALUE = "checkpoint-cleanup";
 
   String STREAMS_PE_LABEL_KEY = GROUP("pe");
   String STREAMS_JOB_LABEL_KEY = GROUP("job");
   String STREAMS_CR_LABEL_KEY = GROUP("cr");
   String STREAMS_LAUNCH_COUNT_LABEL_KEY = GROUP("launch-count");
   String STREAMS_GENERATION_LABEL_KEY = GROUP("generation");
+  /*
+   * On the checkpoint cleanup of a job: the ID and the UID of the job whose checkpoints it deletes.
+   * Not the job label: what selects the resources of a job by its name must not select these, which
+   * outlive it.
+   */
+  String STREAMS_JOB_ID_LABEL_KEY = GROUP("job-id");
+  String STREAMS_JOB_UID_LABEL_KEY = GROUP("job-uid");
 
   String STREAMS_TESTSUITE_LABEL_KEY = GROUP("testsuite");
   String STREAMS_TEST_LABEL_KEY = GROUP("test");
 
   Integer STREAMS_PE_BASE_PORT = 10000;
   Integer STREAMS_PE_CONSISENT_REGION_PORT = 10001;
+
+  /*
+   * The Streams domain of the PEs (STREAMS_DOMAIN_ID; their instance, STREAMS_INSTANCE_ID, is the
+   * namespace), and where a PE mounts its job's checkpoint store: the runtime keeps the checkpoints
+   * of an operator in <mount path>/<domain>/<instance>/<job ID>/<operator index>.
+   */
+  String STREAMS_DOMAIN_ID = "kubernetes";
+  String STREAMS_CHECKPOINT_MOUNT_PATH = "/checkpoint";
 
   Integer STREAMS_API_PORT = 10000;
   Integer STREAMS_METRIC_PORT = 9696;
@@ -67,6 +87,11 @@ public interface ICustomResourceCommons {
   String STREAMS_APP_SCOPE_ANNOTATION_KEY = GROUP("applicationScope");
   String STREAMS_CONTENT_ID_ANNOTATION_KEY = GROUP("contentId");
   String STREAMS_REDIS_CONFIG_ANNOTATION_KEY = GROUP("redisConfig");
+  /*
+   * On the checkpoint cleanup of a job: the job's name, and the directory it deletes.
+   */
+  String STREAMS_JOB_NAME_ANNOTATION_KEY = GROUP("jobName");
+  String STREAMS_CHECKPOINT_DIRECTORY_ANNOTATION_KEY = GROUP("checkpointDirectory");
   /*
    * On a Job: the widths of the parallel regions of its generation, and for a generation that
    * changes the width of a parallel region, the region and the widths of the generation before.

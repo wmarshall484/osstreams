@@ -21,6 +21,7 @@ import static com.ibm.streams.controller.crds.ICustomResourceEvents.JOB_SUBMISSI
 
 import com.ibm.streams.controller.crds.prs.ParallelRegionReconciler;
 import com.ibm.streams.controller.events.GenericEventQueueConsumer;
+import com.ibm.streams.controller.instance.jobs.CheckpointCleanup;
 import com.ibm.streams.controller.instance.jobs.JobLauncher;
 import com.ibm.streams.controller.instance.jobs.JobRecovery;
 import com.ibm.streams.controller.k8s.utils.EventUtils;
@@ -45,6 +46,7 @@ public class JobController extends GenericEventQueueConsumer<Job> {
   private final JobFactory jobFactory;
   private final JobLauncher jobLauncher;
   private final JobRecovery jobRecovery;
+  private final CheckpointCleanup checkpointCleanup;
   private final ParallelRegionReconciler prReconciler;
   private final String ns;
   private final CommonEnvironment env;
@@ -59,6 +61,7 @@ public class JobController extends GenericEventQueueConsumer<Job> {
       JobStore jobStore,
       JobLauncher jobLauncher,
       JobRecovery jobRecovery,
+      CheckpointCleanup checkpointCleanup,
       ParallelRegionReconciler prReconciler,
       String ns,
       CommonEnvironment env) {
@@ -74,6 +77,7 @@ public class JobController extends GenericEventQueueConsumer<Job> {
     this.jobFactory = jobFactory;
     this.jobLauncher = jobLauncher;
     this.jobRecovery = jobRecovery;
+    this.checkpointCleanup = checkpointCleanup;
     this.prReconciler = prReconciler;
     this.ns = ns;
     this.env = env;
@@ -101,9 +105,11 @@ public class JobController extends GenericEventQueueConsumer<Job> {
       return;
     }
     /*
-     * Process the new job.
+     * Process the new job. Its ID is not one of a deleted job whose checkpoints may still be in a
+     * store (the records of their cleanup): the two would share their checkpoints.
      */
     try {
+      currentJobId = currentJobId.max(checkpointCleanup.nextJobId());
       jobLauncher.launch(job, currentJobId);
       currentJobId = currentJobId.add(BigInteger.ONE);
     } catch (Exception e) {
@@ -135,6 +141,13 @@ public class JobController extends GenericEventQueueConsumer<Job> {
       jobLauncher.addResources(cur);
     }
     /*
+     * With its ID, the job has a checkpoint directory: record it, to delete it once the job is
+     * deleted.
+     */
+    if (JobStatusTransitions.gainedId(pre, cur)) {
+      checkpointCleanup.record(cur);
+    }
+    /*
      * Send a notification if the status of the job has become subnitted.
      */
     if (JobStatusTransitions.becameSubmitted(pre, cur)) {
@@ -160,12 +173,13 @@ public class JobController extends GenericEventQueueConsumer<Job> {
   public void onDeletion(AbstractEvent<? extends Job> event) {
     /*
      * The job's resources are owned by it and garbage-collected; delete them all the same, then
-     * forget the job.
+     * forget the job. Its checkpoints are deleted once its pods are gone.
      */
     Job job = event.getResource();
     jobLauncher.deleteResources(job);
     jobLauncher.forget(job.getMetadata().getName());
     prReconciler.forget(job.getMetadata().getName());
+    checkpointCleanup.jobDeleted(job);
   }
 
   public void start() throws IOException {

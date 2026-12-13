@@ -52,6 +52,7 @@ import com.ibm.streams.controller.crds.prs.ParallelRegionReconciler;
 import com.ibm.streams.controller.crds.prs.ParallelRegionStore;
 import com.ibm.streams.controller.executor.IExecutor;
 import com.ibm.streams.controller.instance.broker.ImportExportBroker;
+import com.ibm.streams.controller.instance.jobs.CheckpointCleanup;
 import com.ibm.streams.controller.instance.jobs.JobLauncher;
 import com.ibm.streams.controller.instance.jobs.JobRecovery;
 import com.ibm.streams.controller.k8s.configmaps.ConfigMapCache;
@@ -126,6 +127,7 @@ public class StreamsInstance implements IStreamsInstance {
   @Getter private final Thread jobStateMachineThread;
   @Getter private final JobLauncher jobLauncher;
   @Getter private final JobRecovery jobRecovery;
+  @Getter private final CheckpointCleanup checkpointCleanup;
 
   @Getter private final PodStateMachine podStateMachine;
   @Getter private final ProcessingElementRelauncher processingElementRelauncher;
@@ -303,6 +305,8 @@ public class StreamsInstance implements IStreamsInstance {
             configMapCache,
             configMapStore,
             env);
+    this.checkpointCleanup =
+        new CheckpointCleanup(client, ns, env, jobStore, processingElementStore, podStore);
     this.jobRecovery =
         new JobRecovery(
             client,
@@ -316,7 +320,8 @@ public class StreamsInstance implements IStreamsInstance {
             processingElementStore,
             processingElementCoordinator,
             podStore,
-            processingElementRelauncher);
+            processingElementRelauncher,
+            checkpointCleanup);
     this.jobController =
         new JobController(
             creationTime,
@@ -325,6 +330,7 @@ public class StreamsInstance implements IStreamsInstance {
             jobStore,
             jobLauncher,
             jobRecovery,
+            checkpointCleanup,
             parallelRegionReconciler,
             ns,
             env);
@@ -396,6 +402,11 @@ public class StreamsInstance implements IStreamsInstance {
 
   public void start() throws IOException {
     /*
+     * The records of the checkpoints to delete, before the job controller launches a job: a new
+     * job gets none of their IDs.
+     */
+    checkpointCleanup.load();
+    /*
      * The jobs found at start are resumed once every controller has its first list.
      */
     jobRecovery.start(
@@ -438,6 +449,7 @@ public class StreamsInstance implements IStreamsInstance {
     importController.close();
     jobController.close();
     jobRecovery.close();
+    checkpointCleanup.close();
     processingElementRelauncher.close();
     processingElementController.close();
     podController.close();
