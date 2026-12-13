@@ -9,7 +9,7 @@ on by default. There are three levels:
 | `HARDENING=` | What it gives | Per-tuple cost |
 |---|---|---|
 | `ON` (default) | `_FORTIFY_SOURCE=3`, PIE, full RELRO, non-executable stack | none: the same instructions per tuple as without hardening (see [Cost](#cost)) |
-| `FULL` | `ON` plus the stack protector, stack clash protection and CET | up to 4.5% (`fused_pipeline`, with the code layout held fixed): a canary check and an `endbr64` in every function a tuple passes through |
+| `FULL` | `ON` plus the stack protector, stack clash protection and CET | 3-8% more instructions per tuple: CET's `endbr64` in every function a tuple passes through and in every PLT stub, and the stack protector in application code (see [What FULL still costs](#what-full-still-costs)) |
 | `OFF` | nothing: the flags of Streams 6 | none |
 
 The project does not knowingly slow the runtime's hot path, so the default
@@ -214,14 +214,17 @@ now.
 
 ## Cost
 
-Measured on 2026-12-12 with Release builds and benchmark applications
-compiled by each install's `sc`. Numbers, method and raw results:
-[BENCHMARKS.md](BENCHMARKS.md#result-hardening-flags).
+Measured on 2026-12-12, and for `FULL` again on 2026-12-13 after the
+per-tuple functions lost their cold paths, with Release builds and benchmark
+applications compiled by each install's `sc`. Numbers, method and raw
+results: [BENCHMARKS.md](BENCHMARKS.md#result-hardening-flags) and
+[BENCHMARKS.md](BENCHMARKS.md#result-hardening-full-after-the-cold-paths-moved-out-of-line).
 
 | Level | Against | Result |
 |---|---|---|
 | `ON` (default) | `OFF` (`modernization` at `df1b62a`) | **No per-tuple cost.** Cachegrind counts the same instructions per tuple in the runtime and operator functions: 1138.9 against 1139.2 in `fused_pipeline`, 1369.9 against 1369.6 in `threaded_port`. `Operator::submit`, `PortSignal::submit`, `updateReceiveCounters` and the `OperatorTracker` functions compile to the same code, and no fortified function runs per tuple. |
-| `FULL` | `OFF` | Passes the A/B/A gate as built: the fused benchmarks were 4-6% faster (code placement), threaded and latency benchmarks within their noise over three runs, `tcp_hop` 0-2.4% slower. With the code layout held fixed (both runtimes built with 64-byte function alignment), `fused_pipeline` is 4.5% slower in every run and the other fused benchmarks 0-1.6%: 1224.9 instructions per tuple instead of 1139.2 (+7.5%), the canary checks and `endbr64` in the per-tuple functions. |
+| `FULL` | `ON`, 2026-12-13 | **3.0-8.1% more instructions per tuple** (Cachegrind; 4.5-13.8% before the cold paths of the runtime's per-tuple functions moved out of line): CET's `endbr64` in every function and PLT stub a tuple passes through (2.6-6.3%), and the stack protector in application code (0.4-2.2%); the runtime's per-tuple functions no longer have canaries. The A/B/A runs measured `FULL` 0.7-5.5% faster on the fused benchmarks and 1.7-3.5% slower on `tcp_hop`, also with 64-byte function alignment on both sides: code placement (`endbr64` moves every function body by 4 bytes), which on 2026-12-12 went the other way. See [What FULL still costs](#what-full-still-costs). |
+| `FULL` | `OFF`, 2026-12-12 | Passes the A/B/A gate as built: the fused benchmarks were 4-6% faster (code placement), threaded and latency benchmarks within their noise over three runs, `tcp_hop` 0-2.4% slower. With the code layout held fixed (both runtimes built with 64-byte function alignment), `fused_pipeline` is 4.5% slower in every run and the other fused benchmarks 0-1.6%: 1224.9 instructions per tuple instead of 1139.2 (+7.5%), the canary checks and `endbr64` in the per-tuple functions. |
 | `FULL` plus `HARDENING_GLIBCXX_ASSERTIONS` | `FULL` | **Fails** the gate: `fused_pipeline_nofacade` 8% and `fused_pipeline` 7% slower, in every run. |
 | `FULL` plus `HARDENING_AUTO_VAR_INIT` | `FULL` | Within the threshold, but the three fused benchmarks are 2.5-4.5% slower in every run. |
 
@@ -233,21 +236,84 @@ The start-up cost of `-z now` (all symbols of a library bound when it is
 loaded) was not measured separately; PEs already load the operator libraries
 with `RTLD_NOW`.
 
-## Toward the stack protector by default
+## What FULL still costs
 
-The canaries of `FULL` are where the per-tuple functions keep a large stack
-frame for code that rarely runs. `OperatorMetricsImpl::updateReceiveCounters`,
-for example, has a 648-byte frame and a canary, probably only because of the
-`APPTRC` trace statement (it builds a `std::stringstream`) in one of its
-punctuation branches; the tuple path itself has no local array.
-`-fstack-protector-strong` instruments a function with any local array or
-address-taken local anywhere in it. Moving such cold branches out of line, into
-functions of their own, would leave the per-tuple functions without canaries,
-and the stack protector could then become part of the default level, if the
-cachegrind comparison of [Cost](#cost) then shows no extra instructions per
-tuple. CET's
-`endbr64` (one instruction at the start of every function whose address may be
-taken) would remain; its cost has not been measured on its own.
+`-fstack-protector-strong` puts a canary into every function that has a local
+array, a local whose address is taken (which includes the parameters of a
+function inlined into it), or a call that returns an object through a return
+slot, anywhere in it, however rarely that code runs. The runtime's per-tuple
+functions had all three only on cold or alternative paths, which are now
+functions of their own:
+
+| Per-tuple function | What gave it the canary | Now |
+|---|---|---|
+| `Operator::submit(Tuple&)`, `Operator::submit(Tuple const&)` (`OperatorImpl::submitCommon` inlined) | The event-time path of operators that generate watermarks from their output: a `timestamp` returned through a return slot, passed by value and by reference | `OperatorImpl::submitWithOutputEventTime` |
+| `PortSignal::submit(Tuple&)`, `PortSignal::submit(Punctuation&)` | The threaded ports' submits, inlined: active queue and scheduled port items on the stack, passed by reference | `submitToActiveQueue`, `submitToScheduledPort` (hidden, called directly) |
+| `OperatorMetricsImpl::updateReceiveCounters`, `updateSendCounters` | An `APPTRC` trace (a `std::stringstream`, a 648-byte frame) for the punctuations without counters | `OperatorMetricsImpl::traceCounter`, with `APPTRC_AT` (`APPTRC` at a given place) |
+| `ActiveQueue` push (threaded ports) | The wait while the queue is full (`timespec`), the trace of a dropped tuple, the `DropFirst` policy's item | `waitWhileFull`, `traceDroppedTuple`, `pushOneForDropFirst(Tuple&)` |
+
+That also helps `ON`: the counter updates are small enough now to be inlined,
+and `Operator::submit` keeps a 40-byte frame instead of 88 bytes. The default
+level runs 4-16% fewer instructions per tuple than before
+([BENCHMARKS.md](BENCHMARKS.md#result-hardening-full-after-the-cold-paths-moved-out-of-line)).
+
+Instructions per tuple outside the JVM, PLT stubs included (Cachegrind,
+2026-12-13, Release builds on the initial-exec TLS default; "refactor" is
+this change):
+
+| Build | `fused_pipeline` | `fused_pipeline_nofacade` | `fused_pipeline_strings` | `threaded_port` | `windowed_aggregate` |
+|---|---:|---:|---:|---:|---:|
+| before, `ON` | 1154 | 771 | 3066 | 1454 | 2368 |
+| before, `FULL` (against `ON`) | 1264 (+9.6%) | 877 (+13.8%) | 3204 (+4.5%) | 1583 (+8.9%) | 2548 (+7.6%) |
+| refactor, `ON` (against before, `ON`) | 1029 (-10.8%) | 647 (-16.1%) | 2938 (-4.2%) | 1335 (-8.2%) | 2232 (-5.7%) |
+| refactor, `FULL` without CET (against refactor, `ON`) | 1040 (+1.1%) | 658 (+1.7%) | 2950 (+0.4%) | 1353 (+1.4%) | 2281 (+2.2%) |
+| refactor, `FULL` (against refactor, `ON`) | 1084 (+5.4%) | 699 (+8.1%) | 3025 (+3.0%) | 1409 (+5.6%) | 2354 (+5.5%) |
+
+None of the runtime library's per-tuple functions has a canary at `FULL` any
+more. What remains:
+
+- **CET, 2.6-6.3%** (`FULL` against `FULL` without CET). Every function that
+  may be called indirectly starts with `endbr64`, and that is every function a
+  library exports, so every call a tuple makes into the runtime or into an
+  operator costs one more instruction. Libraries whose objects are all
+  CET-marked also get IBT PLT stubs (`.plt.sec`: `endbr64`, then the jump), one
+  more instruction per call through the PLT. In `fused_pipeline` that is 21.7
+  instructions per tuple in the functions and 23.1 in the PLT stubs. Neither
+  can be moved out of line; only fewer calls (inlining) or calls that bind
+  directly instead of through the PLT (hidden symbols, `-Bsymbolic-functions`)
+  would reduce it. The operator tracker's two functions, each called about six times
+  per tuple, are also called by the Java operator library, so they stay
+  exported.
+  And CET protects nothing yet (see [Not adopted](#not-adopted-yet): the JVM is
+  not marked).
+- **The stack protector in application code, 0.4-2.2%** (`FULL` without CET
+  against `ON`, with the threaded paths below). Code that `sc` generates, and
+  the window library it compiles into the application, keep objects on the
+  stack and pass them by reference on the tuple path itself: the output tuple
+  of a `Functor` (passed to `submit`), the evicted tuple that
+  `CountStarSlidingWindowImpl::evict` passes to the window's event handlers,
+  the window that `WindowTracker` pushes on its stack (the slow path of
+  `std::deque::push_back` takes it by reference), the partition and the
+  aggregators of the generated `Aggregate` code, and the benchmark sink's
+  `clock_gettime`. Those are what `-fstack-protector-strong` is meant to
+  protect, not cold code. A few cold branches there could move out of line
+  like the runtime's: `WindowImpl::insertPartition`'s new partition and the
+  `SPLAPPTRC` trace in the generated `onWindowTriggerEvent`.
+- **Threaded paths.** `Distillery::Mutex::lock`, `unlock` and `CV::signal`
+  have a canary for the 256-byte message buffer of `PTHREAD_CALL_NORET`'s error
+  branch (7.5 instructions per tuple in `threaded_port`); the scheduled ports
+  of dynamic threading, the `DropFirst` congestion policy and the raw buffer
+  (`NativeByteBuffer`) submit path keep their canaries.
+- **Stack clash protection costs nothing per tuple.** It probes only frames of
+  at least a page (4 KB) and dynamic allocations; in
+  `libstreams-spl-runtime.so` two functions have such a frame
+  (`StandaloneClient::getExecutableLocation` and
+  `PETransportIPortCollection::run`), neither on the tuple path.
+
+So `FULL` stays an opt-in level. A level with the stack protector and stack
+clash protection but without CET would cost 0.4-2.2% instructions per tuple,
+almost all of it in application code; whether that is worth a default is a
+separate decision.
 
 ## Not adopted (yet)
 

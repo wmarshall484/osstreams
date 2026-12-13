@@ -144,7 +144,7 @@ See [BUILDING.md](BUILDING.md). In short:
 ## Backlog
 
 - **Phase 0:**
-  - `HARDENING=FULL` by default once its per-tuple cost is gone: move the cold `APPTRC` branches out of `Operator::submit`, `PortSignal::submit`, `updateReceiveCounters` and `OperatorTracker` so they need no stack protector, then measure (see `HARDENING.md`).
+  - `HARDENING=FULL` by default: the runtime's per-tuple functions have no stack protector any more (`mod/hardening-full`), but `FULL` still costs 3-8% instructions per tuple: CET's `endbr64` in every call and IBT PLT stub (2.6-6.3%) and canaries in generated code and the window library (0.4-2.2%). Options: a level with the stack protector but without CET; fewer PLT calls inside `libstreams-spl-runtime.so` (hidden symbols or `-Bsymbolic-functions`, which also helps `ON`); the `PTHREAD_CALL_NORET` error branch out of line (threaded paths). See `HARDENING.md` ("What FULL still costs").
   - Fuzzing, documented and not fixed (see `FUZZING.md`): float64 values next to the maximum print in a form that does not read back; real literals in subscriptions may differ in the last bits after print and reparse; bounded map/set slot invariants unchecked when read from bytes; `blob` sizes truncated to 32 bits in `serialize(VirtualByteBuffer&)`.
   - Function alignment by default: measured (`mod/build-opts`), not adopted. It keeps the fused benchmarks within 1% when the code moves (3.7% without), but gains nothing and costs 4-6% of `.text`; build both sides of an A/B/A with `CMAKE_ARGS='-DALIGN_FUNCTIONS=64 -DALIGN_LOOPS=32'` when layout is in doubt.
   - Remaining Java items in `JAVA17.md` / `JAVA-DEPS.md`: JUnit 4.13, Jersey/HK2, Prometheus operator.
