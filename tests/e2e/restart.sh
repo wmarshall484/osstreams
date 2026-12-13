@@ -19,8 +19,10 @@
 #     and the launch counts of the PEs must not change, and tuples must keep
 #     crossing between the PEs (the sum of pe_input_n_tuples_processed over
 #     the PEs grows).
-#  3. The controller pod is deleted during a width change from 2 to 3,
-#     stopped before it creates the first pod of the new generation. The job
+#  3. The controller pod is deleted during a width change from 2 to 3 (asked
+#     through the REST API of a controller that just started, with the token
+#     of the API's secret), stopped before it creates the first pod of the
+#     new generation. The job
 #     must be Submitted as generation 1 with status.width 3 and 5 PE pods; a
 #     PE whose AADL did not change keeps its pod and launch count, one whose
 #     AADL changed was launched once more, the new channel once; every channel
@@ -33,7 +35,9 @@
 # says so). The logs of all the controllers, saved before each deletion in
 # $ARTIFACTS/controller-<n>.log, must not contain NullPointerException, nor
 # "Jedis connection exception" (a controller that starts waits for the
-# bundle repository of its pod, which starts with it). The
+# bundle repository of its pod, which starts with it), nor a refused request
+# to the REST API (the PEs' requests carry the token, which every controller
+# reads from the same secret). The
 # job's config maps (the AADLs of its PEs) are saved before each restart and
 # once the PEs run again (configmaps-*.yaml).
 #
@@ -329,8 +333,13 @@ restart_while_changing_width() {
 $before
 after
 $after"
-  log "3. kubectl scale streamspr/$PR --replicas=3; the controller pauses before the first pod"
-  kn scale "streamspr/$PR" --replicas=3
+  # Through the REST API of the controller that just started, as a user
+  # would (kind.sh api_request): it wants the token of the API's secret.
+  local path status
+  path=/api/state/job/$JOB/pr/$(kn get streamspr "$PR" -o jsonpath='{.spec.alias}')/width
+  log "3. PUT $path 3 through the REST API; the controller pauses before the first pod"
+  status=$(api_request token PUT "$path" 3)
+  [ "$status" = 204 ] || fail "PUT $path with the token answered $status, not 204"
   wait_for "the controller to pause" "$TIMEOUT" controller_logged 'Failure injection: pausing before addPod'
   [ "$(job_status)" = Submitting/1 ] || fail "job $JOB is $(job_status), not Submitting/1"
   kn get streamsjobs,streamspes,pods -o wide
@@ -378,7 +387,7 @@ test_count_zero() {
 check_controller_logs() {
   save_controller_log
   log "Controller logs: $ARTIFACTS/controller-*.log"
-  local npes jedis
+  local npes jedis refused
   npes=$(cat "$ARTIFACTS"/controller-*.log | grep -c NullPointerException || true)
   grep -n NullPointerException "$ARTIFACTS"/controller-*.log | head -n 20 || true
   [ "$npes" -eq 0 ] || fail "$npes lines of the controller logs mention NullPointerException"
@@ -387,7 +396,12 @@ check_controller_logs() {
   jedis=$(cat "$ARTIFACTS"/controller-*.log | grep -c "Jedis connection exception" || true)
   grep -n "Jedis connection exception" "$ARTIFACTS"/controller-*.log | head -n 20 || true
   [ "$jedis" -eq 0 ] || fail "$jedis lines of the controller logs mention a Jedis connection exception"
-  printf 'controller logs: %s controllers, no NullPointerException, no Jedis connection exception, %s ERROR lines\n' \
+  # Every request to the REST API, the PEs' and the width change's, had the
+  # token: each controller found it in the same secret.
+  refused=$(cat "$ARTIFACTS"/controller-*.log | grep -c "Refused " || true)
+  grep -n "Refused " "$ARTIFACTS"/controller-*.log | head -n 20 || true
+  [ "$refused" -eq 0 ] || fail "$refused lines of the controller logs mention a refused request"
+  printf 'controller logs: %s controllers, no NullPointerException, no Jedis connection exception, no refused request, %s ERROR lines\n' \
     "$RESTARTS" "$(cat "$ARTIFACTS"/controller-*.log | grep -c ' ERROR ' || true)" | tee -a "$SUMMARY"
 }
 

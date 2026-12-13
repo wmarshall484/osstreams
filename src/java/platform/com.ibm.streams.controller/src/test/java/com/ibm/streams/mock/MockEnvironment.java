@@ -28,6 +28,9 @@ public class MockEnvironment extends CommonEnvironment {
   /* The secret of the bundle repository's password, as the chart names it. */
   public static final String REPOSITORY_SECRET = "osstreams-repository";
 
+  /* The secret of the REST API's token, as the chart names it. */
+  public static final String API_SECRET = "osstreams-api";
+
   private String dataPath;
 
   public MockEnvironment(String dataPath) {
@@ -37,6 +40,11 @@ public class MockEnvironment extends CommonEnvironment {
   @Override
   public Optional<String> getRepositorySecret() {
     return Optional.of(REPOSITORY_SECRET);
+  }
+
+  @Override
+  public Optional<String> getApiSecret() {
+    return Optional.of(API_SECRET);
   }
 
   @Override

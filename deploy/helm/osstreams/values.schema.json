@@ -57,6 +57,19 @@
         "priorityClassName": { "type": "string" }
       }
     },
+    "api": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "auth": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "existingSecret": { "type": "string" }
+          }
+        }
+      }
+    },
     "repository": {
       "type": "object",
       "additionalProperties": false,

@@ -14,6 +14,7 @@
  * limitations under the License.
  */
 
+#include <K8S/K8SRestAuth.h>
 #include <NAM/K8S_NameService.h>
 #include <NAM/NAM_Exceptions.h>
 #include <arpa/inet.h>
@@ -165,6 +166,11 @@ bool PePortCache::getJobName(std::string const& jobId, std::string& jobName)
     std::stringstream response;
     std::string url = m_svc + "/job/by-id/" + jobId + "/name";
     /*
+     * Set the token of the REST API.
+     */
+    struct curl_slist* hs = K8S::appendRestAuthorization(NULL);
+    curl_easy_setopt(curl, CURLOPT_HTTPHEADER, hs);
+    /*
      * Set CURL options.
      */
     curl_easy_setopt(curl, CURLOPT_TIMEOUT, 1L);
@@ -178,14 +184,16 @@ bool PePortCache::getJobName(std::string const& jobId, std::string& jobName)
     CURLcode res = curl_easy_perform(curl);
     if (res == CURLE_OK) {
         curl_easy_getinfo(curl, CURLINFO_RESPONSE_CODE, &status);
-    } else {
-        SPCDBG(L_ERROR, curl_easy_strerror(res), K8S_GENERAL);
-        return false;
     }
     /*
      * Clean-up.
      */
     curl_easy_cleanup(curl);
+    curl_slist_free_all(hs);
+    if (res != CURLE_OK) {
+        SPCDBG(L_ERROR, curl_easy_strerror(res), K8S_GENERAL);
+        return false;
+    }
     jobName = response.str();
     return status == 200;
 }
@@ -227,6 +235,11 @@ bool EndpointCache::update(std::string const& key, std::string& value)
     std::string url = m_svc + key.substr(6, std::string::npos);
     SPCDBG(L_DEBUG, "GET " << url, K8S_GENERAL);
     /*
+     * Set the token of the REST API.
+     */
+    struct curl_slist* hs = K8S::appendRestAuthorization(NULL);
+    curl_easy_setopt(curl, CURLOPT_HTTPHEADER, hs);
+    /*
      * Set CURL options.
      */
     curl_easy_setopt(curl, CURLOPT_TIMEOUT, 1L);
@@ -240,14 +253,16 @@ bool EndpointCache::update(std::string const& key, std::string& value)
     CURLcode res = curl_easy_perform(curl);
     if (res == CURLE_OK) {
         curl_easy_getinfo(curl, CURLINFO_RESPONSE_CODE, &status);
-    } else {
-        SPCDBG(L_ERROR, curl_easy_strerror(res), K8S_GENERAL);
-        return false;
     }
     /*
      * Clean-up.
      */
     curl_easy_cleanup(curl);
+    curl_slist_free_all(hs);
+    if (res != CURLE_OK) {
+        SPCDBG(L_ERROR, curl_easy_strerror(res), K8S_GENERAL);
+        return false;
+    }
     if (status != 200) {
         SPCDBG(L_INFO, "Endpoint named " << key << " not found", NAM_LOOKUP_ENTRY);
         return false;
@@ -332,10 +347,11 @@ void K8S_NameService::registerObject(const std::string& name, const NameRecord& 
      */
     std::string content = nr.toString();
     /*
-     * Set the content type.
+     * Set the content type and the token of the REST API.
      */
     struct curl_slist* hs = NULL;
     hs = curl_slist_append(hs, "Content-Type: application/json");
+    hs = K8S::appendRestAuthorization(hs);
     curl_easy_setopt(curl, CURLOPT_HTTPHEADER, hs);
     /*
      * Set CURL options.
@@ -352,7 +368,13 @@ void K8S_NameService::registerObject(const std::string& name, const NameRecord& 
     CURLcode res = curl_easy_perform(curl);
     if (res == CURLE_OK) {
         curl_easy_getinfo(curl, CURLINFO_RESPONSE_CODE, &status);
-    } else {
+    }
+    /*
+     * Clean-up.
+     */
+    curl_easy_cleanup(curl);
+    curl_slist_free_all(hs);
+    if (res != CURLE_OK) {
         SPCDBG(L_ERROR, curl_easy_strerror(res), K8S_GENERAL);
         THROW(NSLocation, "PUT " << url << " failed");
     }
@@ -361,11 +383,6 @@ void K8S_NameService::registerObject(const std::string& name, const NameRecord& 
                K8S_GENERAL);
         THROW(NAM, "Registering endpoint " << epName << " failed");
     }
-    /*
-     * Clean-up.
-     */
-    curl_easy_cleanup(curl);
-    curl_slist_free_all(hs);
 }
 
 void K8S_NameService::unregisterObject(const std::string& name, int numRetries)

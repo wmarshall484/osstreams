@@ -83,7 +83,7 @@ public class StateTest {
            */
           LOGGER.info("HTTP server listening on port: {}", httpPort);
           var baseUri = UriBuilder.fromUri("http://0.0.0.0/").port(httpPort).build();
-          var config = new StreamsResourceConfig(mockInstance, "test");
+          var config = new StreamsResourceConfig(mockInstance, "test", TestApiToken.TOKEN);
           config.register(
               new LoggingFeature(
                   java.util.logging.Logger.getLogger(getClass().getName()),
@@ -106,6 +106,7 @@ public class StateTest {
      */
     Client client = ClientBuilder.newClient(new ClientConfig().register(LoggingFeature.class));
     client.register(JacksonFeature.class);
+    client.register(TestApiToken.BEARER);
     WebTarget webTarget = client.target("http://localhost:" + httpPort + "/api").path("state");
     /*
      * Get when the Job does not exist.
@@ -137,6 +138,7 @@ public class StateTest {
      */
     Client client = ClientBuilder.newClient(new ClientConfig().register(LoggingFeature.class));
     client.register(JacksonFeature.class);
+    client.register(TestApiToken.BEARER);
     WebTarget webTarget =
         client
             .target("http://localhost:" + httpPort + "/api")
@@ -171,6 +173,7 @@ public class StateTest {
      */
     Client client = ClientBuilder.newClient(new ClientConfig().register(LoggingFeature.class));
     client.register(JacksonFeature.class);
+    client.register(TestApiToken.BEARER);
     WebTarget webTarget =
         client
             .target("http://localhost:" + httpPort + "/api")
@@ -209,6 +212,7 @@ public class StateTest {
      */
     Client client = ClientBuilder.newClient(new ClientConfig().register(LoggingFeature.class));
     client.register(JacksonFeature.class);
+    client.register(TestApiToken.BEARER);
     WebTarget webTarget =
         client
             .target("http://localhost:" + httpPort + "/api")
@@ -252,6 +256,7 @@ public class StateTest {
      */
     Client client = ClientBuilder.newClient(new ClientConfig().register(LoggingFeature.class));
     client.register(JacksonFeature.class);
+    client.register(TestApiToken.BEARER);
     WebTarget webTarget =
         client
             .target("http://localhost:" + httpPort + "/api")
@@ -297,6 +302,7 @@ public class StateTest {
      */
     var client = ClientBuilder.newClient(new ClientConfig().register(LoggingFeature.class));
     client.register(JacksonFeature.class);
+    client.register(TestApiToken.BEARER);
     var webTarget =
         client
             .target("http://localhost:" + httpPort + "/api")
@@ -337,6 +343,7 @@ public class StateTest {
      */
     var client = ClientBuilder.newClient(new ClientConfig().register(LoggingFeature.class));
     client.register(JacksonFeature.class);
+    client.register(TestApiToken.BEARER);
     var webTarget =
         client
             .target("http://localhost:" + httpPort + "/api")
@@ -389,6 +396,7 @@ public class StateTest {
   public void setInvalidParallelRegionWidth() {
     var client = ClientBuilder.newClient(new ClientConfig().register(LoggingFeature.class));
     client.register(JacksonFeature.class);
+    client.register(TestApiToken.BEARER);
     var webTarget =
         client
             .target("http://localhost:" + httpPort + "/api")

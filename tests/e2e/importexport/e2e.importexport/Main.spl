@@ -1,0 +1,51 @@
+// SPDX-License-Identifier: Apache-2.0
+namespace e2e.importexport;
+
+// Applications of the import/export end-to-end test (tests/e2e/importexport.sh),
+// submitted as two jobs. Exporter exports its numbers with properties that it
+// sets itself when its PE starts (setOutputPortExportProperties, which the PE
+// sends to the controller's REST API); Importer subscribes to them and prints
+// what it receives. Until the exporter sets them, its properties match no
+// subscription.
+
+stateful int32 publishNumbers()
+{
+  int32 rc = setOutputPortExportProperties({ topic = "e2e.numbers" }, 0u);
+  printStringLn("IE export properties set rc=" + (rstring)rc);
+  return rc;
+}
+
+composite Exporter {
+  graph
+    stream<uint64 seq> Numbers = Beacon() {
+      param
+        period : 0.05;
+      output
+        Numbers : seq = IterationCount();
+    }
+
+    // The operator of the exported port sets its properties.
+    stream<uint64 seq> Published = Filter(Numbers) {
+      logic
+        state : int32 rc = publishNumbers();
+    }
+
+    () as Exported = Export(Published) {
+      param
+        properties : { topic = "unset" };
+    }
+}
+
+composite Importer {
+  graph
+    stream<uint64 seq> Imported = Import() {
+      param
+        subscription : topic == "e2e.numbers";
+    }
+
+    () as Sink = Custom(Imported) {
+      logic
+        onTuple Imported :
+          printStringLn("IE received seq=" + (rstring)seq);
+    }
+}
