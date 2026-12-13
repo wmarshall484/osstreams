@@ -1,0 +1,30 @@
+// threaded_elastic: the threaded_dynamic graph with elasticity on, the default of
+// @threading(model = dynamic). Every scheduled port starts with its queue off
+// (ElasticPortAdapter), so the source thread calls Functor, Filter and sink
+// directly through the scheduled ports, and the two scheduler threads find no
+// work and stay idle. The adaptation thread first changes anything 10 s after
+// the PE starts; the run is sized to end well before that, so every timed tuple
+// takes the direct-call path. A runtime that makes these pushes wake idle
+// scheduler threads, or lets the idle threads poll, shows up here as lower
+// throughput and higher CPU time per tuple.
+namespace bench;
+
+@threading(model = dynamic, threads = 2, elastic = true)
+public composite ThreadedElastic {
+    param
+        expression<int64> $count  : (int64)getSubmissionTimeValue("count", "30000000");
+        expression<int64> $warmup : (int64)getSubmissionTimeValue("warmup", "3000000");
+    graph
+        stream<SmallT> Src = SmallSource() {
+            param count : $count;
+        }
+        stream<SmallT> Mapped = Functor(Src) {
+            output Mapped : val = Src.val * 1.5 + 1.0, flag = (int32)(Src.key % 7l);
+        }
+        stream<SmallT> Kept = Filter(Mapped) {
+            param filter : flag != 3;
+        }
+        () as Sink = ThroughputSink(Kept) {
+            param bench : "threaded_elastic"; count : $count; warmup : $warmup;
+        }
+}
