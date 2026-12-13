@@ -394,11 +394,13 @@ elseif(PGO_MODE STREQUAL "USE")
   endif()
   #
   # -fprofile-partial-training: code the training did not run is optimized as
-  # without profiles, not for size. A source without a profile (none of its
-  # code ran in training) is not an error; a profile that does not match its
+  # without profiles, not for size. -fprofile-correction: counts around
+  # fork() (ProcessLauncher) and threads are not flow-consistent; smooth
+  # them instead of failing. A source without a profile (none of its code
+  # ran in training) is not an error; a profile that does not match its
   # source (changed since the training) is a warning, not an error.
   #
-  set(SPEED_FLAGS "${SPEED_FLAGS} -fprofile-use=${PGO_DIR} -fprofile-partial-training -Wno-missing-profile -Wno-error=coverage-mismatch")
+  set(SPEED_FLAGS "${SPEED_FLAGS} -fprofile-use=${PGO_DIR} -fprofile-partial-training -fprofile-correction -Wno-missing-profile -Wno-error=coverage-mismatch")
   set(PGO_STATUS "USE (${PGO_DIR})")
 endif()
 if(PGO_LINK_FLAGS)
