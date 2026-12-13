@@ -196,6 +196,10 @@ as a new job, even if it has an ID.
 - **A job being deleted** is left to its deletion, which the garbage
   collector completes; the controller deletes what is left when the job is
   gone.
+- **The consistent region operator** of a job runs on, and its regions with
+  it (see [Consistent regions](#consistent-regions)). If its deployment or
+  service is missing (the previous controller stopped after it created the
+  ConsistentRegionOperator, before them), the new controller creates them.
 
 A PE's content ID is the SHA-256 of its AADL, so the controller writes an
 AADL as the same text in every JVM: with fixed namespace prefixes, declared
