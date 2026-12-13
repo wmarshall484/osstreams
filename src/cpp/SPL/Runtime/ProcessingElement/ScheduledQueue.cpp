@@ -28,6 +28,9 @@ const long ScheduledQueue::ONE_MILLISECOND = 1000000;
 // that it notices a suspension request and counts as runnable for thread elasticity
 // (someThreadsRunnable).
 const long ScheduledQueue::IDLE_TIMEOUT = 100 * ScheduledQueue::ONE_MILLISECOND;
+// A scheduler thread that found no work sleeps for 1 ns, 10 ns, ..., 100 us, as it always did;
+// from here on its sleep ends with the next push (waitForWork).
+const long ScheduledQueue::WAKEABLE_SLEEP = ScheduledQueue::ONE_MILLISECOND;
 const uint32_t ScheduledQueue::queueSize = 1000;
 const int64_t ADAPT_PERIOD = 10;
 const double THRESHOLD = 0.05;

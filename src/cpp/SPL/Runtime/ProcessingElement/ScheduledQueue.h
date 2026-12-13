@@ -255,6 +255,7 @@ class ScheduledQueue
                           const std::atomic<bool>& localAllPortsClosed,
                           std::atomic<bool>& active)
     {
+        long nsDelay = 1;
         while (!localShutdown.load(std::memory_order_acquire) &&
                !localAllPortsClosed.load(std::memory_order_acquire)) {
             if (suspended.load(std::memory_order_acquire)) {
@@ -266,7 +267,15 @@ class ScheduledQueue
                 return true;
             }
 
-            waitForWork();
+            // Short sleeps first, growing tenfold: work that arrives meanwhile waits for the
+            // thread and is then run in a batch, and producers pay nothing. Then a sleep that
+            // the next push ends.
+            if (nsDelay < WAKEABLE_SLEEP) {
+                _thisThread->waitForWork(nsDelay);
+                nsDelay *= 10;
+            } else {
+                waitForWork();
+            }
         }
 
         // if we reach here, we're done and shutting down
@@ -523,6 +532,7 @@ class ScheduledQueue
 
     static const long ONE_MILLISECOND;
     static const long IDLE_TIMEOUT;
+    static const long WAKEABLE_SLEEP;
     static const uint32_t queueSize;
 
     // for adjusting scheduler queues
