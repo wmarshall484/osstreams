@@ -133,8 +133,9 @@ define the fields; `crds/*.yaml` in the chart):
    touches. PEs connect to each other through the services the controller
    creates (port 10000 + input port index), and serve Prometheus metrics on
    port 9696.
-5. When all PEs are connected the job's `spec.status` becomes `Submitted`
-   (`kubectl get stj` shows it).
+5. When all of these resources exist, the pods included, the job's
+   `spec.status` becomes `Submitted` (`kubectl get stj` shows it). It does
+   not wait for the pods to be scheduled or to run.
 
 ### Bundle sources
 
@@ -652,8 +653,9 @@ with the tags `ib` and `blue`; the job
 the node the Beacon's pod must be unschedulable and its node affinity must
 name both tag labels; with `tags.streams.ibm.com/ib` alone it must stay so
 (`SETTLE` seconds, default 15); once the node also has
-`streams.ibm.com/hostpool=blue` the pod must run there, the job must be
-`Submitted` and the sink must print the Beacon's tuples.
+`streams.ibm.com/hostpool=blue` the pod must run there and the sink must
+print the Beacon's tuples. (The job is `Submitted` as soon as its pods
+exist, scheduled or not.)
 
 `tests/e2e/oci.sh` (needs `oras` too) runs the same application with its
 bundle in OCI registries. It starts two registries (distribution 3.1.4,
