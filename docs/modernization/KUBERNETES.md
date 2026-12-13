@@ -960,21 +960,24 @@ There is no switch to keep the checkpoints of deleted jobs: a new job does
 not resume from them (it gets another ID), and a later job given the same ID
 would read them. To keep those of a job, copy them before you delete it.
 
-From the end-to-end test (`tests/e2e/consistent.sh`, step 7):
+From the end-to-end test (`tests/e2e/consistent.sh`, step 7), where the
+controller pod is deleted with the job: the new controller, which started 3
+seconds later, found the record and created the cleanup Job a second after
+that; the checkpoints were gone 7 seconds after the deletion:
 
 ```bash
 $ kubectl -n streams get configmaps -l svc=checkpoint-cleanup    # the job runs
 NAME                      DATA   AGE
-cr-checkpoints-5d8f2a1c   5      7m42s
+cr-checkpoints-979e8236   5      3m29s
 $ kubectl -n streams delete stj cr
-$ kubectl -n streams get jobs
+$ kubectl -n streams get jobs -l svc=checkpoint-cleanup
 NAME                      STATUS     COMPLETIONS   DURATION   AGE
-cr-checkpoints-5d8f2a1c   Complete   1/1           4s         16s
-$ kubectl -n streams logs job/cr-checkpoints-5d8f2a1c
-deleted /checkpoint/kubernetes/streams/0 (124 files)
+cr-checkpoints-979e8236   Complete   1/1           2s         3s
+$ kubectl -n streams logs job/cr-checkpoints-979e8236
+deleted /checkpoint/kubernetes/streams/0 (46 files)
 $ kubectl -n streams get events --field-selector involvedObject.name=cr | grep Checkpoint
-40s   Normal   CheckpointCleanup    job/cr   Job deleted: deleting its checkpoints, /checkpoint/kubernetes/streams/0 on the claim cr-checkpoints, Job cr-checkpoints-5d8f2a1c
-32s   Normal   CheckpointsDeleted   job/cr   Deleted the checkpoints of the job, /checkpoint/kubernetes/streams/0 on the claim cr-checkpoints
+10s   Normal   CheckpointCleanup    job/cr   Job deleted: deleting its checkpoints, /checkpoint/kubernetes/streams/0 on the claim cr-checkpoints, Job cr-checkpoints-979e8236
+6s    Normal   CheckpointsDeleted   job/cr   Deleted the checkpoints of the job, /checkpoint/kubernetes/streams/0 on the claim cr-checkpoints
 ```
 
 Host path stores (`fileSystem.path`, the controller's `STREAMS_CHECKPOINT_PATH`)
@@ -1348,7 +1351,8 @@ region with a Beacon that makes it consistent every 100 tuples
    it deleted), its record be deleted, a `CheckpointsDeleted` event be on the
    job, and the job's directory be gone from the claim (a pod that mounts it
    lists `/checkpoint/kubernetes/streams`). Whichever controller sees the
-   deletion, the old or the new one, the checkpoints are deleted.
+   deletion, the old or the new one, the checkpoints are deleted; the
+   summary says which one created the cleanup Job.
 
 After each step, the sinks' output must have every sequence number from 0
 to the last, without a gap, and every tuple consistent with the state of the
@@ -1365,7 +1369,7 @@ output in `sink-*.txt`, the logs in `controller-*.log` and `cro.log`, and
 those of every PE pod, the pods of failed PEs included (the controller
 deletes them), in `pe-logs/`, and the PE of step 6 with its events in
 `backoff-pe.txt`, the cleanup (its record, Job, log and events) in `cleanup.txt`. It takes
-about 6 minutes; `MIN_TUPLES`
+about 5 minutes; `MIN_TUPLES`
 (default 100) is how far each sink must go past where it was after each
 step.
 
