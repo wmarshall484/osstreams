@@ -38,10 +38,6 @@ public class KubernetesBundleLoader implements IBundleLoader {
   private final OciBundleLoader oci;
   private final Function<String, IBundleRepository> repositories;
 
-  public KubernetesBundleLoader(KubernetesClient client) {
-    this(client, OciBundleLoader.fromEnvironment(), RedisBundleRepository::new);
-  }
-
   /**
    * @param client to read secrets
    * @param oci the loader of bundles from OCI registries
@@ -121,9 +117,23 @@ public class KubernetesBundleLoader implements IBundleLoader {
     return result;
   }
 
+  /* The bundle stored in the repository under the job's bundle name. */
+  private Bundle loadFromRepository(BundleSpec spec, String namespace) {
+    var repository = repositories.apply(namespace);
+    var content =
+        repository
+            .get(spec.getName())
+            .orElseThrow(
+                () ->
+                    new BundleLoadException(
+                        "the bundle "
+                            + spec.getName()
+                            + " is not in the bundle repository (Redis hash apps)"));
+    return new Bundle(spec.getName(), content);
+  }
+
   @Override
   public Optional<Bundle> load(BundleSpec spec, String namespace) {
-    Optional<byte[]> content = Optional.empty();
     /*
      * An OCI registry.
      */
@@ -131,31 +141,34 @@ public class KubernetesBundleLoader implements IBundleLoader {
       return Optional.of(loadFromRegistry(spec, namespace));
     }
     /*
-     * Get the content direcly from Redis or from Github.
+     * The repository.
      */
     if (spec.getUrl() == null) {
-      content = BundleUtils.loadBundleFromRedis(spec.getName(), namespace);
-    } else if (spec.getSecret() == null) {
-      content =
-          BundleUtils.loadBundleFromGithub(
-              spec.getName(), spec.getUrl(), spec.getPullPolicy(), namespace);
-    } else {
+      return Optional.of(loadFromRepository(spec, namespace));
+    }
+    /*
+     * GitHub, with the token of the secret if the job names one.
+     */
+    String token = null;
+    if (spec.getSecret() != null) {
       var secret = client.secrets().inNamespace(namespace).withName(spec.getSecret()).get();
       if (secret == null) {
         LOGGER.error("Cannot find secret {}", spec.getSecret());
+        return Optional.empty();
       } else if (secret.getData() != null && secret.getData().containsKey("token")) {
-        var token64 = secret.getData().get("token");
-        var token = new String(Base64.getDecoder().decode(token64));
-        content =
-            BundleUtils.loadBundleFromGithub(
-                spec.getName(), spec.getUrl(), token, spec.getPullPolicy(), namespace);
+        token = new String(Base64.getDecoder().decode(secret.getData().get("token")));
       } else {
         LOGGER.error("Secret {} does not contain a token", spec.getSecret());
+        return Optional.empty();
       }
     }
-    /*
-     * Return the bundle.
-     */
+    var content =
+        BundleUtils.loadBundleFromGithub(
+            spec.getName(),
+            spec.getUrl(),
+            token,
+            spec.getPullPolicy(),
+            repositories.apply(namespace));
     return content.map(c -> new Bundle(spec.getName(), c));
   }
 }

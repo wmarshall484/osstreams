@@ -30,7 +30,10 @@ import org.junit.After;
 import org.junit.Before;
 import org.junit.Test;
 
-/** The OCI path of the Kubernetes bundle loader: dispatch, bundle names, registry secrets. */
+/**
+ * The Kubernetes bundle loader: bundles in the repository; the OCI path: dispatch, bundle names,
+ * registry secrets.
+ */
 public class KubernetesBundleLoaderTest {
 
   private static final byte[] SAB = "PK\u0003\u0004 a bundle".getBytes(StandardCharsets.UTF_8);
@@ -78,6 +81,21 @@ public class KubernetesBundleLoaderTest {
     assertEquals("e2e.Main.sab", bundle.getName());
     assertArrayEquals(SAB, bundle.getContent());
     assertArrayEquals(SAB, repository.bundles.get("e2e.Main.sab"));
+  }
+
+  /* A job that names its bundle and no URL: the bundle the repository holds under that name. */
+  @Test
+  public void bundleInRepository() {
+    repository.bundles.put("e2e.Main.sab", SAB);
+    var bundle = loader.load(spec("e2e.Main.sab", null), "streams").get();
+    assertEquals("e2e.Main.sab", bundle.getName());
+    assertArrayEquals(SAB, bundle.getContent());
+    assertEquals(0, repository.puts.get());
+    var e =
+        assertThrows(
+            BundleLoadException.class, () -> loader.load(spec("other.sab", null), "streams"));
+    assertEquals(
+        "the bundle other.sab is not in the bundle repository (Redis hash apps)", e.getMessage());
   }
 
   @Test
