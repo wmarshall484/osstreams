@@ -55,7 +55,7 @@ environment used so far. State as of 2026-12-12 22:30 UTC.
 | `mod/repo-auth` | The bundle repository wants a password (Redis `requirepass`, from a secret the chart generates and keeps, or `repository.auth.existingSecret`); the controller (`STREAMS_REPOSITORY_PASSWORD`), the PEs (`REDISCLI_AUTH` by `secretKeyRef`) and `kubectl exec ... -c repository -- redis-cli` authenticate. A starting controller waits quietly for the repository of its pod (no more `Jedis connection exception` errors at start). `RedisBundleRepositoryTest` on a fake Redis; kind e2e checks `NOAUTH`, upgrades, leaks. See [KUBERNETES.md](KUBERNETES.md#bundle-repository). |
 
 Test baselines on the modern toolchain:
-- `make platform-test`: 209 Java tests, 0 failed, 2 skipped (128 before the Kubernetes merge, 131 before the OCI bundle tests, 186 before the parallel region tests, 195 before the host pool tag tests, 198 before the controller restart tests).
+- `make platform-test`: 218 Java tests, 0 failed, 2 skipped (128 before the Kubernetes merge, 131 before the OCI bundle tests, 186 before the parallel region tests, 195 before the host pool tag tests, 198 before the controller restart tests, 209 before the bundle repository tests).
 - `make runtime-test`: 47/47 ctest (42 before the fuzzing merge added 5 corpus replays); 46 under the sanitizers.
 
 ## Open branches and the next step for each
