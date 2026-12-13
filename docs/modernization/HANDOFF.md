@@ -149,7 +149,7 @@ See [BUILDING.md](BUILDING.md). In short:
   - Publish the builder and runtime images (outward-facing: needs the owner).
   - Bundles: the controller pulls them from OCI registries (merged, see `KUBERNETES.md`); the PEs still fetch them from the in-cluster Redis. Next: PEs pulling from the registry (or an init container), identity tokens and credential helpers, per-registry CAs, the chart's NOTES.txt.
   - OpenTelemetry.
-  - Autoscaling of parallel regions: merged (scale subresource, e2e). Still open: an end-to-end run with Prometheus and an autoscaler on metrics, width changes of jobs with consistent regions (refused for now), keeping the bundle for width changes when the repository restarts; a controller restart during `Submitting` deletes the job without recreating it; the cause of the pod state machine's NullPointerException on restart (now logged, not fatal); region-level metrics in the PE exporter.
+  - Autoscaling of parallel regions: merged (scale subresource, e2e). Still open: an end-to-end run with Prometheus and an autoscaler on metrics, width changes of jobs with consistent regions (refused for now), keeping the bundle for width changes when the repository restarts; region-level metrics in the PE exporter.
   - The Go controller to replace the Java controller (about 27k lines, 210 files in `com.ibm.streams.controller`).
 - **Phase 2:**
   - Replace the Perl code generator.

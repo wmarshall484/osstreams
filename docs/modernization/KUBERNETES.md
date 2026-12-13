@@ -9,10 +9,12 @@ that proves an SPL job runs on a current Kubernetes.
 Status: an SPL job runs end to end on kind with Kubernetes 1.29.14 and
 1.37.0 (`tests/e2e/kind.sh`, CI workflow `e2e-kind`), with its bundle
 uploaded to the bundle repository or pulled from an OCI registry
-(`tests/e2e/oci.sh`), and the width of its parallel regions changes while it
+(`tests/e2e/oci.sh`), the width of its parallel regions changes while it
 runs, through `kubectl scale` and autoscalers (`tests/e2e/parallel.sh`, see
-[Parallel regions](#parallel-regions-width-and-autoscaling)). Before this work
-no Kubernetes deployment had been tested since 2021.
+[Parallel regions](#parallel-regions-width-and-autoscaling)), and it survives
+restarts of the controller in every phase (`tests/e2e/restart.sh`, see
+[Controller restarts](#controller-restarts)). Before this work no Kubernetes
+deployment had been tested since 2021.
 
 ## Quick start
 
@@ -135,6 +137,50 @@ define the fields; `crds/*.yaml` in the chart):
    port 9696.
 5. When all PEs are connected the job's `spec.status` becomes `Submitted`
    (`kubectl get stj` shows it).
+
+### Controller restarts
+
+The controller keeps the state of a submission in memory only. When it
+starts (a new controller pod after a crash, a node drain or an upgrade), it
+first lists the Streams resources, pods, services and config maps of its
+namespace, then resumes the jobs it finds that have an ID (`spec.id`), which
+an earlier controller launched:
+
+- **A running job** (`Submitted`) keeps its PEs and their pods: no PE
+  restarts, and launch counts do not change. A PE that has no pod for its
+  current launch, because the previous controller stopped before it created
+  it, gets one. A PE whose pod ended while no controller ran is launched
+  again if its restart policy says so, as when the controller sees a pod end.
+  Widths asked for while no controller ran are applied then.
+- **A job being submitted** (`Submitting`: its first submission or a width
+  change) is submitted again with the same generation. The controller builds
+  the model of the generation again: from the job's spec for generation 0;
+  for a width change, from the widths that the job's annotations
+  `streams.ibm.com/parallelRegionWidths` and
+  `streams.ibm.com/parallelRegionWidthChange` record and the PE IDs in the
+  config maps of the generations, so that PE IDs are the same as before. It
+  keeps the PEs, services, config maps and parallel regions of the generation
+  that exist, moves those of the previous generation to it, creates the
+  missing ones, and deletes those that the model does not have; then the
+  submission goes on as the first attempt would. The job keeps its UID, and
+  no PE, pod, service or config map exists twice. This loads the bundle
+  again: it must still be in the repository or in its registry (see
+  [Bundle sources](#bundle-sources)). Until it can be loaded, the controller
+  tries again (after 10 seconds, then less and less often, at least once a
+  minute) and reports a `SubmissionFailed` warning event on the job.
+- **A job being deleted** is left to its deletion, which the garbage
+  collector completes; the controller deletes what is left when the job is
+  gone.
+
+The pod state machine learns every job when it finds it, so PE pods are
+created again after a failure or a width change, and it creates one pod per
+launch of a PE however often the job's config maps or host pools are
+reported (the first list after a restart reports all of them).
+
+The bundle repository runs in the controller pod: without
+`repository.persistence.enabled` a new controller pod starts with an empty
+repository (see [Limitations](#limitations)). `tests/e2e/restart.sh` deletes
+the controller pod in each phase (see [End-to-end test](#end-to-end-test)).
 
 ### Bundle sources
 
@@ -535,10 +581,13 @@ and `restricted` forbid.
   the PEs. Turn on `networkPolicy.enabled` where the network plugin enforces
   it.
 - Bundles uploaded straight to the repository live in its memory unless
-  `repository.persistence.enabled`. Bundles from a registry are pulled
-  again when they are missing, but only when the controller loads them
-  (submission, width change): a PE that restarts after the repository lost
-  its bundle fails until then.
+  `repository.persistence.enabled`, and the repository runs in the
+  controller pod: a new controller pod has none of them, and cannot resume
+  the submission of a job whose bundle was uploaded (see
+  [Controller restarts](#controller-restarts)). Bundles from a registry are
+  pulled again when they are missing, but only when the controller loads
+  them (submission, width change, resumed submission): a PE that restarts
+  after the repository lost its bundle fails until then.
 - One controller per namespace, one replica.
 
 ## Runtime image
@@ -608,6 +657,36 @@ results of the steps are in `parallel-summary.txt`, the PEs' metrics at each
 width in `parallel-metrics.txt`. It reuses `kind.sh`, with `APP_DIR`,
 `MAIN_COMPOSITE` and `APP_OUT` for the application to compile.
 
+`tests/e2e/restart.sh` deletes the controller pod in every phase of the job
+of `parallel.sh` (width 2, 4 PE pods), with the bundle repository on a
+persistent volume (`repository.persistence.enabled=true`). To land in a
+submission, it makes the controller stop before it creates a pod: the config
+map `instance-operator-failure-configs` with `addPod: pause` makes the next
+controller that starts pause at that step (and mark the config map
+`Injected: "true"`, so that the controller after it runs normally; `before`
+and `after` make it exit instead). The test then deletes the controller pod:
+
+1. during the first submission, when the PEs are launched and have no pod:
+   the job must keep its UID, be `Submitted` as generation 0, and have one
+   pod, one service and one config map per PE and the job's config map, and
+   every PE launched once;
+2. while the job runs: the PE pods (their UIDs) and launch counts must not
+   change, and the PEs must keep processing tuples (the sum of
+   `pe_input_n_tuples_processed` grows);
+3. during a width change from 2 to 3, before the first pod of the new
+   generation: the job must be `Submitted` as generation 1 with
+   `status.width` 3 and 5 PE pods; a PE whose AADL (content ID) did not
+   change keeps its pod and launch count, one whose AADL changed was launched
+   once more, the new channel once, and every channel delivers tuples of
+   width 3;
+4. right after a foreground deletion of the job: the job, its PEs, pods,
+   services, config maps and parallel region must go, and the job must not
+   come back.
+
+The logs of all the controllers (saved before each deletion as
+`controller-<n>.log`) must not mention `NullPointerException`. The results of
+the steps are in `restart-summary.txt`.
+
 `tests/e2e/oci.sh` (needs `oras` too) runs the same application with its
 bundle in OCI registries. It starts two registries (distribution 3.1.4,
 pinned by digest; the second wants the user name and password of
@@ -632,7 +711,7 @@ tails. `KEEP=1` keeps the cluster.
 The CI workflow `.github/workflows/e2e-kind.yml` runs on pushes to
 `modernization` and `mod/k8s` and on demand: chart validation, then a
 Release build, the runtime image and the end-to-end test on kind node images
-1.37.0 and 1.29.14, the Python application, the OCI registries and the
-parallel region widths on 1.37.0
+1.37.0 and 1.29.14, the Python application, the OCI registries, the
+parallel region widths and the controller restarts on 1.37.0
 (kind, kubectl, helm, kubeconform and oras pinned and checked by sha256),
 and uploads the logs and diagnostics as the `e2e-kind` artifact.
