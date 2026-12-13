@@ -28,6 +28,7 @@ import com.ibm.streams.controller.crds.pes.ProcessingElementStore;
 import com.ibm.streams.controller.sync.Command;
 import com.ibm.streams.controller.sync.Coordinator;
 import java.math.BigInteger;
+import java.util.Objects;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
@@ -124,13 +125,19 @@ public class ProcessingElementCoordinator
      * The launch count to increment, or null for the PE's launch count when the command runs.
      */
     private final Integer launchCount;
+    /*
+     * The PE's failures in a row from now on, or null to keep them.
+     */
+    private final Integer consecutiveFailures;
 
-    IncrementLaunchCountCommand(ProcessingElement pe, Integer launchCount) {
+    IncrementLaunchCountCommand(
+        ProcessingElement pe, Integer launchCount, Integer consecutiveFailures) {
       super(ProcessingElementCommandStatus.Unknown);
       this.jobName = pe.getMetadata().getLabels().get(STREAMS_JOB_LABEL_KEY);
       this.jobGenerationId = pe.getMetadata().getLabels().get(STREAMS_GENERATION_LABEL_KEY);
       this.peName = pe.getMetadata().getName();
       this.launchCount = launchCount;
+      this.consecutiveFailures = consecutiveFailures;
     }
 
     @Override
@@ -165,13 +172,93 @@ public class ProcessingElementCoordinator
        * Increase the launch count.
        */
       LOGGER.debug("Incrementing PE {} launch count and resetting its connectivity", peName);
-      peFactory.updatePe(pe.get(), pe.get().getSpec().getLaunchCount() + 1);
+      var failures =
+          consecutiveFailures != null
+              ? consecutiveFailures
+              : pe.get().getSpec().getConsecutiveFailures();
+      peFactory.updatePe(pe.get(), pe.get().getSpec().getLaunchCount() + 1, failures);
       return Action.Wait;
     }
 
     @Override
     public boolean check(ProcessingElement pre, ProcessingElement cur) {
       var result = cur.getSpec().getLaunchCount() == pre.getSpec().getLaunchCount() + 1;
+      set(result ? ProcessingElementCommandStatus.Success : ProcessingElementCommandStatus.Failure);
+      return result;
+    }
+  }
+
+  /*
+   * The PE waits to be launched again (relaunch backoff), or waits no more.
+   */
+  private class UpdateRelaunchCommand
+      extends Command<ProcessingElement, ProcessingElementCommandStatus> {
+
+    private final String jobName;
+    private final String peName;
+    private final int launchCount;
+    private final int consecutiveFailures;
+    /*
+     * When the PE is launched again, or null: its failures go back to 0 (consecutiveFailures is
+     * then 0).
+     */
+    private final String relaunchTime;
+
+    UpdateRelaunchCommand(
+        ProcessingElement pe, int launchCount, int consecutiveFailures, String relaunchTime) {
+      super(ProcessingElementCommandStatus.Unknown);
+      this.jobName = pe.getMetadata().getLabels().get(STREAMS_JOB_LABEL_KEY);
+      this.peName = pe.getMetadata().getName();
+      this.launchCount = launchCount;
+      this.consecutiveFailures = consecutiveFailures;
+      this.relaunchTime = relaunchTime;
+    }
+
+    @Override
+    public Action run() {
+      /*
+       * Whatever the generation of the job: the backoff does not depend on it.
+       */
+      var job = jobStore.getJobWithName(jobName);
+      if (!job.isPresent()) {
+        LOGGER.debug("Job {} not found", jobName);
+        set(ProcessingElementCommandStatus.JobNotFound);
+        return Action.Remove;
+      }
+      var pe = peStore.getPeWithName(peName);
+      if (!pe.isPresent()) {
+        LOGGER.debug("PE {} not found", peName);
+        set(ProcessingElementCommandStatus.ProcessingElementNotFound);
+        return Action.Remove;
+      }
+      /*
+       * Only for the launch that failed (or ran): not once the PE was launched again, and once
+       * only.
+       */
+      var spec = pe.get().getSpec();
+      var done =
+          relaunchTime != null
+              ? spec.getRelaunchTime() != null
+              : spec.getConsecutiveFailures() == 0 || spec.getRelaunchTime() != null;
+      if (spec.getLaunchCount() != launchCount || done) {
+        LOGGER.debug("PE {} needs no relaunch update", peName);
+        set(ProcessingElementCommandStatus.NoChangeNeeded);
+        return Action.Remove;
+      }
+      LOGGER.debug(
+          "Updating PE {}: {} failures in a row, relaunch at {}",
+          peName,
+          consecutiveFailures,
+          relaunchTime);
+      peFactory.updatePeRelaunch(pe.get(), consecutiveFailures, relaunchTime);
+      return Action.Wait;
+    }
+
+    @Override
+    public boolean check(ProcessingElement pre, ProcessingElement cur) {
+      var result =
+          cur.getSpec().getConsecutiveFailures() == consecutiveFailures
+              && Objects.equals(cur.getSpec().getRelaunchTime(), relaunchTime);
       set(result ? ProcessingElementCommandStatus.Success : ProcessingElementCommandStatus.Failure);
       return result;
     }
@@ -330,12 +417,28 @@ public class ProcessingElementCoordinator
    */
   @Override
   public void incrementPeLaunchCount(ProcessingElement pe) {
-    apply(pe, new IncrementLaunchCountCommand(pe, null));
+    apply(pe, new IncrementLaunchCountCommand(pe, null, null));
   }
 
   @Override
   public void relaunchPe(ProcessingElement pe, int launchCount) {
-    apply(pe, new IncrementLaunchCountCommand(pe, launchCount));
+    apply(pe, new IncrementLaunchCountCommand(pe, launchCount, null));
+  }
+
+  @Override
+  public void relaunchPe(ProcessingElement pe, int launchCount, int consecutiveFailures) {
+    apply(pe, new IncrementLaunchCountCommand(pe, launchCount, consecutiveFailures));
+  }
+
+  @Override
+  public void delayPeRelaunch(
+      ProcessingElement pe, int launchCount, int consecutiveFailures, String relaunchTime) {
+    apply(pe, new UpdateRelaunchCommand(pe, launchCount, consecutiveFailures, relaunchTime));
+  }
+
+  @Override
+  public void resetPeFailures(ProcessingElement pe, int launchCount) {
+    apply(pe, new UpdateRelaunchCommand(pe, launchCount, 0, null));
   }
 
   @Override

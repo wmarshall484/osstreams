@@ -88,6 +88,13 @@ public class ProcessingElementSpec implements KubernetesResource {
    */
   @Getter @Setter private Connectivity connectivity;
   @Getter @Setter private int launchCount;
+  /*
+   * Relaunch backoff (ProcessingElementRelauncher): the launches in a row that ended by themselves
+   * (failed, or completed with restartCompletedPod) before running for RelaunchBackoff's reset
+   * time, and when the PE is launched again if it waits (RFC 3339, UTC; null if it does not).
+   */
+  @Getter @Setter private int consecutiveFailures;
+  @Getter @Setter private String relaunchTime;
   @Getter @Setter private Set<String> operators;
   @Getter @Setter private Set<Integer> regions;
 
@@ -136,6 +143,8 @@ public class ProcessingElementSpec implements KubernetesResource {
      */
     this.connectivity = Connectivity.None;
     this.launchCount = 0;
+    this.consecutiveFailures = 0;
+    this.relaunchTime = null;
     this.operators = new HashSet<>();
   }
 
@@ -201,6 +210,8 @@ public class ProcessingElementSpec implements KubernetesResource {
      */
     this.connectivity = spec.connectivity;
     this.launchCount = spec.launchCount;
+    this.consecutiveFailures = spec.consecutiveFailures;
+    this.relaunchTime = spec.relaunchTime;
     this.operators = new HashSet<>(spec.getOperators());
     this.regions = spec.regions != null ? new HashSet<>(spec.regions) : null;
   }
