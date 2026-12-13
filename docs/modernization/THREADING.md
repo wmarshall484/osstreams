@@ -6,7 +6,12 @@ how idle threads wait, and what their timeouts are for. The code is under
 `Operator/Port/ScheduledPort.*` and `ProcessingElement/ScheduledQueue.*` (dynamic
 threading), `ProcessingElement/ElasticPortAdapter.*` and `ElasticThreadAdapter.*`
 (elasticity), `PEImpl::resolveThreadingModel` (choice of model). The measurements are in
-[BENCHMARKS.md](BENCHMARKS.md#result-waking-the-dynamic-models-idle-threads).
+[BENCHMARKS.md](BENCHMARKS.md#result-waking-the-dynamic-models-idle-threads). The benchmarks
+that exercise these models form the `scheduler` set (`benchmarks/run.sh --set scheduler`):
+`threaded_port` and `latency_threaded` (threaded ports), `threaded_dynamic` (dynamic, elasticity
+off), `threaded_elastic` (elasticity on, queues off: direct calls, idle scheduler threads) and
+`elastic_adapt` (elasticity turning queues on during the run); see
+[BENCHMARKS.md](BENCHMARKS.md#result-elastic-benchmarks).
 
 ## Models
 
