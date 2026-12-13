@@ -56,7 +56,12 @@ private:
     }
   }
   WindowTracker() {} // disallow instantiation
-  static __thread std::stack<BaseWindow *>* currentWindowStack_;
+  // Initial-exec TLS: the window code that applications compile reads it at
+  // a fixed offset from the thread pointer instead of calling __tls_get_addr.
+  // libstreams-spl-runtime, which defines it, is loaded when the processing
+  // element starts (see TLS_MODEL in docs/modernization/BUILDING.md).
+  static __thread std::stack<BaseWindow *>* currentWindowStack_
+      __attribute__((tls_model("initial-exec")));
 };
 
 /**

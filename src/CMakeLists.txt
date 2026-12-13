@@ -282,15 +282,17 @@ message(STATUS "Hardening: ${HARDENING_LEVEL} (fortify: ${HARDENING_FORTIFY},"
 #                           does not depend on the code before it. Empty: the
 #                           compiler's default.
 #   TLS_MODEL               -ftls-model=MODEL for the thread-local variables
-#                           of the runtime. The default of shared libraries,
-#                           global-dynamic, calls __tls_get_addr for every
-#                           access; initial-exec reads them at a fixed offset
-#                           from the thread pointer. A library with
-#                           initial-exec TLS that is loaded with dlopen (Java
-#                           loads libstreams-spl-runtime.so, which has 72
-#                           bytes of TLS, to evaluate subscription
-#                           expressions) takes them from glibc's static TLS
-#                           surplus. Empty: the compiler's default.
+#                           of the runtime; default initial-exec. The
+#                           compiler's default for shared libraries,
+#                           global-dynamic (TLS_MODEL empty), calls
+#                           __tls_get_addr for every access, and the operator
+#                           tracker that every tuple passes through makes 30
+#                           of them per tuple in a fused pipeline;
+#                           initial-exec reads them at a fixed offset from the
+#                           thread pointer. A library with initial-exec TLS
+#                           that is loaded with dlopen (Java loads
+#                           libstreams-spl-runtime.so, which has 72 bytes of
+#                           TLS) takes them from glibc's static TLS surplus.
 #   LTO                     link-time optimization within each library and
 #                           executable (-flto=auto -fno-fat-lto-objects).
 #   PGO                     profile-guided optimization: GENERATE builds with
@@ -304,7 +306,7 @@ option(SEMANTIC_INTERPOSITION
        "Let functions of the runtime libraries be interposed (OFF: -fno-semantic-interposition)" ON)
 set(ALIGN_FUNCTIONS "" CACHE STRING "Function alignment in bytes (-falign-functions); empty: the compiler's default")
 set(ALIGN_LOOPS "" CACHE STRING "Loop alignment in bytes (-falign-loops); empty: the compiler's default")
-set(TLS_MODEL "" CACHE STRING "TLS model (-ftls-model): global-dynamic, local-dynamic or initial-exec; empty: the compiler's default")
+set(TLS_MODEL initial-exec CACHE STRING "TLS model (-ftls-model): global-dynamic, local-dynamic or initial-exec; empty: the compiler's default")
 set_property(CACHE TLS_MODEL PROPERTY STRINGS "" global-dynamic local-dynamic initial-exec)
 option(LTO "Link-time optimization (-flto=auto -fno-fat-lto-objects)" OFF)
 set(PGO OFF CACHE STRING "Profile-guided optimization: OFF, GENERATE or USE")
