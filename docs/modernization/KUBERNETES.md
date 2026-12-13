@@ -273,15 +273,25 @@ reports each delayed launch with a `BackOff` warning event on the PE and a
 line in its log (`launching the PE again in 20 s, at ...`), and checks every
 second for the PEs whose time has come.
 
+From the end-to-end test (`tests/e2e/consistent.sh`, a PE whose bundle is
+gone):
+
 ```bash
 $ kubectl -n streams get streamspes
-NAME   CONNECTIVITY   LAUNCH   FAILURES   RELAUNCH               AGE
-cr-0   Full           1        0                                 9m
-cr-3   None           4        3          2026-12-13T14:02:31Z   9m
+NAME   CONNECTIVITY   LAUNCH   FAILURES   RELAUNCH
+cr-0   Full           2        0
+cr-3   None           6        4          2026-12-13T14:03:48Z
 $ kubectl -n streams get events --field-selector involvedObject.name=cr-3,reason=BackOff
 LAST SEEN   TYPE      REASON    OBJECT                   MESSAGE
-12s         Warning   BackOff   processingelement/cr-3   3 launches in a row failed, the last one (launch 4, pod cr-3-x8k2d, Failed) after 2 s: launching the PE again in 20 s, at 2026-12-13T14:02:31Z
+55s         Warning   BackOff   processingelement/cr-3   2 launches in a row failed, the last one (launch 4, pod cr-3-lcc0u, Failed) after 0 s: launching the PE again in 10 s, at 2026-12-13T14:02:42Z
+42s         Warning   BackOff   processingelement/cr-3   3 launches in a row failed, the last one (launch 5, pod cr-3-0lmqj, Failed) after 0 s: launching the PE again in 20 s, at 2026-12-13T14:03:05Z
+19s         Warning   BackOff   processingelement/cr-3   4 launches in a row failed, the last one (launch 6, pod cr-3-ktodm, Failed) after 0 s: launching the PE again in 40 s, at 2026-12-13T14:03:48Z
 ```
+
+Its launches came 2, 4, 18 and 40 seconds after its pod was deleted (the
+first two at once: the deletion, then the first failure), the next one 83
+seconds after; once the bundle was back in the repository, that launch ran.
+`FAILURES` stays at 4 until the PE has run for 10 minutes.
 
 ### Bundle repository
 
@@ -1249,7 +1259,7 @@ PE. The results of the steps are in `consistent-summary.txt`, the sinks'
 output in `sink-*.txt`, the logs in `controller-*.log` and `cro.log`, and
 those of every PE pod, the pods of failed PEs included (the controller
 deletes them), in `pe-logs/`, and the PE of step 6 with its events in
-`backoff-pe.txt`. It takes about 6 minutes; `MIN_TUPLES`
+`backoff-pe.txt`. It takes about 5 minutes; `MIN_TUPLES`
 (default 100) is how far each sink must go past where it was after each
 step.
 
