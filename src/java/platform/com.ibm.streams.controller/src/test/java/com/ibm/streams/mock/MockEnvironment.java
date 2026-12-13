@@ -32,9 +32,15 @@ public class MockEnvironment extends CommonEnvironment {
   public static final String API_SECRET = "osstreams-api";
 
   private String dataPath;
+  /* The host path for the checkpoints of the jobs that name no checkpoint store: none. */
+  private volatile String checkpointPath;
 
   public MockEnvironment(String dataPath) {
     this.dataPath = dataPath;
+  }
+
+  public void setCheckpointPath(String checkpointPath) {
+    this.checkpointPath = checkpointPath;
   }
 
   @Override
@@ -49,7 +55,7 @@ public class MockEnvironment extends CommonEnvironment {
 
   @Override
   public Optional<String> getCheckpointPath() {
-    return Optional.of(dataPath);
+    return Optional.ofNullable(checkpointPath);
   }
 
   @Override

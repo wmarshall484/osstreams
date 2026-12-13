@@ -21,6 +21,7 @@ import static com.ibm.streams.controller.crds.ICustomResourceCommons.STREAMS_RED
 
 import com.ibm.streams.controller.crds.hostpools.HostPool;
 import com.ibm.streams.controller.crds.jobs.Job;
+import com.ibm.streams.controller.crds.pes.CheckpointDataStoreSpec;
 import com.ibm.streams.controller.crds.pes.ProcessingElement;
 import com.ibm.streams.controller.crds.pes.ProcessingElementSpec;
 import com.ibm.streams.controller.instance.rest.ApiToken;
@@ -147,6 +148,13 @@ public class PodSpecBuilder {
       } else {
         this.checkpointVolume = Optional.empty();
       }
+    } else if (usesDefaultCheckpointPath(ckptStore)) {
+      /*
+       * A job that names no checkpoint store checkpoints to the controller's host path, if any.
+       */
+      var b = new HostPathVolumeBinder("checkpoint-volume", env.getCheckpointPath().get());
+      var v = b.addMount("/checkpoint");
+      this.checkpointVolume = Optional.of(v);
     } else {
       this.checkpointVolume = Optional.empty();
     }
@@ -310,7 +318,11 @@ public class PodSpecBuilder {
      * Append the checkpoint configuration.
      */
     var ckptStore = peSpec.getCheckpointDataStore();
-    if (ckptStore != null) {
+    if (usesDefaultCheckpointPath(ckptStore)) {
+      var configuration = "{ \"Dir\" : \"/checkpoint\" }";
+      result.add(new EnvVar("STREAMS_CHECKPOINT_REPOSITORY", "fileSystem", null));
+      result.add(new EnvVar("STREAMS_CHECKPOINT_REPOSITORY_CONFIGURATION", configuration, null));
+    } else if (ckptStore != null) {
       if (ckptStore.getFileSystem() != null) {
         var configuration = "{ \"Dir\" : \"/checkpoint\" }";
         result.add(new EnvVar("STREAMS_CHECKPOINT_REPOSITORY", "fileSystem", null));
@@ -325,6 +337,16 @@ public class PodSpecBuilder {
       }
     }
     return result;
+  }
+
+  /*
+   * True if the PE has no checkpoint store of its own (neither a file system nor Redis) and the
+   * controller has a host path for the checkpoints (STREAMS_CHECKPOINT_PATH).
+   */
+  private boolean usesDefaultCheckpointPath(CheckpointDataStoreSpec ckptStore) {
+    return (ckptStore == null
+            || (ckptStore.getFileSystem() == null && ckptStore.getRedis() == null))
+        && env.getCheckpointPath().isPresent();
   }
 
   private Probe buildLivenessProbe() {

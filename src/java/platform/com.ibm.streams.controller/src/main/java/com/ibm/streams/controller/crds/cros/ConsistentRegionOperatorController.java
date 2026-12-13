@@ -84,9 +84,20 @@ public class ConsistentRegionOperatorController
      */
     var cro = event.getResource();
     /*
-     * If the event happenend before our creation time, skip.
+     * An operator created before this controller started: the controller that created it may have
+     * stopped before it created the operator's deployment or service. Create what is missing.
      */
     if (TimeUtils.happenedBefore(cro, this.creationTime)) {
+      if (cro.getMetadata().getDeletionTimestamp() == null) {
+        if (!depFactory.hasDeployment(cro)) {
+          LOGGER.info("Creating the missing deployment of {}", cro.getMetadata().getName());
+          depFactory.addDeployment(cro);
+        }
+        if (!svcFactory.hasService(cro)) {
+          LOGGER.info("Creating the missing service of {}", cro.getMetadata().getName());
+          svcFactory.addService(cro);
+        }
+      }
       return;
     }
     LOGGER.debug("ADD {}", cro.getMetadata().getName());

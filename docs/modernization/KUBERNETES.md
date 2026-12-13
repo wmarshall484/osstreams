@@ -16,7 +16,10 @@ while it runs, through `kubectl scale`, autoscalers and the REST API
 (`tests/e2e/parallel.sh`, see
 [Parallel regions](#parallel-regions-width-and-autoscaling)), and it survives
 restarts of the controller in every phase (`tests/e2e/restart.sh`, see
-[Controller restarts](#controller-restarts)). Before this work no Kubernetes
+[Controller restarts](#controller-restarts)); its consistent regions
+checkpoint to a persistent volume and reset when a PE fails, without losing
+a tuple (`tests/e2e/consistent.sh`, see
+[Consistent regions](#consistent-regions)). Before this work no Kubernetes
 deployment had been tested since 2021.
 
 ## Quick start
@@ -79,7 +82,7 @@ processing elements, pods, services and config maps.
 | Controller (instance operator) | one pod per namespace (Deployment) | runtime image | `java -cp $STREAMS_INSTALL/system/impl/lib/com.ibm.streams.controller.jar com.ibm.streams.controller.instance.Main` |
 | Bundle repository | `redis-server` with a password, a second container of the controller pod | runtime image (has `redis-server`) | `sh -c`, which execs `redis-server -` with the password on its standard input |
 | Processing element (PE) | one pod per PE, created by the controller | runtime image | `$STREAMS_INSTALL/system/impl/bin/streams-k8s-bootstrap` (shell, `src/cpp/K8S`), which execs `streams-k8s-pe` |
-| Consistent region operator | one Deployment per job with consistent regions, created by the controller | runtime image | `java ... com.ibm.streams.controller.consistent.Main` |
+| Consistent region operator | one Deployment per job with consistent regions, created by the controller (see [Consistent regions](#consistent-regions)) | runtime image | `java ... com.ibm.streams.controller.consistent.Main` |
 
 The controller is a set of watch-based controllers (vendored microbean
 `Controller`/`Reflector`, see [JAVA-DEPS.md](JAVA-DEPS.md)) over the Streams
@@ -117,7 +120,7 @@ define the fields; `crds/*.yaml` in the chart):
 | HostPool | streamshostpools | controller | host pools of the application |
 | ParallelRegion | streamsprs (stpr) | controller | width of a parallel region: editable, scale subresource (see [Parallel regions](#parallel-regions-width-and-autoscaling)) |
 | Import, Export | streamsimports, streamsexports | controller | dynamic connections between jobs |
-| ConsistentRegion, ConsistentRegionOperator | streamscrs, streamscros | controller | consistent regions and their operator |
+| ConsistentRegion, ConsistentRegionOperator | streamscrs (stcr), streamscros | controller | consistent regions (their settings and state) and their operator (see [Consistent regions](#consistent-regions)) |
 
 ### Submitting a job
 
@@ -193,6 +196,10 @@ as a new job, even if it has an ID.
 - **A job being deleted** is left to its deletion, which the garbage
   collector completes; the controller deletes what is left when the job is
   gone.
+- **The consistent region operator** of a job runs on, and its regions with
+  it (see [Consistent regions](#consistent-regions)). If its deployment or
+  service is missing (the previous controller stopped after it created the
+  ConsistentRegionOperator, before them), the new controller creates them.
 
 A PE's content ID is the SHA-256 of its AADL, so the controller writes an
 AADL as the same text in every JVM: with fixed namespace prefixes, declared
@@ -575,7 +582,7 @@ Environment variables (the chart sets them):
 | `STREAMS_LOG_LEVEL` | `INFO` | log4j level of the controller and the consistent region operators |
 | `STREAMS_BUILD_TYPE` | `release` | build type in the default image name (the multi-architecture tag `streams-runtime:7.<build type>`), used only without `STREAMS_RUNTIME_IMAGE`; PEs with `runWithValgrind` then force `debug` |
 | `DOCKER_REGISTRY`, `DOCKER_NAMESPACE` | `docker.io`, `openstreams` | the default image name |
-| `STREAMS_CHECKPOINT_PATH`, `STREAMS_DATA_PATH` | unset | host paths mounted into every PE at `/checkpoint` and `/data` |
+| `STREAMS_CHECKPOINT_PATH`, `STREAMS_DATA_PATH` | unset | host paths mounted into every PE at `/checkpoint` and `/data`; the first is the checkpoint store of the jobs that name none (see [Consistent regions](#consistent-regions)) |
 | `STREAMS_INSECURE_REGISTRIES` | unset | OCI registries (`host[:port]`, comma-separated) that bundles are pulled from over plain HTTP; see [Bundle sources](#bundle-sources) |
 | `STREAMS_REPOSITORY_PASSWORD` | unset (no `AUTH`) | the bundle repository's password (the chart sets it from the repository's secret); see [Bundle repository](#bundle-repository) |
 | `STREAMS_REPOSITORY_SECRET` | unset (PE pods get no password) | the secret in the controller's namespace with the repository's password under the key `password`: PE pods get `REDISCLI_AUTH` from it |
@@ -755,6 +762,100 @@ HorizontalPodAutoscaler, averaging the metric over the channel pods only,
 from 1 to 3 and back to 1. Each time the job was resubmitted and the PE pods
 followed.
 
+## Consistent regions
+
+A consistent region (`@consistent` in SPL) is Streams' at-least-once
+mechanism: the operators of the region checkpoint their state together,
+periodically or when an operator of the region asks, and when a PE of the
+region fails, every operator of the region goes back to the last consistent
+state and the sources replay the tuples since. On Kubernetes, for a job with
+consistent regions, the controller creates:
+
+| Resource | Name | |
+|---|---|---|
+| ConsistentRegion (`streamscrs`, `stcr`) | `<job>-cr<index>` | one per region: its settings (trigger, period, drain and reset timeouts, `maxConsecutiveResetAttempts`, PEs, start and trigger operators) and its state, which the operator keeps in the spec |
+| ConsistentRegionOperator (`streamscros`) | `<job>-consistent-region-operator` | the job's consistent region operator |
+| Deployment | `<job>-consistent-region-operator` | the operator: one pod of the runtime image (`com.ibm.streams.controller.consistent.Main`), with the controller's service account: it watches the job's ConsistentRegion, ProcessingElement and pod resources and writes the ConsistentRegions |
+| Service | `streams-<job>-consistentregion-api` | headless; port 10000, its REST API (see [REST API](#rest-api)), 9696, its metrics |
+
+They belong to the job and go with it.
+
+**How it works.** The operator runs the state machine of every region of the
+job (in Streams, the job control plane's): it starts a drain at every period
+of a periodic region, or when the trigger operator of an operator-driven
+region asks; it collects the checkpoint and reset completions of the PEs;
+it resets a region when one of its PEs was unhealthy and is healthy again
+(its pod of its current launch runs, and it reports full connectivity), when
+an operator asks, and when a drain or a reset times out; it gives up after
+`maxConsecutiveResetAttempts` resets without a checkpoint
+(`MAXIMUM_RESET_ATTEMPTS_REACHED`) until a forced reset. It writes the
+region's new state to its ConsistentRegion before it tells the PEs, so that
+an operator that restarts goes on from there (and resets every region
+first). It tells the PEs through a notification board that each PE polls
+(`GET /api/consistentregion/pe/<pe>`, every 5 seconds) and a UDP datagram to
+port 10001 of the PE's service, which brings the notification at once; the
+PEs report through the same API (`K8SConsistentRegionThread`,
+`K8SPlatform`), with the token. The operators checkpoint to the job's
+checkpoint store.
+
+`kubectl get streamscrs` shows each region's trigger, state, the sequence ID
+of its last completed checkpoint (its last consistent state) and the reset
+attempts since; `spec.lastConsistentStateTime` and `spec.lastResetTime` (ms
+since the epoch) date the last checkpoint and the last completed reset:
+
+```bash
+$ kubectl -n streams get streamscrs
+NAME     TRIGGER           STATE        CHECKPOINT   RESETS
+cr-cr0   periodic          PROCESSING   57           0
+cr-cr1   operator driven   PROCESSING   28           0
+```
+
+**Checkpoint store.** `spec.processingElement.checkpointDataStore` of the
+job; every PE pod gets it as `STREAMS_CHECKPOINT_REPOSITORY` and
+`STREAMS_CHECKPOINT_REPOSITORY_CONFIGURATION`:
+
+| `checkpointDataStore` | The checkpoints are |
+|---|---|
+| `fileSystem: {volumeClaim: {name: <claim>, subPath: <dir>}}` | files on a PersistentVolumeClaim of the job's namespace, mounted at `/checkpoint` in every PE pod (`/checkpoint/<domain>/<instance>/<job ID>/<operator index>`). A PE launched again, in a new pod, mounts the same claim and finds them. PEs on several nodes need a `ReadWriteMany` claim (NFS, CephFS, a cloud file share); PEs on one node can share a `ReadWriteOnce` claim (the end-to-end test does, on kind's local path provisioner). Works with the `restricted` Pod Security Standard. |
+| `fileSystem: {path: <dir>}` (`path` defaults to `/checkpoint`) | files in a `hostPath` volume of each PE's node: a PE launched on another node does not find them. Refused by the `baseline` and `restricted` Pod Security Standards. |
+| none, with the controller's `STREAMS_CHECKPOINT_PATH` (the chart's `controller.checkpointHostPath`) | the same, in that host path. |
+| `redis: {service, replicaCount, shardCount, restrictedProperty}` | in an external Redis: the controller finds its servers by the DNS A records of `service` (a headless service), port 6379, when it submits the job. The runtime image has the adapter (`libstreams-spl-redis-store-adapter.so`) and hiredis; no test covers it. |
+
+A job with consistent regions and none of these is refused (a
+`SubmissionFailed` event on the job says why): the operators of its regions
+would fail as their PEs start, at every launch.
+
+**PEs that fail.** A PE whose pod fails is launched again, in a new pod, if
+the PE is restartable (`restartable` in SPL, the default; the job's
+`spec.processingElement.restartFailedPod` overrides it); one whose pod is
+deleted, only with `spec.processingElement.restartDeletedPod: true` (the
+default is false). The new launch starts paused; the operator sees the
+region unhealthy (the controller resets the PE's connectivity when it
+launches it again), then healthy once the PE runs and is connected, and
+resets the region: every operator of the region goes back to the last
+checkpoint, the sources replay from there, and the region checkpoints again.
+The PEs of the region that did not fail keep running. A restart of the
+controller changes nothing for the regions; a restart of the operator resets
+them. A PE that cannot start (its bundle gone from the repository, a
+checkpoint it cannot read) is launched again at once, without a backoff, and
+each launch costs its region a reset attempt: the region soon gives up
+(`MAXIMUM_RESET_ATTEMPTS_REACHED`).
+
+**What the platform supports**, checked by the end-to-end test or the unit
+tests of the state machine (`ConsistentRegionStateMachineTest`):
+
+| Feature | |
+|---|---|
+| `trigger = periodic` | yes (e2e, unit) |
+| `trigger = operatorDriven` (e.g. a Beacon's `triggerCount`) | yes (e2e, unit) |
+| reset after a PE fails, replay from the last checkpoint | yes (e2e: a source, a stateful operator, an operator-driven source) |
+| restart of the controller, of the consistent region operator | yes (e2e): the regions keep checkpointing; the operator resets them when it starts again |
+| reset asked by an operator (`ConsistentRegionContext::reset`) | yes (unit, the operator's side) |
+| `resetTimeout`, `drainTimeout` | yes: a reset or drain that times out resets the region again (unit for `resetTimeout`) |
+| `maxConsecutiveResetAttempts` | yes (unit): the region stops in `MAXIMUM_RESET_ATTEMPTS_REACHED`; the PEs get a `resetFailed` notification, on which the runtime does nothing (`ConsistentRegionEventHandler`), and a forced reset (`PUT /api/consistentregion/region/<index>/reset` with `{"request": {"force": "true"}}`) allows as many attempts again |
+| non-blocking checkpoints (`CHECKPOINT_PENDING`) | implemented, not tested |
+| width changes of parallel regions in jobs with consistent regions | refused (see [Parallel regions](#parallel-regions-width-and-autoscaling)) |
+
 ## Helm chart
 
 `deploy/helm/osstreams` (chart 0.1.0, Kubernetes 1.29 or later, Helm 3 or 4):
@@ -852,6 +953,22 @@ and `restricted` forbid.
   them (submission, width change, resumed submission): a PE that restarts
   after the repository lost its bundle fails until then.
 - One controller per namespace, one replica.
+- Consistent regions (see [Consistent regions](#consistent-regions)):
+  - The checkpoints of a deleted job stay in its checkpoint store: a PE
+    cannot tell the deletion of its job from the deletion of its pod (both
+    are a SIGTERM), and only the PEs reach the store. Delete them with the
+    claim, or by hand (`<domain>/<instance>/<job ID>` under the claim's
+    root). A later job that gets the same job ID overwrites them.
+  - The checkpoints of a claim are shared by the PEs of its jobs: PEs on
+    several nodes need a `ReadWriteMany` claim. `hostPath` stores keep
+    the checkpoints on one node.
+  - Width changes of parallel regions are refused in jobs with consistent
+    regions.
+  - When a region gives up (`MAXIMUM_RESET_ATTEMPTS_REACHED`) it stays so
+    until a forced reset through the operator's API; the PEs do nothing on
+    the `resetFailed` notification.
+  - The Redis checkpoint store and non-blocking checkpoints
+    (`CHECKPOINT_PENDING`) have no test.
 
 ## Runtime image
 
@@ -1000,8 +1117,60 @@ subscriptions from the REST API; the exporting PE looks up the importing
 PE's job there and connects to it. The importer must print the exporter's
 tuples, the Export resource must have the property, every PE must report
 full connectivity, and the controller must have refused no request of a PE:
-every one of these requests carries the token. Consistent regions have no
-end-to-end test.
+every one of these requests carries the token.
+
+`tests/e2e/consistent.sh` runs consistent regions (see
+[Consistent regions](#consistent-regions)). Its application,
+`tests/e2e/consistent` (`e2e.consistent::Main`), has two regions, every
+operator in a PE of its own (`tests/e2e/manifests/consistent-job.yaml`:
+legacy fusion, `restartDeletedPod`, checkpoints on the claim
+`cr-checkpoints`, which the test creates; the bundle repository on a
+persistent volume, as in `restart.sh`): a periodic region (a period of 2
+seconds) with a Beacon, a stateful Custom (the running sum of the sequence
+numbers) and a sink that counts the tuples it receives and prints each one
+(`CR received seq=<n> sum=<sum> count=<count>`), and an operator-driven
+region with a Beacon that makes it consistent every 100 tuples
+(`triggerCount`) and a sink that counts the same way. The test:
+
+1. waits for the job, its 5 PE pods, the operator's deployment, both
+   regions `PROCESSING` with a completed checkpoint
+   (`spec.lastCompletedSeqID` of the ConsistentRegion) and checkpoint files
+   on the claim;
+2. checks the operator's REST API from a pod of the namespace: without the
+   token, with a wrong one and with `Basic`, every request is refused (401
+   and the `Bearer` challenge), a PE's checkpoint report and the kill of the
+   operator included, which change nothing; with the token it answers the
+   region's state and trigger;
+3. deletes the pod of the periodic region's Beacon mid-stream: the PE must
+   be launched again, the region must reset (`spec.lastResetTime`), the sink
+   go on past where it was, and the region checkpoint again;
+4. deletes the controller pod: the new controller must resume the job
+   without launching a PE again, and both regions must keep checkpointing;
+   then deletes the pods of the stateful operator (its state comes back
+   from the claim) and of the operator-driven region's Beacon, with the
+   checks of step 3;
+5. kills the operator through its API, with the token (`PUT
+   /api/consistentregion/internal/kill`): its container restarts and resets
+   both regions, which checkpoint again;
+6. deletes the job: its PEs, pods, consistent regions, operator,
+   deployment, service and config maps must go.
+
+After each step, the sinks' output must have every sequence number from 0
+to the last, without a gap, and every tuple consistent with the state of the
+region: `count = seq + 1`, and `sum = seq * (seq + 1) / 2` in the periodic
+region. The state of the regions is exactly once: the sources replay from
+the checkpoint, and the stateful operator and the sinks go back to it. The
+output is at least once: a replay prints again the tuples since the
+checkpoint, and must start after 0 (from a checkpoint) and at most one past
+the highest number printed before. The logs of the controllers and of the
+operator must not mention `NullPointerException` or
+`IllegalStateException`, and neither API may have refused a request of a
+PE. The results of the steps are in `consistent-summary.txt`, the sinks'
+output in `sink-*.txt`, the logs in `controller-*.log` and `cro.log`, and
+those of every PE pod, the pods of failed PEs included (the controller
+deletes them), in `pe-logs/`. It takes about 4 minutes; `MIN_TUPLES`
+(default 100) is how far each sink must go past where it was after each
+step.
 
 `tests/e2e/oci.sh` (needs `oras` too) runs the same application with its
 bundle in OCI registries. It starts two registries (distribution 3.1.4,
@@ -1029,6 +1198,7 @@ The CI workflow `.github/workflows/e2e-kind.yml` runs on pushes to
 Release build, the runtime image and the end-to-end test on kind node images
 1.37.0 and 1.29.14, the Python application, the OCI registries, the
 parallel region widths, the controller restarts, the placement in tagged
-host pools and the import and export of streams on 1.37.0
+host pools, the import and export of streams and the consistent regions on
+1.37.0
 (kind, kubectl, helm, kubeconform and oras pinned and checked by sha256),
 and uploads the logs and diagnostics as the `e2e-kind` artifact.

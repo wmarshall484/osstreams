@@ -165,6 +165,22 @@ public class ServiceFactory {
     addService(job, name, peId, spec);
   }
 
+  private static String getServiceName(ConsistentRegionOperator cro) {
+    return "streams-" + cro.getSpec().getJobName() + "-consistentregion-api";
+  }
+
+  /*
+   * True if the service of the consistent region operator exists.
+   */
+  public boolean hasService(ConsistentRegionOperator cro) {
+    return client
+            .services()
+            .inNamespace(cro.getMetadata().getNamespace())
+            .withName(getServiceName(cro))
+            .get()
+        != null;
+  }
+
   public void addService(ConsistentRegionOperator cro) {
     /*
      * Get the job name and generation ID.
@@ -174,7 +190,7 @@ public class ServiceFactory {
     /*
      * Create the service name.
      */
-    var name = "streams-" + jobName + "-consistentregion-api";
+    var name = getServiceName(cro);
     /*
      * Build the selector.
      */
