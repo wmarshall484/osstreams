@@ -141,6 +141,7 @@ submission_failed() {
     --field-selector "involvedObject.name=$1,reason=SubmissionFailed")"
 }
 
+# redis-cli in the repository container, which has its password.
 repository() {
   kn exec "deployment/$RELEASE" -c repository -- redis-cli "$@"
 }
@@ -222,6 +223,7 @@ EOF
   log "Controller log of the pulls"
   kn logs "deployment/$RELEASE" -c controller --tail=-1 \
     | grep -E "Bundle .*(pulled from|, manifest sha256|already)" || true
+  check_controller_log
 
   if [ "$KEEP" != 1 ]; then
     log "Uninstalling the chart"
