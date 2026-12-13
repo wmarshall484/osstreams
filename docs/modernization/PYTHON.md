@@ -42,8 +42,9 @@ java -jar osstreams.sample.Pipeline.sab     # standalone; or context.submit('STA
 ```
 
 On Kubernetes the bundle is deployed like any other: store it in the
-repository (`redis-cli -x HSET apps <name>.sab`) and create a `Job`
-resource that names it; see [KUBERNETES.md](KUBERNETES.md).
+repository (`redis-cli -x HSET apps <name>.sab` in its container, which has
+the repository's password) and create a `Job` resource that names it; see
+[KUBERNETES.md](KUBERNETES.md#bundle-repository).
 `tests/e2e/python.sh` does it end to end on kind.
 
 ## How streamsx.topology works
