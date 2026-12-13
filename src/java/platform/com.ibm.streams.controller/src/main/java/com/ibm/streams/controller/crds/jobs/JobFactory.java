@@ -31,6 +31,7 @@ import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.ibm.streams.controller.crds.CustomResourceContexts;
 import com.ibm.streams.controller.instance.utils.RedisServiceConfigurator;
+import com.ibm.streams.controller.k8s.utils.EventUtils;
 import com.ibm.streams.controller.utils.ObjectUtils;
 import io.fabric8.kubernetes.client.KubernetesClient;
 import io.fabric8.kubernetes.client.KubernetesClientException;
@@ -42,6 +43,7 @@ import java.net.HttpURLConnection;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Optional;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -50,6 +52,7 @@ public class JobFactory {
 
   private static final Logger LOGGER = LoggerFactory.getLogger(JobFactory.class);
   private static final ObjectMapper MAPPER = new ObjectMapper();
+  private static final String COMPONENT_NAME = "streams-job-controller";
   private static final int MAX_REPLACE_ATTEMPTS = 10;
   private static final int HTTP_UNPROCESSABLE_ENTITY = 422;
 
@@ -112,39 +115,81 @@ public class JobFactory {
   }
 
   /*
-   * Set an annotation of the job's generation: a JSON patch of that one annotation, applied only if
-   * the job still has the generation.
+   * Set an annotation of the job's generation and leave the others: a JSON patch of that one key,
+   * applied only if the job still has the generation. A job without annotations gets the map, only
+   * if it did not change since it was read (a test of its resource version): never a patch that
+   * replaces annotations the job has. Returns false if the job is gone or has another generation.
    */
-  public void annotate(Job job, String key, String value) {
+  public boolean annotate(Job job, String key, String value) {
     LOGGER.debug("UPD {} {}", job.getMetadata().getName(), key);
-    var annotations = job.getMetadata().getAnnotations();
-    var ops = new ArrayList<Map<String, Object>>();
-    ops.add(
-        Map.of(
-            "op", "test", "path", "/spec/generationId", "value", job.getSpec().getGenerationId()));
-    if (annotations == null) {
-      ops.add(Map.of("op", "add", "path", "/metadata/annotations", "value", Map.of(key, value)));
-    } else {
+    var resource =
+        client
+            .resources(Job.class, JobList.class)
+            .inNamespace(job.getMetadata().getNamespace())
+            .withName(job.getMetadata().getName());
+    for (int attempt = 1; ; attempt++) {
+      var current = resource.get();
+      if (current == null
+          || !Objects.equals(
+              current.getSpec().getGenerationId(), job.getSpec().getGenerationId())) {
+        return false;
+      }
+      var ops = new ArrayList<Map<String, Object>>();
       ops.add(
           Map.of(
               "op",
-              "add",
+              "test",
               "path",
-              "/metadata/annotations/" + key.replace("~", "~0").replace("/", "~1"),
+              "/spec/generationId",
               "value",
-              value));
+              job.getSpec().getGenerationId()));
+      /*
+       * A job without annotations reads with an empty map: the patch adds one.
+       */
+      if (current.getMetadata().getAnnotations() == null
+          || current.getMetadata().getAnnotations().isEmpty()) {
+        ops.add(
+            Map.of(
+                "op",
+                "test",
+                "path",
+                "/metadata/resourceVersion",
+                "value",
+                current.getMetadata().getResourceVersion()));
+        ops.add(Map.of("op", "add", "path", "/metadata/annotations", "value", Map.of(key, value)));
+      } else {
+        ops.add(
+            Map.of(
+                "op",
+                "add",
+                "path",
+                "/metadata/annotations/" + key.replace("~", "~0").replace("/", "~1"),
+                "value",
+                value));
+      }
+      String patch;
+      try {
+        patch = MAPPER.writeValueAsString(ops);
+      } catch (JsonProcessingException e) {
+        throw new IllegalStateException(e);
+      }
+      try {
+        resource.patch(PatchContext.of(PatchType.JSON), patch);
+        return true;
+      } catch (KubernetesClientException e) {
+        if (e.getCode() != HTTP_UNPROCESSABLE_ENTITY || attempt == MAX_REPLACE_ATTEMPTS) {
+          throw e;
+        }
+      }
     }
-    String patch;
-    try {
-      patch = MAPPER.writeValueAsString(ops);
-    } catch (JsonProcessingException e) {
-      throw new IllegalStateException(e);
-    }
-    client
-        .resources(Job.class, JobList.class)
-        .inNamespace(job.getMetadata().getNamespace())
-        .withName(job.getMetadata().getName())
-        .patch(PatchContext.of(PatchType.JSON), patch);
+  }
+
+  /*
+   * A warning event on the job.
+   */
+  public void warn(Job job, String reason, String message) {
+    EventUtils.sendEvent(
+        client, COMPONENT_NAME, job.getMetadata().getNamespace(), job, reason, "Warning", message);
   }
 
   /*
