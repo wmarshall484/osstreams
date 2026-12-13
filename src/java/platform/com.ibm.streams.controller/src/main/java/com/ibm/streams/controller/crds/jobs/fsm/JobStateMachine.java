@@ -46,6 +46,7 @@ import com.ibm.streams.controller.k8s.services.ServiceFactory;
 import com.ibm.streams.controller.k8s.services.ServiceStore;
 import com.ibm.streams.controller.utils.OperationInProgressException;
 import io.fabric8.kubernetes.api.model.HasMetadata;
+import java.io.InterruptedIOException;
 import java.math.BigInteger;
 import java.time.Duration;
 import java.util.Map;
@@ -186,6 +187,13 @@ public class JobStateMachine implements Runnable, IEventConsumerDelegate<HasMeta
         process(job.get(), resource);
       } catch (InterruptedException | OperationInProgressException ignored) {
       } catch (RuntimeException e) {
+        if (!keepRunning.get() || isInterruption(e)) {
+          /*
+           * The controller stops: a request to the API server was interrupted.
+           */
+          LOGGER.debug("Job state machine stopped: {}", e.toString());
+          continue;
+        }
         /*
          * A failed request to the API server must not end the state machine: every job would
          * then stay in the Submitting state.
@@ -197,6 +205,15 @@ public class JobStateMachine implements Runnable, IEventConsumerDelegate<HasMeta
 
   public void terminate() {
     keepRunning.set(false);
+  }
+
+  private static boolean isInterruption(Throwable e) {
+    for (var cause = e; cause != null; cause = cause.getCause()) {
+      if (cause instanceof InterruptedException || cause instanceof InterruptedIOException) {
+        return true;
+      }
+    }
+    return false;
   }
 
   /*
