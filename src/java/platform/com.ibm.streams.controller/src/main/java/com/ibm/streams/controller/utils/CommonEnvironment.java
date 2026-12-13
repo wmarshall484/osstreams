@@ -18,6 +18,7 @@ package com.ibm.streams.controller.utils;
 
 import com.ibm.streams.controller.bundle.Bundle;
 import com.ibm.streams.controller.bundle.IBundleLoader;
+import com.ibm.streams.controller.instance.rest.ApiToken;
 import java.util.Optional;
 
 public abstract class CommonEnvironment {
@@ -91,6 +92,15 @@ public abstract class CommonEnvironment {
    */
   public Optional<String> getRepositorySecret() {
     return getNonEmptyEnv(REPOSITORY_SECRET_ENV);
+  }
+
+  /*
+   * The secret in the controller's namespace that holds the token of the REST API, under the key
+   * ApiToken.SECRET_KEY: STREAMS_API_SECRET. The PE pods and the consistent region operators get
+   * the token from it (STREAMS_API_TOKEN).
+   */
+  public Optional<String> getApiSecret() {
+    return getNonEmptyEnv(ApiToken.SECRET_ENV);
   }
 
   public abstract Optional<String> getCheckpointPath();
