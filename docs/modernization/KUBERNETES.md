@@ -201,11 +201,16 @@ as a new job, even if it has an ID.
 - **A job being deleted** is left to its deletion, which the garbage
   collector completes; the controller deletes what is left when the job is
   gone.
-- **The checkpoints of a job** on a claim are recorded (a config map), if the
-  previous controller did not, before the controller launches any job: a new
-  job never gets the ID of a recorded one. Those of a job deleted before or
-  while no controller ran are deleted once its pods are gone; a cleanup Job
-  that runs, or finished meanwhile, is reported (see
+- **Job IDs and checkpoints.** Before it launches any job, the controller
+  reads the next job ID (the config map `streams-job-ids`) and the records of
+  the checkpoints of the jobs; it waits for the API server until it can
+  (a warning says why, and it tries again after 1 s, then less and less
+  often, at least every 30 s). Job IDs never go back, so a new job never
+  gets the ID, and the checkpoint directory, of an earlier one. The
+  checkpoints of a running job on a claim are recorded if the previous
+  controller did not; those of a job deleted before or while no controller
+  ran are deleted once its pods are gone; a cleanup Job that runs, or
+  finished meanwhile, is reported (see
   [Consistent regions](#consistent-regions)).
 - **The consistent region operator** of a job runs on, and its regions with
   it (see [Consistent regions](#consistent-regions)). If its deployment or
@@ -920,10 +925,12 @@ controller deletes them (`CheckpointCleanup`):
    `app=streams`, `svc=checkpoint-cleanup`, `streams.ibm.com/job-id`,
    `streams.ibm.com/job-uid`) with the job's name, UID and ID, the claim and
    its `subPath`. The job does not own it: it outlives the job.
-2. Once the job is gone, no PE or running pod is left of it, nor of another
-   deleted job with its ID (a pod that terminates may still write, and jobs
-   with the same ID share the directory), no job that runs has its ID, and
-   the claim exists, the controller creates a Job with the record's name. Its pod runs
+2. Once the job is gone (from the controller's stores and from the API
+   server), no PE or running pod is left of it, nor of another deleted job
+   with its ID (a pod that terminates may still write, and jobs with the
+   same ID share the directory), no job has its ID (the API server's list of
+   the jobs says so too), and the claim exists, the controller creates a Job
+   with the record's name. Its pod runs
    the controller's runtime image (`STREAMS_RUNTIME_IMAGE`, with the job's
    `imagePullSecret`) with the PEs' pod security (`restricted`: uid 2098, no
    capability, no service account token) and a read-only root file system,
@@ -932,9 +939,16 @@ controller deletes them (`CheckpointCleanup`):
    directory and nothing else. The controller computes that path from its
    own namespace and the job's ID, a number, and checks every part (no empty,
    `.` or `..` part, no `/` in one, never the root of the store), and the
-   script gets it as an argument; `rm` does not follow symbolic links. The Job
-   has `backoffLimit` 3, `activeDeadlineSeconds` 600 (a claim that cannot be
-   mounted fails it) and `ttlSecondsAfterFinished` 3600.
+   script gets it as an argument. The PEs of every job of the namespace write
+   below the mount, so any part of the path could be a symbolic link: the
+   script moves to the parent directory (`cd -P`) and goes on only if it is
+   the path itself (`pwd -P`), no link on the way; otherwise it refuses
+   (exit 2: `refusing to delete ...`, and the Job fails). From there a link
+   made elsewhere changes nothing, and `rm` follows none (a link in the
+   job's directory, or the directory itself if it is one, is deleted, not
+   what it points to). The Job has `backoffLimit` 3, `activeDeadlineSeconds`
+   600 (a claim that cannot be mounted fails it) and
+   `ttlSecondsAfterFinished` 3600.
 3. When the Job completes or fails, the controller reports it and deletes the
    record. A failed cleanup is not tried again: delete the directory by hand.
    A claim that is gone (or being deleted) has nothing to delete: the record
@@ -952,9 +966,34 @@ namespace once the chart is uninstalled). The record, made before the job
 can be deleted, is what survives the controller: a controller that starts
 reads the records before it launches any job, and goes on with them once its
 first lists are in (see [Controller restarts](#controller-restarts)). A job
-deleted while no controller ran is cleaned up by the next one, a cleanup Job
-that finished meanwhile is reported, and a new job never gets the ID of a
-recorded job: it would find, or lose, the recorded job's checkpoints.
+deleted while no controller ran is cleaned up by the next one, and a cleanup
+Job that finished meanwhile is reported.
+
+**Job IDs never go back.** A job's checkpoints are in a directory named by
+its ID, so a new job must never get the ID of an earlier one: it would find
+its checkpoints (a cleanup that failed, a host path or Redis store), or lose
+its own to that job's cleanup. The controller keeps the next job ID in the
+config map `streams-job-ids` (labels `app=streams`, `svc=job-ids`), which it
+writes before a job gets its ID; without it (an upgrade), the first ID is
+past those of the jobs and of the records. The job config map of a job is
+named after the job, so a job may not be named `streams-job-ids` (a
+`SubmissionFailed` event says so). A job whose ID cannot be written gets
+none, as when its submission fails.
+
+**Names.** A record and its cleanup Job are the controller's only with its
+labels (`svc=checkpoint-cleanup`) and the job's UID: a config map or a Job of
+that name that is not (another job named like a record, say) is neither
+taken for its own nor deleted. A record is deleted with its resource version
+as a precondition. A Job name that is taken fails the cleanup
+(`CheckpointCleanupFailed`).
+
+**Who can delete checkpoints.** The records are config maps of the
+namespace, and the controller trusts the job name, UID, ID, claim and
+sub-path it finds in them, after it checked their form. So whoever can
+create or change config maps in the namespace can have the controller
+delete `kubernetes/<namespace>/<ID>` under the sub-path of any claim of the
+namespace, for an ID that no job has. As for the REST API's token, the
+namespace is the boundary.
 
 There is no switch to keep the checkpoints of deleted jobs: a new job does
 not resume from them (it gets another ID), and a later job given the same ID
@@ -1029,10 +1068,11 @@ tests of the state machine (`ConsistentRegionStateMachineTest`):
   `kubectl apply -f deploy/helm/osstreams/crds/`. The controller's tests read
   them from here too.
 - ServiceAccount, Role/RoleBinding and ClusterRole/ClusterRoleBinding (see
-  above). `helm uninstall` leaves the Streams resources, the records of the
-  jobs' checkpoints (config maps with `svc=checkpoint-cleanup`) and the
-  cleanup Jobs (deleted an hour after they finish): a controller installed
-  again goes on with them.
+  above). `helm uninstall` leaves the Streams resources, the next job ID
+  (config map `streams-job-ids`), the records of the jobs' checkpoints
+  (config maps with `svc=checkpoint-cleanup`) and the cleanup Jobs (deleted
+  an hour after they finish): a controller installed again goes on with
+  them.
 - Secret `<fullname>-repository` with the bundle repository's password
   (random when installed, kept when upgraded), unless
   `repository.auth.existingSecret` names one; secret `<fullname>-api` with
@@ -1131,10 +1171,14 @@ and `restricted` forbid.
     under the host path; the Redis keys `Mkubernetes/<namespace>/<job ID>/*`
     and `Dkubernetes/<namespace>/<job ID>/*` on every server). Nor does it
     try a failed cleanup again (a `CheckpointCleanupFailed` event), and a
-    job deleted with its claim has nothing left to delete. Job IDs start
-    from 0 again when a controller starts with no job and no record: a job
-    that gets the ID of a deleted job whose checkpoints are still in a host
-    path or Redis store finds them.
+    job deleted with its claim has nothing left to delete. Their IDs are
+    never given again, so no new job finds these checkpoints.
+  - Two windows: a job that gets its ID and is deleted before its record is
+    written, with no controller running in between (the controller stopped
+    right after it gave the ID), keeps its checkpoints (its ID is not given
+    again). And the controller knows the PEs and pods of a job from its
+    watches: a pod of a deleted job that it has not seen yet could write
+    after the cleanup, into the deleted job's directory only.
   - `ProcessingElement::isJobCancelling()` is always false on Kubernetes: a
     PE cannot tell the deletion of its job from the deletion of its pod
     (both are a SIGTERM), so operators that clean up on job cancellation do
@@ -1350,7 +1394,8 @@ region with a Beacon that makes it consistent every 100 tuples
    maps must go, the cleanup Job must complete (its log says how many files
    it deleted), its record be deleted, a `CheckpointsDeleted` event be on the
    job, and the job's directory be gone from the claim (a pod that mounts it
-   lists `/checkpoint/kubernetes/streams`). Whichever controller sees the
+   lists `/checkpoint/kubernetes/streams`), and the next job ID (config map
+   `streams-job-ids`) must be past the job's. Whichever controller sees the
    deletion, the old or the new one, the checkpoints are deleted; the
    summary says which one created the cleanup Job.
 
