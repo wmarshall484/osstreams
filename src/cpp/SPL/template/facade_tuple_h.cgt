@@ -32,6 +32,15 @@ my $offset = 1;
 foreach (@{$model->getAttributes()}) {
     $offset += $_->getFixedSize();
 }
+# The tuple keeps its data in the object itself (no heap allocation per tuple) unless the data
+# is large: then it allocates it, as all facade tuples did before, so that tuples on the stack
+# stay small.
+my $inlineData = $offset <= 1024;
+my $ownData = $inlineData ? "_buffer(_data), _deallocate(false)"
+                          : "_buffer(new unsigned char [$offset]), _deallocate(true)";
+# The default constructor zeroes the data: it was left indeterminate, and reset() copied it.
+my $ownZeroedData = $inlineData ? "_buffer(_data), _deallocate(false), _data()"
+                                : "_buffer(new unsigned char [$offset]()), _deallocate(true)";
 %>
 
 #define SELF <%=$class%>
@@ -49,7 +58,7 @@ public:
 
     enum { num_attributes = <%=$model->getNumberOfAttributes()%> } ;
 
-    SELF() : Tuple(), _buffer(new unsigned char [<%=$offset%>]), _deallocate(true)
+    SELF() : Tuple(), <%=$ownZeroedData%>
     <%boundedInitializers($model, "true");%>
     {
         _buffer[0] = 0; // tuple
@@ -59,7 +68,7 @@ public:
       : Tuple(), _buffer (buffer), _deallocate(false)
       <%boundedInitializers($model, "false");%> {}
 
-    SELF(const Self & ot) : Tuple(), _buffer(new unsigned char [<%=$offset%>]), _deallocate(true)
+    SELF(const Self & ot) : Tuple(), <%=$ownData%>
     <%boundedInitializers($model, "true");%>
     {
         constructPayload(ot);
@@ -68,24 +77,21 @@ public:
         set_<%=$_->getName()%>(ot.get_<%=$_->getName()%>());<%}%>
     }
 
-    SELF(<%attribCtorParms($model);%>) : Tuple(), _buffer(new unsigned char [<%=$offset%>]),
-    _deallocate(true) <%boundedInitializers($model, "true");%>
+    SELF(<%attribCtorParms($model);%>) : Tuple(), <%=$ownData%> <%boundedInitializers($model, "true");%>
     {
         _buffer[0] = 0; // tuple
         <%foreach (@{$model->getAttributes()}) {%>
         set_<%=$_->getName()%>(_<%=$_->getName()%>);<%}%>
     }
 
-    SELF(const Tuple & ot, bool typesafe = true) : Tuple(), _buffer(new unsigned char [<%=$offset%>]),
-    _deallocate(true) <%boundedInitializers($model, "true");%>
+    SELF(const Tuple & ot, bool typesafe = true) : Tuple(), <%=$ownData%> <%boundedInitializers($model, "true");%>
     {
         constructPayload(ot);
         _buffer[0] = 0; // tuple
         assignFrom(ot, typesafe);
     }
 
-    SELF(const ConstValueHandle & ot) : Tuple(), _buffer(new unsigned char [<%=$offset%>]),
-    _deallocate(true) <%boundedInitializers($model, "true");%>
+    SELF(const ConstValueHandle & ot) : Tuple(), <%=$ownData%> <%boundedInitializers($model, "true");%>
     {
         _buffer[0] = 0; // tuple
         const Tuple & o = ot;
@@ -328,6 +334,9 @@ protected:
 private:
     unsigned char *_buffer;
     bool           _deallocate;
+<%if ($inlineData) {%>
+    alignas(16) unsigned char _data[<%=$offset%>];
+<%}%>
     <%foreach (@{$model->getAttributes()}) { my $aname = $_->getName(); if(isBounded($_)) {%>
     <%=$aname%>_type <%=$aname%>_;<%}}%>
 
