@@ -1684,6 +1684,11 @@ threading benchmarks:
   step at 20 s. A runtime whose adaptation leaves the queues off would measure
   about 0.17 M/s; one whose scheduler threads do not pick up the queued work, less.
   It does not see what happens in the first 10 s: that is `threaded_elastic`'s job.
+  The warm-up and the count are tuple counts sized for this machine (about
+  0.17 M/s before the adaptation): on a machine twice as fast the warm-up would
+  end before 10 s and the timed interval would include the unadapted start. Check
+  the adaptation's log on a new machine and scale both with `--scale` so that the
+  warm-up still ends after the first adaptation.
   (With 100 rounds per operator, about 0.3 us, the queues did not pay off, and the
   adaptation turned them off again at 20 s.)
 
