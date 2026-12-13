@@ -25,7 +25,8 @@
 #         (tests/e2e/importexport.sh), and consistent regions
 #         (tests/e2e/consistent.sh: checkpoints on a persistent volume claim,
 #         PE pods deleted mid-stream, a controller restart and an operator
-#         restart; the regions reset and the sinks miss no tuple). The bundle
+#         restart; the regions reset and the sinks miss no tuple; a PE that
+#         cannot start is launched again with a backoff). The bundle
 #         repository and the REST APIs must refuse clients without their
 #         password and token, and the PEs, which use both, must not be
 #         refused. Diagnostics are uploaded when it fails.

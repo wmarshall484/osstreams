@@ -37,6 +37,7 @@ import com.ibm.streams.controller.k8s.pods.EPodPhase;
 import com.ibm.streams.controller.k8s.pods.PodFactory;
 import com.ibm.streams.controller.k8s.pods.PodStore;
 import com.ibm.streams.controller.k8s.pods.pes.PodSpecBuilder;
+import com.ibm.streams.controller.k8s.pods.pes.ProcessingElementRelauncher;
 import com.ibm.streams.controller.utils.CommonEnvironment;
 import com.ibm.streams.controller.utils.OperationInProgressException;
 import io.fabric8.kubernetes.api.model.ConfigMap;
@@ -409,6 +410,17 @@ public class PodStateMachine implements Runnable, IEventConsumerDelegate<HasMeta
         continue;
       }
       /*
+       * A PE that waits to be launched again (its pod failed, and was deleted since) gets its pod
+       * when it is launched again (ProcessingElementRelauncher).
+       */
+      if (ProcessingElementRelauncher.isWaiting(pe)) {
+        LOGGER.info(
+            "PE {} waits to be launched again at {}",
+            pe.getMetadata().getName(),
+            pe.getSpec().getRelaunchTime());
+        continue;
+      }
+      /*
        * The pods of earlier launches go, as when the PE is launched again (see
        * onModification).
        */
@@ -512,6 +524,14 @@ public class PodStateMachine implements Runnable, IEventConsumerDelegate<HasMeta
          */
         if (hasPod(jobState, peId, pe.get())) {
           LOGGER.debug("{} - Pod of launch {} exists", header, pe.get().getSpec().getLaunchCount());
+          break;
+        }
+        /*
+         * The pod of the launch failed, and the PE waits to be launched again: its next launch gets
+         * a pod.
+         */
+        if (ProcessingElementRelauncher.isWaiting(pe.get())) {
+          LOGGER.debug("{} - Waits to be launched again", header);
           break;
         }
         /*

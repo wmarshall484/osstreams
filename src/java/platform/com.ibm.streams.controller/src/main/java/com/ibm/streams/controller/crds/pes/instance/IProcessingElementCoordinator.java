@@ -34,6 +34,25 @@ public interface IProcessingElementCoordinator extends IEventConsumerDelegate<Pr
    */
   void relaunchPe(ProcessingElement pe, int launchCount);
 
+  /*
+   * As relaunchPe, and set the PE's count of failures in a row (ProcessingElementRelauncher).
+   */
+  void relaunchPe(ProcessingElement pe, int launchCount, int consecutiveFailures);
+
+  /*
+   * The pod of the PE's launch launchCount failed: the PE waits until relaunchTime (RFC 3339) to be
+   * launched again, after consecutiveFailures failures in a row. Nothing if the PE was launched again
+   * already, or waits already. Asynchronous.
+   */
+  void delayPeRelaunch(
+      ProcessingElement pe, int launchCount, int consecutiveFailures, String relaunchTime);
+
+  /*
+   * The PE's launch launchCount ran long enough: its count of failures in a row goes back to 0.
+   * Asynchronous.
+   */
+  void resetPeFailures(ProcessingElement pe, int launchCount);
+
   void touchPe(Job job, ProcessingElement pe);
 
   void updatePeContentIdAndIncrementLaunchCount(Job job, ProcessingElement pe, String contentId);

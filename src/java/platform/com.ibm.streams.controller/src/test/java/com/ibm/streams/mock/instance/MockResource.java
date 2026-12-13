@@ -61,6 +61,8 @@ import com.ibm.streams.controller.k8s.configmaps.ConfigMapController;
 import com.ibm.streams.controller.k8s.configmaps.ConfigMapFactory;
 import com.ibm.streams.controller.k8s.pods.PodStore;
 import com.ibm.streams.controller.k8s.pods.pes.PodController;
+import com.ibm.streams.controller.k8s.pods.pes.ProcessingElementRelauncher;
+import com.ibm.streams.controller.k8s.pods.pes.RelaunchBackoff;
 import com.ibm.streams.controller.k8s.pods.pes.fsm.PodStateMachine;
 import com.ibm.streams.controller.k8s.services.ServiceController;
 import com.ibm.streams.controller.k8s.services.ServiceCoordinator;
@@ -134,6 +136,7 @@ public class MockResource extends MockResourceBase {
     LogManager.getLogger(Probe.class).setLevel(Level.DEBUG);
     LogManager.getLogger(ProcessingElementController.class).setLevel(Level.DEBUG);
     LogManager.getLogger(ProcessingElementCoordinator.class).setLevel(Level.DEBUG);
+    LogManager.getLogger(ProcessingElementRelauncher.class).setLevel(Level.DEBUG);
     LogManager.getLogger(ServiceController.class).setLevel(Level.DEBUG);
     LogManager.getLogger(ServiceCoordinator.class).setLevel(Level.DEBUG);
     LogManager.getLogger(ServiceFactory.class).setLevel(Level.DEBUG);
@@ -149,6 +152,16 @@ public class MockResource extends MockResourceBase {
   private IExecutor executor;
   private MockEnvironment env;
   private volatile String checkpointPath;
+  private volatile RelaunchBackoff relaunchBackoff = RelaunchBackoff.DEFAULT;
+
+  public MockResource() {}
+
+  /*
+   * A controller that launches again PEs whose launches fail after the given backoff.
+   */
+  public MockResource(RelaunchBackoff backoff) {
+    this.relaunchBackoff = backoff;
+  }
 
   private void loadAndCreateCustomResourceDefinition(String fn) {
     client.apiextensions().v1().customResourceDefinitions().load(CRDS_PATH + fn).create();
@@ -207,6 +220,7 @@ public class MockResource extends MockResourceBase {
     var cTime = Instant.now();
     env = new MockEnvironment(APPS_PATH);
     env.setCheckpointPath(checkpointPath);
+    env.setRelaunchBackoff(relaunchBackoff);
     /*
      * Create the instance.
      */
@@ -280,6 +294,14 @@ public class MockResource extends MockResourceBase {
     if (env != null) {
       env.setCheckpointPath(path);
     }
+  }
+
+  /*
+   * When the controller launches again PEs whose launches fail: RelaunchBackoff.DEFAULT unless set
+   * before the controller starts (it keeps the value across restarts).
+   */
+  public void setRelaunchBackoff(RelaunchBackoff backoff) {
+    relaunchBackoff = backoff;
   }
 
   public NonNamespaceOperation<

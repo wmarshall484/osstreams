@@ -19,6 +19,7 @@ package com.ibm.streams.controller.utils;
 import com.ibm.streams.controller.bundle.Bundle;
 import com.ibm.streams.controller.bundle.IBundleLoader;
 import com.ibm.streams.controller.instance.rest.ApiToken;
+import com.ibm.streams.controller.k8s.pods.pes.RelaunchBackoff;
 import java.util.Optional;
 
 public abstract class CommonEnvironment {
@@ -101,6 +102,14 @@ public abstract class CommonEnvironment {
    */
   public Optional<String> getApiSecret() {
     return getNonEmptyEnv(ApiToken.SECRET_ENV);
+  }
+
+  /*
+   * When PEs whose launches fail are launched again: the kubelet's CrashLoopBackOff
+   * (RelaunchBackoff.DEFAULT). Not configurable; the tests use shorter delays.
+   */
+  public RelaunchBackoff getRelaunchBackoff() {
+    return RelaunchBackoff.DEFAULT;
   }
 
   public abstract Optional<String> getCheckpointPath();
