@@ -1,0 +1,204 @@
+#
+# TEMPORARY (mod/cr-e2e): runs only tests/e2e/consistent.sh, to iterate on
+# the consistent region scenario. Removed before the branch is merged.
+#
+name: e2e-consistent-tmp
+
+on:
+  push:
+    branches:
+      - mod/cr-e2e
+  workflow_dispatch:
+    inputs:
+      save_image:
+        description: "Upload the runtime image and the bundle as an artifact"
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+defaults:
+  run:
+    shell: bash
+
+env:
+  KIND_VERSION: v0.33.0
+  KIND_SHA256: aee6151561422756b764a4ae28e7f44cda5af5a9eead3cc9985112b1de8d8e0d
+  KUBECTL_VERSION: v1.37.4
+  KUBECTL_SHA256: dbb78632a3ce9f64c5dbe98bf4200d3063ef67f806745cdf95caf0e1497f4ca8
+  HELM_VERSION: v4.3.3
+  HELM_SHA256: 6cdf79e68da335e67f615c89c9ff090ff4733dbfef5ee8fd5f93ffbdd7460656
+  ORAS_VERSION: 1.4.0
+  ORAS_SHA256: d8e1dce2fd8ce996f1d901845b688eb0cf505a6082897606f053825bb47935d1
+  NODE_IMAGE_CURRENT: kindest/node:v1.37.0@sha256:a1ed56cfb0e7b93589bdf97c8cd566405a265939e3620fc4f5de89adff580ae5
+
+jobs:
+  e2e:
+    name: kind end-to-end test, consistent regions
+    runs-on: ubuntu-24.04
+    timeout-minutes: 240
+    env:
+      BUILDER_IMAGE: docker.io/openstreams/streams-builder-modern:7.x86_64
+      RUNTIME_IMAGE: docker.io/openstreams/streams-runtime:7.x86_64.release
+      BUILD_TYPE: Release
+      DOCKER_RUN_ARGS: >-
+        -e "MAVEN_OPTS=-Dmaven.wagon.http.retryHandler.count=3"
+      MIN_FREE_GB: 40
+      LOG_DIR: build/ci-logs
+    steps:
+      - name: Free disk space
+        run: |
+          df -h /
+          avail_gb=$(df --output=avail -BG / | tail -n 1 | tr -dc '0-9')
+          if [ "$avail_gb" -lt "$MIN_FREE_GB" ]; then
+            echo "Only ${avail_gb} GB free, removing unused preinstalled toolchains"
+            sudo rm -rf \
+              /opt/ghc /usr/local/.ghcup \
+              /opt/hostedtoolcache/CodeQL \
+              /usr/local/lib/android \
+              /usr/local/share/boost \
+              /usr/local/share/chromium \
+              /usr/local/share/powershell \
+              /usr/share/dotnet \
+              /usr/share/swift
+            docker image prune --all --force > /dev/null
+            sudo apt-get clean
+            df -h /
+          fi
+
+      - name: Check out sources
+        uses: actions/checkout@v7
+
+      - name: Cache Maven repository
+        uses: actions/cache@v6
+        with:
+          path: ~/.m2/repository
+          key: m2-${{ runner.os }}-${{ hashFiles('**/pom.xml') }}
+          restore-keys: |
+            m2-${{ runner.os }}-
+
+      # A separate builder for the cached image build, so that the plain
+      # `docker build` of the runtime image below still uses the Docker
+      # engine, which sees the builder image loaded into it.
+      - name: Set up Docker Buildx
+        id: buildx
+        uses: docker/setup-buildx-action@v4
+        with:
+          use: false
+
+      - name: Build builder image
+        id: builder
+        continue-on-error: true
+        timeout-minutes: 150
+        uses: docker/build-push-action@v7
+        with:
+          builder: ${{ steps.buildx.outputs.name }}
+          context: docker
+          file: docker/images/builder-modern/Dockerfile
+          build-args: |
+            NPROC=4
+          tags: ${{ env.BUILDER_IMAGE }}
+          load: true
+          push: false
+          cache-from: type=gha,scope=builder-modern
+          cache-to: type=gha,scope=builder-modern,mode=max
+
+      - name: Build builder image (retry)
+        if: steps.builder.outcome == 'failure'
+        timeout-minutes: 150
+        uses: docker/build-push-action@v7
+        with:
+          builder: ${{ steps.buildx.outputs.name }}
+          context: docker
+          file: docker/images/builder-modern/Dockerfile
+          build-args: |
+            NPROC=4
+          tags: ${{ env.BUILDER_IMAGE }}
+          load: true
+          push: false
+          cache-from: type=gha,scope=builder-modern
+          cache-to: type=gha,scope=builder-modern,mode=max
+
+      # Maven Central answers shared CI runners with HTTP 429 at times; read it
+      # through Google's mirror (the container sees ~/.m2 through M2_DIR).
+      - name: Configure Maven mirror
+        run: |
+          mkdir -p ~/.m2
+          cp .github/maven-settings.xml ~/.m2/settings.xml
+
+      - name: Build platform and runtime
+        timeout-minutes: 200
+        run: |
+          mkdir -p "$LOG_DIR"
+          docker image inspect "$BUILDER_IMAGE" > /dev/null
+          make platform 2>&1 | tee "$LOG_DIR/platform.log"
+          make runtime 2>&1 | tee "$LOG_DIR/runtime.log"
+
+      - name: Build runtime image
+        timeout-minutes: 30
+        run: |
+          make runtime-image-build 2>&1 | tee "$LOG_DIR/runtime-image.log"
+          docker image ls "${RUNTIME_IMAGE%:*}"
+
+      - name: Install kind, kubectl, helm and oras
+        run: |
+          mkdir -p "$RUNNER_TEMP/bin" "$RUNNER_TEMP/dl"
+          cd "$RUNNER_TEMP/dl"
+          curl -fsSLo kind \
+            "https://github.com/kubernetes-sigs/kind/releases/download/${KIND_VERSION}/kind-linux-amd64"
+          echo "${KIND_SHA256}  kind" | sha256sum -c -
+          curl -fsSLo kubectl "https://dl.k8s.io/release/${KUBECTL_VERSION}/bin/linux/amd64/kubectl"
+          echo "${KUBECTL_SHA256}  kubectl" | sha256sum -c -
+          curl -fsSLo helm.tar.gz "https://get.helm.sh/helm-${HELM_VERSION}-linux-amd64.tar.gz"
+          echo "${HELM_SHA256}  helm.tar.gz" | sha256sum -c -
+          tar -xzf helm.tar.gz linux-amd64/helm
+          curl -fsSLo oras.tar.gz \
+            "https://github.com/oras-project/oras/releases/download/v${ORAS_VERSION}/oras_${ORAS_VERSION}_linux_amd64.tar.gz"
+          echo "${ORAS_SHA256}  oras.tar.gz" | sha256sum -c -
+          tar -xzf oras.tar.gz oras
+          install -m 0755 kind kubectl linux-amd64/helm oras "$RUNNER_TEMP/bin/"
+          echo "$RUNNER_TEMP/bin" >> "$GITHUB_PATH"
+
+      - name: End-to-end test, consistent regions
+        id: e2e
+        timeout-minutes: 45
+        env:
+          KIND_NODE_IMAGE: ${{ env.NODE_IMAGE_CURRENT }}
+          CLUSTER: e2e-consistent
+          ARTIFACTS: build/e2e/consistent
+        run: tests/e2e/consistent.sh
+
+      - name: Save the runtime image and the bundle
+        if: ${{ !cancelled() && inputs.save_image }}
+        run: |
+          mkdir -p build/saved
+          docker save "$RUNTIME_IMAGE" | zstd -T0 -10 > build/saved/runtime-image.tar.zst
+          cp build/e2e/consistent-app/output/*.sab build/saved/ || true
+          ls -l build/saved
+
+      - name: Upload the runtime image
+        if: ${{ !cancelled() && inputs.save_image }}
+        uses: actions/upload-artifact@v7
+        with:
+          name: runtime-image
+          overwrite: true
+          retention-days: 3
+          compression-level: 0
+          path: build/saved/
+
+      - name: Upload logs and diagnostics
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@v7
+        with:
+          name: e2e-consistent
+          overwrite: true
+          if-no-files-found: warn
+          retention-days: 14
+          path: |
+            build/ci-logs/
+            build/e2e/
