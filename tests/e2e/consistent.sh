@@ -41,7 +41,18 @@
 #  5. The consistent region operator is killed through its API (with the
 #     token): its container restarts, it forces a reset of every region, and
 #     the regions keep checkpointing.
-#  6. The job is deleted: its PEs, pods, consistent regions, operator,
+#  6. A PE that cannot start: the bundle is removed from the repository and
+#     the pod of the operator-driven region's Beacon is deleted. The PE is
+#     launched again at once (a deletion), then its launches fail (no
+#     bundle): the controller launches it again at once after the first
+#     failure, then after 10 s, 20 s, 40 s... (the relaunch backoff). Over
+#     BACKOFF_WINDOW seconds it must be launched 3 to 5 times (some 15 times
+#     without a backoff), each wait longer than the one before, with a
+#     BackOff event, the time of its next launch in spec.relaunchTime and
+#     its failures in spec.consecutiveFailures; its region must not give up.
+#     Once the bundle is back, its next launch runs, and the region resets
+#     and checkpoints.
+#  7. The job is deleted: its PEs, pods, consistent regions, operator,
 #     deployment and service go.
 #
 # After every reset the sinks must have printed every sequence number from 0
@@ -69,6 +80,8 @@
 # KIND_NODE_IMAGE, NAMESPACE, POD_SECURITY, ARTIFACTS (default
 # build/e2e/consistent), KEEP, TIMEOUT), and
 #   MIN_TUPLES  tuples each sink must print after each step (default 100)
+#   BACKOFF_WINDOW  seconds step 6 counts the launches of the PE that cannot
+#               start (default 60)
 #
 
 set -euo pipefail
@@ -85,6 +98,7 @@ export SINK_PATTERN='^CRD? received seq=[0-9]+ '
 export CLUSTER=${CLUSTER:-osstreams-e2e-consistent}
 export ARTIFACTS=${ARTIFACTS:-$ROOT/build/e2e/consistent}
 export MIN_TUPLES=${MIN_TUPLES:-100}
+BACKOFF_WINDOW=${BACKOFF_WINDOW:-60}
 # The bundle repository runs in the controller pod: it keeps the bundle on a
 # persistent volume across the restart of the controller, which the PEs
 # launched after it fetch.
@@ -609,6 +623,90 @@ kill_operator() {
   report "5. $SINK_RESULT"
 }
 
+pe_field() {
+  kn get streamspe "$JOB-$1" -o jsonpath="{.spec.$2}"
+}
+
+# PE $1 runs its current launch and is connected: it started.
+pe_started() {
+  [ "$(pe_field "$1" connectivity)" = Full ] && pe_launched "$1" "$(launch_count "$1")"
+}
+
+backoff_events() {
+  kn get events --field-selector "involvedObject.name=$JOB-$1,reason=BackOff" -o name | wc -l
+}
+
+# 6. A PE that cannot start is launched again with a backoff.
+backoff_pe() {
+  local op=Driven region=$REGION_D sink=DrivenSink id pod launches reset_time max start now
+  local count last relaunch="" waiting="" times=() gaps=() n i events failures seq
+  id=$(pe_of "$op")
+  pod=$(pe_pod "$id")
+  launches=$(launch_count "$id")
+  reset_time=$(cr_field "$region" lastResetTime)
+  max=$(sink_max "$sink")
+  log "6. Removing $SAB_NAME from the bundle repository, then deleting the pod $pod of PE $id ($op, region $region, launch $launches)"
+  [ "$(kn exec "deployment/$RELEASE" -c repository -- redis-cli HDEL apps "$SAB_NAME")" = 1 ] \
+    || fail "the repository did not hold $SAB_NAME"
+  start=$SECONDS
+  kn delete pod "$pod" --wait=false
+  # The launches of the PE (seconds after the deletion), for BACKOFF_WINDOW
+  # seconds.
+  last=$launches
+  while [ $((SECONDS - start)) -lt "$BACKOFF_WINDOW" ]; do
+    count=$(launch_count "$id")
+    now=$((SECONDS - start))
+    while [ "$last" -lt "$count" ]; do
+      last=$((last + 1))
+      times+=("$now")
+      echo "launch $last of PE $id at ${now}s"
+    done
+    relaunch=$(pe_field "$id" relaunchTime)
+    if [ -n "$relaunch" ] && [ -z "$waiting" ]; then
+      waiting=$(kn get streamspe "$JOB-$id")
+      echo "$waiting"
+    fi
+    sleep 1
+  done
+  n=${#times[@]}
+  for ((i = 1; i < n; i++)); do
+    gaps+=($((times[i] - times[i - 1])))
+  done
+  failures=$(pe_field "$id" consecutiveFailures)
+  events=$(backoff_events "$id")
+  kn get streamspe "$JOB-$id" | tee "$ARTIFACTS/backoff-pe.txt"
+  kn get events --field-selector "involvedObject.name=$JOB-$id" >> "$ARTIFACTS/backoff-pe.txt" 2>&1 || true
+  echo "launches at ${times[*]} s, gaps ${gaps[*]} s, $failures failures in a row, $events BackOff events"
+  [ "$n" -ge 3 ] || fail "PE $id was launched $n times in ${BACKOFF_WINDOW}s: it did not fail as it should (see $ARTIFACTS/pe-logs)"
+  [ "$n" -le 5 ] || fail "PE $id was launched $n times in ${BACKOFF_WINDOW}s (at ${times[*]} s): no backoff"
+  # The gaps after the second failure grow: 10 s and 20 s, plus the time a
+  # launch takes to fail; the first ones are the launch after the deletion
+  # and after the first failure, at once.
+  [ "${gaps[1]}" -ge 9 ] || fail "PE $id was launched again ${gaps[1]}s after its second failure (gaps ${gaps[*]} s)"
+  if [ "$n" -ge 4 ]; then
+    [ "${gaps[2]}" -ge 18 ] && [ "${gaps[2]}" -gt "${gaps[1]}" ] \
+      || fail "PE $id: the wait after its third failure is not longer (gaps ${gaps[*]} s)"
+  fi
+  [ -n "$waiting" ] || fail "PE $id never showed when it is launched again (spec.relaunchTime)"
+  [ "$failures" -ge 2 ] || fail "PE $id has $failures failures in a row"
+  [ "$events" -ge 2 ] || fail "PE $id has $events BackOff events"
+  [ "$(region_state "$region")" != MAXIMUM_RESET_ATTEMPTS_REACHED ] || fail "region $region gave up"
+  report "6. PE $id ($op) without its bundle: $n launches in ${BACKOFF_WINDOW}s (at ${times[*]} s after its pod was deleted, gaps ${gaps[*]} s), $failures failures in a row, $events BackOff events, region $region $(region_state "$region")"
+  report "6. $(grep -v '^NAME' <<< "$waiting")"
+  upload_bundle
+  wait_for "PE $id to start again" "$TIMEOUT" pe_started "$id"
+  wait_for "region $region to reset" "$TIMEOUT" region_reset_after "$region" "$reset_time"
+  wait_for "the sink $sink to print $MIN_TUPLES tuples past seq $max" "$TIMEOUT" \
+    sink_beyond "$sink" $((max + MIN_TUPLES))
+  seq=$(cr_field "$region" lastCompletedSeqID)
+  wait_for "region $region to checkpoint after the reset" "$TIMEOUT" region_checkpointed "$region" $((seq + 1))
+  wait_for "every PE to report full connectivity" "$TIMEOUT" pes_fully_connected
+  [ -z "$(pe_field "$id" relaunchTime)" ] || fail "PE $id still waits to be launched again"
+  kn get streamspes -l "$JOB_SELECTOR" | tee -a "$ARTIFACTS/backoff-pe.txt"
+  check_sink "$sink"
+  report "6. bundle back: PE $id runs again (launch $(launch_count "$id"), $(($(launch_count "$id") - launches)) launches since its pod was deleted), region $region reset and checkpointed; $SINK_RESULT"
+}
+
 none_left() {
   local kind
   for kind in streamspes streamscrs streamscros pods configmaps; do
@@ -617,16 +715,16 @@ none_left() {
   ! kn get deployment "$CRO" > /dev/null 2>&1 && ! kn get service "$CR_API" > /dev/null 2>&1
 }
 
-# 6. Delete the job.
+# 7. Delete the job.
 delete_job() {
   save_cro_log
   save_controller_log
   kn logs -l "$PE_SELECTOR" -c pe --tail=-1 --prefix > "$ARTIFACTS/pe-logs.txt" 2>&1 || true
   kn get streamscrs,streamscros -o yaml > "$ARTIFACTS/consistent-regions.yaml" 2>&1 || true
-  log "6. Deleting job $JOB"
+  log "7. Deleting job $JOB"
   kn delete streamsjob "$JOB" --wait=true --timeout "${TIMEOUT}s"
   wait_for "the resources of job $JOB to be deleted" "$TIMEOUT" none_left
-  report "6. job deleted: its PEs, pods, consistent regions, operator, deployment, service and config maps are gone"
+  report "7. job deleted: its PEs, pods, consistent regions, operator, deployment, service and config maps are gone"
 }
 
 check_logs() {
@@ -666,6 +764,7 @@ main() {
   kill_source
   restart_controller
   kill_operator
+  backoff_pe
   delete_job
   check_logs
   log "Summary"
