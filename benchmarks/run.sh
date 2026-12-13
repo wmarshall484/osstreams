@@ -18,10 +18,16 @@
 #   -p, --profile NAME         Workload size: default | smoke (smoke = counts / 50,
 #                              for checking the harness, not for numbers).
 #       --scale X              Multiply all tuple counts by X (default 1).
-#   -b, --bench LIST           Comma-separated benchmark names (default: all).
+#   -b, --bench LIST           Comma-separated benchmark names (overrides --set).
+#       --set NAME             Benchmark set: default | scheduler | all
+#                              (default: default). "scheduler" is the threaded
+#                              benchmarks, for changes to threaded ports, the
+#                              dynamic threading model or elasticity; the sets
+#                              are the last column of the table in lib/inner.sh.
 #   -c, --cpus LIST            Pin the benchmark processes with taskset -c LIST
 #                              (e.g. 1-3). Give at least 3 CPUs: threaded_dynamic
-#                              runs 3 busy threads. Default: no pinning.
+#                              and elastic_adapt run 3 busy threads. Default: no
+#                              pinning.
 #   -o, --out DIR              Output directory (default:
 #                              benchmarks/results/<UTC time>-<label>).
 #   -l, --label NAME           Label stored in the results (e.g. baseline, modern).
@@ -57,6 +63,7 @@ REPS=5
 PROFILE=default
 SCALE=1
 BENCHES=""
+SET=default
 CPUS=""
 OUT=""
 LABEL=""
@@ -82,6 +89,7 @@ while [ $# -gt 0 ]; do
         -p|--profile) PROFILE="$2"; shift 2 ;;
         --scale) SCALE="$2"; shift 2 ;;
         -b|--bench) BENCHES="$2"; shift 2 ;;
+        --set) SET="$2"; shift 2 ;;
         -c|--cpus) CPUS="$2"; shift 2 ;;
         -o|--out) OUT="$2"; shift 2 ;;
         -l|--label) LABEL="$2"; shift 2 ;;
@@ -172,12 +180,13 @@ fi
 INNER_ARGS=(--out "$OUT" --reps "$REPS" --profile "$PROFILE" --scale "$SCALE"
             --sc-jobs "$SC_JOBS" --timeout "$RUN_TIMEOUT")
 [ -n "$BENCHES" ] && INNER_ARGS+=(--bench "$BENCHES")
+INNER_ARGS+=(--set "$SET")
 [ -n "$CPUS" ] && INNER_ARGS+=(--cpus "$CPUS")
 [ -n "$EXTRA_SC_FLAGS" ] && INNER_ARGS+=(--extra-sc-flags "$EXTRA_SC_FLAGS")
 [ "$SKIP_BUILD" = 1 ] && INNER_ARGS+=(--skip-build)
 [ "$BUILD_ONLY" = 1 ] && INNER_ARGS+=(--build-only)
 
-echo "[bench] label=$LABEL image=$IMAGE install=${SI:-<image default>} reps=$REPS profile=$PROFILE scale=$SCALE cpus=${CPUS:-<unpinned>}"
+echo "[bench] label=$LABEL image=$IMAGE install=${SI:-<image default>} benchmarks=${BENCHES:-set $SET} reps=$REPS profile=$PROFILE scale=$SCALE cpus=${CPUS:-<unpinned>}"
 echo "[bench] output: $OUT"
 
 if [ "$IMAGE" = none ]; then

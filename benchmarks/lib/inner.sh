@@ -16,6 +16,7 @@ REPS=5
 PROFILE=default
 SCALE=1
 BENCHES=""
+SET=default
 CPUS=""
 SC_JOBS=2
 EXTRA_SC_FLAGS=""
@@ -36,6 +37,7 @@ while [ $# -gt 0 ]; do
         --profile) PROFILE="$2"; shift 2 ;;
         --scale) SCALE="$2"; shift 2 ;;
         --bench) BENCHES="$2"; shift 2 ;;
+        --set) SET="$2"; shift 2 ;;
         --cpus) CPUS="$2"; shift 2 ;;
         --sc-jobs) SC_JOBS="$2"; shift 2 ;;
         --extra-sc-flags) EXTRA_SC_FLAGS="$2"; shift 2 ;;
@@ -73,28 +75,40 @@ RAW="$OUT/raw.jsonl"
 
 # ---------------------------------------------------------------------------
 # Benchmark table.
-#   name | mode (single|pair) | main composite(s) | sc flags | count | warmup | extra args
+#   name | mode (single|pair) | main composite(s) | sc flags | count | warmup | extra args | sets
 # For pair mode the first composite is the receiver (prints the result) and
 # the second the sender. Counts are for the "default" profile; "smoke" divides
 # them by 50. --scale multiplies the result. Sized for roughly 2-5 s of timed
-# work per run on current server hardware.
+# work per run on current server hardware. "sets" lists the sets (--set) the
+# benchmark belongs to: "default" runs when no --set or --bench is given,
+# "scheduler" is for changes to the threading models (threaded ports, dynamic
+# threading, elasticity).
 # ---------------------------------------------------------------------------
 BENCH_TABLE='
-fused_pipeline|single|bench::FusedPipeline|-k|30000000|3000000|bench=fused_pipeline
-fused_pipeline_nofacade|single|bench::FusedPipeline||30000000|3000000|bench=fused_pipeline_nofacade
-fused_pipeline_strings|single|bench::FusedPipelineStrings||8000000|800000|
-threaded_port|single|bench::ThreadedPort|-k|20000000|2000000|
-threaded_dynamic|single|bench::ThreadedDynamic|-k|10000000|1000000|
-windowed_aggregate|single|bench::WindowedAggregate|-k|10000000|1000000|keys=4096
-latency_fused|single|bench::LatencyFused|-k|250000|25000|rate=50000
-latency_threaded|single|bench::LatencyThreaded|-k|250000|25000|rate=50000
-tcp_hop|pair|bench::TcpHopReceiver,bench::TcpHopSender|-k|20000000|2000000|
-latency_tcp|pair|bench::TcpLatencyReceiver,bench::TcpLatencySender|-k|250000|25000|rate=50000
+fused_pipeline|single|bench::FusedPipeline|-k|30000000|3000000|bench=fused_pipeline|default
+fused_pipeline_nofacade|single|bench::FusedPipeline||30000000|3000000|bench=fused_pipeline_nofacade|default
+fused_pipeline_strings|single|bench::FusedPipelineStrings||8000000|800000||default
+threaded_port|single|bench::ThreadedPort|-k|20000000|2000000||default,scheduler
+threaded_dynamic|single|bench::ThreadedDynamic|-k|10000000|1000000||default,scheduler
+threaded_elastic|single|bench::ThreadedElastic|-k|30000000|3000000||default,scheduler
+windowed_aggregate|single|bench::WindowedAggregate|-k|10000000|1000000|keys=4096|default
+latency_fused|single|bench::LatencyFused|-k|250000|25000|rate=50000|default
+latency_threaded|single|bench::LatencyThreaded|-k|250000|25000|rate=50000|default,scheduler
+elastic_adapt|single|bench::ElasticAdapt|-k|8500000|3000000|rounds=1000|scheduler
+tcp_hop|pair|bench::TcpHopReceiver,bench::TcpHopSender|-k|20000000|2000000||default
+latency_tcp|pair|bench::TcpLatencyReceiver,bench::TcpLatencySender|-k|250000|25000|rate=50000|default
 '
 
 ALL_NAMES="$(echo "$BENCH_TABLE" | awk -F'|' 'NF>1 {print $1}')"
+ALL_SETS="$(echo "$BENCH_TABLE" | awk -F'|' 'NF>1 {print $8}' | tr ',' '\n' | sort -u)"
 if [ -z "$BENCHES" ]; then
-    SELECTED="$ALL_NAMES"
+    if [ "$SET" = all ]; then
+        SELECTED="$ALL_NAMES"
+    else
+        echo "$ALL_SETS" | grep -qx "$SET" || die "unknown set '$SET' (known: all $(echo $ALL_SETS))"
+        SELECTED="$(echo "$BENCH_TABLE" | awk -F'|' -v s="$SET" \
+            'NF>1 { n = split($8, a, ","); for (i = 1; i <= n; i++) if (a[i] == s) print $1 }')"
+    fi
 else
     SELECTED="$(echo "$BENCHES" | tr ',' '\n' | sed '/^$/d')"
     for b in $SELECTED; do
@@ -152,6 +166,7 @@ probe_env() {
         echo "reps=$REPS"
         echo "extra_sc_flags=$EXTRA_SC_FLAGS"
         echo "xsd_shim=$XSD_SHIM"
+        echo "bench_set=$([ -n "$BENCHES" ] && echo "-" || echo "$SET")"
         echo "selected_benchmarks=$(echo $SELECTED | tr ' ' ',')"
     } > "$f"
 }

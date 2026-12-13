@@ -6,7 +6,8 @@
 BASE and NEW are results.json files written by benchmarks/run.sh (or the run
 directories that contain them). For every benchmark the medians of NEW are
 compared with BASE. A gated metric (median throughput, median p99 latency by
-default) is a REGRESSION when it gets worse by more than
+default; the exceptions are GATE_OVERRIDES in lib/analyze.py) is a REGRESSION
+when it gets worse by more than
 
     limit = threshold + noise_k * sqrt(cv_base^2 + cv_new^2)
 

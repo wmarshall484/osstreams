@@ -26,6 +26,10 @@ benchmarks/run.sh --profile smoke --reps 1
 benchmarks/compare.py benchmarks/results/<baseline-dir> benchmarks/results/<candidate-dir>
 # or in one go:
 benchmarks/run.sh --label candidate --cpus 1-3 --compare benchmarks/results/<baseline-dir>
+
+# Changes to threaded ports, the dynamic threading model or elasticity: the
+# scheduler set, 10 runs per install (about 8 minutes per install):
+benchmarks/run.sh --set scheduler --reps 10 --cpus 1-3 ...
 ```
 
 `run.sh --help` lists every option. Python 3 (standard library only) is needed on
@@ -46,6 +50,8 @@ report percentiles in nanoseconds.
 | `fused_pipeline_strings` | same shape, `StrT` with a 22-char `rstring` and `list<int32>`; the Functor appends to the string | heap allocation, `std::string`/`std::vector` copies, tuple deep copies | sensitive to the standard library and allocator (e.g. copy-on-write strings in the old libstdc++ ABI vs SSO strings in the new one) |
 | `threaded_port` | `fused_pipeline` with `config threadedPort: queue(Src, Sys.Wait, 1000)` on the Functor | thread hand-off through the threaded port queue (`SPL::ActiveQueue`), tuple clone into the queue | the standard way to add pipeline parallelism |
 | `threaded_dynamic` | `fused_pipeline` under `@threading(model=dynamic, threads=2, elastic=false)` | `SPL::ScheduledQueue` (boost lock-free queues), scheduler threads, per-port locking | the dynamic/adaptive threading model; elastic is off so the thread count is fixed and the result repeatable |
+| `threaded_elastic` | `threaded_dynamic` with `elastic=true`, the default; over before the first adaptation (10 s) | the direct-call path of scheduled ports: elasticity starts every queue off, so the source thread calls Functor, Filter and sink through `SPSCEnforcer::push`, and the two scheduler threads have nothing to do | how every elastic PE starts, and stays where queues do not pay off; the scheduler threads must stay idle, so CPU time per tuple is gated too |
+| `elastic_adapt` | source -> three `Work` operators (about 2 us of CPU per tuple each) -> sink, `@threading(model=dynamic, threads=2)`, elastic; about 26 s per run | queue elasticity during the run: the adaptation turns the three operators' queues on at 10 s, keeps them at 20 s and tries the sink's queue; the timed interval starts at about 13 s | that adaptation still finds the configuration that pays off, and that scheduler threads run the queued work they are handed; `scheduler` set only (see [Benchmark sets](#benchmark-sets)) |
 | `windowed_aggregate` | source -> Aggregate (`sliding, count(16), count(1), partitioned`, `partitionBy` over 4096 keys, `aggregateIncompleteWindows`) -> sink | window library, partition map lookups, per-trigger aggregation over 16 tuples | windowed operators are the most common stateful workload |
 | `latency_fused` | paced source (50k tuples/s) -> Functor -> Filter -> sink, fused | end-to-end latency of the direct-call path, p50/p99/p99.9 | latency must not regress even if throughput is unchanged |
 | `latency_threaded` | same with a threaded port on the Functor | wake-up latency of the queue consumer thread | cross-thread hand-off latency at moderate load |
@@ -61,8 +67,10 @@ report percentiles in nanoseconds.
   `--scale X` multiplies them.
 * **Warm-up.** The sinks ignore the first 10% of the source tuples (by sequence
   number), which covers operator start-up, page faults, window fill and cache
-  warm-up. The clock starts at the first tuple past the warm-up and stops at the
-  final punctuation, which the runtime sends after the source's last tuple.
+  warm-up. `elastic_adapt` ignores 35%, the first 13 s or so, until the
+  adaptation has turned the queues on; its timed interval lasts about 13 s. The
+  clock starts at the first tuple past the warm-up and stops at the final
+  punctuation, which the runtime sends after the source's last tuple.
 * **Clocks.** `CLOCK_MONOTONIC` via a native function (`bench::nowNanos`),
   comparable across threads and across the two processes of the TCP benchmarks.
   The runtime's own `getCPUCounterInNanoSeconds()` was not used: it divides the TSC
@@ -75,12 +83,13 @@ report percentiles in nanoseconds.
   sorts it at the end; percentiles are exact. The source spins, so the latency
   benchmarks use one core fully.
 * **CPU time.** Throughput results also report process CPU time per tuple
-  (`cpu_ns_per_tuple`, all threads). It is informational, not gated, but it shows
-  spinning threads and changes in work per tuple that wall-clock throughput hides.
+  (`cpu_ns_per_tuple`, all threads). It shows spinning threads and changes in work
+  per tuple that wall-clock throughput hides. It is gated only for
+  `threaded_elastic`, whose scheduler threads must stay idle.
 * **Threading model.** Every application states `@threading(model = manual)`
-  (or `dynamic` for `threaded_dynamic`). The runtime default is `automatic`,
-  which picks manual or dynamic from the number of operators, threads and logical
-  CPUs (`PEImpl::resolveThreadingModel`), so without the annotation the same
+  (or `dynamic` for `threaded_dynamic`, `threaded_elastic` and `elastic_adapt`).
+  The runtime default is `automatic`, which picks manual or dynamic from the
+  number of operators, threads and logical CPUs (`PEImpl::resolveThreadingModel`), so without the annotation the same
   benchmark could exercise different code on different machines.
 * **Repetitions.** Benchmarks run round-robin (`rep 1: all benchmarks, rep 2: all
   ...`) so slow drifts such as thermal throttling or background load spread over
@@ -89,6 +98,23 @@ report percentiles in nanoseconds.
   the PE's Java runtime) and takes about 3 s before the first tuple (over 10 s on
   the first run after a reboot, with cold caches); this is outside the timed
   interval.
+
+### Benchmark sets
+
+The last column of the table in `benchmarks/lib/inner.sh` lists the sets a
+benchmark belongs to; `run.sh --set NAME` runs one (`--bench` picks benchmarks by
+name instead).
+
+| set | benchmarks | one repetition | when |
+|---|---|---|---|
+| `default` (no `--set`) | all but `elastic_adapt` | about 50 s | every runtime or code generation change |
+| `scheduler` | `threaded_port`, `threaded_dynamic`, `threaded_elastic`, `latency_threaded`, `elastic_adapt` | about 50 s | in addition, for changes to threaded ports (`ActiveQueue`), the dynamic threading model (`ScheduledQueue`, `ScheduledPort`) or elasticity (`ElasticPortAdapter`, `ElasticThreadAdapter`): `--reps 10`, A/B/A in both orders |
+| `all` | every benchmark | about 75 s | |
+
+(One repetition runs every benchmark of the set once, on this machine; building
+the applications takes a few minutes more.) `elastic_adapt` is not in `default`:
+the adaptation works on a fixed 10 s period, so a run takes about 26 s on any
+machine, which would add half to the default set's time.
 
 ### Standalone mode and the network hop
 
@@ -192,7 +218,9 @@ worse by more than
     limit = threshold + noise_k * sqrt(CV_base^2 + CV_new^2)
 
 Gated by default: median throughput (`tuples_per_sec`) of the throughput
-benchmarks and median p99 latency (`p99_ns`) of the latency benchmarks, except
+benchmarks, also the median CPU time per tuple (`cpu_ns_per_tuple`) of
+`threaded_elastic`, whose scheduler threads have no work and must stay idle, and
+median p99 latency (`p99_ns`) of the latency benchmarks, except
 `latency_fused` and `latency_tcp`, which gate p90 (`p90_ns`); their p99 measures
 OS scheduling noise rather than the runtime. `latency_fused`'s direct-call path takes
 about 120 ns: across runs of one install its p99 ranged from 659 ns to 67 us (CV 141%),
@@ -1450,6 +1478,9 @@ as the base (100.0 per tuple in both) plus one in the caller, which passes the
 idle count's address: 864.4 against 861.7 instructions per tuple for the whole
 process outside the JVM.
 
+The suite now runs this case as `threaded_elastic`, and `926876f` fails its gate
+by 78% ([below](#result-elastic-benchmarks)).
+
 ### Gates
 
 A = base, B = branch (raw results
@@ -1609,6 +1640,111 @@ complete and in order (p90 at most 117, 183 and 91 us).
 - **The bimodality of `threaded_dynamic` remains** and does not come from the
   sleeps; see [HANDOFF.md](HANDOFF.md) for what to try next.
 
+## Result: elastic benchmarks
+
+`threaded_dynamic` runs with `elastic=false`, so no gate could see that the first
+version of `mod/dynamic-wakeup` (`926876f`) woke an idle scheduler thread for every
+push that called a port directly, which is what every elastic PE does at first
+([above](#elastic-mode-no-wakeup-for-direct-calls)). `mod/bench-elastic` adds two
+benchmarks with elasticity on, the default of `@threading(model = dynamic)`, and the
+`scheduler` set ([Benchmark sets](#benchmark-sets)) that runs them with the other
+threading benchmarks:
+
+- **`threaded_elastic`** (sets `default` and `scheduler`): the `threaded_dynamic`
+  graph with `elastic=true`. The elastic port adapter starts every scheduled port
+  with its queue off, so the source thread calls Functor, Filter and sink through
+  `SPSCEnforcer::push` and the two scheduler threads have nothing to do; 30 million
+  tuples end well before the first adaptation, 10 s after the PE starts. Each
+  scheduler thread wakes 27 to 30 times per run (its 100 ms idle timeout) and uses
+  no measurable CPU; the source thread spends 72 ns per tuple (13.9 M/s), against
+  about 60 ns for `fused_pipeline` (same graph and tuples, manual threading; 16-17
+  M/s in the gates above): the difference is the scheduled port's direct call, its
+  producer lock and checks. (The 19 M/s measured in review were with regular tuples;
+  like `threaded_dynamic`, the benchmark is built with `-k`, facade tuples.)
+  Gated on throughput and on CPU time per tuple, which catches scheduler threads
+  that poll or are woken for nothing even where they do not slow the source down.
+- **`elastic_adapt`** (set `scheduler`): source -> three `Work` operators (each
+  spends about 2 us per tuple in `burn()`, a mixing loop) -> sink, `threads = 2`,
+  elastic, 8.5 million tuples, about 26 s per run. The adaptation, as traced in a
+  run of 113 s (throughput in source tuples per second):
+
+  | time | adaptation | throughput |
+  |---|---|---:|
+  | 0-10 s | every queue off: the source thread runs the three operators and the sink | 0.17 M/s |
+  | 10 s | turns on the queues of the three `Work` operators (the heaviest group) | 0.41-0.46 M/s, 3 CPUs busy |
+  | 20 s | keeps them (more than 5% better) and turns on the sink's queue | same |
+  | 30 s | turns the sink's queue off again (no gain) | same |
+  | 50 s | thread elasticity: stays at 2 threads | same |
+  | 60 s | thread elasticity: 3 threads | 0.30 M/s |
+  | 70-80 s | tries the sink's queue again | |
+  | 100 s | back to 2 threads | |
+
+  The warm-up (3 million tuples) ends at about 13 s and the run at about 26 s, so the
+  timed interval measures the configuration the adaptation chose and includes its
+  step at 20 s. A runtime whose adaptation leaves the queues off would measure
+  about 0.17 M/s; one whose scheduler threads do not pick up the queued work, less.
+  It does not see what happens in the first 10 s: that is `threaded_elastic`'s job.
+  The warm-up and the count are tuple counts sized for this machine (about
+  0.17 M/s before the adaptation): on a machine twice as fast the warm-up would
+  end before 10 s and the timed interval would include the unadapted start. Check
+  the adaptation's log on a new machine and scale both with `--scale` so that the
+  warm-up still ends after the first adaptation.
+  (With 100 rounds per operator, about 0.3 us, the queues did not pay off, and the
+  adaptation turned them off again at 20 s.)
+
+The third thread at 60 s cost 35% for 40 s: the dynamic model's maximum is the
+number of CPUs the PE may use (3 here), and the source thread already keeps one of
+them busy. It is outside the benchmark's window; see [HANDOFF.md](HANDOFF.md).
+
+### Stability
+
+Three sets of 10 runs of the modernization install (`3c34491`) on 2026-12-13,
+pinned to CPUs 1-3, idle machine; "largest gap" is the largest difference between
+two neighbouring runs when sorted, a sign of two modes when it is large:
+
+| benchmark | metric | medians of the 3 sets | CV of the 3 sets | all 30 runs: median, CV, range | largest gap | bimodal |
+|---|---|---|---|---|---:|---|
+| `threaded_elastic` | throughput | 13.67, 14.01, 13.86 M/s | 1.7, 1.4, 1.8% | 13.86 M/s, 1.7%, 13.34-14.25 | 0.9% | no |
+| `threaded_elastic` | CPU/tuple | 73.0, 71.4, 72.2 ns | 1.6, 1.4, 1.7% | 72.2 ns, 1.7%, 70-75 | | no |
+| `elastic_adapt` | throughput | 0.433, 0.461, 0.437 M/s | 4.0, 3.5, 3.0% | 0.440 M/s, 4.0%, 0.417-0.477 | 1.3% | no |
+
+`threaded_elastic` is as steady as the fused benchmarks: with a CV under 2% the gate's
+limit is about 7.5%. `elastic_adapt` spreads evenly over ±7% and two sets of the same
+install differed by 5.2%, so its limit is about 10%: enough for its purpose (an
+adaptation that keeps the queues off costs 60%), too wide for small changes of the
+queues' cost, which `threaded_dynamic` measures. For comparison, in the same sets
+`threaded_dynamic` had a CV of 25.7% and 7.6%, `threaded_port` 17.5% and 14.2%.
+
+### The gate catches `926876f`
+
+A = `modernization` at `3c34491`, B = `926876f` (the version that woke a thread for
+every direct call), A2 = A again; both built from scratch (Release, default
+options) in worktrees with paths of the same length, each install's own `sc`
+compiling the applications; `run.sh --set scheduler --reps 10 --cpus 1-3`, one boot,
+idle machine (load 0.37 at the start). Raw results:
+[A](benchmark-results/20261213-bench-elastic-ab-modernization.json),
+[B](benchmark-results/20261213-bench-elastic-ab-926876f.json),
+[A2](benchmark-results/20261213-bench-elastic-ab-modernization-2.json).
+
+| benchmark | metric | A | B (`926876f`) | A2 | B vs A (limit) | A2 vs A (limit) |
+|---|---|---:|---:|---:|---|---|
+| threaded_elastic | throughput | 14.005 M/s | 3.105 M/s | 13.859 M/s | **-77.8% (25.1%): REGRESSION** | -1.0% (7.2%): ok |
+| threaded_elastic | CPU/tuple | 71.4 ns | 722.3 ns | 72.2 ns | **+911.9% (32.2%): REGRESSION** | +1.2% (7.2%): ok |
+| threaded_dynamic | throughput | 1.896 M/s | 1.710 M/s | 1.897 M/s | -9.8% (33.3%): ok | +0.0% (31.8%): ok |
+| threaded_port | throughput | 5.409 M/s | 5.506 M/s | 5.316 M/s | +1.8% (31.4%): ok | -1.7% (27.5%): ok |
+| latency_threaded | p99 | 42.8 us | 57.8 us | 47.0 us | +35.2% (43.3%): ok | +9.8% (43.4%): ok |
+| elastic_adapt | throughput | 0.461 M/s | 0.444 M/s | 0.437 M/s | -3.6% (9.2%): ok | -5.2% (9.6%): ok |
+
+`compare.py`: **FAIL** for B against A, **PASS** for A2 against A. In B's
+`threaded_elastic` runs (1.83-3.52 M/s, as in review: 1.50-3.09) each scheduler
+thread switched context 661,000 to 732,000 times per run and used 7.7 to 13.4 s of
+CPU, against 27 to 30 times and no CPU in A; B's source thread switched 8,000 to
+37,000 times (A: 0 or 1), waiting for the mutexes of the wakeup. B's limit is wide
+because its own runs scatter (CV 20%). The other benchmarks pass, as they should:
+`threaded_dynamic` has no direct calls, and in `elastic_adapt` B's slow first 10 s
+(450,000 to 600,000 context switches per scheduler thread, runs about 5 s longer)
+fall into the warm-up, after which both builds run the same code.
+
 ## Noise and how to get trustworthy numbers
 
 * **Absolute numbers need dedicated hardware.** On a shared or virtualized machine,
@@ -1624,9 +1760,11 @@ complete and in order (p90 at most 117, 183 and 91 us).
   `--max-load` (0.5) and `--require-idle` aborts instead. Official runs should use
   `--require-idle`. The load at the end of the run is recorded too.
 * **Pinning.** `--cpus 1-3` pins all benchmark processes with `taskset`. Give
-  at least three CPUs: `threaded_dynamic` has three busy threads (source and two
-  workers), the threaded-port and latency benchmarks two, the TCP benchmarks two
-  processes. Avoid CPU 0 (interrupts) and SMT siblings of busy cores. Use the
+  at least three CPUs: `threaded_dynamic` and `elastic_adapt` have three busy
+  threads (source and two workers), the threaded-port and latency benchmarks two,
+  the TCP benchmarks two processes. The dynamic model's thread limits follow the
+  CPUs the PE may run on (`sched_getaffinity`): with `--cpus 1-3`,
+  `elastic_adapt` may grow to three scheduler threads. Avoid CPU 0 (interrupts) and SMT siblings of busy cores. Use the
   same list for BASE and NEW.
 * **Frequency scaling.** Use the `performance` governor where you can; the governor
   is recorded. Turbo boost makes short runs faster than long ones.
@@ -1646,7 +1784,7 @@ complete and in order (p90 at most 117, 183 and 91 us).
    `LatencySink`), or prints the same JSON fields.
 2. Add a line to `BENCH_TABLE` in `benchmarks/lib/inner.sh`: name, `single` or
    `pair`, main composite(s), sc flags, count, warm-up, extra submission-time
-   values.
+   values, sets (`default`, and `scheduler` for a threading benchmark).
 3. Smoke-test it: `benchmarks/run.sh --profile smoke --reps 1 --bench <name>`.
 
 A new benchmark is reported as "new" by `compare.py` until the baseline is re-run.
