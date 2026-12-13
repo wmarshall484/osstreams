@@ -414,7 +414,7 @@ public class ControllerRestartTest {
   }
 
   @Test
-  public void podEndedWhileNoControllerRuns() {
+  public void podEndedWhileNoControllerRuns() throws InterruptedException {
     final String jobName = "ended";
     submitLegacy(jobName, 2, 1, 1);
     var pods = podUids(jobName);
@@ -448,6 +448,11 @@ public class ControllerRestartTest {
     var before = new TreeMap<>(pods);
     before.remove("0");
     assertEquals(before, after);
+    /*
+     * Launched again once: the launch count stays at 2.
+     */
+    assertSteady(jobName, launchCounts(jobName), podUids(jobName));
+    assertEquals(2, (int) launchCounts(jobName).get(jobName + "-0"));
     assertNoErrorLogged();
   }
 

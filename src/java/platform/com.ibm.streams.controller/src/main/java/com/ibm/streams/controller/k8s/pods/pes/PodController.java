@@ -21,6 +21,7 @@ import static com.ibm.streams.controller.crds.ICustomResourceCommons.STREAMS_APP
 import static com.ibm.streams.controller.crds.ICustomResourceCommons.STREAMS_CONTENT_ID_ANNOTATION_KEY;
 import static com.ibm.streams.controller.crds.ICustomResourceCommons.STREAMS_GENERATION_LABEL_KEY;
 import static com.ibm.streams.controller.crds.ICustomResourceCommons.STREAMS_JOB_LABEL_KEY;
+import static com.ibm.streams.controller.crds.ICustomResourceCommons.STREAMS_LAUNCH_COUNT_LABEL_KEY;
 import static com.ibm.streams.controller.crds.ICustomResourceCommons.STREAMS_PE_LABEL_KEY;
 import static com.ibm.streams.controller.crds.ICustomResourceCommons.STREAMS_SVC_LABEL_KEY;
 import static com.ibm.streams.controller.crds.ICustomResourceCommons.STREAMS_SVC_PE_LABEL_VALUE;
@@ -227,7 +228,7 @@ public class PodController extends GenericEventQueueConsumer<Pod> {
                   {
                     if (pe.getSpec().getRestartFailedPod()) {
                       LOGGER.debug("Restart failed Pod {}", cur.getMetadata().getName());
-                      peCoordinator.incrementPeLaunchCount(pe);
+                      relaunch(pe, cur);
                     }
                     break;
                   }
@@ -248,7 +249,7 @@ public class PodController extends GenericEventQueueConsumer<Pod> {
                      */
                     if (pe.getSpec().isRestartCompletedPod()) {
                       LOGGER.debug("Restart deleted Pod {}", cur.getMetadata().getName());
-                      peCoordinator.incrementPeLaunchCount(pe);
+                      relaunch(pe, cur);
                     }
                     break;
                   }
@@ -344,9 +345,23 @@ public class PodController extends GenericEventQueueConsumer<Pod> {
                */
               if (pe.getSpec().isRestartDeletedPod()) {
                 LOGGER.debug("Increment PE {} launch count", pod.getMetadata().getName());
-                peCoordinator.incrementPeLaunchCount(pe);
+                relaunch(pe, pod);
               }
             });
+  }
+
+  /*
+   * Launch the PE again, if the pod is the one of its current launch: the pod of an earlier launch
+   * that ends or goes (the PE was launched again meanwhile, or the recovery of its job after a
+   * restart launched it again) is not.
+   */
+  private void relaunch(ProcessingElement pe, Pod pod) {
+    var launchCount = pod.getMetadata().getLabels().get(STREAMS_LAUNCH_COUNT_LABEL_KEY);
+    if (launchCount == null) {
+      peCoordinator.incrementPeLaunchCount(pe);
+    } else {
+      peCoordinator.relaunchPe(pe, Integer.parseInt(launchCount));
+    }
   }
 
   public void start() throws IOException {

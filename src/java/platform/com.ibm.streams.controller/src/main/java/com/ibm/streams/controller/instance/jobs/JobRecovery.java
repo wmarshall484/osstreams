@@ -68,9 +68,11 @@ public class JobRecovery {
   private static final Logger LOGGER = LoggerFactory.getLogger(JobRecovery.class);
   private static final String COMPONENT_NAME = "streams-job-controller";
   /*
-   * How long to wait for the first list of each controller.
+   * How often to report a controller that has not processed its first list yet. Jobs are not
+   * resumed before every controller has: from incomplete stores, the recovery would create PEs,
+   * pods and services that exist.
    */
-  private static final long FIRST_LIST_TIMEOUT_SECONDS = 120;
+  private static final long FIRST_LIST_WARNING_SECONDS = 120;
   /*
    * A job that cannot be resumed (its bundle cannot be loaded, the API server fails) is tried
    * again, after this delay times the number of attempts, at most MAX_RETRY_DELAY_SECONDS.
@@ -134,18 +136,16 @@ public class JobRecovery {
         () -> {
           try {
             for (var consumer : pending) {
-              if (!consumer.awaitInitialList(FIRST_LIST_TIMEOUT_SECONDS, TimeUnit.SECONDS)) {
+              while (!consumer.awaitInitialList(FIRST_LIST_WARNING_SECONDS, TimeUnit.SECONDS)) {
                 LOGGER.warn(
-                    "{} has not processed its first list after {} s",
-                    consumer.getName(),
-                    FIRST_LIST_TIMEOUT_SECONDS);
+                    "{} has not processed its first list yet: the jobs found at start wait",
+                    consumer.getName());
               }
             }
             LOGGER.info("The controllers have their first list of the resources");
+            ready.countDown();
           } catch (InterruptedException e) {
             Thread.currentThread().interrupt();
-          } finally {
-            ready.countDown();
           }
         });
   }
@@ -159,8 +159,10 @@ public class JobRecovery {
 
   /*
    * Resume a job launched by an earlier controller. Called by the job controller when it finds it.
+   * Until then, the job's width changes wait.
    */
   public void recover(String jobName) {
+    jobLauncher.setResuming(jobName, true);
     executor.execute(() -> recover(jobName, 1));
   }
 
@@ -174,6 +176,7 @@ public class JobRecovery {
     var job = jobStore.getJobWithName(jobName);
     if (!job.isPresent()) {
       LOGGER.debug("Job {} is gone", jobName);
+      jobLauncher.setResuming(jobName, false);
       return;
     }
     try {
@@ -202,8 +205,14 @@ public class JobRecovery {
     var generationId = job.getSpec().getGenerationId();
     if (job.getMetadata().getDeletionTimestamp() != null) {
       LOGGER.info("Job {} is being deleted", jobName);
+      jobLauncher.setResuming(jobName, false);
       return;
     }
+    /*
+     * Before the submission is resumed: only PEs of the first list (their coordinator queues exist)
+     * are launched here, those that the resumed submission creates are launched by the PE
+     * controller.
+     */
     launchPesNotLaunched(job);
     if (job.getSpec().getStatus() == Submitting) {
       LOGGER.info("Resuming the submission of job {}, generation {}", jobName, generationId);
@@ -212,7 +221,11 @@ public class JobRecovery {
         generations.add(generationId.subtract(BigInteger.ONE).toString());
       }
       generations.add(generationId.toString());
+      /*
+       * From here on, the job is being submitted (JobLauncher.isSubmitting).
+       */
       jobLauncher.resume(job, prReconciler.getPeIdToOperatorNames(jobName, generations));
+      jobLauncher.setResuming(jobName, false);
       podStateMachine.recover(jobName);
       relaunchEndedPes(job);
       jobStateMachine.resume(job);
@@ -251,6 +264,7 @@ public class JobRecovery {
         LOGGER.warn("Cannot report the widths of the parallel regions of job {}", jobName, e);
       }
     }
+    jobLauncher.setResuming(jobName, false);
     prReconciler.jobSubmitted(job, context);
   }
 
@@ -264,7 +278,7 @@ public class JobRecovery {
         .forEach(
             pe -> {
               LOGGER.info("Launching PE {}", pe.getMetadata().getName());
-              peCoordinator.incrementPeLaunchCount(pe);
+              peCoordinator.relaunchPe(pe, 0);
             });
   }
 
@@ -297,7 +311,7 @@ public class JobRecovery {
               pod.getMetadata().getName(),
               pe.getMetadata().getName(),
               phase);
-          peCoordinator.incrementPeLaunchCount(pe);
+          peCoordinator.relaunchPe(pe, pe.getSpec().getLaunchCount());
         }
       }
     }

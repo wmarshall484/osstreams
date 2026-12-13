@@ -35,6 +35,13 @@ public class MockProcessingElementCoordinator implements IProcessingElementCoord
   }
 
   @Override
+  public void relaunchPe(ProcessingElement pe, int launchCount) {
+    if (pe.getSpec().getLaunchCount() == launchCount) {
+      incrementPeLaunchCount(pe);
+    }
+  }
+
+  @Override
   public void touchPe(Job job, ProcessingElement pe) {
     var generation = job.getSpec().getGenerationId();
     pe.getMetadata().getLabels().put(STREAMS_GENERATION_LABEL_KEY, generation.toString());

@@ -143,15 +143,22 @@ define the fields; `crds/*.yaml` in the chart):
 The controller keeps the state of a submission in memory only. When it
 starts (a new controller pod after a crash, a node drain or an upgrade), it
 first lists the Streams resources, pods, services and config maps of its
-namespace, then resumes the jobs it finds that have an ID (`spec.id`), which
-an earlier controller launched:
+namespace, then resumes the jobs of these lists that have an ID (`spec.id`),
+which an earlier controller launched. It waits for every list, however long
+it takes (a warning every two minutes names the one missing): from partial
+lists it would create PEs and pods that exist. Until a job is resumed, the
+widths asked for its parallel regions wait. A job created later is launched
+as a new job, even if it has an ID.
 
 - **A running job** (`Submitted`) keeps its PEs and their pods: no PE
   restarts, and launch counts do not change. A PE that has no pod for its
   current launch, because the previous controller stopped before it created
   it, gets one. A PE whose pod ended while no controller ran is launched
-  again if its restart policy says so, as when the controller sees a pod end.
-  Widths asked for while no controller ran are applied then.
+  again if its restart policy says so, as when the controller sees a pod end;
+  a launch is launched again once, whether the new controller sees its pod
+  end or finds it ended, and a pod of an earlier launch that ends or goes
+  launches nothing. Widths asked for while no controller ran are applied
+  then.
 - **A job being submitted** (`Submitting`: its first submission or a width
   change) is submitted again with the same generation. The controller builds
   the model of the generation again: from the job's spec for generation 0;
