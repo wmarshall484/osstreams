@@ -45,7 +45,8 @@ import org.junit.rules.TestRule;
 /*
  * A PE whose launches fail is launched again after a backoff that grows (RelaunchBackoff), as the
  * kubelet restarts a container in CrashLoopBackOff. The controller runs with short delays here: at
- * once, then 1 s, 2 s, 4 s at most, reset after a launch that ran 5 s.
+ * once, then 1 s, 2 s, 4 s at most, reset after a launch that ran 5 s; or with 2 minutes where a
+ * test acts while PEs wait.
  *
  * The mock server runs every pod it creates; the tests fail a pod by setting its status, with the
  * start and end of its PE container as the kubelet reports them.
@@ -261,6 +262,17 @@ public class RelaunchBackoffTest {
   }
 
   /*
+   * A controller with delays long enough for what a test checks to happen before the PEs that wait
+   * are launched again.
+   */
+  private void restartWithLongDelays() {
+    mock.setRelaunchBackoff(
+        new RelaunchBackoff(
+            Duration.ofSeconds(120), Duration.ofSeconds(120), Duration.ofMinutes(10)));
+    mock.restartController();
+  }
+
+  /*
    * Set the PE's failures in a row, as if its launches had failed so many times.
    */
   private void setFailures(String name, int failures) {
@@ -410,12 +422,14 @@ public class RelaunchBackoffTest {
    */
   @Test
   public void aFailedPodDeletedDuringTheBackoffIsLaunchedAgainAtOnce() {
+    restartWithLongDelays();
     submit("deleted");
     var name = "deleted-0";
     assertFalse(pe(name).getSpec().isRestartDeletedPod());
     setFailures(name, 3);
-    failPod(name, Duration.ofSeconds(1));
+    var failedAt = failPod(name, Duration.ofSeconds(1));
     var time = awaitRelaunchTime(name);
+    assertTrue(Duration.between(failedAt, time).compareTo(Duration.ofSeconds(120)) >= 0);
     assertEquals(4, pe(name).getSpec().getConsecutiveFailures());
     var pod = pod(pe(name), 1).orElseThrow();
     mock.getPodClient().withName(pod.getMetadata().getName()).delete();
@@ -470,13 +484,7 @@ public class RelaunchBackoffTest {
    */
   @Test
   public void aWidthChangeLaunchesWaitingPesAtOnce() {
-    /*
-     * Delays long enough for the width change to complete before.
-     */
-    mock.setRelaunchBackoff(
-        new RelaunchBackoff(
-            Duration.ofSeconds(60), Duration.ofSeconds(60), Duration.ofMinutes(10)));
-    mock.restartController();
+    restartWithLongDelays();
     final String jobName = "width";
     var widths = new HashMap<String, BigInteger>();
     widths.put("Result.Region1", BigInteger.valueOf(2));
@@ -493,7 +501,7 @@ public class RelaunchBackoffTest {
             .collect(Collectors.toList());
     assertEquals(6, names.size());
     /*
-     * Every PE fails twice in a row: it waits a minute.
+     * Every PE fails twice in a row: it waits two minutes.
      */
     Map<String, ProcessingElement> before = new TreeMap<>();
     for (var name : names) {
