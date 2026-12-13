@@ -180,6 +180,12 @@ as a new job, even if it has an ID.
   collector completes; the controller deletes what is left when the job is
   gone.
 
+A PE's content ID is the SHA-256 of its AADL, so the controller writes an
+AADL as the same text in every JVM: with fixed namespace prefixes, declared
+in a fixed order on the root element (the JAXB runtime numbered and ordered
+them differently from one start to the next, and a resumed submission then
+found every PE changed and launched it again).
+
 The pod state machine learns every job when it finds it, so PE pods are
 created again after a failure or a width change, and it creates one pod per
 launch of a PE however often the job's config maps or host pools are
