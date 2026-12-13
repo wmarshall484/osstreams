@@ -75,3 +75,8 @@ app.kubernetes.io/component: controller
 {{- define "osstreams.repositorySecretName" -}}
 {{- default (printf "%s-repository" (include "osstreams.fullname" .)) .Values.repository.auth.existingSecret -}}
 {{- end -}}
+
+{{/* The secret with the token of the REST API (key "token"). */}}
+{{- define "osstreams.apiSecretName" -}}
+{{- default (printf "%s-api" (include "osstreams.fullname" .)) .Values.api.auth.existingSecret -}}
+{{- end -}}

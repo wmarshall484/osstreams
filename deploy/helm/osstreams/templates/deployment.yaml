@@ -78,6 +78,16 @@ spec:
                 secretKeyRef:
                   name: {{ include "osstreams.repositorySecretName" . }}
                   key: password
+            # The token of the REST API: the one every request must carry,
+            # and the secret that the PE pods and the consistent region
+            # operators get it from.
+            - name: STREAMS_API_SECRET
+              value: {{ include "osstreams.apiSecretName" . | quote }}
+            - name: STREAMS_API_TOKEN
+              valueFrom:
+                secretKeyRef:
+                  name: {{ include "osstreams.apiSecretName" . }}
+                  key: token
             {{- with .Values.controller.checkpointHostPath }}
             - name: STREAMS_CHECKPOINT_PATH
               value: {{ . | quote }}
@@ -101,6 +111,7 @@ spec:
             - name: api
               containerPort: 10000
               protocol: TCP
+          # TCP probes: they need no token.
           startupProbe:
             tcpSocket:
               port: api
