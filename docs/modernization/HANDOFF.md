@@ -52,6 +52,7 @@ environment used so far. State as of 2026-12-12 22:30 UTC.
 | `mod/join-indent` | `Join_cpp.cgt`: braces for the equality-map inserts (a partitioned equality `Join` compiled with 4 `-Wmisleading-indentation` warnings, now none). |
 | `mod/hostpool-tags` | Host pool tags are conjunctive, as in Streams (the controller ORed them on one label key, so a node could carry one tag): nodes carry tags as `tags.streams.ibm.com/<tag>` labels (or, as before, `streams.ibm.com/hostpool=<tag>`), the PE's node affinity asks for every tag, tags that cannot be label names are refused at submission. Placement section in [KUBERNETES.md](KUBERNETES.md#placement-operators-pes-pods-and-nodes); kind e2e `tests/e2e/placement.sh`. |
 | `mod/spl-resource` | `spl-make-resource` finds the XLIFF converter (`icu4j-tools` jar, right class name), the ICU tools on the `PATH` and the XLIFF schemas the install now carries (`ext/etc/xliff`); `make messages-test` (CI) indexes `tests/toolkits/messageset` (English, German) and checks the header, Perl module and ICU bundle. |
+| `mod/repo-auth` | The bundle repository wants a password (Redis `requirepass`, from a secret the chart generates and keeps, or `repository.auth.existingSecret`); the controller (`STREAMS_REPOSITORY_PASSWORD`), the PEs (`REDISCLI_AUTH` by `secretKeyRef`) and `kubectl exec ... -c repository -- redis-cli` authenticate. A starting controller waits quietly for the repository of its pod (no more `Jedis connection exception` errors at start). `RedisBundleRepositoryTest` on a fake Redis; kind e2e checks `NOAUTH`, upgrades, leaks. See [KUBERNETES.md](KUBERNETES.md#bundle-repository). |
 
 Test baselines on the modern toolchain:
 - `make platform-test`: 209 Java tests, 0 failed, 2 skipped (128 before the Kubernetes merge, 131 before the OCI bundle tests, 186 before the parallel region tests, 195 before the host pool tag tests, 198 before the controller restart tests).
@@ -154,7 +155,6 @@ See [BUILDING.md](BUILDING.md). In short:
   - Publish the builder and runtime images (outward-facing: needs the owner).
   - Bundles: the controller pulls them from OCI registries (merged, see `KUBERNETES.md`); the PEs still fetch them from the in-cluster Redis. Next: PEs pulling from the registry (or an init container), identity tokens and credential helpers, per-registry CAs, the chart's NOTES.txt.
   - OpenTelemetry.
-  - A controller that starts loads bundles before the repository container of its own pod listens: `BundleUtils` logs `Jedis connection exception` errors until it does (a second or two; it retries). Wait for the repository, or log the first attempts at a lower level.
   - Autoscaling of parallel regions: merged (scale subresource, e2e). Still open: an end-to-end run with Prometheus and an autoscaler on metrics, width changes of jobs with consistent regions (refused for now), keeping the bundle for width changes when the repository restarts; region-level metrics in the PE exporter.
   - The Go controller to replace the Java controller (about 27k lines, 210 files in `com.ibm.streams.controller`).
 - **Phase 2:**

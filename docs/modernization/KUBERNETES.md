@@ -8,7 +8,8 @@ that proves an SPL job runs on a current Kubernetes.
 
 Status: an SPL job runs end to end on kind with Kubernetes 1.29.14 and
 1.37.0 (`tests/e2e/kind.sh`, CI workflow `e2e-kind`), with its bundle
-uploaded to the bundle repository or pulled from an OCI registry
+uploaded to the bundle repository, which wants a password, or pulled from an
+OCI registry
 (`tests/e2e/oci.sh`), the width of its parallel regions changes while it
 runs, through `kubectl scale` and autoscalers (`tests/e2e/parallel.sh`, see
 [Parallel regions](#parallel-regions-width-and-autoscaling)), and it survives
@@ -27,7 +28,9 @@ helm install osstreams deploy/helm/osstreams -n streams --create-namespace \
   --set image.registry=<registry> --set image.repository=<repo>/streams-runtime
 ```
 
-Submit an application bundle (`sc -M my::Main -a` makes `output/my.Main.sab`):
+Submit an application bundle (`sc -M my::Main -a` makes `output/my.Main.sab`;
+the bundle repository wants a password, which `redis-cli` in its container
+has, see [Bundle repository](#bundle-repository)):
 
 ```bash
 kubectl -n streams exec -i deployment/osstreams -c repository -- \
@@ -72,7 +75,7 @@ processing elements, pods, services and config maps.
 | Component | Runs | Image | Entry point |
 |---|---|---|---|
 | Controller (instance operator) | one pod per namespace (Deployment) | runtime image | `java -cp $STREAMS_INSTALL/system/impl/lib/com.ibm.streams.controller.jar com.ibm.streams.controller.instance.Main` |
-| Bundle repository | `redis-server`, a second container of the controller pod | runtime image (has `redis-server`) | `redis-server` |
+| Bundle repository | `redis-server` with a password, a second container of the controller pod | runtime image (has `redis-server`) | `sh -c`, which execs `redis-server -` with the password on its standard input |
 | Processing element (PE) | one pod per PE, created by the controller | runtime image | `$STREAMS_INSTALL/system/impl/bin/streams-k8s-bootstrap` (shell, `src/cpp/K8S`), which execs `streams-k8s-pe` |
 | Consistent region operator | one Deployment per job with consistent regions, created by the controller | runtime image | `java ... com.ibm.streams.controller.consistent.Main` |
 
@@ -126,11 +129,16 @@ define the fields; `crds/*.yaml` in the chart):
    resources, owned by the Job.
 3. For every PE it creates a pod (restart policy `Never`; the controller
    restarts PEs itself to count launches), with the PE's AADL in a config map
-   at `/etc/config/pe`, the job's configuration at `/etc/config/job`, and
-   `STREAMS_*` environment variables. The pod runs as uid 2098, gid 2015.
+   at `/etc/config/pe`, the job's configuration at `/etc/config/job`,
+   `STREAMS_*` environment variables, and `REDISCLI_AUTH`, the bundle
+   repository's password, as a reference to its secret. The pod runs as uid
+   2098, gid 2015.
 4. `streams-k8s-bootstrap` fetches the bundle from the repository with
    `redis-cli` (hash `apps`, field `STREAMS_SAB_NAME`: the bundle's name),
-   unpacks it with `unzip` (or `jar`) and `tar` into `/tmp/assets`, and execs
+   which authenticates with `REDISCLI_AUTH`; anything but a zip archive (an
+   error of Redis such as `NOAUTH`, a missing bundle) stops it with a message
+   that says so. It removes `REDISCLI_AUTH` from its environment, unpacks the
+   bundle with `unzip` (or `jar`) and `tar` into `/tmp/assets`, and execs
    `streams-k8s-pe`. The liveness probe checks `/tmp/live`, which the PE
    touches. PEs connect to each other through the services the controller
    creates (port 10000 + input port index), and serve Prometheus metrics on
@@ -193,8 +201,82 @@ reported (the first list after a restart reports all of them).
 
 The bundle repository runs in the controller pod: without
 `repository.persistence.enabled` a new controller pod starts with an empty
-repository (see [Limitations](#limitations)). `tests/e2e/restart.sh` deletes
-the controller pod in each phase (see [End-to-end test](#end-to-end-test)).
+repository (see [Limitations](#limitations)). It starts with the controller,
+and the controller reaches it through the service, which routes to the pod
+once both containers are ready: a new controller waits for it before it
+loads the first bundle (see [Bundle repository](#bundle-repository)).
+`tests/e2e/restart.sh` deletes the controller pod in each phase (see
+[End-to-end test](#end-to-end-test)).
+
+### Bundle repository
+
+The bundle repository is the `redis-server` of the controller pod (container
+`repository`), `streams-api.<namespace>:6379`. It holds the bundles in the
+hash `apps`, under their names, and in `apps:sources` where the controller
+pulled them from; in memory, or in an append-only file on a persistent
+volume with `repository.persistence.enabled`.
+
+It wants a password of every client (Redis `requirepass`). The password is
+the key `password` of a secret: `<fullname>-repository`
+(`osstreams-repository` for a release named `osstreams`), which the chart
+creates with 32 random letters and digits when it is installed and keeps
+when it is upgraded (it reads the secret back from the cluster), or the
+secret that `repository.auth.existingSecret` names. The clients get it from
+the secret:
+
+| Client | Password |
+|---|---|
+| `redis-server` | `REDISCLI_AUTH` in the `repository` container, which a shell passes to `redis-server -` as configuration on its standard input, hex-escaped: no command line has it |
+| `redis-cli` in the `repository` container (the readiness probe, `kubectl exec`) | `REDISCLI_AUTH`, which `redis-cli` reads |
+| the controller (Jedis) | `STREAMS_REPOSITORY_PASSWORD`; it sends `AUTH` on every connection |
+| the PEs' bootstrap (`redis-cli`) | `REDISCLI_AUTH` in the PE pod: a `secretKeyRef` to the secret that `STREAMS_REPOSITORY_SECRET` names; the bootstrap removes it from the environment before it starts the PE, so the application does not have it |
+
+The password is in no pod's arguments and no pod spec (they refer to the
+secret), no Streams resource, no event and no log. A client without it gets
+`NOAUTH Authentication required.` for every command.
+
+Bundles in the repository, with the `redis-cli` of its container:
+
+```bash
+kubectl -n streams exec -i deployment/osstreams -c repository -- \
+  redis-cli -x HSET apps my.Main.sab < output/my.Main.sab     # store
+kubectl -n streams exec deployment/osstreams -c repository -- \
+  redis-cli HKEYS apps                                        # list
+kubectl -n streams exec deployment/osstreams -c repository -- \
+  redis-cli HDEL apps my.Main.sab                             # remove
+```
+
+From outside the pod, give `redis-cli` the password in its environment
+(`-a` would put it on the command line):
+
+```bash
+kubectl -n streams port-forward deployment/osstreams 6379:6379 &
+REDISCLI_AUTH=$(kubectl -n streams get secret osstreams-repository \
+    -o jsonpath='{.data.password}' | base64 -d) \
+  redis-cli -p 6379 HKEYS apps
+```
+
+To change the password, change the secret (or name another one in
+`repository.auth.existingSecret`) and restart the controller pod (`kubectl
+rollout restart deployment/osstreams`): containers read their environment
+when they start. PE pods created after that get the new password; running
+PEs no longer use it. Without `repository.persistence.enabled` the restart
+empties the repository. Tools that render the chart without a cluster (`helm
+template`, Argo CD and other GitOps tools) cannot read the secret back and
+make a new password each time: give them `repository.auth.existingSecret`.
+
+**When the controller starts**, the repository is not reachable yet: the
+service routes to the pod once both of its containers are ready. Before its
+first operation on the repository, the controller waits until it answers
+`PING`, for at most a minute, and logs the attempts at debug level only (then
+`The bundle repository streams-api.<namespace>:6379 answers (after N ms)`),
+or a warning if the minute passes. A password that the repository refuses,
+or none, is an error that says so, and fails every load at once with a
+`SubmissionFailed` event. Once the controller has started, an operation
+retries for 30 seconds while the repository cannot be reached or loads its
+append-only file (each failure logged as an error), then fails the load: a
+new submission fails, a resumed one is tried again later (see
+[Controller restarts](#controller-restarts)).
 
 ### Bundle sources
 
@@ -210,11 +292,14 @@ A job names its application bundle (`.sab`) in `spec.bundle`:
 Whatever the source, the processing elements fetch the bundle from the
 in-cluster **bundle repository**, the Redis server of the controller pod
 (`streams-api.<namespace>:6379`, hash `apps`, field = the bundle's name, which
-is `STREAMS_SAB_NAME` in the PE pod). The controller reads the bundle too, for
-the application's ADL, when the job is submitted and whenever a parallel
-width changes. The CRD rejects a `spec.bundle` with neither `name` nor `url`.
+is `STREAMS_SAB_NAME` in the PE pod; see
+[Bundle repository](#bundle-repository)). The controller reads the bundle
+too, for the application's ADL, when the job is submitted and whenever a
+parallel width changes. The CRD rejects a `spec.bundle` with neither `name`
+nor `url`.
 
-**1. The repository (no `url`).** Upload the bundle, then name it:
+**1. The repository (no `url`).** Upload the bundle (the `redis-cli` of the
+repository container has its password), then name it:
 
 ```bash
 kubectl -n streams exec -i deployment/osstreams -c repository -- \
@@ -394,6 +479,8 @@ Environment variables (the chart sets them):
 | `DOCKER_REGISTRY`, `DOCKER_NAMESPACE` | `docker.io`, `openstreams` | the default image name |
 | `STREAMS_CHECKPOINT_PATH`, `STREAMS_DATA_PATH` | unset | host paths mounted into every PE at `/checkpoint` and `/data` |
 | `STREAMS_INSECURE_REGISTRIES` | unset | OCI registries (`host[:port]`, comma-separated) that bundles are pulled from over plain HTTP; see [Bundle sources](#bundle-sources) |
+| `STREAMS_REPOSITORY_PASSWORD` | unset (no `AUTH`) | the bundle repository's password (the chart sets it from the repository's secret); see [Bundle repository](#bundle-repository) |
+| `STREAMS_REPOSITORY_SECRET` | unset (PE pods get no password) | the secret in the controller's namespace with the repository's password under the key `password`: PE pods get `REDISCLI_AUTH` from it |
 
 ### Permissions
 
@@ -414,6 +501,12 @@ What the controller calls (fabric8 kubernetes-client 7.9, JDK HTTP client):
   resources of its job; it runs as the controller's service account.
 - PEs never call the Kubernetes API: their pods do not mount a service
   account token.
+- The secret of the bundle repository's password needs no permission: the
+  controller gets the password from its environment, and the PE pods it
+  creates refer to the secret by name (`secretKeyRef`); the kubelet reads the
+  secret for both. Kubernetes does not check the rights of whoever creates a
+  pod on the secrets the pod refers to, so whoever may create pods in the
+  namespace may read the password: the namespace is the boundary.
 
 The chart grants exactly this: a Role and RoleBinding in the release
 namespace and a read-only ClusterRole. The 2021 templates bound a
@@ -569,6 +662,9 @@ followed.
   them from here too.
 - ServiceAccount, Role/RoleBinding and ClusterRole/ClusterRoleBinding (see
   above).
+- Secret `<fullname>-repository` with the bundle repository's password
+  (random when installed, kept when upgraded), unless
+  `repository.auth.existingSecret` names one.
 - Deployment with the `controller` and `repository` containers, one replica
   (`Recreate`: two controllers must never run together), non-root (2098:2015),
   read-only root file system, no capabilities, `RuntimeDefault` seccomp;
@@ -596,6 +692,7 @@ Main values (all in `values.yaml`, checked by `values.schema.json`):
 | `controller.insecureRegistries` | `[]` | registries that bundles are pulled from over plain HTTP (`STREAMS_INSECURE_REGISTRIES`), e.g. `["kind-registry:5000"]` |
 | `serviceAccount.create`, `serviceAccount.name`, `rbac.create` | `true`, generated, `true` | |
 | `repository.persistence.*` | disabled | keep bundles across controller restarts |
+| `repository.auth.existingSecret` | empty | secret with the bundle repository's password under the key `password`; empty: the chart's `<fullname>-repository`, see [Bundle repository](#bundle-repository) |
 | `networkPolicy.enabled` | `false` | |
 | `metrics.serviceMonitor.enabled`, `metrics.grafanaDashboards.enabled` | `false` | |
 
@@ -610,7 +707,9 @@ claim) for Kubernetes 1.29.0 and 1.37.0, then validates them with kubeconform
 in strict mode against the Kubernetes JSON schemas, the Prometheus Operator's
 ServiceMonitor schema, and schemas generated from the chart's CRDs (also used
 for `deploy/examples` and the test job). The CRDs themselves are checked for
-structure there and installed on a real API server by the end-to-end test.
+structure there and installed on a real API server by the end-to-end test. It
+also checks that the repository's password is in its secret only, and that
+the controller and repository containers refer to that secret.
 
 ### Pod security
 
@@ -626,10 +725,14 @@ and `restricted` forbid.
 
 ### Limitations
 
-- The REST API and the bundle repository have no authentication: anything
-  that can reach `streams-api:6379` can replace a bundle, and so run code in
-  the PEs. Turn on `networkPolicy.enabled` where the network plugin enforces
+- The REST API has no authentication: anything that can reach
+  `streams-api:10000` can use it (for instance change the width of a parallel
+  region). Turn on `networkPolicy.enabled` where the network plugin enforces
   it.
+- The bundle repository's password crosses the pod network in clear (Redis
+  without TLS). Whoever can read the secrets of the namespace, create pods in
+  it or exec into the controller pod can get it, and with it replace a
+  bundle, and so run code in the PEs.
 - Bundles uploaded straight to the repository live in its memory unless
   `repository.persistence.enabled`, and the repository runs in the
   controller pod: a new controller pod has none of them, and cannot resume
@@ -666,14 +769,21 @@ runtime image is `make -C docker runtime`.
    image;
 2. creates a kind cluster, loads the runtime image, labels the namespace with the `restricted` Pod
    Security Standard and installs the chart;
-3. stores the bundle in the repository with `redis-cli -x HSET`, applies
-   `tests/e2e/manifests/job.yaml` (`fusion.manual: 2`), and waits for the job
-   to be `Submitted` and its two PE pods to run;
-4. waits for the sink to print 20 tuples (`kubectl logs`), and reads
+3. stores the bundle in the repository with `redis-cli -x HSET` in the
+   repository container; checks that a pod of the namespace without the
+   password gets `NOAUTH` for `PING`, `HGET` and `HSET` (and stored nothing),
+   and that a `helm upgrade` keeps the password and the controller pod;
+4. applies `tests/e2e/manifests/job.yaml` (`fusion.manual: 2`), and waits
+   for the job to be `Submitted` and its two PE pods to run;
+5. waits for the sink to print 20 tuples (`kubectl logs`), and reads
    `pe_input_n_tuples_processed` from the PEs' metrics through the API
    server's pod proxy: it must be positive, i.e. tuples crossed from one PE
-   pod to the other;
-5. deletes the job and checks that the controller removes its PEs and pods,
+   pod to the other. The PE pods must get `REDISCLI_AUTH` from the
+   repository's secret, and the password, in clear or in base64, must be in
+   no resource of the namespace but its secret (deployments, pods, jobs,
+   PEs, config maps, events...) and in no container's log;
+6. deletes the job and checks that the controller removes its PEs and pods,
+   and that the controller's log has no `Jedis connection exception`; then
    uninstalls the chart and deletes the cluster.
 
 It adapts the kind configuration to the host: on a cgroup v1 host the
@@ -735,8 +845,11 @@ and `after` make it exit instead). The test then deletes the controller pod:
    come back.
 
 The logs of all the controllers (saved before each deletion as
-`controller-<n>.log`) must not mention `NullPointerException`. The results of
-the steps are in `restart-summary.txt`.
+`controller-<n>.log`) must not mention `NullPointerException`, nor `Jedis
+connection exception`: each new controller waits for the bundle repository
+of its pod. The results of the steps are in `restart-summary.txt`.
+`oci.sh`, `parallel.sh` and `placement.sh` check the controller's log for
+`Jedis connection exception` too.
 
 `tests/e2e/placement.sh` checks placement in a tagged host pool
 ([Placement](#placement-operators-pes-pods-and-nodes)). In its application,

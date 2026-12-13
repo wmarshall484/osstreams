@@ -22,6 +22,11 @@ import java.util.Optional;
 
 public abstract class CommonEnvironment {
 
+  /* The secret of the bundle repository's password, and the password's key in it. */
+  public static final String REPOSITORY_SECRET_ENV = "STREAMS_REPOSITORY_SECRET";
+
+  public static final String REPOSITORY_SECRET_KEY = "password";
+
   public String getRegistry() {
     return Optional.ofNullable(System.getenv("DOCKER_REGISTRY")).orElse("docker.io");
   }
@@ -76,6 +81,16 @@ public abstract class CommonEnvironment {
    */
   public Optional<String> getServiceAccountName() {
     return getNonEmptyEnv("STREAMS_SERVICE_ACCOUNT");
+  }
+
+  /*
+   * The secret in the controller's namespace that holds the password of the bundle repository,
+   * under the key REPOSITORY_SECRET_KEY: STREAMS_REPOSITORY_SECRET. The PE pods get the password
+   * from it (REDISCLI_AUTH, for the redis-cli of their bootstrap). Unset: the repository has no
+   * password.
+   */
+  public Optional<String> getRepositorySecret() {
+    return getNonEmptyEnv(REPOSITORY_SECRET_ENV);
   }
 
   public abstract Optional<String> getCheckpointPath();

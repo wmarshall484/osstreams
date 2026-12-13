@@ -49,7 +49,8 @@ declare -A VALUE_SETS=(
               --set serviceAccount.name=streams
               --set rbac.create=false
               --set repository.persistence.enabled=true
-              --set repository.persistence.existingClaim=bundles"
+              --set repository.persistence.existingClaim=bundles
+              --set repository.auth.existingSecret=bundles-auth"
 )
 
 echo "== helm lint"
@@ -118,6 +119,37 @@ for version in $K8S_VERSIONS; do
     -kubernetes-version "$version" "${LOCATIONS[@]}" \
     "$ROOT/deploy/examples" "$ROOT/tests/e2e/manifests"
 done
+
+# The bundle repository's password: in the Secret the chart generates (or the
+# existing one), referred to by the controller and repository containers, and
+# nowhere else in clear or in base64 (pod arguments, environment values...).
+echo "== the bundle repository's password"
+"$PYTHON" - "$OUT"/rendered/*.yaml <<'PY'
+import base64, sys, yaml
+
+for path in sys.argv[1:]:
+    docs = [d for d in yaml.safe_load_all(open(path)) if d]
+    secrets = [d for d in docs if d["kind"] == "Secret"]
+    deployment = next(d for d in docs if d["kind"] == "Deployment")
+    containers = {c["name"]: c for c in deployment["spec"]["template"]["spec"]["containers"]}
+    if "external" in path:
+        assert not secrets, path + ": a Secret with an existing secret"
+        name = "bundles-auth"
+    else:
+        assert len(secrets) == 1, path + ": no Secret for the password"
+        name = secrets[0]["metadata"]["name"]
+        encoded = secrets[0]["data"]["password"]
+        password = base64.b64decode(encoded).decode()
+        assert len(password) == 32 and password.isalnum(), path + ": password"
+        text = open(path).read()
+        assert password not in text and text.count(encoded) == 1, path + ": the password leaks"
+    for c, var in (("controller", "STREAMS_REPOSITORY_PASSWORD"), ("repository", "REDISCLI_AUTH")):
+        env = {e["name"]: e for e in containers[c]["env"]}
+        assert env[var]["valueFrom"]["secretKeyRef"] == {"name": name, "key": "password"}, path
+    env = {e["name"]: e for e in containers["controller"]["env"]}
+    assert env["STREAMS_REPOSITORY_SECRET"]["value"] == name, path
+    print("  %s: secret %s" % (path.rsplit("/", 1)[-1], name))
+PY
 
 # The chart must not render anything that a supported Kubernetes no longer
 # serves (kubeconform would also reject these, this names them).

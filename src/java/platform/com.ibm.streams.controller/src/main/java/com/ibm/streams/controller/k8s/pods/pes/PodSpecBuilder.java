@@ -39,6 +39,7 @@ import io.fabric8.kubernetes.api.model.Capabilities;
 import io.fabric8.kubernetes.api.model.ConfigMap;
 import io.fabric8.kubernetes.api.model.Container;
 import io.fabric8.kubernetes.api.model.EnvVar;
+import io.fabric8.kubernetes.api.model.EnvVarBuilder;
 import io.fabric8.kubernetes.api.model.ExecAction;
 import io.fabric8.kubernetes.api.model.LocalObjectReference;
 import io.fabric8.kubernetes.api.model.ObjectMeta;
@@ -277,6 +278,23 @@ public class PodSpecBuilder {
                 })
             .map(e -> new EnvVar(e[0], e[1], null))
             .collect(Collectors.toCollection(LinkedList::new));
+    /*
+     * The password of the bundle repository, for the redis-cli of the bootstrap: a reference to
+     * its secret, never the value (the bootstrap removes it from the PE's environment).
+     */
+    env.getRepositorySecret()
+        .ifPresent(
+            secret ->
+                result.add(
+                    new EnvVarBuilder()
+                        .withName("REDISCLI_AUTH")
+                        .withNewValueFrom()
+                        .withNewSecretKeyRef()
+                        .withName(secret)
+                        .withKey(CommonEnvironment.REPOSITORY_SECRET_KEY)
+                        .endSecretKeyRef()
+                        .endValueFrom()
+                        .build()));
     /*
      * Check if we need to append the trace level override. By default, the runtime:
      * 1. Uses the trace update in the AADL. If not present,

@@ -31,7 +31,9 @@
 #
 # After each restart the new controller must have resumed the job (its log
 # says so). The logs of all the controllers, saved before each deletion in
-# $ARTIFACTS/controller-<n>.log, must not contain NullPointerException. The
+# $ARTIFACTS/controller-<n>.log, must not contain NullPointerException, nor
+# "Jedis connection exception" (a controller that starts waits for the
+# bundle repository of its pod, which starts with it). The
 # job's config maps (the AADLs of its PEs) are saved before each restart and
 # once the PEs run again (configmaps-*.yaml).
 #
@@ -376,11 +378,16 @@ test_count_zero() {
 check_controller_logs() {
   save_controller_log
   log "Controller logs: $ARTIFACTS/controller-*.log"
-  local npes
+  local npes jedis
   npes=$(cat "$ARTIFACTS"/controller-*.log | grep -c NullPointerException || true)
   grep -n NullPointerException "$ARTIFACTS"/controller-*.log | head -n 20 || true
   [ "$npes" -eq 0 ] || fail "$npes lines of the controller logs mention NullPointerException"
-  printf 'controller logs: %s controllers, no NullPointerException, %s ERROR lines\n' \
+  # A controller that starts waits for the bundle repository of its pod.
+  grep -h -E "The bundle repository .* (answers|does not answer)" "$ARTIFACTS"/controller-*.log || true
+  jedis=$(cat "$ARTIFACTS"/controller-*.log | grep -c "Jedis connection exception" || true)
+  grep -n "Jedis connection exception" "$ARTIFACTS"/controller-*.log | head -n 20 || true
+  [ "$jedis" -eq 0 ] || fail "$jedis lines of the controller logs mention a Jedis connection exception"
+  printf 'controller logs: %s controllers, no NullPointerException, no Jedis connection exception, %s ERROR lines\n' \
     "$RESTARTS" "$(cat "$ARTIFACTS"/controller-*.log | grep -c ' ERROR ' || true)" | tee -a "$SUMMARY"
 }
 

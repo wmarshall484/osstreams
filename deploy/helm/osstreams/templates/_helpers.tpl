@@ -70,3 +70,8 @@ app.kubernetes.io/component: controller
 {{- $img := merge (deepCopy (default dict .override)) .root.Values.image -}}
 {{- $img.pullPolicy -}}
 {{- end -}}
+
+{{/* The secret with the password of the bundle repository (key "password"). */}}
+{{- define "osstreams.repositorySecretName" -}}
+{{- default (printf "%s-repository" (include "osstreams.fullname" .)) .Values.repository.auth.existingSecret -}}
+{{- end -}}
