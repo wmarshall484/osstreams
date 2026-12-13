@@ -83,7 +83,7 @@ environment.
 | `M2_DIR` | `~/.m2` | Host Maven directory mounted into the container (repository cache and `settings.xml`). |
 | `CMD` | empty | Command line for `make shell`. It reaches the container shell unchanged, so `$VAR` refers to the container's environment. |
 | `HARDENING` | `ON` | Hardening level of the runtime and of the applications `sc` compiles: `ON` (fortify, PIE, full RELRO), `FULL` (also stack protector, stack clash protection, CET) or `OFF` (as Streams 6). See [HARDENING.md](HARDENING.md). |
-| `CMAKE_ARGS` | empty | Extra CMake arguments for the runtime, e.g. `CMAKE_ARGS=-DHARDENING_GLIBCXX_ASSERTIONS=ON`. |
+| `CMAKE_ARGS` | empty | Extra CMake arguments for the runtime, e.g. `CMAKE_ARGS=-DHARDENING_GLIBCXX_ASSERTIONS=ON`, or the [build options for speed](#build-options-for-speed) (`-DLTO=ON`, `-DTLS_MODEL=...`, ...). |
 
 Inside the container `DOCKER=1` selects the in-container targets and
 `SOURCE_PATH` (required by the Maven build) points at the source tree. To use
@@ -101,6 +101,63 @@ compiler warnings (the default, `ON`, compiles the runtime with `-Werror`).
 `HARDENING=FULL` adds the stack protector, stack clash protection and CET to
 the default hardening of the runtime and of the applications `sc` compiles,
 `HARDENING=OFF` builds both without hardening; see [HARDENING.md](HARDENING.md).
+
+## Build options for speed
+
+CMake options of the runtime build that change only how the code is compiled
+and linked, not what it does. Pass them with `CMAKE_ARGS`, e.g.
+`make runtime BUILD_TYPE=Release CMAKE_ARGS='-DLTO=ON'`. Like the hardening
+opt-ins they are CMake cache options: they stay set in a build directory
+until it is configured with another value or removed (`make clean`). The
+configure step prints them (`-- Build options: semantic interposition: ON,
+TLS model: initial-exec, LTO: OFF, PGO: OFF: -ftls-model=initial-exec`).
+Each was measured on its own against the build without it; the numbers are in
+[BENCHMARKS.md](BENCHMARKS.md#result-build-options-semantic-interposition-alignment-lto-pgo).
+
+| CMake option | Default | Effect |
+|---|---|---|
+| `TLS_MODEL` | `initial-exec` | `-ftls-model=` for the runtime. The thread-local variables of `libstreams-spl-runtime.so` (the operator tracker that every tuple passes through) are read at a fixed offset from the thread pointer instead of through a call to `__tls_get_addr`, which the compiler's default for shared libraries (`global-dynamic`) makes for every access: about 340 instructions per tuple, 11-33% of all, and 19-97% more throughput on the fused benchmarks. Empty gives the compiler's default. |
+| `SEMANTIC_INTERPOSITION` | `ON` | `OFF` builds with `-fno-semantic-interposition`. Not a gain: the per-tuple calls cross source files, and it lets GCC inline cold code into the per-tuple functions (3% more instructions). |
+| `ALIGN_FUNCTIONS`, `ALIGN_LOOPS` | empty (compiler default) | `-falign-functions=N`, `-falign-loops=N`. With 64 and 32 the placement of hot code in the instruction cache no longer depends on the code before it: no faster, 4-6% more `.text`, but the fused benchmarks stay within 1% when the code moves (3.7% without); use it on both sides of an A/B comparison when layout is in doubt. |
+| `LTO` | `OFF` | Link-time optimization within each library and executable (`-flto=auto -fno-fat-lto-objects`). 14% less `.text`, but 3-11% more instructions per tuple and slower links; warnings at the LTO link are not errors. |
+| `PGO`, `PGO_DIR` | `OFF`, `build/objects/pgo` | Profile-guided optimization: `GENERATE` builds with instrumentation that writes profiles to `PGO_DIR`, `USE` builds with them. Up to 14% faster on every benchmark, also those not in the training; an opt-in build because the profiles must be regenerated when the code changes. See below. |
+
+Sanitizer builds (`SANITIZE=`) go without LTO and PGO.
+
+### Initial-exec TLS and dlopen
+
+A shared library with initial-exec TLS must get its thread-local storage when
+the program starts, or, when it is loaded later with `dlopen`, from the small
+reserve glibc keeps for that (the static TLS surplus). The processing elements
+(`standalone`, `streams-k8s-pe`) and the tools link the runtime libraries, so
+they are loaded at start. Java loads `libstreams-spl-runtime.so` with
+`System.load` (subscription expressions in the controller, Java operators);
+its 72 bytes of TLS fit in the reserve (tested by loading the runtime
+libraries into a JVM with `System.load`). Applications
+are not compiled with `-ftls-model=initial-exec`: an operator's own
+thread-local variables would then have to fit in that reserve when the
+processing element loads the operator's shared object. The one runtime
+variable that application code reads directly,
+`WindowTracker::currentWindowStack_` (window operators), is declared
+initial-exec in its header instead.
+
+### Profile-guided builds
+
+A PGO build needs a training run between two builds, so it is a separate
+script rather than a `make` variable. In the builder, after `make platform`:
+
+```bash
+make shell CMD='tools/pgo/build.sh NPROC=4'
+```
+
+It builds the runtime with `PGO=GENERATE`, compiles and runs the training
+benchmarks (`fused_pipeline`, `threaded_port`, `windowed_aggregate` and
+`tcp_hop` at a fifth of their default size; `--train`, `--scale`) with that
+install, which writes the profiles, and builds and installs the runtime again
+with `PGO=USE`. The profiles name the object files by their absolute path, so
+both builds use the same build directory. Profiles go stale when the sources
+change: GCC then warns (`-Wcoverage-mismatch`) and ignores the profile of
+that function; rerun the script.
 
 ## Running non-interactively
 
@@ -168,7 +225,10 @@ Everything is generated under `build/` at the top of the tree:
 runtime was built with (by default `_FORTIFY_SOURCE`, PIE and full RELRO; see
 [HARDENING.md](HARDENING.md)). A toolkit with C++ code that is not
 C++17 compatible (for example `std::tr1` or `register`) has to be ported; see
-[PORT.md](PORT.md). In the builder:
+[PORT.md](PORT.md). Applications get the compiler's default TLS model and no
+LTO or `-fno-semantic-interposition`: those were measured and execute the
+same instructions per tuple (see [Build options for speed](#build-options-for-speed));
+`--cxx-flags` passes them to one application. In the builder:
 
 ```bash
 make shell CMD='export STREAMS_INSTALL=$PWD/build/install/Streams/6.0.0.0 \

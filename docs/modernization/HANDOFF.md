@@ -43,6 +43,7 @@ environment used so far. State as of 2026-12-12 22:30 UTC.
 | `mod/java-followups` | commons-lang 2.4 → commons-lang3 3.20 / commons-text 1.15; the operator runtime's `log4j.properties` packaged and PE log4j appenders that reload4j can create; 11 unused Eclipse platform jars removed (EMF stays); `sc` no longer fails with CDISP0118E on annotated Java primitive operators (JAXB class loader). OSV: no advisories. See [JAVA-DEPS.md](JAVA-DEPS.md). |
 | `mod/fuzzing` | libFuzzer harnesses (filter and subscription expressions, tuple deserialization, SPL front end) in a small clang fuzz image; corpora with every crash input replayed under ctest in the gcc build and under ASan+UBSan. Fixed a stack overflow in decNumber++ text input, an out-of-bounds write and unchecked sizes reading bounded types from untrusted bytes, undefined filter arithmetic, and more; see [FUZZING.md](FUZZING.md). The `fuzz` workflow can only be dispatched or scheduled from the default branch (`main`), which stays upstream: the corpora replay in `build` and `sanitizers` instead. |
 | `mod/hardening` | Hardening levels (`HARDENING=OFF|ON|FULL`, runtime and sc-compiled applications). `ON`, the default, is free per tuple (cachegrind): fortify, PIE, full RELRO, NX stack. `FULL` adds stack protector, stack-clash protection and CET at ~7.5% instructions per tuple on the fused path, so it is opt-in. Fixed `strerror_r`, `snprintf` overruns, unchecked syscalls. See [HARDENING.md](HARDENING.md). |
+| `mod/build-opts` | Build options for speed (CMake, [BUILDING.md](BUILDING.md#build-options-for-speed)): `TLS_MODEL=initial-exec`, the new default, reads the runtime's thread-local variables without `__tls_get_addr` (the operator tracker made ~30 such calls per tuple): 11-33% fewer instructions per tuple, fused benchmarks +19% to +97%, `windowed_aggregate` +26-32%. PGO as an opt-in build (`tools/pgo/build.sh`, +5-14% on every benchmark). `-fno-semantic-interposition`, 64-byte alignment and LTO measured, not adopted; the same for applications. `tools/check-build-options` in CI. See [BENCHMARKS.md](BENCHMARKS.md#result-build-options-semantic-interposition-alignment-lto-pgo). |
 | `mod/clang-format` | `make format` with clang-format 18 and `.clang-format` `Standard: c++17`; CI fails when `make format` would change a file; `.git-blame-ignore-revs` lists the formatting commits. Keep C++ edits formatted (`make format`). |
 | `mod/oci-bundles` | `spec.bundle.url: oci://...`: the controller pulls the bundle from an OCI registry (anonymous or `dockerconfigjson` secret, digest-checked, HTTPS unless allow-listed) into the bundle repository; 55 unit tests on a fake registry; e2e-kind scenario with a local registry. See [KUBERNETES.md](KUBERNETES.md). |
 | `mod/pr-scaling` | Width changes of parallel regions on Kubernetes applied one job generation at a time (fixes the job state machine dying on concurrent changes), widths below 1 and width changes of consistent-region jobs refused; `ParallelRegion` status and scale subresources, so `kubectl scale`, HPA and KEDA drive the width; kind e2e `tests/e2e/parallel.sh`; HPA/KEDA examples. See [KUBERNETES.md](KUBERNETES.md). |
@@ -77,7 +78,8 @@ Test baselines on the modern toolchain:
      cachegrind and aligned builds showed its gap was code layout.
    - Fused benchmarks move several percent with any shift of hot runtime code.
      When B executes no more instructions per tuple than A (cachegrind) but is
-     slower, rebuild both with `-falign-functions=64 -falign-loops=32` and run
+     slower, rebuild both with `-falign-functions=64 -falign-loops=32`
+     (`CMAKE_ARGS='-DALIGN_FUNCTIONS=64 -DALIGN_LOOPS=32'`) and run
      the A/B/A again before concluding.
 3. Merge with `git merge --no-ff` into `modernization`, push, and update the status
    table in `docs/modernization/README.md`.
@@ -144,7 +146,7 @@ See [BUILDING.md](BUILDING.md). In short:
 - **Phase 0:**
   - `HARDENING=FULL` by default once its per-tuple cost is gone: move the cold `APPTRC` branches out of `Operator::submit`, `PortSignal::submit`, `updateReceiveCounters` and `OperatorTracker` so they need no stack protector, then measure (see `HARDENING.md`).
   - Fuzzing, documented and not fixed (see `FUZZING.md`): float64 values next to the maximum print in a form that does not read back; real literals in subscriptions may differ in the last bits after print and reparse; bounded map/set slot invariants unchecked when read from bytes; `blob` sizes truncated to 32 bits in `serialize(VirtualByteBuffer&)`.
-  - Measure building the runtime with `-falign-functions=64` by default (+2.2% library size): fused benchmarks move several percent with any shift of hot runtime code, which makes A/B gates noisy.
+  - Function alignment by default: measured (`mod/build-opts`), not adopted. It keeps the fused benchmarks within 1% when the code moves (3.7% without), but gains nothing and costs 4-6% of `.text`; build both sides of an A/B/A with `CMAKE_ARGS='-DALIGN_FUNCTIONS=64 -DALIGN_LOOPS=32'` when layout is in doubt.
   - Remaining Java items in `JAVA17.md` / `JAVA-DEPS.md`: JUnit 4.13, Jersey/HK2, Prometheus operator.
 - **Phase 1:**
   - Publish the builder and runtime images (outward-facing: needs the owner).
@@ -158,6 +160,8 @@ See [BUILDING.md](BUILDING.md). In short:
   - A Python API on that IR.
   - An SPL language server.
 - **Phase 3:**
-  - LTO/PGO of the runtime and generated code, gated by A/B/A.
+  - LTO/PGO: measured (`mod/build-opts`). LTO executes more instructions per tuple and is not adopted; PGO is an opt-in build (`tools/pgo/build.sh`). Open: PGO for release images (the profiles must be regenerated whenever the runtime changes; a CI job could train and build), LTO together with `-fno-semantic-interposition` (not measured together).
+  - The dynamic threading model's scheduler threads wait with timeouts that grow tenfold up to 100 ms when they find no work, and new work does not wake them (`ScheduledQueue::findWorkBlocking`); `ActiveQueue`'s consumer backs off up to 10 ms. `threaded_dynamic` is bimodal (in slow runs its threads block several times as often) and moves by 10-17% between builds with identical work per tuple; it was 11.7% slower with the TLS model in the pooled runs. Waking the threads on new work would make it faster and measurable.
+  - The per-tuple path still allocates: `malloc`/`free` take about 300 instructions per tuple in `fused_pipeline` (facade tuples) and about 1,400 in `fused_pipeline_strings`, now the largest item after the operators.
   - Zero-copy tuples.
   - io_uring and shared-memory transport.
