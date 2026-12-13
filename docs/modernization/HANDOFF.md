@@ -62,6 +62,7 @@ Test baselines on the modern toolchain:
 | Branch | Head | State | Next step |
 |---|---|---|---|
 | `mod/eclipse-deps` | `f76a84c` | Old: pins the Eclipse platform bundle ranges for the legacy build. Superseded by the baseline patches. | Nothing. |
+| `wip/controller-restart` | `19ee4a0` | A snapshot of the controller restart work in progress, pushed so that it survived the container; superseded by `mod/controller-restart` (merged). | Delete it (this environment's proxy refuses branch deletion). |
 
 
 ## How merges are gated
