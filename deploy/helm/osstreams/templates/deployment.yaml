@@ -110,6 +110,9 @@ spec:
             - name: STREAMS_TLS_CA_FILE
               value: /etc/streams/tls/ca.crt
             {{- end }}
+            # The consistent region operators' service account.
+            - name: STREAMS_OPERATOR_SERVICE_ACCOUNT
+              value: {{ include "osstreams.operatorServiceAccountName" . | quote }}
             {{- with .Values.controller.checkpointHostPath }}
             - name: STREAMS_CHECKPOINT_PATH
               value: {{ . | quote }}

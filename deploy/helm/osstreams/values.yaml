@@ -220,12 +220,21 @@ service:
   annotations: {}
 
 serviceAccount:
-  # Create the controller's service account. The consistent region operators
-  # run as it too.
+  # Create the controller's service account.
   create: true
   # Name of the service account; generated from the release name if empty.
   name: ""
   annotations: {}
+
+# The consistent region operators (one per job with consistent regions) run
+# as their own service account, which may watch their job's resources and
+# write its consistent regions, and nothing else (no secrets).
+consistentRegionOperators:
+  serviceAccount:
+    create: true
+    # Generated from the release name if empty.
+    name: ""
+    annotations: {}
 
 rbac:
   # Create the Role (release namespace) and ClusterRole (read-only: nodes and
