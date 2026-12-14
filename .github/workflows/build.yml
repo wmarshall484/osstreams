@@ -229,6 +229,15 @@ jobs:
         timeout-minutes: 15
         run: make threading-test 2>&1 | tee "$LOG_DIR/threading-test.log"
 
+      # Tuple types end to end (tests/runtime/tuples): every standard operator
+      # that builds, copies or keeps tuples, with typed and with facade tuples;
+      # the output must match the expected one.
+      - name: Test tuple types
+        id: tuples-test
+        if: ${{ !cancelled() && steps.runtime.outcome == 'success' }}
+        timeout-minutes: 15
+        run: make tuples-test 2>&1 | tee "$LOG_DIR/tuples-test.log"
+
       # Python applications (contrib/streamsx.topology): build the toolkit
       # into the install tree, compile samples/pipeline.py into a bundle and
       # run it standalone, checking what its sink prints.
@@ -285,6 +294,10 @@ jobs:
             grep -h -E '^(=== |FAIL|[a-z]+ run [0-9]+:)' "$LOG_DIR/threading-test.log" 2> /dev/null \
               || echo "not run"
             echo
+            echo "### Tuple types"
+            grep -h -E '^(=== |FAIL|(typed|facade): )' "$LOG_DIR/tuples-test.log" 2> /dev/null \
+              || echo "not run"
+            echo
             echo "### Python application (standalone)"
             grep -h -E '^(=== PASS|FAIL)' "$LOG_DIR/python-test.log" 2> /dev/null \
               || echo "not run"
@@ -306,6 +319,8 @@ jobs:
             build/python/standalone/*.txt
             build/messageset/index.log
             build/threading-test/*.log
+            build/tuples-test/*.log
+            build/tuples-test/*.diff
             build/targets/*/surefire-reports/
             build/objects/Testing/Temporary/
             build/objects/CMakeFiles/CMakeOutput.log

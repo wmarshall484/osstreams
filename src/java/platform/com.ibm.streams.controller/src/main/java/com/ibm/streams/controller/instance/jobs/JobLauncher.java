@@ -1005,32 +1005,73 @@ public class JobLauncher {
   }
 
   /*
-   * The build IDs of the bundles the job's PEs run: those of the AADLs of the config maps of its
-   * generation and of the one before. Empty if it has none.
+   * The build IDs of the bundles the job's PEs run, from the AADLs of the config maps of its
+   * generation and of the one before, and whether one of those AADLs has none (then nothing can
+   * vouch for the bundle of its PE).
    */
-  Set<String> runningBuildIds(Job job) {
+  static final class RunningBuilds {
+    private final Set<String> ids;
+    private final boolean unknown;
+
+    RunningBuilds(Set<String> ids, boolean unknown) {
+      this.ids = ids;
+      this.unknown = unknown;
+    }
+
+    Set<String> ids() {
+      return ids;
+    }
+
+    boolean unknown() {
+      return unknown;
+    }
+
+    /* The job has no AADL: no PE runs a bundle yet. */
+    boolean none() {
+      return ids.isEmpty() && !unknown;
+    }
+  }
+
+  RunningBuilds runningBuilds(Job job) {
     var maps = new ArrayList<>(cmStore.getConfigMapsForJob(job));
     maps.addAll(cmStore.getConfigMapsWithJobAndPreviousGenerationId(job));
-    return maps.stream()
-        .map(ConfigMapUtils::getAadl)
-        .filter(Objects::nonNull)
-        .map(JobLauncher::aadlBuildId)
-        .flatMap(Optional::stream)
-        .collect(Collectors.toCollection(TreeSet::new));
+    var ids = new TreeSet<String>();
+    var unknown = false;
+    for (var map : maps) {
+      var aadl = ConfigMapUtils.getAadl(map);
+      if (aadl == null) {
+        continue;
+      }
+      var id = aadlBuildId(aadl);
+      if (id.isPresent()) {
+        ids.add(id.get());
+      } else {
+        unknown = true;
+      }
+    }
+    return new RunningBuilds(ids, unknown);
   }
 
   /*
-   * Why a bundle of that build ID is not the one the job's PEs run, if it is not.
+   * Why a bundle of that build ID is not known to be the one the job's PEs run, if it is not. A
+   * job without AADLs runs nothing yet, so any bundle will do; a job whose AADLs carry no build ID
+   * gives no evidence.
    */
-  private static Optional<String> buildMismatch(Set<String> running, Optional<String> buildId) {
-    if (running.isEmpty() || (buildId.isPresent() && running.equals(Set.of(buildId.get())))) {
+  static Optional<String> buildMismatch(RunningBuilds running, Optional<String> buildId) {
+    if (running.none()) {
+      return Optional.empty();
+    }
+    if (running.unknown()) {
+      return Optional.of("cannot be checked: an AADL of the job's PEs has no build ID");
+    }
+    if (buildId.isPresent() && running.ids().equals(Set.of(buildId.get()))) {
       return Optional.empty();
     }
     return Optional.of(
         "is build "
             + buildId.orElse("(unknown)")
             + ", the job's PEs run build "
-            + String.join(", ", running));
+            + String.join(", ", running.ids()));
   }
 
   /*
@@ -1038,7 +1079,7 @@ public class JobLauncher {
    * their AADLs.
    */
   private PinResolution.Evidence evidence(Job job) {
-    var running = runningBuildIds(job);
+    var running = runningBuilds(job);
     return content -> buildMismatch(running, ADLUtils.getBuildId(content));
   }
 
@@ -1052,7 +1093,7 @@ public class JobLauncher {
     if (context.getBundlePin().isEmpty() || getBundlePin(job).isPresent()) {
       return;
     }
-    var mismatch = buildMismatch(runningBuildIds(job), Optional.ofNullable(context.getBuildId()));
+    var mismatch = buildMismatch(runningBuilds(job), Optional.ofNullable(context.getBuildId()));
     if (mismatch.isEmpty()) {
       return;
     }
