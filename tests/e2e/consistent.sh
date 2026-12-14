@@ -482,7 +482,8 @@ fi
   done
   grep -qE '^wrong: 401 Bearer realm="streams", error="invalid_token"' <<< "$out" \
     || fail "the consistent region operator's API did not refuse a wrong token"
-  grep -qE '^state: 200 .*"PROCESSING"' <<< "$out" \
+  # The periodic region drains for every checkpoint: a healthy region answers either state.
+  grep -qE '^state: 200 .*"(PROCESSING|DRAINING)"' <<< "$out" \
     || fail "the consistent region operator's API did not answer the state of region $index with the token"
   grep -qE '^trigger: 200 .*periodic' <<< "$out" \
     || fail "the consistent region operator's API did not answer the trigger of region $index"
