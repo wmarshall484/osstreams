@@ -97,10 +97,12 @@ spec:
                   key: token
             {{- if .Values.tls.enabled }}
             # TLS: the certificate and key of the REST API, the CA that the
-            # bundle repository's certificate (the same) chains to, and the
-            # secret that the pods the controller creates mount: the PEs its
-            # ca.crt alone, the consistent region operators tls.crt and
-            # tls.key.
+            # bundle repository's certificate (the same) chains to (the
+            # controller publishes it, and the operators' CA, to the PEs in
+            # the config map streams-tls-ca-bundle), the secret of the
+            # consistent region operators (they mount its tls.crt and
+            # tls.key), and how long a server keeps its certificate when the
+            # secret has one of a new CA.
             - name: STREAMS_TLS_SECRET
               value: {{ include "osstreams.tlsSecretName" . | quote }}
             - name: STREAMS_TLS_CERT_FILE
@@ -109,6 +111,14 @@ spec:
               value: /etc/streams/tls/tls.key
             - name: STREAMS_TLS_CA_FILE
               value: /etc/streams/tls/ca.crt
+            - name: STREAMS_TLS_OPERATOR_SECRET
+              value: {{ include "osstreams.tlsOperatorSecretName" . | quote }}
+            {{- if ne (include "osstreams.tlsOperatorSecretName" .) (include "osstreams.tlsSecretName" .) }}
+            - name: STREAMS_TLS_OPERATOR_CA_FILE
+              value: /etc/streams/tls-operators/ca.crt
+            {{- end }}
+            - name: STREAMS_TLS_CA_SWITCH_DELAY
+              value: {{ .Values.tls.caSwitchDelaySeconds | quote }}
             {{- end }}
             # The consistent region operators' service account, and the
             # secrets that no job may name (its PEs would mount them, or the
@@ -203,6 +213,11 @@ spec:
             - name: tls
               mountPath: /etc/streams/tls
               readOnly: true
+            {{- if ne (include "osstreams.tlsOperatorSecretName" .) (include "osstreams.tlsSecretName" .) }}
+            - name: tls-operators-ca
+              mountPath: /etc/streams/tls-operators
+              readOnly: true
+            {{- end }}
             {{- end }}
         # The bundle repository; see `repository` in values.yaml.
         - name: repository
@@ -313,6 +328,16 @@ spec:
         {{- end }}
         {{- end }}
         {{- if .Values.tls.enabled }}
+        {{- if ne (include "osstreams.tlsOperatorSecretName" .) (include "osstreams.tlsSecretName" .) }}
+        # The CA of the operators' certificate (its ca.crt alone): the
+        # controller publishes it to the PEs with its own.
+        - name: tls-operators-ca
+          secret:
+            secretName: {{ include "osstreams.tlsOperatorSecretName" . }}
+            items:
+              - key: ca.crt
+                path: ca.crt
+        {{- end }}
         # The server certificate, its key and the CA's certificate, readable
         # by the pod's group only. Never the CA's key: these items only.
         - name: tls
