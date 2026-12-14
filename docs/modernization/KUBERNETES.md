@@ -738,7 +738,8 @@ job is pinned only with positive evidence that the bundle is the one its PEs
 run: the bundle's build ID (the `buildId` of its `bundleInfo.xml`, the
 SHA-224 of its `bundle.tar`, which changes with any change of the
 application's code, and which every AADL carries) must be the build ID of
-the AADLs of the job's config maps. A controller that finds such a job
+every AADL of the job's config maps (an AADL without a build ID gives no
+evidence, so such a job is not pinned). A controller that finds such a job
 running when it starts tries, before it launches any of its PEs again:
 
 1. the bundle that the repository holds under the job's bundle name, if the
