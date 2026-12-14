@@ -32,9 +32,13 @@
 #         PE pods deleted mid-stream, a controller restart and an operator
 #         restart; the regions reset and the sinks miss no tuple; a PE that
 #         cannot start is launched again with a backoff), and TLS
-#         (tests/e2e/tls.sh: a release without TLS upgraded to TLS, its job
-#         submitted again; the certificate renewed by an upgrade and served
-#         without a restart). The bundle repository and the REST APIs must
+#         (tests/e2e/tls.sh: a job with consistent regions runs on through
+#         the upgrade of a release without TLS to TLS, the renewal of the
+#         certificates, a rotation of the CA and TLS turned off again: its
+#         PEs and operator launched again by the controller when TLS
+#         changes, never submitted again; served without a restart and
+#         trusted throughout when the certificates or the CA change). The
+#         bundle repository and the REST APIs must
 #         refuse clients without their password and token, plain HTTP and
 #         plain Redis, and clients that trust another CA or dial a name
 #         outside the certificate; the PEs, which use both, must not be
@@ -345,15 +349,15 @@ jobs:
           ARTIFACTS: build/e2e/consistent
         run: tests/e2e/consistent.sh
 
-      - name: End-to-end test, TLS upgrade and renewal
+      - name: End-to-end test, TLS upgrades, renewal and CA rotation
         if: ${{ !cancelled() && steps.e2e-current.conclusion != 'skipped' }}
-        timeout-minutes: 30
+        timeout-minutes: 60
         env:
           KIND_NODE_IMAGE: ${{ env.NODE_IMAGE_CURRENT }}
           CLUSTER: e2e-tls
           ARTIFACTS: build/e2e/tls
-          # The bundle the first run compiled.
-          SAB: build/e2e/app/output/e2e.Main.sab
+          # The bundle that the consistent region test compiled.
+          SAB: build/e2e/consistent-app/output/e2e.consistent.Main.sab
         run: |
           [ -f "$SAB" ] || unset SAB
           tests/e2e/tls.sh
