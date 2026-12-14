@@ -295,6 +295,7 @@ RUN apt-get update \
         libpam0g-dev \
         libprotobuf-dev \
         librocksdb-dev \
+        libmimalloc2.0 \
         libssl-dev \
         libtecla-dev \
         libxerces-c-dev \
@@ -323,6 +324,7 @@ RUN apt-get update \
         less \
         procps \
         python3 \
+        redis-server \
         rsync \
         unzip \
         xz-utils \
