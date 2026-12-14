@@ -257,7 +257,8 @@ for path in paths:
     i = redis.index("--port")
     assert redis[i + 1] == "0", path + ": Redis has a plain port"
     assert redis[redis.index("--tls-port") + 1] == "6379", path
-    assert probe[:4] == ["redis-cli", "--tls", "--cacert", "/etc/streams/tls/ca.crt"], path
+    # Ready whatever the CA of the certificate (a rotation): over loopback.
+    assert probe == ["redis-cli", "--tls", "--insecure", "-h", "127.0.0.1", "ping"], path
     # No volume of any pod refers to the CA's secret.
     assert all(
         v.get("secret", {}).get("secretName") != "osstreams-tls-ca" for v in volumes.values()
