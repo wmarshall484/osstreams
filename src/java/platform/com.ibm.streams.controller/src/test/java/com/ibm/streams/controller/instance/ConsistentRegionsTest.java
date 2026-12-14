@@ -218,6 +218,8 @@ public class ConsistentRegionsTest {
           List.of("tls.crt", "tls.key"),
           volume.getSecret().getItems().stream().map(i -> i.getKey()).collect(Collectors.toList()));
       assertEquals(Long.valueOf(2015), pod.getSecurityContext().getFsGroup());
+      /* Its own service account: no secrets. */
+      assertEquals(MockEnvironment.OPERATOR_SERVICE_ACCOUNT, pod.getServiceAccountName());
       var container = pod.getContainers().get(0);
       assertEquals(1, container.getVolumeMounts().size());
       assertEquals("/etc/streams/tls", container.getVolumeMounts().get(0).getMountPath());
