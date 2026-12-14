@@ -33,5 +33,5 @@ add_dependencies(k8s schema_xsd streams_messages)
 target_compile_features(k8s PRIVATE cxx_range_for)
 
 install(
-  PROGRAMS streams-k8s-bootstrap
+  PROGRAMS streams-k8s-bootstrap streams-k8s-bundle-pull
   DESTINATION system/impl/bin)

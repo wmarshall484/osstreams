@@ -43,6 +43,10 @@ declare -A VALUE_SETS=(
          --set controller.dataHostPath=/var/lib/streams/data
          --set controller.insecureRegistries[0]=kind-registry:5000
          --set controller.insecureRegistries[1]=localhost:5001
+         --set controller.registryCA.configMap=registry-ca
+         --set controller.registryProxy.httpsProxy=http://proxy.example.com:3128
+         --set controller.registryProxy.noProxy=.cluster.local
+         --set processingElements.pullBundles=false
          --set imagePullSecrets[0]=registry
          --set processingElements.image.tag=7.x86_64.debug"
   [external]="--set serviceAccount.create=false

@@ -20,6 +20,15 @@ public interface ICustomResourceEvents {
 
   String JOB_SUBMISSION_SUCCESS = "SubmissionSucceeded";
   String JOB_SUBMISSION_FAILURE = "SubmissionFailed";
+  /*
+   * The bundle of a job from a registry that has no pin (an earlier controller submitted it): the
+   * registry cannot be asked yet (tried again), or there is no evidence that what it would be pinned
+   * to is the bundle its PEs run (final; the job runs on unpinned). A pin annotation that does not
+   * belong to the job's spec.bundle is ignored.
+   */
+  String BUNDLE_PIN_FAILURE = "BundlePinFailed";
+  String BUNDLE_NOT_PINNED = "BundleNotPinned";
+  String BUNDLE_PIN_IGNORED = "BundlePinIgnored";
 
   /*
    * A PE whose launches fail waits to be launched again (as the kubelet's BackOff of a container).

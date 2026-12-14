@@ -16,20 +16,28 @@
 
 package com.ibm.streams.controller.bundle;
 
+import com.ibm.streams.controller.bundle.oci.BundlePin;
+import java.util.Optional;
 import lombok.Getter;
 
 public class Bundle {
 
   @Getter private final String name;
   @Getter private final byte[] content;
+  /* For a bundle from an OCI registry: what pins it (the digests of its manifest and of itself). */
+  @Getter private final Optional<BundlePin> pin;
 
   Bundle(String name) {
-    this.name = name;
-    this.content = null;
+    this(name, null, null);
   }
 
   Bundle(String name, byte[] content) {
+    this(name, content, null);
+  }
+
+  Bundle(String name, byte[] content, BundlePin pin) {
     this.name = name;
     this.content = content;
+    this.pin = Optional.ofNullable(pin);
   }
 }
