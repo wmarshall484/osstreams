@@ -1,0 +1,66 @@
+#!/bin/sh
+# SPDX-License-Identifier: Apache-2.0
+#
+# streams-allocator [DEFAULT]: the heap allocator of a processing element.
+#
+# Prints the shared library that the launchers of processing elements put
+# first in LD_PRELOAD for the allocator that STREAMS_ALLOCATOR names, or
+# nothing for the C library's own malloc:
+#
+#   mimalloc  mimalloc (libmimalloc.so.2; Ubuntu's libmimalloc2.0)
+#   glibc     the C library's malloc
+#   unset     DEFAULT if given (a launcher passes glibc under valgrind),
+#   or empty  else mimalloc where it is installed and glibc where it is not
+#
+# Exits with 1, and says why on standard error, when STREAMS_ALLOCATOR (or
+# DEFAULT) names an allocator that cannot be used: an unknown one, mimalloc
+# where it is not installed, or mimalloc with this runtime, which was built
+# with sanitizers (SANITIZE=@SANITIZE@): their run-time library replaces
+# malloc, and only glibc is allowed.
+#
+# The launchers: streams-k8s-bootstrap (Kubernetes) and the standalone
+# launcher (BundleLoaderImpl). See docs/modernization/BUILDING.md.
+
+sanitize="@SANITIZE@"
+requested="${STREAMS_ALLOCATOR:-}"
+allocator="${requested:-${1:-}}"
+
+die() {
+    echo "streams-allocator: $*" >&2
+    exit 1
+}
+
+# The path at which the dynamic loader finds libmimalloc.so.2, or nothing.
+mimalloc() {
+    for t in /bin/true /usr/bin/true; do
+        if [ -x "$t" ]; then
+            LD_PRELOAD=libmimalloc.so.2 LD_TRACE_LOADED_OBJECTS=1 "$t" 2>/dev/null \
+                | awk '$1 == "libmimalloc.so.2" && $2 == "=>" { print $3; exit }'
+            return
+        fi
+    done
+}
+
+if [ -z "$allocator" ]; then
+    if [ -z "$sanitize" ] && [ -n "$(mimalloc)" ]; then
+        allocator=mimalloc
+    else
+        allocator=glibc
+    fi
+fi
+
+case "$allocator" in
+    glibc)
+        ;;
+    mimalloc)
+        [ -z "$sanitize" ] \
+            || die "STREAMS_ALLOCATOR=mimalloc: this runtime is built with -fsanitize=$sanitize, whose run-time library replaces malloc; use STREAMS_ALLOCATOR=glibc"
+        lib=$(mimalloc)
+        [ -n "$lib" ] \
+            || die "STREAMS_ALLOCATOR=mimalloc: libmimalloc.so.2 is not installed (Debian and Ubuntu: libmimalloc2.0); use STREAMS_ALLOCATOR=glibc"
+        echo "$lib"
+        ;;
+    *)
+        die "STREAMS_ALLOCATOR=$allocator: unknown allocator (mimalloc or glibc)"
+        ;;
+esac

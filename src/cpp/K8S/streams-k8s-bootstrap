@@ -98,9 +98,22 @@ tar -C /tmp/assets -xf /tmp/assets/tar/bundle.tar
 
 # Define the valgrind command if requests
 #
+ALLOCATOR_DEFAULT=
 if [ ${STREAMS_PE_USE_VALGRIND} = "true" ]
 then
     CMD_WRAPPER="/usr/bin/valgrind --leak-check=full --num-callers=64 --show-leak-kinds=all --track-origins=yes"
+    ALLOCATOR_DEFAULT=glibc
+fi
+
+# The heap allocator of the PE: STREAMS_ALLOCATOR (mimalloc or glibc; the
+# chart's processingElements.allocator), by default mimalloc where the image
+# has it, glibc's under valgrind. streams-allocator names the library to
+# preload, and fails, saying why, for one that cannot be used.
+#
+PRELOAD=$(/usr/local/streams/system/impl/bin/streams-allocator ${ALLOCATOR_DEFAULT})
+if [ -n "${PRELOAD}" ]
+then
+    export LD_PRELOAD="${PRELOAD}${LD_PRELOAD:+:${LD_PRELOAD}}"
 fi
 
 # Run the PE
