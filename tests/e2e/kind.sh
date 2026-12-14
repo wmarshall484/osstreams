@@ -253,11 +253,14 @@ install_chart() {
       "pod-security.kubernetes.io/enforce=$POD_SECURITY" \
       "pod-security.kubernetes.io/warn=$POD_SECURITY"
   fi
+  # shellcheck disable=SC2119
   helm_upgrade
   kn get all
 }
 
-# helm upgrade --install of the release, with the runtime image and CHART_SET.
+# helm upgrade --install of the release, with the runtime image, CHART_SET
+# and the arguments given (tls.sh gives some).
+# shellcheck disable=SC2120
 helm_upgrade() {
   # registry/repository:tag
   local ref=$RUNTIME_IMAGE registry repository tag
@@ -278,7 +281,7 @@ helm_upgrade() {
     --set image.repository="$repository" \
     --set image.tag="$tag" \
     --set controller.logLevel=DEBUG \
-    "${extra[@]}" \
+    "${extra[@]}" "$@" \
     --wait --timeout "${TIMEOUT}s"
 }
 
@@ -655,6 +658,7 @@ check_upgrade_keeps_password() {
     tls_before=$(kn get secret "$tls" -o jsonpath='{.data}' | sha256sum)
   fi
   uid=$(kn get pods -l app.kubernetes.io/component=controller -o jsonpath='{.items[0].metadata.uid}')
+  # shellcheck disable=SC2119
   helm_upgrade
   after=$(repository_password_base64)
   token_after=$(api_token_base64)

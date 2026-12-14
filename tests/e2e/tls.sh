@@ -204,7 +204,12 @@ renewal() {
   [ "$(served_serial 6379)" = "$old" ] || fail "the repository does not serve the certificate of the secret"
   log "4. Marking the certificate $old due, and upgrading"
   kn annotate secret "$RELEASE-tls" --overwrite streams.ibm.com/tls-renew-after=0
-  helm_upgrade
+  # Helm 4 applies on the server: the annotation is kubectl's now.
+  local force=()
+  if grep -q -- --force-conflicts <<< "$("$HELM" upgrade --help 2> /dev/null)"; then
+    force=(--force-conflicts)
+  fi
+  helm_upgrade "${force[@]}"
   new=$(secret_serial)
   [ "$new" != "$old" ] || fail "helm upgrade did not renew a certificate that was due"
   [ "$(kn get secret "$RELEASE-tls" -o jsonpath='{.data.ca\.crt}')" = "$ca_before" ] \
