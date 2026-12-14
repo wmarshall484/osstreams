@@ -371,4 +371,36 @@ public class JobControllerTest {
                 client, ns, java.util.Set.of("app-properties"), "app-properties")
             .isPresent());
   }
+
+  @Test
+  public void helmReleasesAndServiceAccountTokensAreProtected() {
+    var client = mock.getClient();
+    var ns = client.getNamespace();
+    for (var type :
+        List.of("helm.sh/release.v1", "kubernetes.io/service-account-token", "Opaque")) {
+      client
+          .secrets()
+          .resource(
+              new io.fabric8.kubernetes.api.model.SecretBuilder()
+                  .withNewMetadata()
+                  .withName("secret-" + type.toLowerCase().replaceAll("[^a-z0-9]", "-"))
+                  .withNamespace(ns)
+                  .endMetadata()
+                  .withType(type)
+                  .build())
+          .create();
+    }
+    assertTrue(
+        com.ibm.streams.controller.k8s.utils.ProtectedSecrets.refusal(
+                client, ns, java.util.Set.of(), "secret-helm-sh-release-v1")
+            .isPresent());
+    assertTrue(
+        com.ibm.streams.controller.k8s.utils.ProtectedSecrets.refusal(
+                client, ns, java.util.Set.of(), "secret-kubernetes-io-service-account-token")
+            .isPresent());
+    assertTrue(
+        com.ibm.streams.controller.k8s.utils.ProtectedSecrets.refusal(
+                client, ns, java.util.Set.of(), "secret-opaque")
+            .isEmpty());
+  }
 }
