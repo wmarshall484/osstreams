@@ -31,10 +31,15 @@
 #         (tests/e2e/consistent.sh: checkpoints on a persistent volume claim,
 #         PE pods deleted mid-stream, a controller restart and an operator
 #         restart; the regions reset and the sinks miss no tuple; a PE that
-#         cannot start is launched again with a backoff). The bundle
-#         repository and the REST APIs must refuse clients without their
-#         password and token, and the PEs, which use both, must not be
-#         refused. Diagnostics are uploaded when it fails.
+#         cannot start is launched again with a backoff), and TLS
+#         (tests/e2e/tls.sh: a release without TLS upgraded to TLS, its job
+#         submitted again; the certificate renewed by an upgrade and served
+#         without a restart). The bundle repository and the REST APIs must
+#         refuse clients without their password and token, plain HTTP and
+#         plain Redis, and clients that trust another CA or dial a name
+#         outside the certificate; the PEs, which use both, must not be
+#         refused; no private key may leak. Diagnostics are uploaded when it
+#         fails.
 #
 # The builder image is built as in build.yml, with the same GitHub Actions
 # cache scope. Tools are pinned and checked against their sha256.
@@ -339,6 +344,19 @@ jobs:
           CLUSTER: e2e-consistent
           ARTIFACTS: build/e2e/consistent
         run: tests/e2e/consistent.sh
+
+      - name: End-to-end test, TLS upgrade and renewal
+        if: ${{ !cancelled() && steps.e2e-current.conclusion != 'skipped' }}
+        timeout-minutes: 30
+        env:
+          KIND_NODE_IMAGE: ${{ env.NODE_IMAGE_CURRENT }}
+          CLUSTER: e2e-tls
+          ARTIFACTS: build/e2e/tls
+          # The bundle the first run compiled.
+          SAB: build/e2e/app/output/e2e.Main.sab
+        run: |
+          [ -f "$SAB" ] || unset SAB
+          tests/e2e/tls.sh
 
       - name: Upload logs and diagnostics
         if: ${{ !cancelled() }}

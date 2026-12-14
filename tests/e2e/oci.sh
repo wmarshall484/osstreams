@@ -194,9 +194,9 @@ submission_failed() {
     --field-selector "involvedObject.name=$1,reason=SubmissionFailed")"
 }
 
-# redis-cli in the repository container, which has its password.
+# redis-cli in the repository container, which has its password and its CA.
 repository() {
-  kn exec "deployment/$RELEASE" -c repository -- redis-cli "$@"
+  repository_cli "$@"
 }
 
 # check_repository NAME MANIFEST_DIGEST: the controller stored the bundle

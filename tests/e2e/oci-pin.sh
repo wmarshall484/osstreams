@@ -197,7 +197,8 @@ controller_pod() {
 # redis-cli in the repository container of the controller pod that is not
 # being deleted (oci.sh's runs it in any pod of the deployment).
 repository() {
-  kn exec "$(controller_pod)" -c repository -- redis-cli "$@"
+  # shellcheck disable=SC2046
+  kn exec "$(controller_pod)" -c repository -- redis-cli $(repository_tls_args) "$@"
 }
 
 controller_replaced() {

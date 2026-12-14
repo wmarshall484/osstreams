@@ -16,6 +16,12 @@
 # full connectivity, which they report through the API, and the controller
 # must refuse none of their requests. The token too must survive an upgrade
 # and appear in no resource or log.
+# With TLS (the chart's default), the API and the repository refuse plain
+# HTTP and plain Redis; a client that trusts another CA, or dials a name
+# that the certificate does not have, gets nothing; the PE pods mount the
+# CA's certificate and no key; no private key appears in a resource but its
+# secret, in a pod's environment or arguments, or in a log; an upgrade keeps
+# the certificate and the CA.
 #
 # Usage: tests/e2e/kind.sh
 #
@@ -276,12 +282,47 @@ helm_upgrade() {
     --wait --timeout "${TIMEOUT}s"
 }
 
-# The redis-cli of the repository container has the password (REDISCLI_AUTH).
+# The TLS secret of the release, as the controller has it; empty: TLS is off.
+tls_secret() {
+  kn get deployment "$RELEASE" \
+    -o jsonpath='{.spec.template.spec.containers[?(@.name=="controller")].env[?(@.name=="STREAMS_TLS_SECRET")].value}'
+}
+
+# The options of redis-cli in the repository container for its TLS port (it
+# checks the CA, not the name: it dials 127.0.0.1); none without TLS.
+repository_tls_args() {
+  if [ -n "$(tls_secret)" ]; then
+    echo "--tls --cacert /etc/streams/tls/ca.crt"
+  fi
+}
+
+# redis-cli in the repository container, which has the password (REDISCLI_AUTH)
+# and the CA: repository_cli [-i] ARGS... (-i: the standard input goes to it).
+repository_cli() {
+  local stdin=()
+  if [ "${1:-}" = -i ]; then
+    stdin=(-i)
+    shift
+  fi
+  # shellcheck disable=SC2046
+  kn exec "${stdin[@]}" "deployment/$RELEASE" -c repository -- redis-cli $(repository_tls_args) "$@"
+}
+
+# The CA's certificate of the release's TLS secret, in a file of this host
+# (a certificate: public); prints its name.
+tls_ca_file() {
+  local file=$ARTIFACTS/tls-ca.crt
+  mkdir -p "$ARTIFACTS"
+  kn get secret "$(tls_secret)" -o jsonpath='{.data.ca\.crt}' | base64 -d > "$file"
+  [ -s "$file" ] || fail "no ca.crt in the TLS secret $(tls_secret)"
+  echo "$file"
+}
+
 upload_bundle() {
   log "Uploading $(basename "$SAB") ($(stat -c %s "$SAB") bytes) to the bundle repository as $SAB_NAME"
-  kn exec -i "deployment/$RELEASE" -c repository -- redis-cli -x HSET apps "$SAB_NAME" < "$SAB"
+  repository_cli -i -x HSET apps "$SAB_NAME" < "$SAB"
   local stored
-  stored=$(kn exec "deployment/$RELEASE" -c repository -- redis-cli HSTRLEN apps "$SAB_NAME")
+  stored=$(repository_cli HSTRLEN apps "$SAB_NAME")
   [ "$stored" = "$(stat -c %s "$SAB")" ] || fail "repository holds $stored bytes of $SAB_NAME"
 }
 
@@ -319,8 +360,10 @@ api_authorization() {
 }
 
 # A request to the REST API from this host, as a user makes it: through
-# kubectl port-forward to the service streams-api, with curl. Prints the HTTP
-# status, and the body to $API_BODY if set.
+# kubectl port-forward to the service streams-api, with curl; with TLS, curl
+# trusts the CA of the release's secret and dials the service's name (which
+# --resolve sends to the forwarded port). Prints the HTTP status, and the
+# body to $API_BODY if set.
 #   api_request AUTH METHOD PATH [JSON BODY]   (AUTH: token, wrong or none)
 api_request() {
   local auth=$1 method=$2 path=$3 body=${4:-} out pid port status _
@@ -344,7 +387,13 @@ api_request() {
   if [ -n "$body" ]; then
     args+=(-H 'Content-Type: application/json' --data "$body")
   fi
-  status=$(api_authorization "$auth" | curl "${args[@]}" "http://127.0.0.1:$port$path") || true
+  local url=http://127.0.0.1:$port$path
+  if [ -n "$(tls_secret)" ]; then
+    local name=streams-api.$NAMESPACE
+    args+=(--cacert "$(tls_ca_file)" --resolve "$name:$port:127.0.0.1")
+    url=https://$name:$port$path
+  fi
+  status=$(api_authorization "$auth" | curl "${args[@]}" "$url") || true
   kill "$pid" 2> /dev/null || true
   wait "$pid" 2> /dev/null || true
   rm -f "$out"
@@ -358,94 +407,100 @@ pod_completed() {
   esac
 }
 
-# A pod of the namespace without the password (redis-cli without
-# REDISCLI_AUTH sends no AUTH) must be refused every command, and must not
-# have stored anything.
-check_repository_auth() {
-  local pod=e2e-repository-noauth host=streams-api.$NAMESPACE out refused
-  log "Checking that the bundle repository refuses a client without the password"
-  kn delete pod "$pod" --ignore-not-found --wait=true > /dev/null
-  kn apply -f - << YAML
-apiVersion: v1
-kind: Pod
-metadata:
-  name: $pod
-spec:
-  restartPolicy: Never
-  automountServiceAccountToken: false
-  securityContext:
-    runAsNonRoot: true
-    runAsUser: 2098
-    runAsGroup: 2015
-    seccompProfile:
-      type: RuntimeDefault
-  containers:
-    - name: redis-cli
-      image: $RUNTIME_IMAGE
-      imagePullPolicy: IfNotPresent
-      command:
-        - sh
-        - -c
-        - |
-          echo "PING: \$(redis-cli -h $host PING 2>&1)"
-          echo "HGET: \$(redis-cli -h $host HGET apps $SAB_NAME 2>&1 | head -c 100)"
-          echo "HSET: \$(redis-cli -h $host HSET apps e2e-intruder.sab x 2>&1)"
-      securityContext:
-        allowPrivilegeEscalation: false
-        capabilities:
-          drop: ["ALL"]
-YAML
-  wait_for "pod $pod to complete" "$TIMEOUT" pod_completed "$pod"
-  out=$(kn logs "$pod")
-  echo "$out"
-  kn delete pod "$pod" --wait=false > /dev/null
-  refused=$(grep -c ': NOAUTH Authentication required' <<< "$out" || true)
-  [ "$refused" -eq 3 ] || fail "the bundle repository answered a client without the password"
-  [ "$(kn exec "deployment/$RELEASE" -c repository -- redis-cli HEXISTS apps e2e-intruder.sab)" = 0 ] \
-    || fail "a client without the password stored a bundle"
-}
-
-# A pod of the namespace, without the token or with a wrong one, must get 401
-# and a Bearer challenge from the REST API, whatever the path; with the token
-# (from the secret, as the PEs get it), 200. Plain bash: the runtime image has
-# no HTTP client.
-check_api_auth() {
-  local pod=e2e-api-auth host=streams-api.$NAMESPACE out script line
-  log "Checking that the REST API refuses a client without the token"
-  # shellcheck disable=SC2016
-  script='
+# The bash function req of the client pods (client_pod): req LABEL METHOD
+# PATH AUTH [BODY] sends a request to $HOST:$PORT and prints "LABEL: <status>
+# <challenge>| <body>". With $CA (a CA file: TLS is on), HTTPS with openssl:
+# the certificate must chain to $CA and name $NAME (default $HOST), or it
+# prints "LABEL: tls-refused <why>" and sends nothing; PLAIN=1 sends plain
+# HTTP anyway. Without an HTTP answer the status is empty. (The runtime image
+# has openssl, and no HTTP client.)
+# shellcheck disable=SC2016
+REQ_SCRIPT='
 req() {
-  local label=$1 method=$2 path=$3 auth=$4 body=4 status="" challenge="" line
-  if ! exec 3<> "/dev/tcp/$HOST/10000"; then
-    echo "$label: unreachable"
-    return
-  fi
+  local label=$1 method=$2 path=$3 auth=$4 body=${5:-} proto="" status="" challenge="" line content=""
   {
-    printf "%s %s HTTP/1.1\r\nHost: %s\r\nConnection: close\r\n" "$method" "$path" "$HOST"
+    printf "%s %s HTTP/1.0\r\nHost: %s\r\nConnection: close\r\n" "$method" "$path" "$HOST"
     if [ -n "$auth" ]; then printf "Authorization: %s\r\n" "$auth"; fi
     printf "Content-Type: application/json\r\nContent-Length: %s\r\n\r\n%s" "${#body}" "$body"
-  } >&3
-  IFS=" " read -r -t 30 _ status _ <&3
-  while IFS= read -r -t 30 line <&3; do
-    line=${line%$'"'"'\r'"'"'}
-    [ -z "$line" ] && break
-    case ${line,,} in
-      www-authenticate:*) challenge=${line#*: } ;;
-    esac
-  done
-  exec 3<&-
-  echo "$label: $status $challenge"
+  } > /tmp/request
+  : > /tmp/response
+  if [ -n "${CA:-}" ] && [ -z "${PLAIN:-}" ]; then
+    if ! timeout 30 openssl s_client -quiet -connect "$HOST:${PORT:-10000}" \
+        -servername "${NAME:-$HOST}" -verify_hostname "${NAME:-$HOST}" \
+        -verify_return_error -CAfile "$CA" < /tmp/request > /tmp/response 2> /tmp/tls \
+        && [ ! -s /tmp/response ]; then
+      echo "$label: tls-refused $(grep -m 1 -iE "verify error|error" /tmp/tls)"
+      return
+    fi
+  else
+    if ! exec 3<> "/dev/tcp/$HOST/${PORT:-10000}"; then
+      echo "$label: unreachable"
+      return
+    fi
+    cat /tmp/request >&3
+    timeout 30 cat <&3 > /tmp/response 2> /dev/null || true
+    exec 3<&-
+  fi
+  {
+    IFS=" " read -r proto status _
+    while IFS= read -r line; do
+      line=$(printf "%s" "$line" | tr -d "\r")
+      [ -z "$line" ] && break
+      case ${line,,} in
+        www-authenticate:*) challenge=${line#*: } ;;
+      esac
+    done
+    content=$(tr "\r\n" "  " | head -c 500)
+  } < /tmp/response
+  case $proto in
+    HTTP/*) ;;
+    *) status="" challenge="" content="" ;;
+  esac
+  echo "$label: $status $challenge| $content"
 }
-req none GET /api/state ""
-req unknown-path GET /api/no/such/path ""
-req width PUT /api/state/job/e2e/pr/none/width ""
-req pe GET /api/subscriptions/job/e2e-intruder/pe/0 ""
-req wrong GET /api/state "Bearer wrong-token"
-req basic GET /api/state "Basic dXNlcjpwYXNzd29yZA=="
-req token GET /api/state "Bearer $TOKEN"
 '
+
+# Runs a bash SCRIPT in a pod of the namespace that runs as the PEs do (the
+# runtime image, uid 2098, the restricted profile), and prints its output.
+# The pod has the token of the API in TOKEN; with TLS, the CA's certificate
+# alone (ca.crt of the TLS secret, as the PE pods mount it) in the file $CA,
+# and another CA's, of a key made there, in /tmp/other-ca.crt; plus the
+# variables given (NAME=VALUE).
+#   client_pod POD SCRIPT [NAME=VALUE...]
+client_pod() {
+  local pod=$1 script=$2 tls env="" mounts="" volumes="" kv setup=""
+  shift 2
+  tls=$(tls_secret)
+  for kv in "$@"; do
+    env+="
+        - name: ${kv%%=*}
+          value: \"${kv#*=}\""
+  done
+  if [ -n "$tls" ]; then
+    env+="
+        - name: CA
+          value: /etc/streams/tls-ca/ca.crt"
+    mounts="
+      volumeMounts:
+        - name: tls-ca
+          mountPath: /etc/streams/tls-ca
+          readOnly: true"
+    volumes="
+  volumes:
+    - name: tls-ca
+      secret:
+        secretName: $tls
+        items:
+          - key: ca.crt
+            path: ca.crt"
+    setup='openssl req -x509 -newkey rsa:2048 -nodes -keyout /tmp/other-ca.key -out /tmp/other-ca.crt -subj /CN=other -days 1 > /dev/null 2>&1; rm -f /tmp/other-ca.key'
+  fi
+  local body="$setup
+$REQ_SCRIPT
+$script"
+  body="          ${body//$'\n'/$'\n'          }"
   kn delete pod "$pod" --ignore-not-found --wait=true > /dev/null
-  kn apply -f - << YAML
+  kn apply -f - > /dev/null << YAML
 apiVersion: v1
 kind: Pod
 metadata:
@@ -467,49 +522,151 @@ spec:
         - bash
         - -c
         - |
-$(sed 's/^/          /' <<< "$script")
+$body
       env:
-        - name: HOST
-          value: $host
         - name: TOKEN
           valueFrom:
             secretKeyRef:
               name: $(api_secret)
-              key: token
+              key: token$env
       securityContext:
         allowPrivilegeEscalation: false
         capabilities:
-          drop: ["ALL"]
+          drop: ["ALL"]$mounts$volumes
 YAML
   wait_for "pod $pod to complete" "$TIMEOUT" pod_completed "$pod"
-  out=$(kn logs "$pod")
-  echo "$out"
+  kn logs "$pod"
   kn delete pod "$pod" --wait=false > /dev/null
+}
+
+# The ClusterIP of the service streams-api: a name that no certificate has.
+api_service_ip() {
+  kn get service streams-api -o jsonpath='{.spec.clusterIP}'
+}
+
+# A pod of the namespace without the password (redis-cli without
+# REDISCLI_AUTH sends no AUTH) must be refused every command, and must not
+# have stored anything. With TLS: plain Redis gets no answer; redis-cli with
+# another CA, and the PEs' client (streams-k8s-bundle-fetch) with another CA
+# or for a name that the certificate does not have (the service's address),
+# are refused before they send a command; with the CA and the name, the
+# PEs' client gets to the password check (NOAUTH: it has none here).
+check_repository_auth() {
+  local host=streams-api.$NAMESPACE out refused script tls
+  tls=$(tls_secret)
+  log "Checking that the bundle repository refuses a client without the password${tls:+, plain Redis and untrusted TLS}"
+  # shellcheck disable=SC2016
+  script='
+r() {
+  local label=$1
+  shift
+  echo "$label: $("$@" 2>&1 | tail -n 1 | head -c 300)"
+}
+FETCH=/usr/local/streams/system/impl/bin/streams-k8s-bundle-fetch
+if [ -n "${CA:-}" ]; then
+  TLS="--tls --cacert $CA"
+fi
+r PING redis-cli $TLS -h "$HOST" PING
+r HGET redis-cli $TLS -h "$HOST" HGET apps "$SAB_NAME"
+r HSET redis-cli $TLS -h "$HOST" HSET apps e2e-intruder.sab x
+if [ -n "${CA:-}" ]; then
+  r plain redis-cli -h "$HOST" PING
+  r plain-hset redis-cli -h "$HOST" HSET apps e2e-intruder.sab x
+  r wrong-ca redis-cli --tls --cacert /tmp/other-ca.crt -h "$HOST" PING
+  r fetch-wrong-ca env STREAMS_TLS_CA_FILE=/tmp/other-ca.crt $FETCH --host "$HOST" --name "$SAB_NAME" --output /tmp/b
+  r fetch-wrong-name env STREAMS_TLS_CA_FILE="$CA" $FETCH --host "$HOST_IP" --name "$SAB_NAME" --output /tmp/b
+  r fetch env STREAMS_TLS_CA_FILE="$CA" $FETCH --host "$HOST" --name "$SAB_NAME" --output /tmp/b
+fi
+'
+  out=$(client_pod e2e-repository-noauth "$script" "HOST=$host" "HOST_IP=$(api_service_ip)" "SAB_NAME=$SAB_NAME")
+  echo "$out"
+  refused=$(grep -cE '^(PING|HGET|HSET): NOAUTH Authentication required' <<< "$out" || true)
+  [ "$refused" -eq 3 ] || fail "the bundle repository answered a client without the password"
+  if [ -n "$tls" ]; then
+    grep -qE '^plain(-hset)?: .*(NOAUTH|PONG|integer)|^plain(-hset)?: [0-9]' <<< "$out" \
+      && fail "the bundle repository answered plain Redis"
+    [ "$(grep -cE '^plain(-hset)?: .+' <<< "$out")" -eq 2 ] || fail "plain Redis did not fail"
+    grep -qE '^wrong-ca: .*(certificate verify failed|Could not negotiate)' <<< "$out" \
+      || fail "redis-cli trusted the repository with another CA"
+    grep -qE '^fetch-wrong-ca: .*fails TLS \(.*PKIX' <<< "$out" \
+      || fail "the PEs' client trusted the repository with another CA"
+    grep -qE "^fetch-wrong-name: .*fails TLS \\(.*$(api_service_ip)" <<< "$out" \
+      || fail "the PEs' client accepted a certificate without the name it dialed"
+    grep -qE '^fetch: .*NOAUTH' <<< "$out" \
+      || fail "the PEs' client did not reach the repository over TLS with the CA and the name"
+  fi
+  [ "$(repository_cli HEXISTS apps e2e-intruder.sab)" = 0 ] \
+    || fail "a client without the password stored a bundle"
+}
+
+# A pod of the namespace, without the token or with a wrong one, must get 401
+# and a Bearer challenge from the REST API, whatever the path; with the token
+# (from the secret, as the PEs get it), 200. With TLS: plain HTTP gets no
+# HTTP answer; a client that trusts another CA, or checks a name that the
+# certificate does not have, refuses the server and sends nothing.
+check_api_auth() {
+  local host=streams-api.$NAMESPACE out line tls
+  tls=$(tls_secret)
+  log "Checking that the REST API refuses a client without the token${tls:+, plain HTTP and untrusted TLS}"
+  # shellcheck disable=SC2016
+  out=$(client_pod e2e-api-auth '
+req none GET /api/state ""
+req unknown-path GET /api/no/such/path ""
+req width PUT /api/state/job/e2e/pr/none/width ""
+req pe GET /api/subscriptions/job/e2e-intruder/pe/0 ""
+req wrong GET /api/state "Bearer wrong-token"
+req basic GET /api/state "Basic dXNlcjpwYXNzd29yZA=="
+req token GET /api/state "Bearer $TOKEN"
+if [ -n "${CA:-}" ]; then
+  PLAIN=1 req plain GET /api/state "Bearer wrong-token"
+  CA=/tmp/other-ca.crt req wrong-ca GET /api/state "Bearer wrong-token"
+  NAME=streams-api.wrong.svc req wrong-name GET /api/state "Bearer wrong-token"
+  HOST=$HOST_IP req address GET /api/state "Bearer wrong-token"
+  NAME=streams-api.$NS.svc req svc GET /api/state "Bearer $TOKEN"
+fi
+' "HOST=$host" "HOST_IP=$(api_service_ip)" "NS=$NAMESPACE")
+  echo "$out"
   for line in none unknown-path width pe basic; do
-    grep -qE "^$line: 401 Bearer realm=\"streams\"\$" <<< "$out" \
+    grep -qE "^$line: 401 Bearer realm=\"streams\"\\|" <<< "$out" \
       || fail "the REST API did not refuse a request without the token ($line)"
   done
-  grep -qE '^wrong: 401 Bearer realm="streams", error="invalid_token"$' <<< "$out" \
+  grep -qE '^wrong: 401 Bearer realm="streams", error="invalid_token"\|' <<< "$out" \
     || fail "the REST API did not refuse a wrong token"
-  grep -qE '^token: 200 *$' <<< "$out" || fail "the REST API refused its token"
+  grep -qE '^token: 200 \|' <<< "$out" || fail "the REST API refused its token"
+  if [ -n "$tls" ]; then
+    grep -qE '^plain:  \| *$' <<< "$out" || fail "the REST API answered plain HTTP"
+    for line in wrong-ca wrong-name address; do
+      grep -qE "^$line: tls-refused .*(verify|error)" <<< "$out" \
+        || fail "a client accepted the REST API's certificate ($line)"
+    done
+    grep -qE '^svc: 200 \|' <<< "$out" || fail "the certificate does not name streams-api.$NAMESPACE.svc"
+  fi
 }
 
 # An upgrade of the release keeps the password and the token, and so the
-# controller pod.
+# controller pod; with TLS, the certificate, its key and the CA too.
 check_upgrade_keeps_password() {
-  local before after token_before token_after uid
-  log "Upgrading the release: the bundle repository's password and the REST API's token must stay"
+  local before after token_before token_after uid tls tls_before="" tls_after=""
+  log "Upgrading the release: the bundle repository's password, the REST API's token and the TLS certificate must stay"
   before=$(repository_password_base64)
   token_before=$(api_token_base64)
+  tls=$(tls_secret)
+  if [ -n "$tls" ]; then
+    tls_before=$(kn get secret "$tls" -o jsonpath='{.data}' | sha256sum)
+  fi
   uid=$(kn get pods -l app.kubernetes.io/component=controller -o jsonpath='{.items[0].metadata.uid}')
   helm_upgrade
   after=$(repository_password_base64)
   token_after=$(api_token_base64)
+  if [ -n "$tls" ]; then
+    tls_after=$(kn get secret "$tls" -o jsonpath='{.data}' | sha256sum)
+  fi
   [ -n "$before" ] && [ "$before" = "$after" ] || fail "helm upgrade changed the bundle repository's password"
   [ -n "$token_before" ] && [ "$token_before" = "$token_after" ] || fail "helm upgrade changed the REST API's token"
+  [ "$tls_before" = "$tls_after" ] || fail "helm upgrade changed the TLS certificate"
   [ "$(kn get pods -l app.kubernetes.io/component=controller -o jsonpath='{.items[0].metadata.uid}')" = "$uid" ] \
     || fail "helm upgrade replaced the controller pod"
-  echo "password in secret $(repository_secret) and token in secret $(api_secret) unchanged, controller pod $uid kept"
+  echo "password in secret $(repository_secret), token in secret $(api_secret)${tls:+ and certificate in secret $tls} unchanged, controller pod $uid kept"
 }
 
 # The PE pods get the password from the repository's secret and the token
@@ -539,6 +696,21 @@ check_password_hidden() {
     -o jsonpath='{range .items[*]}{.spec.containers[0].env[?(@.name=="STREAMS_API_TOKEN")].valueFrom.secretKeyRef.name}{"\n"}{end}' \
     | sort -u)
   [ "$refs" = "$token_secret" ] || fail "the PE pods do not get STREAMS_API_TOKEN from secret $token_secret: $refs"
+  # The TLS keys: lines of their PEM text, and their secrets' base64.
+  local keys=() tls key_secret key_encoded line
+  tls=$(tls_secret)
+  if [ -n "$tls" ]; then
+    check_tls_mounts "$tls"
+    for key_secret in "$tls" "$RELEASE-tls-ca"; do
+      key_encoded=$(kn get secret "$key_secret" -o jsonpath='{.data.tls\.key}' 2> /dev/null || true)
+      [ -n "$key_encoded" ] || continue
+      keys+=(-e "${key_encoded:0:200}")
+      while IFS= read -r line; do
+        keys+=(-e "$line")
+      done < <(base64 -d <<< "$key_encoded" | grep -v -- '-----' | sed -n '1,3p')
+    done
+    [ "${#keys[@]}" -ge 4 ] || fail "no private key in the TLS secret $tls"
+  fi
   found=$({
     kn get deployments,replicasets,pods,services,configmaps,events,streamsjobs,streamspes,streamshostpools,streamsprs,streamsimports,streamsexports,streamscrs,streamscros -o yaml
     for pod in $(kn get pods -o name); do
@@ -546,8 +718,8 @@ check_password_hidden() {
         kn logs "$pod" -c "$c" --tail=-1 2>&1 || true
       done
     done
-  } | grep -cF -e "$password" -e "$encoded" -e "$token" -e "$token_encoded" || true)
-  [ "$found" -eq 0 ] || fail "the bundle repository's password or the REST API's token appears in $found lines of resources or logs"
+  } | grep -cF -e "$password" -e "$encoded" -e "$token" -e "$token_encoded" -e "PRIVATE KEY-----" "${keys[@]}" || true)
+  [ "$found" -eq 0 ] || fail "the bundle repository's password, the REST API's token or a private key appears in $found lines of resources or logs"
   if [ "$PE_BUNDLE_SOURCE" = registry ]; then
     echo "PE pods get no REDISCLI_AUTH (their bundle comes from a registry) and STREAMS_API_TOKEN" \
       "from secret $token_secret; neither the password nor the token is in a resource or log"
@@ -555,6 +727,36 @@ check_password_hidden() {
     echo "PE pods get REDISCLI_AUTH from secret $secret and STREAMS_API_TOKEN from secret $token_secret;" \
       "neither the password nor the token is in a resource or log"
   fi
+  if [ -n "$tls" ]; then
+    echo "no private key (the server's, the CA's) is in a resource but its secret, in an environment, arguments or a log"
+  fi
+}
+
+# Where the TLS secret ($1) goes: the PE pods mount its ca.crt alone, and
+# trust it (STREAMS_TLS_CA_FILE); only the controller pod and the consistent
+# region operators mount its key; no pod mounts the CA's secret (its key).
+check_tls_mounts() {
+  local tls=$1 pod items mounts
+  # shellcheck disable=SC2016
+  while read -r pod items; do
+    [ -n "$pod" ] || continue
+    case $pod in
+      "$RELEASE"-* | *-consistent-region-operator-*) mounts=key ;;
+      *) mounts=ca ;;
+    esac
+    if [ "$mounts" = ca ] && [ "$items" != "ca.crt" ]; then
+      fail "pod $pod mounts $items of the TLS secret $tls, not ca.crt alone"
+    fi
+  done < <(kn get pods -o go-template='{{range .items}}{{$p := .metadata.name}}{{range .spec.volumes}}{{if .secret}}{{if eq .secret.secretName "'"$tls"'"}}{{$p}} {{range .secret.items}}{{.key}},{{end}}{{"\n"}}{{end}}{{end}}{{end}}{{end}}' \
+    | sed 's/,$//; s/,/ /g')
+  grep -qx -- "$RELEASE-tls-ca" \
+    <<< "$(kn get pods -o jsonpath='{range .items[*]}{range .spec.volumes[*]}{.secret.secretName}{"\n"}{end}{end}')" \
+    && fail "a pod mounts the CA's secret $RELEASE-tls-ca"
+  local ca
+  ca=$(kn get pods -l "$PE_SELECTOR" \
+    -o jsonpath='{range .items[*]}{.spec.containers[0].env[?(@.name=="STREAMS_TLS_CA_FILE")].value}{"\n"}{end}' | sort -u)
+  [ "$ca" = /etc/streams/tls-ca/ca.crt ] || fail "the PE pods do not trust the CA of $tls: $ca"
+  echo "PE pods mount ca.crt alone of the TLS secret $tls; no pod mounts the CA's secret"
 }
 
 # Every PE of the job reported full connectivity: through the REST API, with
