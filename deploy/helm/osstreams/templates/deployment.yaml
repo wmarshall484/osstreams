@@ -110,9 +110,14 @@ spec:
             - name: STREAMS_TLS_CA_FILE
               value: /etc/streams/tls/ca.crt
             {{- end }}
-            # The consistent region operators' service account.
+            # The consistent region operators' service account, and the
+            # secrets that no job may name (its PEs would mount them, or the
+            # controller would send them to the job's URL), besides those
+            # above and the chart's labeled ones.
             - name: STREAMS_OPERATOR_SERVICE_ACCOUNT
               value: {{ include "osstreams.operatorServiceAccountName" . | quote }}
+            - name: STREAMS_PROTECTED_SECRETS
+              value: {{ include "osstreams.tlsCASecretName" . | quote }}
             {{- with .Values.controller.checkpointHostPath }}
             - name: STREAMS_CHECKPOINT_PATH
               value: {{ . | quote }}
