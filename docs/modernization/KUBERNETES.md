@@ -557,7 +557,10 @@ not `streams-x-consistentregion-api.<namespace>` (hence the `.svc` the PEs
 add) nor `a.b.<namespace>.svc`. The operators share the certificate rather
 than get one each: one each would need the CA's key in the controller, and
 they run as the controller's service account, which can read the
-namespace's secrets anyway.
+namespace's secrets anyway. The controller logs the certificate when it
+starts (`TLS certificate: ...`), and warns if it lacks
+`streams-api.<namespace>` or the wildcard (a certificate of
+`tls.existingSecret`, say): the PEs would refuse it.
 
 **Who mounts what:**
 

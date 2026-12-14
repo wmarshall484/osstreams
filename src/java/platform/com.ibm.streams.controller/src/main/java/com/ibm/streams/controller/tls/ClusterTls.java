@@ -24,6 +24,7 @@ import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collection;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Optional;
 import java.util.stream.Collectors;
@@ -245,6 +246,44 @@ public final class ClusterTls {
         + (names.isEmpty() ? "" : " " + names)
         + ", valid until "
         + certificate.getNotAfter().toInstant();
+  }
+
+  /**
+   * The host names of the list that the certificate does not have: neither as a DNS name of its
+   * subject alternative names, nor under a wildcard of them (one label, the leftmost: {@code
+   * *.ns.svc} has {@code x.ns.svc}, not {@code ns.svc} or {@code a.b.ns.svc}). Case is ignored.
+   */
+  public static List<String> missingNames(X509Certificate certificate, List<String> hosts) {
+    var names = new ArrayList<String>();
+    try {
+      Collection<List<?>> sans = certificate.getSubjectAlternativeNames();
+      if (sans != null) {
+        for (var san : sans) {
+          if (san.size() == 2 && (Integer) san.get(0) == 2) {
+            names.add(String.valueOf(san.get(1)).toLowerCase(Locale.ROOT));
+          }
+        }
+      }
+    } catch (CertificateParsingException e) {
+      return List.copyOf(hosts);
+    }
+    var missing = new ArrayList<String>();
+    for (var host : hosts) {
+      var h = host.toLowerCase(Locale.ROOT);
+      var dot = h.indexOf('.');
+      var covered =
+          names.stream()
+              .anyMatch(
+                  n ->
+                      n.equals(h)
+                          || (n.startsWith("*.")
+                              && dot > 0
+                              && n.substring(1).equals(h.substring(dot))));
+      if (!covered) {
+        missing.add(host);
+      }
+    }
+    return missing;
   }
 
   /** The time the certificate expires. */
