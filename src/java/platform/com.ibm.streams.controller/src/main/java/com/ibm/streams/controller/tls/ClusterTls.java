@@ -23,10 +23,13 @@ import java.time.Instant;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collection;
+import java.util.Collections;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Optional;
+import java.util.function.Supplier;
 import java.util.stream.Collectors;
 import javax.net.ssl.KeyManager;
 import javax.net.ssl.KeyManagerFactory;
@@ -84,6 +87,28 @@ public final class ClusterTls {
   /** How often the files are read again, at most. */
   public static final Duration RELOAD_INTERVAL = Duration.ofSeconds(10);
 
+  /**
+   * How long a server keeps its certificate when the files have one of another CA (a CA's
+   * rotation), in seconds: the clients learn the new CA in the meantime (the controller publishes
+   * it, see {@link CaBundle}). The default is {@link #CA_SWITCH_DELAY}.
+   */
+  public static final String CA_SWITCH_DELAY_ENV = "STREAMS_TLS_CA_SWITCH_DELAY";
+
+  public static final Duration CA_SWITCH_DELAY = Duration.ofMinutes(5);
+
+  /** The delay of {@link #CA_SWITCH_DELAY_ENV}, or the default. */
+  public static Duration caSwitchDelay(Map<String, String> env) {
+    var value = env.get(CA_SWITCH_DELAY_ENV);
+    if (value == null || value.isBlank()) {
+      return CA_SWITCH_DELAY;
+    }
+    try {
+      return Duration.ofSeconds(Long.parseLong(value.trim()));
+    } catch (NumberFormatException e) {
+      throw new IllegalArgumentException(CA_SWITCH_DELAY_ENV + " must be a number of seconds");
+    }
+  }
+
   private ClusterTls() {}
 
   private static Optional<Path> file(Map<String, String> env, String name) {
@@ -116,7 +141,7 @@ public final class ClusterTls {
       throw new IllegalArgumentException(
           CERT_FILE_ENV + " and " + KEY_FILE_ENV + " go together: set both, or neither");
     }
-    return Optional.of(server(cert.get(), key.get(), RELOAD_INTERVAL));
+    return Optional.of(server(cert.get(), key.get(), RELOAD_INTERVAL, caSwitchDelay(env)));
   }
 
   /**
@@ -130,19 +155,40 @@ public final class ClusterTls {
 
   /** A server's TLS context: the certificate (and chain) and key of the files. */
   public static SSLContext server(Path certificate, Path key, Duration reload) {
+    return server(certificate, key, reload, Duration.ZERO);
+  }
+
+  /**
+   * A server's TLS context: the certificate (and chain) and key of the files. A new certificate of
+   * the same CA (a renewal) is served at once; one of another CA, {@code caSwitchDelay} after the
+   * files changed.
+   */
+  public static SSLContext server(
+      Path certificate, Path key, Duration reload, Duration caSwitchDelay) {
+    try {
+      var context = SSLContext.getInstance("TLS");
+      context.init(
+          new KeyManager[] {serverKeyManager(certificate, key, reload, caSwitchDelay)}, null, null);
+      return context;
+    } catch (GeneralSecurityException e) {
+      throw new IllegalStateException("TLS is not available: " + e.getMessage(), e);
+    }
+  }
+
+  /* The key manager of a server's context: the files, read again as they change. */
+  static X509ExtendedKeyManager serverKeyManager(
+      Path certificate, Path key, Duration reload, Duration caSwitchDelay) {
     var files =
         new TlsFiles<>(
             List.of(certificate, key),
             contents -> keyManager(contents.get(0), contents.get(1)),
             reload.toNanos(),
-            m -> describe(m.getCertificateChain(ALIAS)[0]));
-    try {
-      var context = SSLContext.getInstance("TLS");
-      context.init(new KeyManager[] {new ReloadingKeyManager(files)}, null, null);
-      return context;
-    } catch (GeneralSecurityException e) {
-      throw new IllegalStateException("TLS is not available: " + e.getMessage(), e);
-    }
+            m -> describe(m.getCertificateChain(ALIAS)[0]),
+            (current, next) ->
+                !sameIssuer(
+                    current.getCertificateChain(ALIAS)[0], next.getCertificateChain(ALIAS)[0]),
+            caSwitchDelay.toNanos());
+    return new ReloadingKeyManager(files);
   }
 
   /** A client's TLS context: it trusts the certificates of the file, and those only. */
@@ -158,7 +204,7 @@ public final class ClusterTls {
                     .collect(Collectors.joining("; ")));
     try {
       var context = SSLContext.getInstance("TLS");
-      context.init(null, new TrustManager[] {new ReloadingTrustManager(files)}, null);
+      context.init(null, new TrustManager[] {new ReloadingTrustManager(files::get)}, null);
       return context;
     } catch (GeneralSecurityException e) {
       throw new IllegalStateException("TLS is not available: " + e.getMessage(), e);
@@ -286,6 +332,63 @@ public final class ClusterTls {
     return missing;
   }
 
+  /**
+   * True if the two certificates have the same issuer: the same name and, if they have one, the
+   * same authority key identifier (two CAs of the same name, a rotation, differ there).
+   */
+  public static boolean sameIssuer(X509Certificate a, X509Certificate b) {
+    return a.getIssuerX500Principal().equals(b.getIssuerX500Principal())
+        && Arrays.equals(
+            a.getExtensionValue(AUTHORITY_KEY_IDENTIFIER),
+            b.getExtensionValue(AUTHORITY_KEY_IDENTIFIER));
+  }
+
+  private static final String AUTHORITY_KEY_IDENTIFIER = "2.5.29.35";
+
+  /**
+   * A factory of client sockets that trust any certificate and check no name: for the controller
+   * and the bundle repository of its own pod only, over the pod's loopback interface, which no
+   * other pod reaches (see {@link com.ibm.streams.controller.bundle.RedisBundleRepository}): a
+   * repository that still serves a certificate of a CA that the clients no longer trust is reached
+   * there, and told to read its files again.
+   */
+  public static SSLSocketFactory loopbackSocketFactory() {
+    try {
+      var context = SSLContext.getInstance("TLS");
+      context.init(null, new TrustManager[] {new TrustAll()}, null);
+      var parameters = context.getDefaultSSLParameters();
+      return new VerifyingSocketFactory(context.getSocketFactory(), parameters);
+    } catch (GeneralSecurityException e) {
+      throw new IllegalStateException("TLS is not available: " + e.getMessage(), e);
+    }
+  }
+
+  /* Trusts any certificate: the loopback connections only. */
+  private static final class TrustAll extends X509ExtendedTrustManager {
+    @Override
+    public void checkClientTrusted(X509Certificate[] chain, String authType) {}
+
+    @Override
+    public void checkServerTrusted(X509Certificate[] chain, String authType) {}
+
+    @Override
+    public void checkClientTrusted(X509Certificate[] chain, String authType, Socket socket) {}
+
+    @Override
+    public void checkServerTrusted(X509Certificate[] chain, String authType, Socket socket) {}
+
+    @Override
+    public void checkClientTrusted(X509Certificate[] chain, String authType, SSLEngine engine) {}
+
+    @Override
+    public void checkServerTrusted(X509Certificate[] chain, String authType, SSLEngine engine) {}
+
+    @Override
+    public X509Certificate[] getAcceptedIssuers() {
+      return new X509Certificate[0];
+    }
+  }
+
   /** The time the certificate expires. */
   public static Instant notAfter(X509Certificate certificate) {
     return certificate.getNotAfter().toInstant();
@@ -345,10 +448,16 @@ public final class ClusterTls {
 
   private static X509ExtendedTrustManager trustManager(byte[] caPem)
       throws GeneralSecurityException, IOException {
+    return trustManager(Pem.certificates(caPem));
+  }
+
+  /* A trust manager of these CA certificates, and those only. */
+  static X509ExtendedTrustManager trustManager(List<X509Certificate> cas)
+      throws GeneralSecurityException, IOException {
     var store = KeyStore.getInstance(KeyStore.getDefaultType());
     store.load(null, null);
     int i = 0;
-    for (var certificate : Pem.certificates(caPem)) {
+    for (var certificate : cas) {
       store.setCertificateEntry("ca-" + i++, certificate);
     }
     var factory = TrustManagerFactory.getInstance(TrustManagerFactory.getDefaultAlgorithm());
@@ -361,12 +470,53 @@ public final class ClusterTls {
     throw new GeneralSecurityException("no X.509 trust manager");
   }
 
-  /* The key manager of the files as they are now. */
+  /*
+   * The key manager of the files as they are now. A handshake asks for the alias, then for the
+   * chain and the key of that alias: the alias carries the generation of the files it was chosen
+   * from, and the chain and the key come from that generation, even if the files were read again
+   * in between (a key never goes with the chain of another certificate).
+   */
   private static final class ReloadingKeyManager extends X509ExtendedKeyManager {
+    private static final int GENERATIONS = 4;
     private final TlsFiles<X509ExtendedKeyManager> files;
+    /* The last generations that were chosen from, by generation. */
+    private final Map<Long, X509ExtendedKeyManager> recent =
+        Collections.synchronizedMap(
+            new LinkedHashMap<>() {
+              private static final long serialVersionUID = 1L;
+
+              @Override
+              protected boolean removeEldestEntry(Map.Entry<Long, X509ExtendedKeyManager> e) {
+                return size() > GENERATIONS;
+              }
+            });
 
     ReloadingKeyManager(TlsFiles<X509ExtendedKeyManager> files) {
       this.files = files;
+    }
+
+    private String tagged(String alias, TlsFiles.Snapshot<X509ExtendedKeyManager> snapshot) {
+      if (alias == null) {
+        return null;
+      }
+      recent.put(snapshot.generation, snapshot.value);
+      return alias + "#" + snapshot.generation;
+    }
+
+    /* The manager of the alias's generation, and the alias it knows. */
+    private Map.Entry<X509ExtendedKeyManager, String> of(String alias) {
+      var hash = alias == null ? -1 : alias.lastIndexOf('#');
+      if (hash > 0) {
+        try {
+          var manager = recent.get(Long.parseLong(alias.substring(hash + 1)));
+          if (manager != null) {
+            return Map.entry(manager, alias.substring(0, hash));
+          }
+        } catch (NumberFormatException e) {
+          /* not one of ours */
+        }
+      }
+      return Map.entry(files.get(), alias == null ? "" : alias);
     }
 
     @Override
@@ -386,35 +536,44 @@ public final class ClusterTls {
 
     @Override
     public String[] getServerAliases(String keyType, Principal[] issuers) {
-      return files.get().getServerAliases(keyType, issuers);
+      var snapshot = files.snapshot();
+      var aliases = snapshot.value.getServerAliases(keyType, issuers);
+      if (aliases == null) {
+        return null;
+      }
+      return Arrays.stream(aliases).map(a -> tagged(a, snapshot)).toArray(String[]::new);
     }
 
     @Override
     public String chooseServerAlias(String keyType, Principal[] issuers, Socket socket) {
-      return files.get().chooseServerAlias(keyType, issuers, socket);
+      var snapshot = files.snapshot();
+      return tagged(snapshot.value.chooseServerAlias(keyType, issuers, socket), snapshot);
     }
 
     @Override
     public String chooseEngineServerAlias(String keyType, Principal[] issuers, SSLEngine engine) {
-      return files.get().chooseEngineServerAlias(keyType, issuers, engine);
+      var snapshot = files.snapshot();
+      return tagged(snapshot.value.chooseEngineServerAlias(keyType, issuers, engine), snapshot);
     }
 
     @Override
     public X509Certificate[] getCertificateChain(String alias) {
-      return files.get().getCertificateChain(alias);
+      var of = of(alias);
+      return of.getKey().getCertificateChain(of.getValue());
     }
 
     @Override
     public PrivateKey getPrivateKey(String alias) {
-      return files.get().getPrivateKey(alias);
+      var of = of(alias);
+      return of.getKey().getPrivateKey(of.getValue());
     }
   }
 
-  /* The trust manager of the file as it is now. */
-  private static final class ReloadingTrustManager extends X509ExtendedTrustManager {
-    private final TlsFiles<X509ExtendedTrustManager> files;
+  /* The trust manager of the file (or of the bundle) as it is now. */
+  static final class ReloadingTrustManager extends X509ExtendedTrustManager {
+    private final Supplier<X509ExtendedTrustManager> files;
 
-    ReloadingTrustManager(TlsFiles<X509ExtendedTrustManager> files) {
+    ReloadingTrustManager(Supplier<X509ExtendedTrustManager> files) {
       this.files = files;
     }
 

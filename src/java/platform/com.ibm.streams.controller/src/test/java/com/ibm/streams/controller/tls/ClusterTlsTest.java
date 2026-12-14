@@ -350,4 +350,86 @@ public class ClusterTlsTest {
             List.of(
                 "streams-x-consistentregion-api.ns", "a.b.ns.svc", "ns.svc", "streams-api.other")));
   }
+
+  /*
+   * A handshake reads the alias, then the chain and the key of that alias: they come from the
+   * generation of the files the alias was chosen from, even if the files were read again between
+   * (a key never goes with the chain of another certificate).
+   */
+  @Test
+  public void oneSnapshotPerHandshake() throws Exception {
+    var first = TestCertificates.server(ca, "localhost");
+    first.write(certFile, keyFile);
+    var manager = ClusterTls.serverKeyManager(certFile, keyFile, Duration.ZERO, Duration.ZERO);
+    var alias = manager.chooseServerAlias("RSA", null, null);
+    var renewed = TestCertificates.server(ca, "localhost");
+    renewed.write(certFile, keyFile);
+    var next = manager.chooseServerAlias("RSA", null, null);
+    assertFalse(alias.equals(next));
+    assertEquals(first.certificate, manager.getCertificateChain(alias)[0]);
+    assertEquals(first.keys.getPrivate(), manager.getPrivateKey(alias));
+    assertEquals(renewed.certificate, manager.getCertificateChain(next)[0]);
+    assertEquals(renewed.keys.getPrivate(), manager.getPrivateKey(next));
+  }
+
+  /*
+   * A certificate of the same CA (a renewal) is served at once; one of another CA (a rotation),
+   * only once the delay since the files changed has passed, so that the clients learn the CA
+   * first.
+   */
+  @Test
+  public void newCaServedAfterTheDelay() throws Exception {
+    var other = TestCertificates.ca("test CA");
+    Files.writeString(
+        caFile, TestCertificates.pem(ca.certificate) + TestCertificates.pem(other.certificate));
+    TestCertificates.server(ca, "localhost").write(certFile, keyFile);
+    var s = HttpsServer.create(new InetSocketAddress(InetAddress.getLoopbackAddress(), 0), 0);
+    s.setHttpsConfigurator(
+        new HttpsConfigurator(
+            ClusterTls.server(certFile, keyFile, Duration.ZERO, Duration.ofSeconds(3))));
+    var port = start(s);
+    var renewed = TestCertificates.server(ca, "localhost");
+    renewed.write(certFile, keyFile);
+    assertEquals(
+        renewed.certificate, connect(ClusterTls.client(caFile, Duration.ZERO), port, "localhost"));
+    var rotated = TestCertificates.server(other, "localhost");
+    rotated.write(certFile, keyFile);
+    var start = System.nanoTime();
+    assertEquals(
+        renewed.certificate, connect(ClusterTls.client(caFile, Duration.ZERO), port, "localhost"));
+    while (System.nanoTime() - start < Duration.ofSeconds(10).toNanos()) {
+      if (connect(ClusterTls.client(caFile, Duration.ZERO), port, "localhost")
+          .equals(rotated.certificate)) {
+        assertTrue(System.nanoTime() - start >= Duration.ofSeconds(3).toNanos());
+        return;
+      }
+      Thread.sleep(200);
+    }
+    throw new AssertionError("the certificate of the new CA was never served");
+  }
+
+  /* Two CAs of the same name (a rotation) are told apart by their key identifiers. */
+  @Test
+  public void sameIssuer() throws Exception {
+    var other = TestCertificates.ca("test CA");
+    var a = TestCertificates.server(ca, "localhost").certificate;
+    var b = TestCertificates.server(ca, "localhost").certificate;
+    var c = TestCertificates.server(other, "localhost").certificate;
+    assertTrue(ClusterTls.sameIssuer(a, b));
+    assertFalse(ClusterTls.sameIssuer(a, c));
+  }
+
+  /* The loopback client trusts any certificate: the controller and the repository of its pod. */
+  @Test
+  public void loopbackTrustsAny() throws Exception {
+    var other = TestCertificates.ca("other CA");
+    var served = TestCertificates.server(other, "streams-api.test");
+    served.write(certFile, keyFile);
+    var port = https();
+    var raw = new Socket(InetAddress.getLoopbackAddress(), port);
+    try (var socket =
+        (SSLSocket) ClusterTls.loopbackSocketFactory().createSocket(raw, "127.0.0.1", port, true)) {
+      assertEquals(served.certificate, socket.getSession().getPeerCertificates()[0]);
+    }
+  }
 }
