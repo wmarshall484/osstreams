@@ -17,6 +17,7 @@
 package com.ibm.streams.controller.instance.jobs;
 
 import com.ibm.streams.control.internal.server.consistent.ConsistentRegion;
+import com.ibm.streams.controller.bundle.oci.BundlePin;
 import com.ibm.streams.controller.instance.sam.InputPortLabel;
 import com.ibm.streams.controller.instance.sam.Pipeline;
 import com.ibm.streams.instance.sam.model.InputPort;
@@ -29,9 +30,11 @@ import com.ibm.streams.instance.sam.model.topology.PoolLocation;
 import java.math.BigInteger;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 import java.util.Set;
 import java.util.SortedSet;
 import lombok.Getter;
+import lombok.Setter;
 
 /*
  * The JobBridge returns JobModelContext instances back to the JobLauncher, and the
@@ -115,9 +118,26 @@ public class JobModelContext {
    * host isolation.
    */
   @Getter private final Map<BigInteger, PoolLocation> pesHostPoolLocation;
+  /*
+   * The pin of the job's bundle, if it comes from an OCI registry: what the model was built from.
+   * Dropped (set to empty) when the job runs another bundle and must not be pinned to this one.
+   */
+  @Getter @Setter private Optional<BundlePin> bundlePin;
+  /*
+   * The build ID of the bundle the model was built from (the SHA-224 of its bundle.tar, which the
+   * AADLs carry): it identifies the bundle's content.
+   */
+  @Getter private final String buildId;
 
-  public JobModelContext(Pipeline sam, BigInteger jobId, LogicalModel logicalModel, Job jobModel)
+  public JobModelContext(
+      Pipeline sam,
+      BigInteger jobId,
+      LogicalModel logicalModel,
+      Job jobModel,
+      Optional<BundlePin> bundlePin)
       throws Exception {
+    this.bundlePin = bundlePin;
+    this.buildId = jobModel.getBuildId();
     this.applicationName = jobModel.getApplicationName();
     this.applicationScope = jobModel.getApplicationScope();
     /*

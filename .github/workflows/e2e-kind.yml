@@ -13,10 +13,15 @@
 #         contrib/streamsx.topology and samples/pipeline.py) on the current
 #         Kubernetes, with the bundle in OCI registries
 #         (tests/e2e/oci.sh: two local registries on the kind network, one
-#         with credentials; the jobs name their bundle by an oci:// URL), and
+#         with credentials; the jobs name their bundle by an oci:// URL, are
+#         pinned to it, and their PE pods pull it by digest), and
 #         the width of a parallel region changed with kubectl scale, a patch
 #         of spec.width and a HorizontalPodAutoscaler (tests/e2e/parallel.sh:
-#         PE pods and the tuples of every channel follow the width), and the
+#         PE pods and the tuples of every channel follow the width), a job
+#         pinned to a bundle whose tag moves (tests/e2e/oci-pin.sh: its PEs
+#         relaunched, after a new controller pod with an empty bundle
+#         repository too, and its width change run the bundle it was
+#         submitted with; no registry credentials in the PE containers), the
 #         controller pod deleted while a job is submitted, runs, changes width
 #         and is deleted (tests/e2e/restart.sh: the job is resumed, running PEs
 #         are not restarted, no NullPointerException in the controller logs),
@@ -281,6 +286,19 @@ jobs:
           CLUSTER: e2e-parallel
           ARTIFACTS: build/e2e/parallel
         run: tests/e2e/parallel.sh
+
+      - name: End-to-end test, bundles pinned in an OCI registry
+        if: ${{ !cancelled() && steps.e2e-current.conclusion != 'skipped' }}
+        timeout-minutes: 30
+        env:
+          KIND_NODE_IMAGE: ${{ env.NODE_IMAGE_CURRENT }}
+          CLUSTER: e2e-oci-pin
+          ARTIFACTS: build/e2e/oci-pin
+          # The bundle the parallel region step compiled.
+          SAB: build/e2e/parallel-app/output/e2e.parallel.Main.sab
+        run: |
+          [ -f "$SAB" ] || unset SAB
+          tests/e2e/oci-pin.sh
 
       - name: End-to-end test, controller restarts
         if: ${{ !cancelled() && steps.e2e-current.conclusion != 'skipped' }}

@@ -21,11 +21,16 @@ import static com.ibm.streams.controller.crds.ICustomResourceCommons.STREAMS_DOM
 import static com.ibm.streams.controller.crds.ICustomResourceCommons.STREAMS_JOB_LABEL_KEY;
 import static com.ibm.streams.controller.crds.ICustomResourceCommons.STREAMS_REDIS_CONFIG_ANNOTATION_KEY;
 
+import com.ibm.streams.controller.bundle.oci.BundlePin;
+import com.ibm.streams.controller.bundle.oci.OciBundleLoader;
+import com.ibm.streams.controller.bundle.oci.OciReference;
+import com.ibm.streams.controller.bundle.oci.RegistryHttp;
 import com.ibm.streams.controller.crds.hostpools.HostPool;
 import com.ibm.streams.controller.crds.jobs.Job;
 import com.ibm.streams.controller.crds.pes.CheckpointDataStoreSpec;
 import com.ibm.streams.controller.crds.pes.ProcessingElement;
 import com.ibm.streams.controller.crds.pes.ProcessingElementSpec;
+import com.ibm.streams.controller.instance.jobs.JobLauncher;
 import com.ibm.streams.controller.instance.rest.ApiToken;
 import com.ibm.streams.controller.k8s.pods.ConfigMapVolumeBinder;
 import com.ibm.streams.controller.k8s.pods.HostPathVolumeBinder;
@@ -52,8 +57,11 @@ import io.fabric8.kubernetes.api.model.PodDNSConfigOptionBuilder;
 import io.fabric8.kubernetes.api.model.PodSpec;
 import io.fabric8.kubernetes.api.model.Probe;
 import io.fabric8.kubernetes.api.model.SecurityContext;
+import io.fabric8.kubernetes.api.model.SecurityContextBuilder;
 import io.fabric8.kubernetes.api.model.Volume;
+import io.fabric8.kubernetes.api.model.VolumeBuilder;
 import io.fabric8.kubernetes.api.model.VolumeMount;
+import io.fabric8.kubernetes.api.model.VolumeMountBuilder;
 import io.fabric8.kubernetes.client.KubernetesClient;
 import java.util.ArrayList;
 import java.util.Arrays;
@@ -69,6 +77,32 @@ import org.slf4j.LoggerFactory;
 public class PodSpecBuilder {
 
   private static final Logger logger = LoggerFactory.getLogger(PodSpecBuilder.class);
+
+  /*
+   * The PE pods of a job whose bundle comes from an OCI registry pull it in an init container, by
+   * the digest the job is pinned to, into an emptyDir volume that the PE container reads.
+   */
+  public static final String BUNDLE_INIT_CONTAINER = "bundle";
+  public static final String BUNDLE_VOLUME = "bundle-volume";
+  public static final String BUNDLE_DIRECTORY = "/bundle";
+  public static final String BUNDLE_FILE = BUNDLE_DIRECTORY + "/bundle.sab";
+  public static final String BUNDLE_PULL_PROGRAM = "/system/impl/bin/streams-k8s-bundle-pull";
+  /*
+   * The job's registry credentials (spec.bundle.secret, kubernetes.io/dockerconfigjson): a volume
+   * that the init container alone mounts.
+   */
+  public static final String REGISTRY_CREDENTIALS_VOLUME = "registry-credentials-volume";
+  public static final String REGISTRY_CREDENTIALS_DIRECTORY = "/etc/streams/registry";
+  public static final String REGISTRY_CREDENTIALS_FILE =
+      REGISTRY_CREDENTIALS_DIRECTORY + "/config.json";
+  private static final String DOCKER_CONFIG_JSON = ".dockerconfigjson";
+  /*
+   * The CA certificates of registries (the controller's config map or secret): a volume that the
+   * init container alone mounts.
+   */
+  public static final String REGISTRY_CA_VOLUME = "registry-ca-volume";
+  public static final String REGISTRY_CA_DIRECTORY = "/etc/streams/registry-ca";
+  public static final String REGISTRY_CA_FILE = REGISTRY_CA_DIRECTORY + "/ca.crt";
 
   private final KubernetesClient client;
   private final ProcessingElementSpec peSpec;
@@ -86,6 +120,9 @@ public class PodSpecBuilder {
   private final PodAntiAffinityLabels podAntiAffinities;
   private final KubernetesLabels isolationLabels;
   private final Optional<NodeAffinityMaker> nodeAffinities;
+  /* What the job's bundle is pinned to, if it comes from a registry, and its registry secret. */
+  private final Optional<BundlePin> bundlePin;
+  private final Optional<String> registrySecret;
 
   public PodSpecBuilder(
       KubernetesClient client,
@@ -107,6 +144,15 @@ public class PodSpecBuilder {
     this.podAffinities = new PodAffinityLabels();
     this.podAntiAffinities = new PodAntiAffinityLabels();
     this.isolationLabels = new KubernetesLabels("hostisolation");
+    /*
+     * The bundle of a job pinned to a bundle of a registry: pulled by the pod, by digest.
+     */
+    this.bundlePin =
+        env.pesPullBundles() ? JobLauncher.getBundlePin(job) : Optional.<BundlePin>empty();
+    this.registrySecret =
+        Optional.ofNullable(job.getSpec().getBundle())
+            .map(b -> b.getSecret())
+            .filter(s -> !s.isEmpty());
     /*
      * Redis configuration. Can be null.
      */
@@ -247,6 +293,14 @@ public class PodSpecBuilder {
 
   private List<VolumeMount> buildVolumeMounts() {
     List<VolumeMount> mounts = new ArrayList<>();
+    if (bundlePin.isPresent()) {
+      mounts.add(
+          new VolumeMountBuilder()
+              .withName(BUNDLE_VOLUME)
+              .withMountPath(BUNDLE_DIRECTORY)
+              .withReadOnly(true)
+              .build());
+    }
     mounts.addAll(peConfigVolume.getMounts());
     mounts.addAll(jobConfigVolume.getMounts());
     dataVolume.ifPresent(v -> mounts.addAll(v.getMounts()));
@@ -258,6 +312,29 @@ public class PodSpecBuilder {
 
   private List<Volume> buildVolumes() {
     List<Volume> volumes = new ArrayList<>();
+    if (bundlePin.isPresent()) {
+      volumes.add(
+          new VolumeBuilder().withName(BUNDLE_VOLUME).withNewEmptyDir().endEmptyDir().build());
+      /*
+       * Optional: without the secret (deleted since the submission), the init container says so
+       * and fails, instead of the pod waiting for the volume.
+       */
+      registrySecret.ifPresent(
+          secret ->
+              volumes.add(
+                  new VolumeBuilder()
+                      .withName(REGISTRY_CREDENTIALS_VOLUME)
+                      .withNewSecret()
+                      .withSecretName(secret)
+                      .withOptional(true)
+                      .addNewItem()
+                      .withKey(DOCKER_CONFIG_JSON)
+                      .withPath("config.json")
+                      .endItem()
+                      .endSecret()
+                      .build()));
+      registryCaVolume().ifPresent(volumes::add);
+    }
     volumes.add(peConfigVolume.build());
     volumes.add(jobConfigVolume.build());
     dataVolume.ifPresent(v -> volumes.add(v.build()));
@@ -289,16 +366,24 @@ public class PodSpecBuilder {
                 })
             .map(e -> new EnvVar(e[0], e[1], null))
             .collect(Collectors.toCollection(LinkedList::new));
-    /*
-     * The password of the bundle repository, for the redis-cli of the bootstrap: a reference to
-     * its secret, never the value (the bootstrap removes it from the PE's environment).
-     */
-    env.getRepositorySecret()
-        .ifPresent(
-            secret ->
-                result.add(
-                    SecretEnvVars.of(
-                        "REDISCLI_AUTH", secret, CommonEnvironment.REPOSITORY_SECRET_KEY)));
+    if (bundlePin.isPresent()) {
+      /*
+       * The bundle that the init container pulled: the bootstrap needs neither the bundle
+       * repository nor its password.
+       */
+      result.add(new EnvVar("STREAMS_SAB_FILE", BUNDLE_FILE, null));
+    } else {
+      /*
+       * The password of the bundle repository, for the redis-cli of the bootstrap: a reference to
+       * its secret, never the value (the bootstrap removes it from the PE's environment).
+       */
+      env.getRepositorySecret()
+          .ifPresent(
+              secret ->
+                  result.add(
+                      SecretEnvVars.of(
+                          "REDISCLI_AUTH", secret, CommonEnvironment.REPOSITORY_SECRET_KEY)));
+    }
     /*
      * The token of the REST API, which the PE sends with every request to the controller and to
      * the consistent region operator, from the start to the end: a reference to its secret, never
@@ -427,6 +512,120 @@ public class PodSpecBuilder {
   }
 
   /*
+   * The volume of the registries' CA certificates, if the controller has some: optional, so that
+   * an init container without them says why it cannot pull.
+   */
+  private Optional<Volume> registryCaVolume() {
+    var key = env.getRegistryCaKey();
+    var configMap = env.getRegistryCaConfigMap();
+    if (configMap.isPresent()) {
+      return Optional.of(
+          new VolumeBuilder()
+              .withName(REGISTRY_CA_VOLUME)
+              .withNewConfigMap()
+              .withName(configMap.get())
+              .withOptional(true)
+              .addNewItem()
+              .withKey(key)
+              .withPath("ca.crt")
+              .endItem()
+              .endConfigMap()
+              .build());
+    }
+    return env.getRegistryCaSecret()
+        .map(
+            secret ->
+                new VolumeBuilder()
+                    .withName(REGISTRY_CA_VOLUME)
+                    .withNewSecret()
+                    .withSecretName(secret)
+                    .withOptional(true)
+                    .addNewItem()
+                    .withKey(key)
+                    .withPath("ca.crt")
+                    .endItem()
+                    .endSecret()
+                    .build());
+  }
+
+  /*
+   * The init container of a PE pod of a job pinned to a bundle of a registry: it pulls the bundle by
+   * its digest into the bundle volume, checks it against the digest and size of the pin, and fails,
+   * saying why, otherwise (the pod fails, and the PE is launched again as after any failure). The
+   * controller's image and Java client of the registry, with the job's registry
+   * credentials as a file of a secret volume that only this container mounts: neither the PE
+   * container nor the application sees them, and they are in no argument or variable. It runs as
+   * the PE, with the restricted security context and a read-only root file system.
+   */
+  private List<Container> buildInitContainers() {
+    var pin = bundlePin.get();
+    var args = new ArrayList<String>();
+    args.add(env.getStreamsInstall() + BUNDLE_PULL_PROGRAM);
+    args.addAll(
+        Arrays.asList(
+            "--reference",
+            OciReference.SCHEME + pin.pinnedReference(),
+            "--blob",
+            pin.blob().toString(),
+            "--size",
+            Long.toString(pin.size()),
+            "--output",
+            BUNDLE_FILE));
+    var mounts = new ArrayList<VolumeMount>();
+    mounts.add(
+        new VolumeMountBuilder().withName(BUNDLE_VOLUME).withMountPath(BUNDLE_DIRECTORY).build());
+    if (registrySecret.isPresent()) {
+      args.add("--docker-config");
+      args.add(REGISTRY_CREDENTIALS_FILE);
+      mounts.add(
+          new VolumeMountBuilder()
+              .withName(REGISTRY_CREDENTIALS_VOLUME)
+              .withMountPath(REGISTRY_CREDENTIALS_DIRECTORY)
+              .withReadOnly(true)
+              .build());
+    }
+    /*
+     * The controller's settings of the registries: insecure registries, CA certificates, proxy.
+     */
+    var vars = new ArrayList<EnvVar>();
+    env.getInsecureRegistries()
+        .ifPresent(r -> vars.add(new EnvVar(OciBundleLoader.INSECURE_REGISTRIES_ENV, r, null)));
+    if (registryCaVolume().isPresent()) {
+      vars.add(new EnvVar(RegistryHttp.CA_FILE_ENV, REGISTRY_CA_FILE, null));
+      mounts.add(
+          new VolumeMountBuilder()
+              .withName(REGISTRY_CA_VOLUME)
+              .withMountPath(REGISTRY_CA_DIRECTORY)
+              .withReadOnly(true)
+              .build());
+    }
+    env.getRegistryHttpsProxy()
+        .ifPresent(p -> vars.add(new EnvVar(RegistryHttp.HTTPS_PROXY_ENV, p, null)));
+    env.getRegistryNoProxy()
+        .ifPresent(p -> vars.add(new EnvVar(RegistryHttp.NO_PROXY_ENV, p, null)));
+    var c = new Container();
+    c.setName(BUNDLE_INIT_CONTAINER);
+    /*
+     * The controller's image, whose bundle puller is the controller's version: never a job's own PE
+     * image, which may be older.
+     */
+    c.setImage(env.getControllerImage());
+    c.setImagePullPolicy(env.getImagePullPolicy());
+    c.setArgs(args);
+    if (!vars.isEmpty()) {
+      c.setEnv(vars);
+    }
+    c.setVolumeMounts(mounts);
+    c.setResources(peSpec.getResources());
+    c.setTerminationMessagePolicy("FallbackToLogsOnError");
+    c.setSecurityContext(
+        new SecurityContextBuilder(SecurityContexts.container())
+            .withReadOnlyRootFilesystem(true)
+            .build());
+    return Collections.singletonList(c);
+  }
+
+  /*
    * See: https://blog.quentin-machu.fr/2018/06/24/5-15s-dns-lookups-on-kubernetes/
    */
   private PodDNSConfig buildPodDnsConfig() {
@@ -474,6 +673,9 @@ public class PodSpecBuilder {
     PodSpec ps = new PodSpec();
     ps.setSecurityContext(sc);
     ps.setContainers(buildContainers());
+    if (bundlePin.isPresent()) {
+      ps.setInitContainers(buildInitContainers());
+    }
     ps.setDnsConfig(buildPodDnsConfig());
     ps.setRestartPolicy("Never");
     ps.setVolumes(buildVolumes());

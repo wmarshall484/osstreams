@@ -124,6 +124,68 @@ public class RelaunchBackoffPolicyTest {
     assertEquals(Duration.ZERO, ProcessingElementRelauncher.runTime(new PodBuilder().build(), NOW));
   }
 
+  /*
+   * A pod whose init container (the pull of a pinned bundle) failed, after up to its timeout: the
+   * PE did not run, whatever the time the pod took. Its run time counts from the PE container's
+   * start.
+   */
+  @Test
+  public void runTimeOfALaunchWhoseInitContainerFailed() {
+    var pod = pod("Failed", "2026-12-13T11:00:00Z");
+    pod.getStatus()
+        .setInitContainerStatuses(
+            List.of(
+                new ContainerStatusBuilder()
+                    .withName("bundle")
+                    .withNewState()
+                    .withNewTerminated()
+                    .withExitCode(1)
+                    .withStartedAt("2026-12-13T11:00:01Z")
+                    .withFinishedAt("2026-12-13T11:10:01Z")
+                    .endTerminated()
+                    .endState()
+                    .build()));
+    pod.getStatus()
+        .setContainerStatuses(
+            List.of(
+                new ContainerStatusBuilder()
+                    .withName("pe")
+                    .withNewState()
+                    .withNewWaiting()
+                    .withReason("PodInitializing")
+                    .endWaiting()
+                    .endState()
+                    .build()));
+    assertEquals(Duration.ZERO, ProcessingElementRelauncher.runTime(pod, NOW));
+    assertNull(ProcessingElementRelauncher.startTime(pod));
+    /* Without container statuses, the same: the pod has an init container. */
+    pod.getStatus().setContainerStatuses(List.of());
+    assertEquals(Duration.ZERO, ProcessingElementRelauncher.runTime(pod, NOW));
+    pod = pod("Running", "2026-12-13T11:00:00Z");
+    pod.setSpec(
+        new io.fabric8.kubernetes.api.model.PodSpecBuilder()
+            .addNewInitContainer()
+            .withName("bundle")
+            .endInitContainer()
+            .build());
+    assertEquals(Duration.ZERO, ProcessingElementRelauncher.runTime(pod, NOW));
+    assertNull(ProcessingElementRelauncher.startTime(pod));
+    /* Once its PE container runs, from its start. */
+    pod.getStatus()
+        .setContainerStatuses(
+            List.of(
+                new ContainerStatusBuilder()
+                    .withName("pe")
+                    .withNewState()
+                    .withNewRunning()
+                    .withStartedAt("2026-12-13T11:50:00Z")
+                    .endRunning()
+                    .endState()
+                    .build()));
+    assertEquals(Duration.ofMinutes(10), ProcessingElementRelauncher.runTime(pod, NOW));
+    assertEquals(Instant.parse("2026-12-13T11:50:00Z"), ProcessingElementRelauncher.startTime(pod));
+  }
+
   @Test
   public void startTimeOfARunningPod() {
     var pod = pod("Running", "2026-12-13T11:00:00Z");

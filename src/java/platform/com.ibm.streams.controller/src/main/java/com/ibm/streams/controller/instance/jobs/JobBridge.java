@@ -19,6 +19,7 @@ package com.ibm.streams.controller.instance.jobs;
 import com.ibm.streams.admin.internal.api.StreamsException;
 import com.ibm.streams.admin.internal.api.trace.StreamsLogger.StreamsLogLevel;
 import com.ibm.streams.admin.internal.api.trace.TraceLogger;
+import com.ibm.streams.controller.bundle.oci.BundlePin;
 import com.ibm.streams.controller.crds.jobs.FusionSpec;
 import com.ibm.streams.controller.crds.jobs.JobSpec;
 import com.ibm.streams.controller.instance.sam.Pipeline;
@@ -29,6 +30,7 @@ import com.ibm.streams.sch.composer.ComposingInstructions;
 import java.math.BigInteger;
 import java.util.HashSet;
 import java.util.Map;
+import java.util.Optional;
 import java.util.Set;
 import lombok.Getter;
 import org.slf4j.Logger;
@@ -55,10 +57,13 @@ public class JobBridge {
   private static class ModelWrapper {
     @Getter private final Job job;
     @Getter private final LogicalModel logical;
+    /* The pin of the bundle the models were built from, for a bundle of an OCI registry. */
+    @Getter private final Optional<BundlePin> pin;
 
-    ModelWrapper(Job job, LogicalModel logical) {
+    ModelWrapper(Job job, LogicalModel logical, Optional<BundlePin> pin) {
       this.job = job;
       this.logical = logical;
+      this.pin = pin;
     }
   }
 
@@ -82,22 +87,13 @@ public class JobBridge {
     return Pipeline.createManualFuse(numPes);
   }
 
-  private synchronized ModelWrapper createModels(
-      String name,
-      String namespace,
-      JobSpec spec,
-      BigInteger jobId,
-      Map<String, BigInteger> parWidths,
-      boolean resetObjectTracker)
-      throws StreamsException {
-    /*
-     * Grab the bundle.
-     */
-    var bundleLoader = env.getBundleLoader();
-    var bundle = bundleLoader.load(spec.getBundle(), namespace);
-    /*
-     * Get the ADL from the SAB.
-     */
+  /*
+   * The ADL of the job's bundle: of the pinned bundle if the job is pinned to a bundle of a
+   * registry. Returns the bundle's pin too, for a bundle of a registry.
+   */
+  private Map.Entry<String, Optional<BundlePin>> loadAdl(
+      String namespace, JobSpec spec, Optional<BundlePin> pin) throws StreamsException {
+    var bundle = env.getBundleLoader().load(spec.getBundle(), namespace, pin);
     var adl = bundle.flatMap(env::getADL);
     if (!adl.isPresent()) {
       var bundleSpec = spec.getBundle();
@@ -106,20 +102,36 @@ public class JobBridge {
               + bundleSpec.effectiveName()
               + (bundleSpec.getUrl() != null ? " (" + bundleSpec.getUrl() + ")" : ""));
     }
+    return Map.entry(adl.get(), bundle.get().getPin());
+  }
+
+  private synchronized ModelWrapper createModels(
+      String name,
+      JobSpec spec,
+      BigInteger jobId,
+      Map<String, BigInteger> parWidths,
+      boolean resetObjectTracker,
+      Map.Entry<String, Optional<BundlePin>> adl)
+      throws StreamsException {
     /*
      * Create the logical model.
      */
     var cfgs = spec.configurationProperties();
     var subValues = spec.getSubmissionTimeValues();
     var logicalModel =
-        sam.createLogicalModel(jobId, adl.get(), subValues, cfgs, resetObjectTracker);
+        sam.createLogicalModel(jobId, adl.getKey(), subValues, cfgs, resetObjectTracker);
     var fusion = resolveFusion(spec.getFusion());
-    var jobModel = sam.createJob(name, adl.get(), logicalModel, fusion, cfgs, parWidths);
-    return new ModelWrapper(jobModel, logicalModel);
+    var jobModel = sam.createJob(name, adl.getKey(), logicalModel, fusion, cfgs, parWidths);
+    return new ModelWrapper(jobModel, logicalModel, adl.getValue());
   }
 
+  /*
+   * The models of the job's first generation. pin: what its bundle is pinned to, if it is; a job
+   * that is submitted is not, and the context gives the pin of the bundle loaded.
+   */
   public synchronized JobModelContext create(
-      String name, String namespace, JobSpec spec, BigInteger jobId) throws Exception {
+      String name, String namespace, JobSpec spec, BigInteger jobId, Optional<BundlePin> pin)
+      throws Exception {
     /*
      * Create the models for this job for the first time. Since this is the first time, we use the
      * parallel widths from the original JobSpec, and we tell the SAM pipeline to start with a
@@ -128,12 +140,12 @@ public class JobBridge {
     var models =
         createModels(
             name,
-            namespace,
             spec,
             jobId,
             spec.getParallelRegionWidths(),
-            Pipeline.RESET_OBJECT_TRACKER);
-    return new JobModelContext(sam, jobId, models.getLogical(), models.getJob());
+            Pipeline.RESET_OBJECT_TRACKER,
+            loadAdl(namespace, spec, pin));
+    return new JobModelContext(sam, jobId, models.getLogical(), models.getJob(), models.getPin());
   }
 
   synchronized JobModelContext updateParallelWidth(
@@ -143,7 +155,8 @@ public class JobBridge {
       String region,
       Map<BigInteger, Set<String>> peIdToOperators,
       Map<String, BigInteger> priorWidths,
-      Map<String, BigInteger> currWidths)
+      Map<String, BigInteger> currWidths,
+      Optional<BundlePin> pin)
       throws Exception {
     LOGGER.info("Updating parallel widths: {} -> {}", priorWidths, currWidths);
     /*
@@ -161,17 +174,17 @@ public class JobBridge {
      * perform the parallel diff and transfer so that the prior model contains both the correct indexes and the
      * modified parallel width.
      */
+    /*
+     * Both models from the same bundle, loaded once: a job not pinned yet is pinned by this load.
+     */
+    var bundle = loadAdl(namespace, spec, pin);
+    var bundlePin = bundle.getValue();
     var priorModels =
         createModels(
-            name + "prior",
-            namespace,
-            spec,
-            spec.getId(),
-            priorWidths,
-            Pipeline.RESET_OBJECT_TRACKER);
+            name + "prior", spec, spec.getId(), priorWidths, Pipeline.RESET_OBJECT_TRACKER, bundle);
     var currModels =
         createModels(
-            name + "curr", namespace, spec, spec.getId(), currWidths, Pipeline.KEEP_OBJECT_TRACKER);
+            name + "curr", spec, spec.getId(), currWidths, Pipeline.KEEP_OBJECT_TRACKER, bundle);
     sam.transferParallelRegionDifference(
         priorModels.getJob(),
         currModels.getJob(),
@@ -193,7 +206,7 @@ public class JobBridge {
     var fusion = resolveFusion(spec.getFusion());
     var updatedJob =
         sam.createJob(name, adl, priorLogicalModel, priorTopologyModel, peIdToOperators, fusion);
-    return new JobModelContext(sam, spec.getId(), priorLogicalModel, updatedJob);
+    return new JobModelContext(sam, spec.getId(), priorLogicalModel, updatedJob, bundlePin);
   }
 
   public synchronized void close() {

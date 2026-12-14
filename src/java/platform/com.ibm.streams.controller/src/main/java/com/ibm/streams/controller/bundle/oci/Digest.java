@@ -4,6 +4,10 @@
 
 package com.ibm.streams.controller.bundle.oci;
 
+import java.io.IOException;
+import java.io.InputStream;
+import java.nio.file.Files;
+import java.nio.file.Path;
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
 import java.util.HexFormat;
@@ -53,6 +57,21 @@ public final class Digest {
     }
     return new Digest(
         algorithm, HexFormat.of().formatHex(messageDigest(algorithm).digest(content)));
+  }
+
+  /** The digest of the content of a file with the given algorithm, read in chunks. */
+  public static Digest of(String algorithm, Path file) throws IOException {
+    if (!ALGORITHMS.containsKey(algorithm)) {
+      throw new IllegalArgumentException("unsupported digest algorithm: " + algorithm);
+    }
+    var digest = messageDigest(algorithm);
+    var buffer = new byte[1 << 16];
+    try (InputStream in = Files.newInputStream(file)) {
+      for (int n; (n = in.read(buffer)) > 0; ) {
+        digest.update(buffer, 0, n);
+      }
+    }
+    return new Digest(algorithm, HexFormat.of().formatHex(digest.digest()));
   }
 
   public static Digest sha256(byte[] content) {

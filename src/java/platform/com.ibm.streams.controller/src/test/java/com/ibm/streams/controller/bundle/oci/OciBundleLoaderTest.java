@@ -64,8 +64,9 @@ public class OciBundleLoaderTest {
 
   private byte[] load(
       String ref, EBundlePullPolicy policy, Optional<RegistryCredentials> credentials) {
-    return loader.load(
-        "app.sab", OciReference.parse(registry.url(ref)), policy, credentials, repository);
+    return loader
+        .load("app.sab", OciReference.parse(registry.url(ref)), policy, credentials, repository)
+        .content();
   }
 
   private BundleLoadException loadFails(String ref, Optional<RegistryCredentials> credentials) {

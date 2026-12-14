@@ -37,6 +37,10 @@ public class MockEnvironment extends CommonEnvironment {
   private volatile String checkpointPath;
   /* When PEs whose launches fail are launched again: the controller's default unless set. */
   private volatile RelaunchBackoff relaunchBackoff = RelaunchBackoff.DEFAULT;
+  /* The bundle loader: the mock one (the bundle's name gives its ADL) unless set. */
+  private volatile IBundleLoader bundleLoader;
+  /* STREAMS_INSECURE_REGISTRIES: none unless set. */
+  private volatile String insecureRegistries;
 
   public MockEnvironment(String dataPath) {
     this.dataPath = dataPath;
@@ -48,6 +52,76 @@ public class MockEnvironment extends CommonEnvironment {
 
   public void setRelaunchBackoff(RelaunchBackoff relaunchBackoff) {
     this.relaunchBackoff = relaunchBackoff;
+  }
+
+  public void setBundleLoader(IBundleLoader bundleLoader) {
+    this.bundleLoader = bundleLoader;
+  }
+
+  public void setInsecureRegistries(String insecureRegistries) {
+    this.insecureRegistries = insecureRegistries;
+  }
+
+  @Override
+  public Optional<String> getInsecureRegistries() {
+    return Optional.ofNullable(insecureRegistries);
+  }
+
+  /* The controller's image, its registry settings and whether PEs pull bundles: settable. */
+  private volatile String controllerImage =
+      "registry.example.com/osstreams/streams-runtime:7.controller";
+  private volatile boolean pesPullBundles = true;
+  private volatile String registryCaConfigMap;
+  private volatile String registryCaSecret;
+  private volatile String registryHttpsProxy;
+  private volatile String registryNoProxy;
+
+  public void setControllerImage(String image) {
+    this.controllerImage = image;
+  }
+
+  public void setPesPullBundles(boolean value) {
+    this.pesPullBundles = value;
+  }
+
+  public void setRegistryCa(String configMap, String secret) {
+    this.registryCaConfigMap = configMap;
+    this.registryCaSecret = secret;
+  }
+
+  public void setRegistryProxy(String proxy, String noProxy) {
+    this.registryHttpsProxy = proxy;
+    this.registryNoProxy = noProxy;
+  }
+
+  @Override
+  public String getControllerImage() {
+    return controllerImage;
+  }
+
+  @Override
+  public boolean pesPullBundles() {
+    return pesPullBundles;
+  }
+
+  @Override
+  public Optional<String> getRegistryCaConfigMap() {
+    return Optional.ofNullable(registryCaConfigMap);
+  }
+
+  @Override
+  public Optional<String> getRegistryCaSecret() {
+    return Optional.ofNullable(registryCaSecret);
+  }
+
+  @Override
+  public Optional<String> getRegistryHttpsProxy() {
+    return Optional.ofNullable(registryHttpsProxy);
+  }
+
+  @Override
+  public Optional<String> getRegistryNoProxy() {
+    return Optional.ofNullable(registryNoProxy);
   }
 
   @Override
@@ -97,11 +171,19 @@ public class MockEnvironment extends CommonEnvironment {
 
   @Override
   public IBundleLoader getBundleLoader() {
-    return new MockBundleLoader();
+    var loader = bundleLoader;
+    return loader != null ? loader : new MockBundleLoader();
   }
 
+  /*
+   * The ADL of the bundle's content if the loader gave it (a bundle from a registry), else of the
+   * test application of that name.
+   */
   @Override
   public Optional<String> getADL(Bundle bundle) {
+    if (bundle.getContent() != null) {
+      return ADLUtils.getADLFromBundle(bundle);
+    }
     return ADLUtils.getADLFromFile(getDataPath().get() + bundle.getName());
   }
 
