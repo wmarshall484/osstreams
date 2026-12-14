@@ -43,6 +43,7 @@ import com.ibm.streams.controller.k8s.pods.SecretVolumeBinder;
 import com.ibm.streams.controller.k8s.pods.VolumeMountBinder;
 import com.ibm.streams.controller.k8s.utils.SecretEnvVars;
 import com.ibm.streams.controller.k8s.utils.SecurityContexts;
+import com.ibm.streams.controller.tls.TlsVolumes;
 import com.ibm.streams.controller.utils.CommonEnvironment;
 import io.fabric8.kubernetes.api.model.Affinity;
 import io.fabric8.kubernetes.api.model.Capabilities;
@@ -301,6 +302,13 @@ public class PodSpecBuilder {
               .withReadOnly(true)
               .build());
     }
+    /*
+     * The CA of the REST APIs and of the bundle repository, which the PE (libcurl) and its
+     * bootstrap trust: the certificate alone, no key.
+     */
+    if (env.getTlsSecret().isPresent()) {
+      mounts.add(TlsVolumes.caMount());
+    }
     mounts.addAll(peConfigVolume.getMounts());
     mounts.addAll(jobConfigVolume.getMounts());
     dataVolume.ifPresent(v -> mounts.addAll(v.getMounts()));
@@ -335,6 +343,7 @@ public class PodSpecBuilder {
                       .build()));
       registryCaVolume().ifPresent(volumes::add);
     }
+    env.getTlsSecret().ifPresent(secret -> volumes.add(TlsVolumes.caVolume(secret)));
     volumes.add(peConfigVolume.build());
     volumes.add(jobConfigVolume.build());
     dataVolume.ifPresent(v -> volumes.add(v.build()));
@@ -392,6 +401,13 @@ public class PodSpecBuilder {
     env.getApiSecret()
         .ifPresent(
             secret -> result.add(SecretEnvVars.of(ApiToken.ENV, secret, ApiToken.SECRET_KEY)));
+    /*
+     * TLS: the PE calls the REST APIs with HTTPS, and its bootstrap fetches the bundle with TLS,
+     * trusting this CA only. Without it, plain HTTP and Redis.
+     */
+    if (env.getTlsSecret().isPresent()) {
+      result.add(TlsVolumes.caEnv());
+    }
     /*
      * Check if we need to append the trace level override. By default, the runtime:
      * 1. Uses the trace update in the AADL. If not present,

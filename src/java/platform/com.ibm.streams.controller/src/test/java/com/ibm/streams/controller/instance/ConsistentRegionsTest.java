@@ -31,6 +31,7 @@ import io.fabric8.kubernetes.api.model.EnvVar;
 import io.fabric8.kubernetes.api.model.Pod;
 import io.fabric8.kubernetes.client.dsl.NonDeletingOperation;
 import java.util.List;
+import java.util.Map;
 import java.util.Optional;
 import java.util.stream.Collectors;
 import org.junit.Rule;
@@ -192,5 +193,60 @@ public class ConsistentRegionsTest {
     var ref = token.get(0).getValueFrom().getSecretKeyRef();
     assertEquals(MockEnvironment.API_SECRET, ref.getName());
     assertEquals("token", ref.getKey());
+  }
+
+  /*
+   * With TLS, the consistent region operator serves its API with HTTPS: it mounts the certificate
+   * and key of the TLS secret (those two keys only, readable by its group) and gets their paths.
+   * Without TLS, nothing.
+   */
+  @Test
+  public void operatorTls() {
+    mock.setTlsSecret("osstreams-tls");
+    try {
+      Job job = consistentJob("crtls");
+      mock.getJobClient().resource(job).createOr(NonDeletingOperation::update);
+      mock.assertJobSubmitted("crtls", 600);
+      var pod =
+          mock.getDeployment("crtls-consistent-region-operator").getSpec().getTemplate().getSpec();
+      assertEquals(1, pod.getVolumes().size());
+      var volume = pod.getVolumes().get(0);
+      assertEquals("tls", volume.getName());
+      assertEquals("osstreams-tls", volume.getSecret().getSecretName());
+      assertEquals(Integer.valueOf(0440), volume.getSecret().getDefaultMode());
+      assertEquals(
+          List.of("tls.crt", "tls.key"),
+          volume.getSecret().getItems().stream().map(i -> i.getKey()).collect(Collectors.toList()));
+      assertEquals(Long.valueOf(2015), pod.getSecurityContext().getFsGroup());
+      var container = pod.getContainers().get(0);
+      assertEquals(1, container.getVolumeMounts().size());
+      assertEquals("/etc/streams/tls", container.getVolumeMounts().get(0).getMountPath());
+      assertTrue(container.getVolumeMounts().get(0).getReadOnly());
+      var env =
+          container.getEnv().stream()
+              .filter(e -> e.getName().startsWith("STREAMS_TLS_"))
+              .collect(Collectors.toMap(e -> e.getName(), e -> e.getValue()));
+      assertEquals(
+          Map.of(
+              "STREAMS_TLS_CERT_FILE", "/etc/streams/tls/tls.crt",
+              "STREAMS_TLS_KEY_FILE", "/etc/streams/tls/tls.key"),
+          env);
+    } finally {
+      mock.setTlsSecret(null);
+    }
+  }
+
+  @Test
+  public void operatorWithoutTls() {
+    Job job = consistentJob("crnotls");
+    mock.getJobClient().resource(job).createOr(NonDeletingOperation::update);
+    mock.assertJobSubmitted("crnotls", 600);
+    var pod =
+        mock.getDeployment("crnotls-consistent-region-operator").getSpec().getTemplate().getSpec();
+    assertTrue(pod.getVolumes() == null || pod.getVolumes().isEmpty());
+    assertNull(pod.getSecurityContext().getFsGroup());
+    assertTrue(
+        pod.getContainers().get(0).getEnv().stream()
+            .noneMatch(e -> e.getName().startsWith("STREAMS_TLS_")));
   }
 }

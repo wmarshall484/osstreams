@@ -18,15 +18,22 @@ package com.ibm.streams.controller.utils;
 
 import com.ibm.streams.controller.bundle.Bundle;
 import com.ibm.streams.controller.bundle.IBundleLoader;
-import com.ibm.streams.controller.bundle.IBundleRepository;
 import com.ibm.streams.controller.bundle.KubernetesBundleLoader;
 import com.ibm.streams.controller.bundle.RedisBundleRepository;
 import com.ibm.streams.controller.bundle.oci.OciBundleLoader;
 import com.ibm.streams.controller.instance.sam.ADLUtils;
+import com.ibm.streams.controller.tls.ClusterTls;
+import com.ibm.streams.controller.tls.Pem;
 import io.fabric8.kubernetes.client.KubernetesClient;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.time.Duration;
+import java.time.Instant;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Optional;
 import java.util.concurrent.ConcurrentHashMap;
+import javax.net.ssl.SSLContext;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
@@ -40,9 +47,18 @@ public class KubernetesEnvironment extends CommonEnvironment {
   private final String name;
   private final String namespace;
   private final Optional<String> repositoryPassword;
+  /* The TLS context of the connections to the repository; empty: no TLS. */
+  private final Optional<SSLContext> repositoryTls;
   /* One per namespace, for the life of the controller: the first use waits for the repository. */
-  private final Map<String, IBundleRepository> repositories = new ConcurrentHashMap<>();
+  private final Map<String, RedisBundleRepository> repositories = new ConcurrentHashMap<>();
+  /* The last warning of reloadRepositoryTls, and when the certificate's expiry was last told. */
+  private String tlsWarning;
+  private Instant expiryWarned = Instant.EPOCH;
 
+  /**
+   * @throws IllegalArgumentException if the CA of the bundle repository's certificate ({@link
+   *     ClusterTls#CA_FILE_ENV}) cannot be read
+   */
   public KubernetesEnvironment(KubernetesClient client) {
     this.client = client;
     this.name =
@@ -51,6 +67,7 @@ public class KubernetesEnvironment extends CommonEnvironment {
         Optional.ofNullable(System.getenv("MY_POD_NAMESPACE")).orElseThrow(RuntimeException::new);
     this.repositoryPassword =
         Optional.ofNullable(System.getenv(REPOSITORY_PASSWORD_ENV)).filter(p -> !p.isEmpty());
+    this.repositoryTls = ClusterTls.client(System.getenv());
     /*
      * The controller and the PEs authenticate with the same password: from the environment here,
      * from the secret in the PE pods.
@@ -99,11 +116,53 @@ public class KubernetesEnvironment extends CommonEnvironment {
   @Override
   public IBundleLoader getBundleLoader() {
     return new KubernetesBundleLoader(
-        client,
-        OciBundleLoader.fromEnvironment(),
-        ns ->
-            repositories.computeIfAbsent(ns, n -> new RedisBundleRepository(n, repositoryPassword)),
-        pesPullBundles());
+        client, OciBundleLoader.fromEnvironment(), this::repository, pesPullBundles());
+  }
+
+  private RedisBundleRepository repository(String ns) {
+    return repositories.computeIfAbsent(
+        ns, n -> new RedisBundleRepository(n, repositoryPassword, repositoryTls));
+  }
+
+  private void warnOnce(String message) {
+    if (!message.equals(tlsWarning)) {
+      tlsWarning = message;
+      LOGGER.warn("{}", message);
+    }
+  }
+
+  /**
+   * With TLS: if the bundle repository does not serve the certificate of the files that the
+   * controller and the repository mount (the secret changed: a renewal), has it read them again.
+   * Warns, once a day, when the certificate expires within 30 days. Failures are logged, once while
+   * they last; call again later.
+   */
+  public synchronized void reloadRepositoryTls() {
+    var file = System.getenv(ClusterTls.CERT_FILE_ENV);
+    if (repositoryTls.isEmpty() || file == null || file.isBlank()) {
+      return;
+    }
+    try {
+      var certificate = Pem.certificates(Files.readAllBytes(Path.of(file.trim()))).get(0);
+      var expires = ClusterTls.notAfter(certificate);
+      if (Instant.now().plus(Duration.ofDays(30)).isAfter(expires)
+          && Instant.now().isAfter(expiryWarned.plus(Duration.ofDays(1)))) {
+        expiryWarned = Instant.now();
+        LOGGER.warn(
+            "The TLS certificate of the REST API and the bundle repository expires at {}: renew"
+                + " it (a helm upgrade renews the chart's own; see tls in the chart's values)",
+            expires);
+      }
+      var repository = repository(namespace);
+      if (!repository.serves(certificate)) {
+        repository.reloadTls();
+      }
+      tlsWarning = null;
+    } catch (Exception e) {
+      warnOnce(
+          "Cannot check the TLS certificate of the bundle repository: "
+              + Objects.toString(e.getMessage(), e.getClass().getSimpleName()));
+    }
   }
 
   @Override

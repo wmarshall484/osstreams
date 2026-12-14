@@ -22,6 +22,7 @@ import com.ibm.streams.controller.executor.Utils;
 import com.ibm.streams.controller.instance.rest.ApiToken;
 import com.ibm.streams.controller.instance.rest.StreamsResourceConfig;
 import com.ibm.streams.controller.k8s.utils.TimeUtils;
+import com.ibm.streams.controller.tls.ClusterTls;
 import com.ibm.streams.controller.utils.CommonEnvironment;
 import com.ibm.streams.controller.utils.KubernetesEnvironment;
 import io.fabric8.kubernetes.api.model.ConfigMap;
@@ -33,9 +34,12 @@ import java.time.Instant;
 import java.util.Map;
 import java.util.Optional;
 import java.util.Properties;
+import java.util.concurrent.Executors;
+import java.util.concurrent.TimeUnit;
 import java.util.concurrent.locks.Condition;
 import java.util.concurrent.locks.Lock;
 import java.util.concurrent.locks.ReentrantLock;
+import javax.net.ssl.SSLContext;
 import javax.ws.rs.core.UriBuilder;
 import org.apache.log4j.Level;
 import org.apache.log4j.LogManager;
@@ -48,8 +52,9 @@ public class Main {
   private static final Lock lock = new ReentrantLock();
   private static final Condition terminated = lock.newCondition();
 
+  private static final org.slf4j.Logger LOGGER = org.slf4j.LoggerFactory.getLogger(Main.class);
+
   private static final int port = 10000;
-  private static final String host = "http://0.0.0.0/";
 
   private static IExecutor loadExecutor(KubernetesClient client, String myNs) {
     IExecutor executor;
@@ -158,6 +163,37 @@ public class Main {
     }
   }
 
+  /*
+   * The TLS context of the REST API, if TLS is on: the server certificate and key, the CA that the
+   * bundle repository's certificate chains to, and the secret that the pods the controller creates
+   * mount, all or none. Exits otherwise.
+   */
+  private static Optional<SSLContext> getServerTls(CommonEnvironment env) {
+    try {
+      var server = ClusterTls.server(System.getenv());
+      var ca = System.getenv(ClusterTls.CA_FILE_ENV);
+      var some =
+          server.isPresent() || env.getTlsSecret().isPresent() || (ca != null && !ca.isBlank());
+      if (some
+          && (server.isEmpty() || env.getTlsSecret().isEmpty() || ca == null || ca.isBlank())) {
+        throw new IllegalStateException(
+            "TLS needs "
+                + String.join(
+                    ", ",
+                    ClusterTls.CERT_FILE_ENV,
+                    ClusterTls.KEY_FILE_ENV,
+                    ClusterTls.CA_FILE_ENV,
+                    ClusterTls.SECRET_ENV)
+                + ", all of them (or none: no TLS)");
+      }
+      return server;
+    } catch (IllegalArgumentException | IllegalStateException e) {
+      System.err.println("The controller cannot start: " + e.getMessage());
+      System.exit(1);
+      return Optional.empty();
+    }
+  }
+
   public static void main(String[] args) {
     /*
      * Register a shutdown hook.
@@ -201,8 +237,16 @@ public class Main {
       /*
        * Create the environment.
        */
-      var env = new KubernetesEnvironment(client);
+      KubernetesEnvironment env;
+      try {
+        env = new KubernetesEnvironment(client);
+      } catch (IllegalArgumentException e) {
+        System.err.println("The controller cannot start: " + e.getMessage());
+        System.exit(1);
+        return;
+      }
       var token = getApiToken(env);
+      var tls = getServerTls(env);
       /*
        * Update the loggers.
        */
@@ -224,9 +268,31 @@ public class Main {
       /*
        * Create the REST HTTP server.
        */
-      var baseUri = UriBuilder.fromUri(host).port(port).build();
       var config = new StreamsResourceConfig(instance, myNs, token);
-      JdkHttpServerFactory.createHttpServer(baseUri, config);
+      if (tls.isPresent()) {
+        var baseUri = UriBuilder.fromUri("https://0.0.0.0/").port(port).build();
+        JdkHttpServerFactory.createHttpServer(baseUri, config, tls.get(), true);
+        LOGGER.info("The REST API serves HTTPS on port {}", port);
+        /*
+         * The bundle repository reads its certificate when it starts: when the files change (a
+         * renewal), have it read them again.
+         */
+        var watch =
+            Executors.newSingleThreadScheduledExecutor(
+                r -> {
+                  var t = new Thread(r, "tls-watch");
+                  t.setDaemon(true);
+                  return t;
+                });
+        watch.scheduleWithFixedDelay(env::reloadRepositoryTls, 30, 30, TimeUnit.SECONDS);
+      } else {
+        var baseUri = UriBuilder.fromUri("http://0.0.0.0/").port(port).build();
+        JdkHttpServerFactory.createHttpServer(baseUri, config);
+        LOGGER.warn(
+            "TLS is off: the REST API serves plain HTTP on port {}, and the bundle repository is"
+                + " reached without TLS",
+            port);
+      }
       /*
        * Start the Job FSM and the controllers
        */

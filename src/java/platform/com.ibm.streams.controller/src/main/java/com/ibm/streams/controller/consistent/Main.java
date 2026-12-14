@@ -30,13 +30,16 @@ import com.ibm.streams.controller.crds.pes.consistent.ProcessingElementControlle
 import com.ibm.streams.controller.instance.rest.ApiToken;
 import com.ibm.streams.controller.k8s.pods.PodStore;
 import com.ibm.streams.controller.k8s.pods.crs.PodController;
+import com.ibm.streams.controller.tls.ClusterTls;
 import io.fabric8.kubernetes.client.KubernetesClient;
 import io.fabric8.kubernetes.client.KubernetesClientBuilder;
 import io.fabric8.kubernetes.client.KubernetesClientException;
 import java.io.IOException;
+import java.util.Optional;
 import java.util.concurrent.locks.Condition;
 import java.util.concurrent.locks.Lock;
 import java.util.concurrent.locks.ReentrantLock;
+import javax.net.ssl.SSLContext;
 import javax.ws.rs.core.UriBuilder;
 import org.apache.log4j.Level;
 import org.apache.log4j.LogManager;
@@ -50,7 +53,6 @@ public class Main {
   private static final Condition terminated = lock.newCondition();
 
   private static final int port = 10000;
-  private static final String host = "http://0.0.0.0/";
 
   public static void main(String[] args) {
     /*
@@ -102,6 +104,19 @@ public class Main {
       try {
         token = ApiToken.fromEnvironment();
       } catch (IllegalStateException e) {
+        System.err.println("The consistent region operator cannot start: " + e.getMessage());
+        System.exit(1);
+        return;
+      }
+
+      /*
+       * The certificate of its API, which the controller mounts when TLS is on (the PEs then dial
+       * HTTPS): the operator does not start without it, nor with a certificate it cannot read.
+       */
+      Optional<SSLContext> tls;
+      try {
+        tls = ClusterTls.server(System.getenv());
+      } catch (IllegalArgumentException e) {
         System.err.println("The consistent region operator cannot start: " + e.getMessage());
         System.exit(1);
         return;
@@ -174,11 +189,16 @@ public class Main {
               numRegions);
       var peMonitor = new ProcessingElementController(client, crController, peStore, myNs, jobName);
       var podMonitor = new PodController(client, crController, podStore, peStore, myNs, jobName);
-      var baseUri = UriBuilder.fromUri(host).port(port).build();
       var config =
           new ConsistentRegionResourceConfig(
               crController, crNotificationBoard, jobName, crStore, numRegions, token);
-      JdkHttpServerFactory.createHttpServer(baseUri, config);
+      if (tls.isPresent()) {
+        var baseUri = UriBuilder.fromUri("https://0.0.0.0/").port(port).build();
+        JdkHttpServerFactory.createHttpServer(baseUri, config, tls.get(), true);
+      } else {
+        var baseUri = UriBuilder.fromUri("http://0.0.0.0/").port(port).build();
+        JdkHttpServerFactory.createHttpServer(baseUri, config);
+      }
 
       /*
        * Start the controllers.

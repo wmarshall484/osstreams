@@ -139,6 +139,18 @@ public class MockEnvironment extends CommonEnvironment {
     return Optional.of(API_SECRET);
   }
 
+  /* STREAMS_TLS_SECRET: none (TLS off) unless set. */
+  private volatile String tlsSecret;
+
+  public void setTlsSecret(String tlsSecret) {
+    this.tlsSecret = tlsSecret;
+  }
+
+  @Override
+  public Optional<String> getTlsSecret() {
+    return Optional.ofNullable(tlsSecret);
+  }
+
   @Override
   public Optional<String> getCheckpointPath() {
     return Optional.ofNullable(checkpointPath);

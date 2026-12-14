@@ -10,20 +10,26 @@ import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertThrows;
 import static org.junit.Assert.assertTrue;
 
+import com.ibm.streams.controller.tls.ClusterTls;
+import com.ibm.streams.controller.tls.TestCertificates;
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
+import java.nio.file.Path;
 import java.time.Duration;
 import java.util.List;
 import java.util.Optional;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.stream.Collectors;
+import javax.net.ssl.SSLContext;
 import org.apache.log4j.AppenderSkeleton;
 import org.apache.log4j.Level;
 import org.apache.log4j.Logger;
 import org.apache.log4j.spi.LoggingEvent;
 import org.junit.After;
 import org.junit.Before;
+import org.junit.Rule;
 import org.junit.Test;
+import org.junit.rules.TemporaryFolder;
 
 /**
  * The Redis bundle repository against a fake Redis: authentication with the repository's password,
@@ -60,6 +66,8 @@ public class RedisBundleRepositoryTest {
     }
   }
 
+  @Rule public TemporaryFolder folder = new TemporaryFolder();
+
   private final Logger logger = Logger.getLogger(RedisBundleRepository.class);
   private Level level;
   private Events log;
@@ -88,6 +96,7 @@ public class RedisBundleRepositoryTest {
         "127.0.0.1",
         redis.port(),
         password,
+        Optional.empty(),
         attempts,
         Duration.ofMillis(10),
         startupWait,
@@ -230,5 +239,134 @@ public class RedisBundleRepositoryTest {
     assertArrayEquals(SAB, repository.get("e2e.Main.sab").get());
     assertEquals(2, log.at(Level.WARN).size());
     assertTrue(log.at(Level.ERROR).isEmpty());
+  }
+
+  /*
+   * TLS, as the chart sets it up: a CA, a server certificate for the names given, Redis on its TLS
+   * port only. The repository's client trusts the CA of its file.
+   */
+  private TestCertificates.Ca ca;
+  private TestCertificates.Server served;
+
+  private SSLContext tlsServer(String... names) throws Exception {
+    ca = TestCertificates.ca("test CA");
+    served = TestCertificates.server(ca, names);
+    var cert = folder.getRoot().toPath().resolve("tls.crt");
+    var key = folder.getRoot().toPath().resolve("tls.key");
+    served.write(cert, key);
+    return ClusterTls.server(cert, key, Duration.ZERO);
+  }
+
+  private Path caFile(TestCertificates.Ca ca) throws Exception {
+    return ca.write(folder.newFile().toPath());
+  }
+
+  private RedisBundleRepository tlsRepository(String host, Path ca) {
+    return new RedisBundleRepository(
+        host,
+        redis.port(),
+        Optional.of(PASSWORD),
+        Optional.of(ClusterTls.client(ca, Duration.ZERO)),
+        3,
+        Duration.ofMillis(10),
+        Duration.ofSeconds(10),
+        Duration.ofMillis(10));
+  }
+
+  /* Over TLS, with the CA of the repository's certificate and its name: as without TLS. */
+  @Test
+  public void tls() throws Exception {
+    redis = new FakeRedis(PASSWORD, tlsServer("localhost", "streams-api.test"));
+    var repository = tlsRepository("localhost", caFile(ca));
+    repository.put("e2e.Main.sab", SAB);
+    assertArrayEquals(SAB, repository.get("e2e.Main.sab").get());
+    assertEquals(List.of("AUTH", "PING", "AUTH", "HSET", "AUTH", "HGET"), redis.commands);
+    assertTrue(log.at(Level.ERROR).isEmpty());
+    assertTrue(log.at(Level.WARN).isEmpty());
+    assertPasswordNotLogged();
+  }
+
+  /*
+   * A certificate of another CA, or one without the name dialed: the repository is not trusted.
+   * No password is sent, no command; the first operation fails at once, with an error that says
+   * why (no retries, no Jedis connection exception).
+   */
+  private void assertNotTrusted(RedisBundleRepository repository) {
+    var e = assertThrows(BundleLoadException.class, () -> repository.get("e2e.Main.sab"));
+    assertTrue(e.getMessage(), e.getMessage().contains(" fails TLS ("));
+    assertTrue(e.getMessage(), e.getMessage().contains(ClusterTls.CA_FILE_ENV));
+    assertTrue(redis.commands.isEmpty());
+    /* The wait at start, then the operation: once each. */
+    assertEquals(2, redis.connections.get());
+    assertEquals(1, log.at(Level.ERROR).size());
+    assertTrue(log.at(Level.ERROR).get(0).contains(" fails TLS ("));
+    assertTrue(log.at(Level.WARN).isEmpty());
+    assertPasswordNotLogged();
+  }
+
+  @Test
+  public void tlsOtherCa() throws Exception {
+    redis = new FakeRedis(PASSWORD, tlsServer("localhost"));
+    assertNotTrusted(tlsRepository("localhost", caFile(TestCertificates.ca("other CA"))));
+  }
+
+  @Test
+  public void tlsNameOutsideTheCertificate() throws Exception {
+    redis = new FakeRedis(PASSWORD, tlsServer("streams-api.test"));
+    assertNotTrusted(tlsRepository("localhost", caFile(ca)));
+  }
+
+  /* A client without TLS gets nothing from the repository: no command is run. */
+  @Test
+  public void tlsRefusesPlainClients() throws Exception {
+    redis = new FakeRedis(PASSWORD, tlsServer("localhost"));
+    var repository =
+        new RedisBundleRepository(
+            "localhost",
+            redis.port(),
+            Optional.of(PASSWORD),
+            Optional.empty(),
+            2,
+            Duration.ofMillis(10),
+            Duration.ofMillis(100),
+            Duration.ofMillis(10));
+    assertThrows(BundleLoadException.class, () -> repository.put("intruder.sab", SAB));
+    assertTrue(redis.commands.isEmpty());
+    assertEquals(null, redis.hget("apps", "intruder.sab"));
+  }
+
+  /* A repository without TLS: the client does not fall back to plain Redis. */
+  @Test
+  public void tlsClientRefusesPlainRepository() throws Exception {
+    redis = new FakeRedis(PASSWORD);
+    tlsServer("localhost");
+    var repository =
+        new RedisBundleRepository(
+            "localhost",
+            redis.port(),
+            Optional.of(PASSWORD),
+            Optional.of(ClusterTls.client(caFile(ca), Duration.ZERO)),
+            2,
+            Duration.ofMillis(10),
+            Duration.ofMillis(100),
+            Duration.ofMillis(10));
+    assertThrows(BundleLoadException.class, () -> repository.put("e2e.Main.sab", SAB));
+    assertTrue(redis.commands.isEmpty());
+    assertPasswordNotLogged();
+  }
+
+  /*
+   * A renewal: the controller sees whether the repository serves the certificate of the files, and
+   * has it read its files again (CONFIG SET of its own tls-cert-file).
+   */
+  @Test
+  public void reloadTls() throws Exception {
+    redis = new FakeRedis(PASSWORD, tlsServer("localhost"));
+    redis.tlsCertFile = "/etc/streams/tls/tls.crt";
+    var repository = tlsRepository("localhost", caFile(ca));
+    assertTrue(repository.serves(served.certificate));
+    assertFalse(repository.serves(TestCertificates.server(ca, "localhost").certificate));
+    repository.reloadTls();
+    assertEquals(List.of("/etc/streams/tls/tls.crt"), redis.configSets);
   }
 }
