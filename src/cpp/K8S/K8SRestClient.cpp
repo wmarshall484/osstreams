@@ -16,6 +16,7 @@
 
 #include <K8S/K8SRestAuth.h>
 #include <K8S/K8SRestClient.h>
+#include <K8S/K8SRestTls.h>
 #include <curl/curl.h>
 
 DEBUG_NAMESPACE_USE;
@@ -28,7 +29,7 @@ K8SRestClient::K8SRestClient(std::string const& ns,
   : m_svc()
 {
     std::ostringstream svc;
-    svc << "streams-api." << ns << ":" << 10000;
+    svc << restScheme() << "streams-api." << ns << ":" << 10000;
     svc << "/api/" << cls << "/job/" << jobName << "/pe/" << peId;
     m_svc = svc.str();
 }
@@ -38,8 +39,12 @@ K8SRestClient::K8SRestClient(std::string const& service,
                              std::string const& cls)
   : m_svc()
 {
+    /*
+     * <service><namespace>.svc: the name that the wildcard of the API's certificate,
+     * *.<namespace>.svc, covers.
+     */
     std::ostringstream svc;
-    svc << service << ns << ":10000";
+    svc << restScheme() << service << ns << ".svc:10000";
     svc << "/api/" << cls;
     m_svc = svc.str();
 }
@@ -64,6 +69,7 @@ long K8SRestClient::del(std::string const& path)
     curl_easy_setopt(curl, CURLOPT_CUSTOMREQUEST, "DELETE");
     curl_easy_setopt(curl, CURLOPT_TIMEOUT, 1L);
     curl_easy_setopt(curl, CURLOPT_URL, url.c_str());
+    setRestTls(curl);
     curl_easy_setopt(curl, CURLOPT_USERAGENT, "libcurl-agent/1.0");
     /*
      * Perform DEL.
@@ -109,6 +115,7 @@ long K8SRestClient::del(std::string const& path,
     curl_easy_setopt(curl, CURLOPT_POSTFIELDSIZE, content.length());
     curl_easy_setopt(curl, CURLOPT_TIMEOUT, 1L);
     curl_easy_setopt(curl, CURLOPT_URL, url.c_str());
+    setRestTls(curl);
     curl_easy_setopt(curl, CURLOPT_USERAGENT, "libcurl-agent/1.0");
     /*
      * Perform DEL.
@@ -148,6 +155,7 @@ long K8SRestClient::get(std::string const& path, std::ostream& response)
      */
     curl_easy_setopt(curl, CURLOPT_TIMEOUT, 1L);
     curl_easy_setopt(curl, CURLOPT_URL, url.c_str());
+    setRestTls(curl);
     curl_easy_setopt(curl, CURLOPT_USERAGENT, "libcurl-agent/1.0");
     curl_easy_setopt(curl, CURLOPT_WRITEDATA, (void*)&response);
     curl_easy_setopt(curl, CURLOPT_WRITEFUNCTION, K8SRestClient::onWrite);
@@ -195,6 +203,7 @@ long K8SRestClient::patch(std::string const& path,
     curl_easy_setopt(curl, CURLOPT_POSTFIELDSIZE, content.length());
     curl_easy_setopt(curl, CURLOPT_TIMEOUT, 1L);
     curl_easy_setopt(curl, CURLOPT_URL, url.c_str());
+    setRestTls(curl);
     curl_easy_setopt(curl, CURLOPT_USERAGENT, "libcurl-agent/1.0");
     /*
      * Perform PATCH.
@@ -241,6 +250,7 @@ long K8SRestClient::post(std::string const& path,
     curl_easy_setopt(curl, CURLOPT_POSTFIELDSIZE, content.length());
     curl_easy_setopt(curl, CURLOPT_TIMEOUT, 1L);
     curl_easy_setopt(curl, CURLOPT_URL, url.c_str());
+    setRestTls(curl);
     curl_easy_setopt(curl, CURLOPT_USERAGENT, "libcurl-agent/1.0");
     curl_easy_setopt(curl, CURLOPT_WRITEDATA, (void*)&response);
     curl_easy_setopt(curl, CURLOPT_WRITEFUNCTION, K8SRestClient::onWrite);
@@ -288,6 +298,7 @@ long K8SRestClient::put(std::string const& path,
     curl_easy_setopt(curl, CURLOPT_POSTFIELDSIZE, content.length());
     curl_easy_setopt(curl, CURLOPT_TIMEOUT, 1L);
     curl_easy_setopt(curl, CURLOPT_URL, url.c_str());
+    setRestTls(curl);
     curl_easy_setopt(curl, CURLOPT_USERAGENT, "libcurl-agent/1.0");
     /*
      * Perform PUT.
