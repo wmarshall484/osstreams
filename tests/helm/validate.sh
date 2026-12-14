@@ -4,13 +4,17 @@
 # Lints the osstreams Helm chart and validates what it renders, with several
 # value sets, against the Kubernetes JSON schemas of the oldest supported and
 # a current Kubernetes version (kubeconform, strict). Custom resources are
-# checked against schemas generated from the chart's CRDs, and the
-# ServiceMonitor against the Prometheus Operator's.
+# checked against schemas generated from the chart's CRDs, the
+# ServiceMonitor against the Prometheus Operator's and the Certificate
+# against cert-manager's. Then checks where the secrets go: the repository's
+# password, the API's token, and the TLS keys (the server's in its secret
+# and the containers that serve TLS only, the CA's in its own secret, which
+# no pod mounts), and the names of the certificate the chart generates.
 #
 # Usage: tests/helm/validate.sh
 #
-# Needs helm, kubeconform and python3 with PyYAML on PATH (or HELM,
-# KUBECONFORM, PYTHON). The schemas are downloaded from GitHub
+# Needs helm, kubeconform, openssl and python3 with PyYAML on PATH (or HELM,
+# KUBECONFORM, OPENSSL, PYTHON). The schemas are downloaded from GitHub
 # (raw.githubusercontent.com) and cached in $CACHE_DIR.
 #
 #   K8S_VERSIONS  Kubernetes versions to validate against (default: "1.29.0 1.37.0")
@@ -23,6 +27,7 @@ ROOT=$(cd "$(dirname "$0")/../.." && pwd)
 CHART=$ROOT/deploy/helm/osstreams
 HELM=${HELM:-helm}
 KUBECONFORM=${KUBECONFORM:-kubeconform}
+OPENSSL=${OPENSSL:-openssl}
 PYTHON=${PYTHON:-python3}
 K8S_VERSIONS=${K8S_VERSIONS:-1.29.0 1.37.0}
 OUT=${OUT:-$ROOT/build/helm-validate}
@@ -31,7 +36,8 @@ CACHE_DIR=${CACHE_DIR:-$OUT/cache}
 rm -rf "$OUT/rendered" "$OUT/schemas"
 mkdir -p "$OUT/rendered" "$OUT/schemas" "$CACHE_DIR"
 
-# Value sets: the defaults, and every optional part turned on.
+# Value sets: the defaults, every optional part turned on, existing secrets
+# and service account, TLS from cert-manager, and TLS turned off.
 declare -A VALUE_SETS=(
   [default]=""
   [all]="--set metrics.serviceMonitor.enabled=true
@@ -55,7 +61,12 @@ declare -A VALUE_SETS=(
               --set repository.persistence.enabled=true
               --set repository.persistence.existingClaim=bundles
               --set repository.auth.existingSecret=bundles-auth
-              --set api.auth.existingSecret=api-auth"
+              --set api.auth.existingSecret=api-auth
+              --set tls.existingSecret=streams-tls"
+  [certmanager]="--set tls.certManager.issuerRef.name=streams-ca
+                 --set tls.certManager.issuerRef.kind=ClusterIssuer
+                 --set tls.clusterDomain=k8s.example.com"
+  [notls]="--set tls.enabled=false"
 )
 
 echo "== helm lint"
@@ -149,6 +160,7 @@ for path in sys.argv[1:]:
             names[what] = existing
             continue
         assert generated in secrets, path + ": no Secret for the " + what
+        assert secrets[generated]["type"] == "Opaque", path + ": type of " + generated
         data = secrets[generated]["data"]
         assert list(data) == [key], path + ": keys of " + generated
         encoded = data[key]
@@ -157,7 +169,7 @@ for path in sys.argv[1:]:
         assert value not in text and text.count(encoded) == 1, path + ": the " + what + " leaks"
         names[what] = generated
     if "external" not in path:
-        assert len(secrets) == 2, path + ": Secrets " + ", ".join(secrets)
+        assert {"osstreams-repository", "osstreams-api"} <= set(secrets), path
     password, token = names["password"], names["token"]
     for c, var, name, key in (
         ("controller", "STREAMS_REPOSITORY_PASSWORD", password, "password"),
@@ -175,6 +187,120 @@ for path in sys.argv[1:]:
         for e in containers["repository"]["env"]
     ), path + ": the repository container has the token"
     print("  %s: secrets %s, %s" % (path.rsplit("/", 1)[-1], password, token))
+PY
+
+# TLS: the secrets of the certificate (the chart's: the server's certificate,
+# key and CA certificate in one, the CA's certificate and key in another), or
+# cert-manager's Certificate, or the user's secret; which pods mount what;
+# Redis on its TLS port only; the names of the certificate.
+echo "== TLS"
+"$PYTHON" - "$OPENSSL" "$OUT"/rendered/*.yaml <<'PY'
+import base64, subprocess, sys, tempfile, yaml
+
+openssl, paths = sys.argv[1], sys.argv[2:]
+
+
+def names(domain):
+    ns = "streams"
+    return [
+        "streams-api",
+        "streams-api." + ns,
+        "streams-api.%s.svc" % ns,
+        "streams-api.%s.svc.%s" % (ns, domain),
+        "*.%s.svc" % ns,
+        "*.%s.svc.%s" % (ns, domain),
+    ]
+
+
+def x509(pem, *args):
+    with tempfile.NamedTemporaryFile(suffix=".pem") as f:
+        f.write(pem)
+        f.flush()
+        return subprocess.run(
+            [openssl, "x509", "-in", f.name, "-noout"] + list(args),
+            check=True, capture_output=True, text=True,
+        ).stdout
+
+
+for path in paths:
+    name = path.rsplit("/", 1)[-1]
+    docs = [d for d in yaml.safe_load_all(open(path)) if d]
+    text = open(path).read()
+    secrets = {d["metadata"]["name"]: d for d in docs if d["kind"] == "Secret"}
+    certificates = [d for d in docs if d["kind"] == "Certificate"]
+    pod = next(d for d in docs if d["kind"] == "Deployment")["spec"]["template"]["spec"]
+    containers = {c["name"]: c for c in pod["containers"]}
+    volumes = {v["name"]: v for v in pod.get("volumes", [])}
+    redis = containers["repository"]["args"]
+    probe = containers["repository"]["readinessProbe"]["exec"]["command"]
+    env = {e["name"]: e.get("value") for e in containers["controller"]["env"]}
+    if "notls" in name:
+        assert not any("tls" in s for s in secrets) and not certificates, path
+        assert "tls" not in volumes, path + ": a TLS volume without TLS"
+        assert redis[:2] == ["--port", "6379"] and "--tls-port" not in redis, path
+        assert "--tls" not in probe, path
+        assert not any(k.startswith("STREAMS_TLS_") for k in env), path
+        print("  %s: no TLS" % name)
+        continue
+    tls = "streams-tls" if "external" in name else "osstreams-tls"
+    # The pod: the controller and the repository mount the server's secret,
+    # three keys of it and no other, readable by the pod's group.
+    volume = volumes["tls"]["secret"]
+    assert volume["secretName"] == tls, path
+    assert [i["key"] for i in volume["items"]] == ["tls.crt", "tls.key", "ca.crt"], path
+    assert volume["defaultMode"] == 0o440, path
+    for c in ("controller", "repository"):
+        mounts = {m["name"]: m for m in containers[c]["volumeMounts"]}
+        assert mounts["tls"]["mountPath"] == "/etc/streams/tls" and mounts["tls"]["readOnly"], c
+    assert env["STREAMS_TLS_SECRET"] == tls, path
+    assert env["STREAMS_TLS_CA_FILE"] == "/etc/streams/tls/ca.crt", path
+    i = redis.index("--port")
+    assert redis[i + 1] == "0", path + ": Redis has a plain port"
+    assert redis[redis.index("--tls-port") + 1] == "6379", path
+    assert probe[:4] == ["redis-cli", "--tls", "--cacert", "/etc/streams/tls/ca.crt"], path
+    # No volume of any pod refers to the CA's secret.
+    assert all(
+        v.get("secret", {}).get("secretName") != "osstreams-tls-ca" for v in volumes.values()
+    ), path
+    if "external" in name:
+        assert not any("tls" in s for s in secrets) and not certificates, path
+        print("  %s: the existing secret %s" % (name, tls))
+        continue
+    if "certmanager" in name:
+        assert not any("tls" in s for s in secrets), path
+        [certificate] = certificates
+        spec = certificate["spec"]
+        assert spec["secretName"] == tls, path
+        assert spec["dnsNames"] == names("k8s.example.com"), spec["dnsNames"]
+        assert spec["issuerRef"] == {
+            "name": "streams-ca", "kind": "ClusterIssuer", "group": "cert-manager.io"
+        }, path
+        print("  %s: a cert-manager Certificate for %s" % (name, ", ".join(spec["dnsNames"])))
+        continue
+    # The chart's own CA and certificate.
+    assert not certificates, path
+    ca, server = secrets["osstreams-tls-ca"], secrets[tls]
+    assert ca["type"] == server["type"] == "kubernetes.io/tls", path
+    assert list(ca["data"]) == ["tls.crt", "tls.key"], path
+    assert list(server["data"]) == ["tls.crt", "tls.key", "ca.crt"], path
+    assert server["data"]["ca.crt"] == ca["data"]["tls.crt"], path
+    for key in (ca["data"]["tls.key"], server["data"]["tls.key"]):
+        assert text.count(key) == 1, path + ": a private key leaks"
+        assert base64.b64decode(key).decode() not in text, path + ": a private key leaks"
+    crt = base64.b64decode(server["data"]["tls.crt"])
+    sans = x509(crt, "-ext", "subjectAltName").split("\n", 1)[1]
+    assert [n.strip()[4:] for n in sans.split(",")] == names("cluster.local"), sans
+    assert "CA:TRUE" in x509(base64.b64decode(ca["data"]["tls.crt"]), "-ext", "basicConstraints")
+    with tempfile.NamedTemporaryFile(suffix=".pem") as c, tempfile.NamedTemporaryFile(suffix=".pem") as s:
+        c.write(base64.b64decode(ca["data"]["tls.crt"]))
+        s.write(crt)
+        c.flush()
+        s.flush()
+        subprocess.run([openssl, "verify", "-CAfile", c.name, s.name], check=True, capture_output=True)
+    annotations = server["metadata"]["annotations"]
+    assert int(annotations["streams.ibm.com/tls-renew-after"]) > 0, path
+    assert len(annotations["streams.ibm.com/tls-names"]) == 16, path
+    print("  %s: the chart's CA and certificate for %s" % (name, sans.strip()))
 PY
 
 # The chart must not render anything that a supported Kubernetes no longer

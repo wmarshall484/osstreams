@@ -1,0 +1,136 @@
+{{- /* SPDX-License-Identifier: Apache-2.0 */ -}}
+{{- if .Values.tls.enabled }}
+{{- $ns := .Release.Namespace }}
+{{- $name := include "osstreams.tlsSecretName" . }}
+{{- $names := list }}
+{{- range splitList "\n" (include "osstreams.tlsDnsNames" .) }}
+{{- $names = append $names . }}
+{{- end }}
+{{- if .Values.tls.existingSecret }}
+{{- /* The user's secret: nothing to make. */}}
+{{- else if .Values.tls.certManager.issuerRef.name }}
+{{- /*
+cert-manager issues the certificate into the secret, and renews it; the
+controller, the bundle repository and the consistent region operators read
+the renewed files without restarting.
+*/}}
+{{- with .Values.tls.certManager }}
+apiVersion: cert-manager.io/v1
+kind: Certificate
+metadata:
+  name: {{ $name }}
+  namespace: {{ $ns }}
+  labels:
+    {{- include "osstreams.labels" $ | nindent 4 }}
+    app.kubernetes.io/component: controller
+spec:
+  secretName: {{ $name }}
+  secretTemplate:
+    labels:
+      {{- include "osstreams.labels" $ | nindent 6 }}
+      app.kubernetes.io/component: controller
+  dnsNames:
+    {{- range $names }}
+    - {{ . | quote }}
+    {{- end }}
+  duration: {{ .duration | quote }}
+  renewBefore: {{ .renewBefore | quote }}
+  privateKey:
+    rotationPolicy: Always
+  usages:
+    - server auth
+    - digital signature
+    - key encipherment
+  issuerRef:
+    name: {{ .issuerRef.name | quote }}
+    kind: {{ default "Issuer" .issuerRef.kind | quote }}
+    group: {{ default "cert-manager.io" .issuerRef.group | quote }}
+{{- end }}
+{{- else }}
+{{- /*
+The chart's own CA and server certificate (Helm's genCA and genSignedCert,
+RSA 2048).
+
+The CA (its certificate and key) is kept in a secret that no pod mounts:
+only Helm reads it back, at an upgrade, to sign a new server certificate.
+The pods get its certificate, as ca.crt of the server certificate's secret.
+
+The server certificate is kept at an upgrade, unless it expires within
+tls.generated.renewBeforeDays (the secret's annotation
+streams.ibm.com/tls-renew-after has the time, in seconds since the epoch: a
+template cannot read a certificate's dates), or the names it must have
+changed (streams.ibm.com/tls-names, a digest of them), or the CA changed. A
+new one is signed by the same CA: no client needs anything new, and the
+servers read the new files without restarting.
+
+Without a cluster (helm template, GitOps tools) every rendering has a new CA
+and certificate: give such tools tls.existingSecret, or cert-manager.
+*/}}
+{{- $caName := include "osstreams.tlsCASecretName" . }}
+{{- $now := now | unixEpoch | int64 }}
+{{- $days := int .Values.tls.generated.certDays }}
+{{- $before := int .Values.tls.generated.renewBeforeDays }}
+{{- if ge $before $days }}
+{{- fail "tls.generated.renewBeforeDays must be less than tls.generated.certDays" }}
+{{- end }}
+{{- $digest := $names | join "," | sha256sum | trunc 16 }}
+{{- $caSecret := lookup "v1" "Secret" $ns $caName }}
+{{- $caCrt := dig "data" "tls.crt" "" $caSecret }}
+{{- $caKey := dig "data" "tls.key" "" $caSecret }}
+{{- $ca := dict }}
+{{- $newCA := false }}
+{{- if and $caCrt $caKey }}
+{{- $ca = buildCustomCert $caCrt $caKey }}
+{{- else }}
+{{- $ca = genCA (printf "OSStreams CA %s" $ns) (int .Values.tls.generated.caDays) }}
+{{- $caCrt = $ca.Cert | b64enc }}
+{{- $caKey = $ca.Key | b64enc }}
+{{- $newCA = true }}
+{{- end }}
+{{- $secret := lookup "v1" "Secret" $ns $name }}
+{{- $crt := dig "data" "tls.crt" "" $secret }}
+{{- $key := dig "data" "tls.key" "" $secret }}
+{{- $renewAfter := dig "metadata" "annotations" "streams.ibm.com/tls-renew-after" "0" $secret | int64 }}
+{{- $issuedFor := dig "metadata" "annotations" "streams.ibm.com/tls-names" "" $secret }}
+{{- $issuedBy := dig "data" "ca.crt" "" $secret }}
+{{- if or $newCA (not $crt) (not $key) (ne $issuedFor $digest) (ne $issuedBy $caCrt) (gt $now $renewAfter) }}
+{{- $cert := genSignedCert (printf "streams-api.%s" $ns) nil $names $days $ca }}
+{{- $crt = $cert.Cert | b64enc }}
+{{- $key = $cert.Key | b64enc }}
+{{- $renewAfter = add $now (mul (sub $days $before) 86400) }}
+{{- end }}
+apiVersion: v1
+kind: Secret
+metadata:
+  name: {{ $caName }}
+  namespace: {{ $ns }}
+  labels:
+    {{- include "osstreams.labels" . | nindent 4 }}
+    app.kubernetes.io/component: controller
+  annotations:
+    streams.ibm.com/description: >-
+      The CA of the certificate of the REST APIs and the bundle repository. No
+      pod mounts it: Helm signs the renewed certificates with it.
+type: kubernetes.io/tls
+data:
+  tls.crt: {{ $caCrt | quote }}
+  tls.key: {{ $caKey | quote }}
+---
+apiVersion: v1
+kind: Secret
+metadata:
+  name: {{ $name }}
+  namespace: {{ $ns }}
+  labels:
+    {{- include "osstreams.labels" . | nindent 4 }}
+    app.kubernetes.io/component: controller
+  annotations:
+    streams.ibm.com/tls-renew-after: {{ $renewAfter | quote }}
+    streams.ibm.com/tls-names: {{ $digest | quote }}
+type: kubernetes.io/tls
+data:
+  tls.crt: {{ $crt | quote }}
+  tls.key: {{ $key | quote }}
+  ca.crt: {{ $caCrt | quote }}
+{{- end }}
+{{- end }}
