@@ -44,8 +44,9 @@ class StarCountSlidingWindowImpl : public virtual SlidingWindowImpl<T, G, D, S>
     void trigger(DataType& gdata, TupleType const& tuple, PartitionType const& partition)
     {
         if (tsize_ > 0) {
-            std::pair<PartitionUint32MapIterator, bool> itp =
-              triggers_.insert(std::make_pair(partition, 0));
+            // try_emplace allocates a node only for a new partition; insert(make_pair(...))
+            // allocated one for every tuple and freed it when the partition was there.
+            std::pair<PartitionUint32MapIterator, bool> itp = triggers_.try_emplace(partition, 0);
             uint32_t trigger2 = ++(itp.first->second);
             if (trigger2 == tsize_) {
                 this->emitOnWindowTriggerEvent(partition);
