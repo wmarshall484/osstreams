@@ -292,6 +292,11 @@ public class Main {
        */
       var cTime = getStartInstant(client, myNs, myName);
       /*
+       * The CA bundle that the PE pods mount, before any PE is launched (without TLS, the config
+       * map of an earlier controller with TLS goes).
+       */
+      env.publishCaBundle();
+      /*
        * Create the Streams instance.
        */
       var instance = new StreamsInstance(client, loadExecutor(client, myNs), myNs, env, cTime);
@@ -305,8 +310,9 @@ public class Main {
         LOGGER.info("The REST API serves HTTPS on port {}", port);
         checkTlsNames(myNs);
         /*
-         * The bundle repository reads its certificate when it starts: when the files change (a
-         * renewal), have it read them again.
+         * Every 10 s: publish the CA bundle again if it changed (a new CA), and have the bundle
+         * repository, which reads its certificate when it starts, read it again when the files
+         * changed (a renewal, a new CA after the switch delay).
          */
         var watch =
             Executors.newSingleThreadScheduledExecutor(
@@ -315,7 +321,8 @@ public class Main {
                   t.setDaemon(true);
                   return t;
                 });
-        watch.scheduleWithFixedDelay(env::reloadRepositoryTls, 30, 30, TimeUnit.SECONDS);
+        watch.scheduleWithFixedDelay(env::publishCaBundle, 10, 10, TimeUnit.SECONDS);
+        watch.scheduleWithFixedDelay(env::reloadRepositoryTls, 30, 10, TimeUnit.SECONDS);
       } else {
         var baseUri = UriBuilder.fromUri("http://0.0.0.0/").port(port).build();
         JdkHttpServerFactory.createHttpServer(baseUri, config);

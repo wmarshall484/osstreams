@@ -25,7 +25,6 @@ import io.fabric8.kubernetes.api.model.EnvVar;
 import io.fabric8.kubernetes.api.model.KeyToPath;
 import io.fabric8.kubernetes.api.model.ObjectMetaBuilder;
 import io.fabric8.kubernetes.api.model.PodSpec;
-import io.fabric8.kubernetes.api.model.Volume;
 import java.math.BigInteger;
 import java.nio.charset.StandardCharsets;
 import java.util.HashMap;
@@ -36,8 +35,8 @@ import org.junit.Test;
 
 /**
  * With TLS, the PE pods trust the CA of the REST APIs and of the bundle repository: they mount the
- * CA's certificate, the key ca.crt of the TLS secret and nothing else of it (no private key), in
- * every container that talks to them, and get its path. Without TLS, nothing.
+ * CA bundle that the controller publishes in a config map, never a secret (no node that runs a PE
+ * can read a TLS key through it), and get its path. Without TLS, nothing.
  */
 public class PodSpecBuilderTlsTest {
 
@@ -98,20 +97,24 @@ public class PodSpecBuilderTlsTest {
         .collect(Collectors.toMap(EnvVar::getName, EnvVar::getValue));
   }
 
-  private static List<Volume> secretVolumes(PodSpec pod, String secret) {
-    return pod.getVolumes().stream()
-        .filter(v -> v.getSecret() != null && secret.equals(v.getSecret().getSecretName()))
-        .collect(Collectors.toList());
-  }
-
   private static void assertTrustsTheCa(PodSpec pod) {
-    var volumes = secretVolumes(pod, TLS_SECRET);
+    /* No volume of a secret of the installation: the nodes of PEs never read a TLS secret. */
+    assertTrue(
+        pod.getVolumes().stream()
+            .noneMatch(
+                v -> v.getSecret() != null && TLS_SECRET.equals(v.getSecret().getSecretName())));
+    var volumes =
+        pod.getVolumes().stream()
+            .filter(v -> v.getName().equals("tls-ca"))
+            .collect(Collectors.toList());
     assertEquals(1, volumes.size());
     var volume = volumes.get(0);
-    assertEquals("tls-ca", volume.getName());
+    assertEquals("streams-tls-ca-bundle", volume.getConfigMap().getName());
     assertEquals(
         List.of("ca.crt"),
-        volume.getSecret().getItems().stream().map(KeyToPath::getKey).collect(Collectors.toList()));
+        volume.getConfigMap().getItems().stream()
+            .map(KeyToPath::getKey)
+            .collect(Collectors.toList()));
     var pe = pod.getContainers().get(0);
     var mounts =
         pe.getVolumeMounts().stream()

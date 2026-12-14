@@ -108,10 +108,10 @@ public abstract class CommonEnvironment {
   }
 
   /*
-   * The TLS secret in the controller's namespace of the REST APIs and the bundle repository
-   * (STREAMS_TLS_SECRET): the server certificate and key, which the consistent region operators
-   * mount for their API, and the CA's certificate, which the PE pods mount (that key only). Unset:
-   * TLS is off, and the pods mount nothing.
+   * The TLS secret in the controller's namespace of its REST API and the bundle repository
+   * (STREAMS_TLS_SECRET). Unset: TLS is off, and the pods the controller creates mount nothing.
+   * With TLS, the PE pods mount the CA bundle that the controller publishes (CaBundle), not a
+   * secret.
    */
   public Optional<String> getTlsSecret() {
     return getNonEmptyEnv(ClusterTls.SECRET_ENV);

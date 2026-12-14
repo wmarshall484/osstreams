@@ -73,6 +73,14 @@ public class RedisBundleRepository implements IBundleRepository {
   private final int port;
   private final String password;
   private final SSLSocketFactory tls;
+  /*
+   * The repository of the controller's own pod, over its loopback interface (the containers of a
+   * pod share it, and no other pod reaches it), with TLS that trusts any certificate: to read the
+   * certificate the repository serves and have it read its files again, whatever CA the clients
+   * trust (a CA's rotation must never leave it serving a certificate that they no longer trust).
+   */
+  private final int loopbackPort;
+  private final SSLSocketFactory loopbackTls;
   private final int attempts;
   private final Duration retryDelay;
   private final Duration startupWait;
@@ -89,6 +97,7 @@ public class RedisBundleRepository implements IBundleRepository {
       String namespace, Optional<String> password, Optional<SSLContext> tls) {
     this(
         "streams-api." + namespace,
+        PORT,
         PORT,
         password,
         tls,
@@ -107,10 +116,25 @@ public class RedisBundleRepository implements IBundleRepository {
       Duration retryDelay,
       Duration startupWait,
       Duration startupInterval) {
+    this(host, port, port, password, tls, attempts, retryDelay, startupWait, startupInterval);
+  }
+
+  RedisBundleRepository(
+      String host,
+      int port,
+      int loopbackPort,
+      Optional<String> password,
+      Optional<SSLContext> tls,
+      int attempts,
+      Duration retryDelay,
+      Duration startupWait,
+      Duration startupInterval) {
     this.host = host;
     this.port = port;
+    this.loopbackPort = loopbackPort;
     this.password = password.filter(p -> !p.isEmpty()).orElse(null);
     this.tls = tls.map(ClusterTls::socketFactory).orElse(null);
+    this.loopbackTls = tls.isPresent() ? ClusterTls.loopbackSocketFactory() : null;
     this.attempts = attempts;
     this.retryDelay = retryDelay;
     this.startupWait = startupWait;
@@ -294,15 +318,37 @@ public class RedisBundleRepository implements IBundleRepository {
     withRedis("write to", jedis -> jedis.hset(SOURCES, name, source));
   }
 
+  /* The repository of the controller's pod, over the loopback interface. */
+  private Jedis connectLoopback() {
+    if (loopbackTls == null) {
+      throw new IllegalStateException("the bundle repository has no TLS");
+    }
+    var info = new JedisShardInfo(LOOPBACK, loopbackPort, true, loopbackTls, null, null);
+    info.setPassword(password);
+    return new Jedis(info);
+  }
+
+  private static final String LOOPBACK = "127.0.0.1";
+
+  private <T> T onceLoopback(Function<Jedis, T> action) {
+    try (var jedis = connectLoopback()) {
+      return action.apply(jedis);
+    } catch (JedisDataException e) {
+      if (isAuthenticationError(e)) {
+        throw authenticationFailure(e);
+      }
+      throw e;
+    }
+  }
+
   /**
-   * True if the repository serves this certificate (the first of its chain), as a TLS connection
-   * shows it. The first call waits for the repository, as the first operation does.
+   * The certificate that the repository of the controller's pod serves (the first of its chain),
+   * read over the loopback interface: whatever its CA.
    *
    * @throws RuntimeException if the repository cannot be reached, or the connection is not TLS
    */
-  public boolean serves(X509Certificate certificate) {
-    awaitStartup();
-    return once(
+  public X509Certificate served() {
+    return onceLoopback(
         jedis -> {
           jedis.ping();
           try {
@@ -313,23 +359,32 @@ public class RedisBundleRepository implements IBundleRepository {
              * shakes hands in full.
              */
             session.invalidate();
-            return served.length > 0 && served[0].equals(certificate);
+            if (served.length == 0 || !(served[0] instanceof X509Certificate)) {
+              throw new IllegalStateException("no certificate");
+            }
+            return (X509Certificate) served[0];
           } catch (SSLPeerUnverifiedException | ClassCastException e) {
             throw new IllegalStateException("not a TLS connection: " + e.getMessage(), e);
           }
         });
   }
 
+  /** True if the repository of the controller's pod serves this certificate. */
+  public boolean serves(X509Certificate certificate) {
+    return served().equals(certificate);
+  }
+
   /**
-   * Has the repository read its certificate and key files again (they changed: a renewal). Redis
-   * reads them when it starts, and again when their configuration is set, to the same files. If the
-   * new files are not valid (a certificate and a key that do not match), Redis keeps the ones it
-   * has and refuses: this throws, and the caller tries again later.
+   * Has the repository of the controller's pod read its certificate and key files again (they
+   * changed: a renewal, a new CA), over the loopback interface. Redis reads them when it starts,
+   * and again when their configuration is set, to the same files. If the new files are not valid (a
+   * certificate and a key that do not match), Redis keeps the ones it has and refuses: this throws,
+   * and the caller tries again later.
    *
    * @throws RuntimeException if the repository cannot be reached or refuses
    */
   public void reloadTls() {
-    once(
+    onceLoopback(
         jedis -> {
           var file = jedis.configGet("tls-cert-file");
           if (file.size() < 2 || file.get(1).isEmpty()) {

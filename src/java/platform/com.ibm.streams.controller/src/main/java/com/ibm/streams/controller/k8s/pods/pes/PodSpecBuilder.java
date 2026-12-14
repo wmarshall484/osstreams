@@ -303,8 +303,8 @@ public class PodSpecBuilder {
               .build());
     }
     /*
-     * The CA of the REST APIs and of the bundle repository, which the PE (libcurl) and its
-     * bootstrap trust: the certificate alone, no key.
+     * The CA bundle of the REST APIs and of the bundle repository, which the PE (libcurl) and its
+     * bootstrap trust: certificates alone, from the controller's config map, no secret.
      */
     if (env.getTlsSecret().isPresent()) {
       mounts.add(TlsVolumes.caMount());
@@ -343,7 +343,9 @@ public class PodSpecBuilder {
                       .build()));
       registryCaVolume().ifPresent(volumes::add);
     }
-    env.getTlsSecret().ifPresent(secret -> volumes.add(TlsVolumes.caVolume(secret)));
+    if (env.getTlsSecret().isPresent()) {
+      volumes.add(TlsVolumes.caVolume());
+    }
     volumes.add(peConfigVolume.build());
     volumes.add(jobConfigVolume.build());
     dataVolume.ifPresent(v -> volumes.add(v.build()));
