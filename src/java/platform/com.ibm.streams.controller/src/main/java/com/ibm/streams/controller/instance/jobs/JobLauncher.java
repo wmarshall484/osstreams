@@ -65,6 +65,7 @@ import com.ibm.streams.controller.k8s.services.IServiceCoordinator;
 import com.ibm.streams.controller.k8s.services.ServiceFactory;
 import com.ibm.streams.controller.k8s.services.ServiceStore;
 import com.ibm.streams.controller.k8s.utils.ConfigMapUtils;
+import com.ibm.streams.controller.k8s.utils.ProtectedSecrets;
 import com.ibm.streams.controller.k8s.utils.ResourceRequirementsUtils;
 import com.ibm.streams.controller.security.Certificate;
 import com.ibm.streams.controller.utils.CommonEnvironment;
@@ -759,6 +760,11 @@ public class JobLauncher {
       throw new IllegalArgumentException(
           "the job name " + jobName + " is reserved: the controller keeps the next job ID there");
     }
+    /*
+     * A job may not name a secret of the installation: its PEs would mount it, or its bundle's
+     * download would send it away. Before the bundle is loaded with the job's credentials.
+     */
+    ProtectedSecrets.check(job, env);
     /*
      * Create the job models (logical, topological and final fusion).
      */

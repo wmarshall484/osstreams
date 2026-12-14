@@ -22,6 +22,7 @@ import com.ibm.streams.controller.bundle.KubernetesBundleLoader;
 import com.ibm.streams.controller.bundle.RedisBundleRepository;
 import com.ibm.streams.controller.bundle.oci.OciBundleLoader;
 import com.ibm.streams.controller.instance.sam.ADLUtils;
+import com.ibm.streams.controller.k8s.utils.ProtectedSecrets;
 import com.ibm.streams.controller.tls.CaBundle;
 import com.ibm.streams.controller.tls.ClusterTls;
 import com.ibm.streams.controller.tls.Pem;
@@ -139,7 +140,8 @@ public class KubernetesEnvironment extends CommonEnvironment {
         client,
         OciBundleLoader.fromEnvironment(),
         this::repository,
-        pesPullBundles());
+        pesPullBundles(),
+        this::secretRefusal);
   }
 
   /*
@@ -228,6 +230,11 @@ public class KubernetesEnvironment extends CommonEnvironment {
               + ": "
               + Objects.toString(e.getMessage(), e.getClass().getSimpleName()));
     }
+  }
+
+  @Override
+  public Optional<String> secretRefusal(String ns, String secret) {
+    return ProtectedSecrets.refusal(client, ns, getProtectedSecrets(), secret);
   }
 
   private RedisBundleRepository repository(String ns) {
