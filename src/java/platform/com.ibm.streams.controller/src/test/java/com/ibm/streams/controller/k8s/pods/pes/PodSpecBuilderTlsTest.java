@@ -131,6 +131,7 @@ public class PodSpecBuilderTlsTest {
     assertTrue(mounts.get(0).getReadOnly());
     assertNull(mounts.get(0).getSubPath());
     assertEquals(Map.of("STREAMS_TLS_CA_FILE", "/etc/streams/tls-ca/ca.crt"), tlsEnv(pe));
+    assertEquals("on", com.ibm.streams.controller.k8s.pods.PodFactory.tlsStamp(pod));
   }
 
   /* A PE of a bundle of the repository: its bootstrap fetches it over TLS, and the PE calls HTTPS. */
@@ -164,6 +165,7 @@ public class PodSpecBuilderTlsTest {
       assertFalse(
           pod.getContainers().get(0).getVolumeMounts().stream()
               .anyMatch(m -> m.getName().startsWith("tls")));
+      assertEquals("off", com.ibm.streams.controller.k8s.pods.PodFactory.tlsStamp(pod));
     }
   }
 

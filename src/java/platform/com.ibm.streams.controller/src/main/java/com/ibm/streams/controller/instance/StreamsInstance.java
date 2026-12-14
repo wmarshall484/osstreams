@@ -326,7 +326,8 @@ public class StreamsInstance implements IStreamsInstance {
             processingElementCoordinator,
             podStore,
             processingElementRelauncher,
-            checkpointCleanup);
+            checkpointCleanup,
+            env);
     this.jobController =
         new JobController(
             creationTime,

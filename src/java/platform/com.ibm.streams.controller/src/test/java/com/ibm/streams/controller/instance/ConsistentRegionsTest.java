@@ -218,8 +218,12 @@ public class ConsistentRegionsTest {
           List.of("tls.crt", "tls.key"),
           volume.getSecret().getItems().stream().map(i -> i.getKey()).collect(Collectors.toList()));
       assertEquals(Long.valueOf(2015), pod.getSecurityContext().getFsGroup());
-      /* Its own service account: no secrets. */
+      /* Its own service account (no secrets), one operator at a time, and its TLS stamped. */
       assertEquals(MockEnvironment.OPERATOR_SERVICE_ACCOUNT, pod.getServiceAccountName());
+      var deployment = mock.getDeployment("crtls-consistent-region-operator");
+      assertEquals("Recreate", deployment.getSpec().getStrategy().getType());
+      assertEquals(
+          "on:osstreams-tls", deployment.getMetadata().getAnnotations().get("streams.ibm.com/tls"));
       var container = pod.getContainers().get(0);
       assertEquals(1, container.getVolumeMounts().size());
       assertEquals("/etc/streams/tls", container.getVolumeMounts().get(0).getMountPath());
@@ -250,5 +254,56 @@ public class ConsistentRegionsTest {
     assertTrue(
         pod.getContainers().get(0).getEnv().stream()
             .noneMatch(e -> e.getName().startsWith("STREAMS_TLS_")));
+  }
+
+  /*
+   * An upgrade that turns TLS on (or off): the new controller replaces the operator's deployment of
+   * a running job, whose TLS is not its own, so that the PEs launched again with its settings reach
+   * the operator.
+   */
+  @Test
+  public void operatorReplacedWhenTlsChanges() {
+    Job job = consistentJob("crswitch");
+    mock.getJobClient().resource(job).createOr(NonDeletingOperation::update);
+    mock.assertJobSubmitted("crswitch", 600);
+    var name = "crswitch-consistent-region-operator";
+    assertEquals(
+        "off", mock.getDeployment(name).getMetadata().getAnnotations().get("streams.ibm.com/tls"));
+    mock.setTlsSecret("osstreams-tls");
+    try {
+      mock.restartController();
+      Probe.watchUntil(
+          "Replaced",
+          60,
+          () ->
+              "on:osstreams-tls"
+                  .equals(
+                      mock.getDeployment(name)
+                          .getMetadata()
+                          .getAnnotations()
+                          .get("streams.ibm.com/tls")),
+          true);
+      var pod = mock.getDeployment(name).getSpec().getTemplate().getSpec();
+      assertEquals("osstreams-tls", pod.getVolumes().get(0).getSecret().getSecretName());
+      assertTrue(
+          pod.getContainers().get(0).getEnv().stream()
+              .anyMatch(e -> e.getName().equals("STREAMS_TLS_CERT_FILE")));
+    } finally {
+      mock.setTlsSecret(null);
+    }
+    mock.restartController();
+    Probe.watchUntil(
+        "Replaced again",
+        60,
+        () ->
+            "off"
+                .equals(
+                    mock.getDeployment(name)
+                        .getMetadata()
+                        .getAnnotations()
+                        .get("streams.ibm.com/tls")),
+        true);
+    var pod = mock.getDeployment(name).getSpec().getTemplate().getSpec();
+    assertTrue(pod.getVolumes() == null || pod.getVolumes().isEmpty());
   }
 }

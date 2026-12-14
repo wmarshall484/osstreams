@@ -25,6 +25,7 @@ import static com.ibm.streams.controller.crds.ICustomResourceCommons.STREAMS_GEN
 import static com.ibm.streams.controller.crds.ICustomResourceCommons.STREAMS_JOB_LABEL_KEY;
 import static com.ibm.streams.controller.crds.ICustomResourceCommons.STREAMS_SVC_CR_LABEL_VALUE;
 import static com.ibm.streams.controller.crds.ICustomResourceCommons.STREAMS_SVC_LABEL_KEY;
+import static com.ibm.streams.controller.utils.CommonEnvironment.TLS_STAMP_ANNOTATION;
 
 import com.ibm.streams.controller.crds.cros.ConsistentRegionOperator;
 import com.ibm.streams.controller.instance.rest.ApiToken;
@@ -43,11 +44,14 @@ import io.fabric8.kubernetes.api.model.PodSpec;
 import io.fabric8.kubernetes.api.model.PodTemplateSpec;
 import io.fabric8.kubernetes.api.model.apps.Deployment;
 import io.fabric8.kubernetes.api.model.apps.DeploymentSpec;
+import io.fabric8.kubernetes.api.model.apps.DeploymentStrategyBuilder;
 import io.fabric8.kubernetes.client.KubernetesClient;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collections;
 import java.util.HashMap;
+import java.util.Map;
+import java.util.Objects;
 import java.util.Optional;
 import java.util.stream.Collectors;
 
@@ -85,6 +89,75 @@ public class DeploymentFactory {
         .inNamespace(cro.getMetadata().getNamespace())
         .resource(build(cro))
         .create();
+  }
+
+  /*
+   * Why the deployment of the operator is not what the controller's settings make, if it is not:
+   * its TLS (an upgrade turned TLS on or off, or changed the operators' secret) or its service
+   * account. Empty if it is, or if it does not exist.
+   */
+  public Optional<String> mismatch(ConsistentRegionOperator cro) {
+    var dep =
+        client
+            .apps()
+            .deployments()
+            .inNamespace(cro.getMetadata().getNamespace())
+            .withName(getDeploymentName(cro))
+            .get();
+    if (dep == null) {
+      return Optional.empty();
+    }
+    var stamp = tlsStamp(dep);
+    if (!stamp.equals(env.getOperatorTlsStamp())) {
+      return Optional.of("its TLS is " + stamp + ", the controller's " + env.getOperatorTlsStamp());
+    }
+    var account = dep.getSpec().getTemplate().getSpec().getServiceAccountName();
+    var wanted = env.getOperatorServiceAccountName().orElse(null);
+    if (!Objects.equals(account, wanted)) {
+      return Optional.of("it runs as the service account " + account + ", not " + wanted);
+    }
+    return Optional.empty();
+  }
+
+  /*
+   * The TLS of an operator's deployment: its annotation, or else (a deployment of an earlier
+   * controller) "on:<secret>" if it mounts a TLS secret, "off" otherwise.
+   */
+  static String tlsStamp(Deployment dep) {
+    var annotations = dep.getMetadata().getAnnotations();
+    var stamp = annotations == null ? null : annotations.get(TLS_STAMP_ANNOTATION);
+    if (stamp != null) {
+      return stamp;
+    }
+    var volumes = dep.getSpec().getTemplate().getSpec().getVolumes();
+    return volumes == null
+        ? "off"
+        : volumes.stream()
+            .filter(v -> TlsVolumes.SERVER_VOLUME.equals(v.getName()) && v.getSecret() != null)
+            .map(v -> "on:" + v.getSecret().getSecretName())
+            .findFirst()
+            .orElse("off");
+  }
+
+  /*
+   * Replace the deployment of the operator by the one the controller's settings make (Recreate:
+   * the operator stops, then starts again with them, and resets the regions of its job, as at any
+   * restart of the operator).
+   */
+  public void replaceDeployment(ConsistentRegionOperator cro) {
+    var dep = build(cro);
+    client
+        .apps()
+        .deployments()
+        .inNamespace(cro.getMetadata().getNamespace())
+        .withName(getDeploymentName(cro))
+        .edit(
+            d -> {
+              d.getMetadata().setAnnotations(dep.getMetadata().getAnnotations());
+              d.getSpec().setStrategy(dep.getSpec().getStrategy());
+              d.getSpec().setTemplate(dep.getSpec().getTemplate());
+              return d;
+            });
   }
 
   private Deployment build(ConsistentRegionOperator cro) {
@@ -222,6 +295,8 @@ public class DeploymentFactory {
      */
     var depSpec = new DeploymentSpec();
     depSpec.setReplicas(1);
+    /* One operator at a time: a new pod after the old one stopped. */
+    depSpec.setStrategy(new DeploymentStrategyBuilder().withType("Recreate").build());
     depSpec.setSelector(labelSelector);
     depSpec.setTemplate(podTemplateSpec);
     /*
@@ -242,6 +317,8 @@ public class DeploymentFactory {
     meta.setNamespace(cro.getMetadata().getNamespace());
     meta.setOwnerReferences(Collections.singletonList(or));
     meta.setLabels(labels);
+    meta.setAnnotations(Map.of(TLS_STAMP_ANNOTATION, env.getOperatorTlsStamp()));
+    podTemplateMeta.setAnnotations(Map.of(TLS_STAMP_ANNOTATION, env.getOperatorTlsStamp()));
     /*
      * Build the deployment.
      */
