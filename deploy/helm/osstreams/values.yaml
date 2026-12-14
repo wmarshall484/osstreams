@@ -168,6 +168,12 @@ processingElements:
   # rules, a CA or proxy that only the controller has); the PEs then depend
   # on the repository again.
   pullBundles: true
+  # Heap allocator of the processing elements (STREAMS_ALLOCATOR of their
+  # containers): mimalloc or glibc. Empty: the runtime image's default,
+  # mimalloc (Ubuntu's libmimalloc2.0, preloaded by the PE bootstrap), which
+  # is faster where tuples allocate (strings, lists, windows) and takes a few
+  # percent more memory. See docs/modernization/KUBERNETES.md.
+  allocator: ""
 
 service:
   # Annotations of the streams-api service.

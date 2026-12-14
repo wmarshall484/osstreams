@@ -120,7 +120,8 @@
       "properties": {
         "image": { "$ref": "#/definitions/image" },
         "imagePullPolicy": { "type": "string", "enum": ["Always", "IfNotPresent", "Never"] },
-        "pullBundles": { "type": "boolean" }
+        "pullBundles": { "type": "boolean" },
+        "allocator": { "type": "string", "enum": ["", "mimalloc", "glibc"] }
       }
     },
     "service": {

@@ -82,6 +82,9 @@ public class PodSpecBuilder {
    * The PE pods of a job whose bundle comes from an OCI registry pull it in an init container, by
    * the digest the job is pinned to, into an emptyDir volume that the PE container reads.
    */
+  /* The PE container's heap allocator (streams-allocator): mimalloc or glibc. */
+  public static final String ALLOCATOR_ENV = "STREAMS_ALLOCATOR";
+
   public static final String BUNDLE_INIT_CONTAINER = "bundle";
   public static final String BUNDLE_VOLUME = "bundle-volume";
   public static final String BUNDLE_DIRECTORY = "/bundle";
@@ -392,6 +395,12 @@ public class PodSpecBuilder {
     env.getApiSecret()
         .ifPresent(
             secret -> result.add(SecretEnvVars.of(ApiToken.ENV, secret, ApiToken.SECRET_KEY)));
+    /*
+     * The heap allocator of the PE, when the chart names one (processingElements.allocator); the
+     * bootstrap preloads it (streams-allocator). Without, the image's default.
+     */
+    env.getPeAllocator()
+        .ifPresent(allocator -> result.add(new EnvVar(ALLOCATOR_ENV, allocator, null)));
     /*
      * Check if we need to append the trace level override. By default, the runtime:
      * 1. Uses the trace update in the AADL. If not present,
