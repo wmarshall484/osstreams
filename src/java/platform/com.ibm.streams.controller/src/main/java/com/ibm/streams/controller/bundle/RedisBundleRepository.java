@@ -296,17 +296,23 @@ public class RedisBundleRepository implements IBundleRepository {
 
   /**
    * True if the repository serves this certificate (the first of its chain), as a TLS connection
-   * shows it.
+   * shows it. The first call waits for the repository, as the first operation does.
    *
    * @throws RuntimeException if the repository cannot be reached, or the connection is not TLS
    */
   public boolean serves(X509Certificate certificate) {
+    awaitStartup();
     return once(
         jedis -> {
           jedis.ping();
           try {
-            var socket = (SSLSocket) jedis.getClient().getSocket();
-            var served = socket.getSession().getPeerCertificates();
+            var session = ((SSLSocket) jedis.getClient().getSocket()).getSession();
+            var served = session.getPeerCertificates();
+            /*
+             * A resumed session shows the certificate of its first handshake: the next check
+             * shakes hands in full.
+             */
+            session.invalidate();
             return served.length > 0 && served[0].equals(certificate);
           } catch (SSLPeerUnverifiedException | ClassCastException e) {
             throw new IllegalStateException("not a TLS connection: " + e.getMessage(), e);
