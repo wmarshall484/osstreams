@@ -548,7 +548,9 @@ api_service_ip() {
 }
 
 # A pod of the namespace without the password (redis-cli without
-# REDISCLI_AUTH sends no AUTH) must be refused every command, and must not
+# REDISCLI_AUTH sends no AUTH) must be refused every command (r prints the
+# last line that is not empty: redis-cli ends an error with an empty line),
+# and must not
 # have stored anything. With TLS: plain Redis gets no answer; redis-cli with
 # another CA, and the PEs' client (streams-k8s-bundle-fetch) with another CA
 # or for a name that the certificate does not have (the service's address),
@@ -563,7 +565,7 @@ check_repository_auth() {
 r() {
   local label=$1
   shift
-  echo "$label: $("$@" 2>&1 | tail -n 1 | head -c 300)"
+  echo "$label: $("$@" 2>&1 | grep -v "^$" | tail -n 1 | head -c 300)"
 }
 FETCH=/usr/local/streams/system/impl/bin/streams-k8s-bundle-fetch
 if [ -n "${CA:-}" ]; then
