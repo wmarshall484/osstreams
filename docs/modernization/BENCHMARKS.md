@@ -1745,6 +1745,415 @@ because its own runs scatter (CV 20%). The other benchmarks pass, as they should
 (450,000 to 600,000 context switches per scheduler thread, runs about 5 s longer)
 fall into the warm-up, after which both builds run the same code.
 
+## Result: fewer heap allocations per tuple
+
+After `mod/build-opts` and `mod/hardening-full`, `malloc` and `free` were the
+largest per-tuple cost outside the operators' own work. `mod/tuple-alloc`
+counted every heap allocation per tuple in the default set, attributed each to
+its owner, and removed the ones that need not happen, in three changes, each
+gated on its own:
+
+1. **Facade tuples keep their data in the tuple object** (`facade_tuple_h.cgt`,
+   generated code): a facade tuple (`sc -k`) allocated its data buffer in every
+   constructor. 2 of 2 allocations per tuple in the fused, threaded, latency
+   and TCP benchmarks, 2 of 4 in `windowed_aggregate`.
+2. **`rstring` and `list` can be moved; tuples take string and list attributes
+   by value** (`String.h`, `List.h`, `tuple_h.cgt`): a concatenation was copied
+   into an `rstring` and again into the tuple. 2 of 9 in
+   `fused_pipeline_strings`.
+3. **Sliding windows with a count trigger allocate no node per tuple**
+   (`StarCountSlidingWindowImpl.h`, window template compiled into applications):
+   1 of 4 in `windowed_aggregate`.
+
+The runtime's own per-tuple code (ports, queues, punctuation, metrics, the
+operator tracker, the transport) allocates nothing in any of the benchmarks.
+What is left: 7 allocations per tuple in `fused_pipeline_strings` (5 of them
+in the benchmark's source: a list literal and a string copy, 2 in the Functor:
+the concatenation and the list it copies) and 1 in `windowed_aggregate` (the
+copy of each tuple that the window keeps).
+
+**Result:** allocations per tuple fall from 2 to 0 in the fused, threaded,
+latency and TCP benchmarks, from 9 to 7 in `fused_pipeline_strings` and from 4
+to 1 in `windowed_aggregate`; instructions per tuple by 34% in
+`fused_pipeline`, 27% in `threaded_port`, 24% in `windowed_aggregate` and 14%
+in `fused_pipeline_strings`. Throughput, A/B/A for each change:
+`fused_pipeline` +47%, `threaded_port` +68%, `threaded_elastic` +37% (27% less
+CPU per tuple), `latency_fused` 20% lower p90 (facade tuples);
+`fused_pipeline_strings` +17-21% (moves); `windowed_aggregate` +11% (facade
+tuples) and +28% (window). No benchmark got slower: the first gate of the moves
+showed two fused benchmarks 5-6% slower at the same instruction count, and with
+aligned builds neither is. mimalloc is not adopted: preloaded, it aborts every PE at the start of its
+JVM, which the runtime loads with `RTLD_DEEPBIND` (measured without that flag:
+`fused_pipeline_strings` +32%, memory +2-3%; [below](#a-faster-allocator-mimalloc-not-adopted)).
+
+### Method
+
+- **Allocation counts**: Callgrind (Valgrind 3.22.0) with
+  `--separate-callers12=malloc` (and `free`, `realloc`, `calloc`), which
+  records the call chain of every allocation. Each benchmark's native PE ran
+  under Callgrind at two tuple counts, as in the Cachegrind measurements
+  above, and the difference is divided by the difference in tuples; the JVM
+  ran in interpreter mode (`-Xint`). "Instructions per tuple" are Callgrind's
+  instruction counts (the same as Cachegrind's) without the JVM (`libjvm.so`
+  and the other libraries under `/usr/lib/jvm`, and the interpreter's
+  generated code). The fused benchmarks, `fused_pipeline_strings`,
+  `windowed_aggregate` and `threaded_port` (±60 instructions, see above)
+  reproduce to a few instructions; in `threaded_dynamic`, `threaded_elastic`,
+  the latency and the TCP benchmarks the count depends on how the threads
+  interleave under Valgrind (in one base run of `threaded_elastic`, 117
+  instructions per tuple went to rescheduling in the scheduled queue, none in
+  the other runs), so for them only the allocation counts are exact.
+- **Installs**: the base is `modernization` at `d22feeb`, built in the
+  branch's worktree (Release, default options, the builder image of 2026-12-12 22:18 UTC),
+  then each change on top, in the same worktree. Changes 1 and 3 touch only a
+  code generator template and an installed window header: their installs have
+  byte-identical runtime libraries, so the gates of those two compare only the
+  applications. Change 2 changes runtime headers, so its runtime was rebuilt.
+  Each install's own `sc` compiled the benchmark applications.
+- **Gates**: A/B/A as in the sections above, pinned to CPUs 1-3, 5 runs per
+  install, the default set, idle machine; A, B and A2 of a gate always in one
+  boot. The gates of the three changes ran on 2026-12-13 (a 2.30 GHz Xeon), the
+  aligned and the allocator gates on 2026-12-14 after a reboot (2.10 GHz). Raw
+  results in `benchmark-results/2026121[34]-tuplealloc-*.json`.
+
+### Inventory: allocations per tuple at `d22feeb`
+
+| benchmark | mallocs per tuple | instructions per tuple in `malloc`/`free` (of all) | where |
+|---|---:|---:|---|
+| `fused_pipeline` | 2 | 320 (of 1012) | generated code: the data buffers of the source's tuple literal (`Custom`) and of the Functor's output tuple (facade tuples) |
+| `fused_pipeline_nofacade` | 0 | 0 (of 648) | typed tuples of fixed-size attributes live on the stack |
+| `fused_pipeline_strings` | 9 | 1417 (of 2878) | source (benchmark SPL, generated code): the list literal `[k, k+1, k+2, k+3]` 3 (the vector grows to 1, 2 and 4 elements: the code generator emits `list<T>().add(a).add(b)...`) and 1 (its copy into the tuple), the 22-character name 1 (the tuple's own copy); Functor (generated code, runtime header): `name + "/f"` 1, its copy into an `rstring` 1 (`rstring` had no move constructor), its copy into the output tuple 1 (the tuple constructor took a `const &`), the copy of `vals` 1 |
+| `threaded_port`, `threaded_dynamic`, `threaded_elastic` | 2 | 320 | as `fused_pipeline`; the queues (the threaded port's in `Wait` mode, the scheduled ports') assign tuples into preallocated slots and allocate nothing |
+| `windowed_aggregate` | 4.02 | 649 (of 2201) | source tuple literal 1, Aggregate's output tuple 1 (facade data); the window's per-partition trigger counter 1 (`std::unordered_map::insert` of a pair allocates the node before it finds the key, runtime window template); the copy of the tuple the window keeps 1 (generated Aggregate code: `new` of the projected tuple); `std::deque` blocks 0.02 |
+| `latency_fused`, `latency_threaded` | 2 | 319 | as `fused_pipeline` |
+| `tcp_hop`, `latency_tcp` | sender 1, receiver 0 | sender 160 | the sender's source tuple literal (facade data); `TCPSink` serializes into its buffer and `TCPSource` deserializes into one tuple it keeps, without allocating |
+
+Every allocation but the window's copies is freed before the tuple's
+processing returns, by the thread that made it.
+
+### The changes
+
+**1. Facade tuples** (`8c4f0bc`). The data buffer (a type byte, then the
+attributes) is a 16-byte aligned array member of the tuple object, so
+constructing, copying or destroying a facade tuple allocates nothing; tuples
+whose data is larger than 1024 bytes (only possible with large bounded
+collections) still allocate it, to keep tuples on the stack small. The data's
+layout, which the network and checkpoint formats, the PE's receive path
+(`adopt`) and Java operators (`getSerializedDataPtr`) use, is unchanged. The
+default constructor zeroes the data, which was indeterminate before and which
+`reset()` copied (GCC warned about it once the data was on the stack). Thread
+safety: the storage belongs to the tuple object exactly as the heap buffer did.
+
+**2. `rstring` and `list` moves** (`66f4bba`). `rstring` and `list` declare
+their copy operations, so the compiler gave them no move operations, and every
+temporary was copied: `rstring + rstring` built a `std::string` and copied it
+into the `rstring` it returns. Both now have a move constructor and move
+assignment, `rstring` can take over a `std::string` and `list` a `std::vector`,
+and the generated typed tuples take `rstring` and `list` attributes by value
+in their attribute constructor and move them in (a temporary is moved, an
+lvalue copied once, as before). Additions only: existing code compiles
+unchanged; see [API-CHANGES.md](API-CHANGES.md#move-operations-tuple-constructors-and-facade-tuple-layout)
+for source and binary compatibility. It also makes every other `rstring`
+concatenation in user code one allocation cheaper.
+
+**3. Count triggers of sliding windows** (`857f756`).
+`StarCountSlidingWindowImpl::trigger` counts tuples per partition with
+`try_emplace`, which allocates a node only for a new partition, instead of
+`insert(std::make_pair(partition, 0))`.
+
+What `sc` generates and what tuples look like on the wire, in checkpoints and to
+Java operators is otherwise unchanged; `make tuples-test` (new, in CI) compiles
+every standard operator that builds, copies or keeps tuples with typed and with
+facade tuples and compares their output with that of the base (identical, 1260
+lines).
+
+### Instructions and allocations per tuple
+
+Instructions per tuple without the JVM / mallocs per tuple; "+" means with the
+changes before it:
+
+| benchmark | base `d22feeb` | 1. facade tuples | + 2. moves | + 3. window (`857f756`) | change |
+|---|---:|---:|---:|---:|---:|
+| `fused_pipeline` | 1012 / 2 | 666 / 0 | 666 / 0 | 666 / 0 | -34.2% |
+| `fused_pipeline_nofacade` | 648 / 0 | = | 648 / 0 | 646 / 0 | -0.3% |
+| `fused_pipeline_strings` | 2878 / 9 | 2868 / 9 | 2467 / 7 | 2462 / 7 | -14.4% |
+| `threaded_port` | 1261 / 2 | 903 / 0 | = | 922 / 0 | -26.9% |
+| `threaded_dynamic` | - / 2 | = | = | - / 0 |  |
+| `threaded_elastic` | - / 2 | = | = | - / 0 |  |
+| `windowed_aggregate` | 2201 / 4.02 | 1846 / 2.02 | 1839 / 2.02 | 1667 / 1.02 | -24.2% |
+| `latency_fused` | - / 2 | - / 0 | = | - / 0 |  |
+| `latency_threaded` | - / 2 | = | = | - / 0 |  |
+| `tcp_hop` sender | - / 1 | - / 0 | = | - / 0 |  |
+| `tcp_hop` receiver | - / 0 | - / 0 | = | - / 0 |  |
+
+"=": not measured, the change does not touch the code this benchmark runs (the
+applications are built from the same generated code, and changes 1 and 3 leave
+the runtime libraries byte-identical). "-": the instruction count depends on
+thread interleaving under Valgrind (see Method); the allocation counts are
+exact. `threaded_port`'s count moves by about 60 between runs of the same code
+(see above).
+
+### Gates
+
+Columns as in the sections above: "B vs A, A2" compares B's median with the mean
+of the A and A2 medians, "A2 drift" A2's median with A's, both positive when
+better; the last column counts B's runs better / worse than both the A and the
+A2 median.
+
+**1. Facade tuples**, A = base (`d22feeb`), B = `8c4f0bc`; the runtime libraries
+are byte-identical, only the applications differ. Raw results
+[A](benchmark-results/20261213-tuplealloc-facade-ab-base.json),
+[B](benchmark-results/20261213-tuplealloc-facade-ab-facade.json),
+[A2](benchmark-results/20261213-tuplealloc-facade-ab-base-2.json):
+
+| benchmark | metric | A | B | A2 | B vs A, A2 | A2 drift | CV A / B / A2 | B runs above / below both |
+|---|---|---:|---:|---:|---:|---:|---:|---:|
+| fused_pipeline | throughput | 15.032 M/s | 22.329 M/s | 15.299 M/s | +47.2% | +1.8% | 1.8 / 2.7 / 1.9% | 5 / 0 of 5 |
+| fused_pipeline_nofacade | throughput | 22.507 M/s | 22.724 M/s | 22.654 M/s | +0.6% | +0.7% | 1.1 / 0.4 / 2.3% | 3 / 0 of 5 |
+| fused_pipeline_strings | throughput | 5.270 M/s | 5.279 M/s | 5.290 M/s | -0.0% | +0.4% | 4.9 / 2.2 / 0.5% | 2 / 1 of 5 |
+| threaded_port | throughput | 5.631 M/s | 9.485 M/s | 5.660 M/s | +68.0% | +0.5% | 10.2 / 15.2 / 12.9% | 5 / 0 of 5 |
+| threaded_dynamic | throughput | 2.264 M/s | 2.140 M/s | 2.137 M/s | -2.8% | -5.6% | 13.0 / 16.3 / 13.8% | 2 / 2 of 5 |
+| threaded_elastic | throughput | 12.886 M/s | 17.490 M/s | 12.741 M/s | +36.5% | -1.1% | 1.4 / 0.9 / 8.8% | 5 / 0 of 5 |
+| threaded_elastic | CPU/tuple | 78 ns | 57 ns | 79 ns | +26.7% | -1.5% | 1.3 / 0.9 / 9.2% | 5 / 0 of 5 |
+| windowed_aggregate | throughput | 5.341 M/s | 6.268 M/s | 5.920 M/s | +11.3% | +10.8% | 13.9 / 8.6 / 4.0% | 5 / 0 of 5 |
+| latency_fused | p90 | 239 ns | 194 ns | 244 ns | +19.7% | -2.1% | 6.4 / 3.3 / 5.2% | 5 / 0 of 5 |
+| latency_threaded | p99 | 40.0 us | 51.3 us | 54.7 us | -8.4% | -36.8% | 16.8 / 26.4 / 13.6% | 0 / 2 of 5 |
+| tcp_hop | throughput | 8.683 M/s | 9.134 M/s | 8.768 M/s | +4.7% | +1.0% | 2.0 / 2.7 / 6.4% | 4 / 1 of 5 |
+| latency_tcp | p90 | 27.9 us | 23.1 us | 28.6 us | +18.3% | -2.3% | 7.8 / 13.5 / 9.5% | 3 / 2 of 5 |
+
+Every benchmark that builds facade tuples gains, in every run or 4 of 5:
+`fused_pipeline` +47%, `threaded_port` +68%, `threaded_elastic` +37% with 27%
+less CPU per tuple, `windowed_aggregate` +11%, `latency_fused` 20% lower p90,
+`latency_tcp` 18% lower p90, `tcp_hop` +5%. `fused_pipeline_nofacade` and
+`fused_pipeline_strings` (typed tuples, the same applications in A and B) are
+unchanged; `threaded_dynamic` (-2.8%) and `latency_threaded` (A2 drifted by
+-37%) are within their scatter. The threaded benchmarks gain more than their
+instructions per tuple: each of their two threads allocated and freed a tuple
+for every tuple. (A first run of this gate, whose first A overlapped Callgrind
+runs, gave the same picture: +44%, +19%, +39%, +28% and +18% for the first five.)
+
+**2. Moves**, A = `8c4f0bc`, B = `66f4bba`. The headers changed, so the runtime
+was rebuilt; raw results
+[A](benchmark-results/20261213-tuplealloc-strings-ab-facade.json),
+[B](benchmark-results/20261213-tuplealloc-strings-ab-strings.json),
+[A2](benchmark-results/20261213-tuplealloc-strings-ab-facade-2.json):
+
+| benchmark | metric | A | B | A2 | B vs A, A2 | A2 drift | CV A / B / A2 | B runs above / below both |
+|---|---|---:|---:|---:|---:|---:|---:|---:|
+| fused_pipeline | throughput | 21.940 M/s | 20.912 M/s | 22.165 M/s | -5.2% | +1.0% | 16.1 / 0.7 / 0.9% | 0 / 5 of 5 |
+| fused_pipeline_nofacade | throughput | 22.612 M/s | 21.303 M/s | 22.657 M/s | -5.9% | +0.2% | 0.7 / 0.6 / 0.4% | 0 / 5 of 5 |
+| fused_pipeline_strings | throughput | 5.287 M/s | 6.164 M/s | 5.287 M/s | +16.6% | -0.0% | 1.4 / 0.7 / 7.5% | 5 / 0 of 5 |
+| threaded_port | throughput | 6.243 M/s | 7.374 M/s | 7.077 M/s | +10.7% | +13.4% | 27.2 / 13.3 / 23.8% | 3 / 2 of 5 |
+| threaded_dynamic | throughput | 2.315 M/s | 2.236 M/s | 1.846 M/s | +7.5% | -20.2% | 13.1 / 12.6 / 22.6% | 2 / 0 of 5 |
+| threaded_elastic | throughput | 17.496 M/s | 17.587 M/s | 17.755 M/s | -0.2% | +1.5% | 1.1 / 0.3 / 2.1% | 0 / 0 of 5 |
+| threaded_elastic | CPU/tuple | 57 ns | 57 ns | 57 ns | -0.6% | +0.6% | 0.8 / 0.4 / 1.8% | 0 / 4 of 5 |
+| windowed_aggregate | throughput | 7.361 M/s | 6.964 M/s | 7.033 M/s | -3.2% | -4.4% | 8.7 / 5.4 / 6.8% | 1 / 3 of 5 |
+| latency_fused | p90 | 188 ns | 174 ns | 174 ns | +3.9% | +7.4% | 1.2 / 14.6 / 4.6% | 2 / 0 of 5 |
+| latency_threaded | p99 | 51.9 us | 50.4 us | 74.1 us | +20.1% | -42.6% | 22.6 / 37.3 / 16.7% | 4 / 1 of 5 |
+| tcp_hop | throughput | 9.248 M/s | 9.727 M/s | 9.135 M/s | +5.8% | -1.2% | 1.1 / 4.1 / 2.1% | 4 / 0 of 5 |
+| latency_tcp | p90 | 26.9 us | 25.9 us | 23.5 us | -2.4% | +12.6% | 8.8 / 18.8 / 16.7% | 2 / 1 of 5 |
+
+`fused_pipeline_strings` gains 17% in every run. `fused_pipeline` and
+`fused_pipeline_nofacade` lost 5-6% in every run, with the same instructions
+per tuple (666 and 648/646): the header change moved every function of the
+runtime library (the hot ones by 4288 bytes, 3 KB more `.text`), the case the
+merge rules ask to check with aligned builds. Both installs again with
+`CMAKE_ARGS='-DALIGN_FUNCTIONS=64 -DALIGN_LOOPS=32'`, built from scratch in
+worktrees with paths of the same length; raw results
+[A](benchmark-results/20261214-tuplealloc-strings-aligned-ab-facade.json),
+[B](benchmark-results/20261214-tuplealloc-strings-aligned-ab-strings.json),
+[A2](benchmark-results/20261214-tuplealloc-strings-aligned-ab-facade-2.json):
+
+| benchmark | metric | A | B | A2 | B vs A, A2 | A2 drift | CV A / B / A2 | B runs above / below both |
+|---|---|---:|---:|---:|---:|---:|---:|---:|
+| fused_pipeline | throughput | 18.319 M/s | 19.069 M/s | 19.496 M/s | +0.9% | +6.4% | 2.2 / 1.2 / 6.3% | 0 / 0 of 5 |
+| fused_pipeline_nofacade | throughput | 18.169 M/s | 19.788 M/s | 19.125 M/s | +6.1% | +5.3% | 7.8 / 2.5 / 3.0% | 5 / 0 of 5 |
+| fused_pipeline_strings | throughput | 4.136 M/s | 5.255 M/s | 4.558 M/s | +20.9% | +10.2% | 4.1 / 4.4 / 4.9% | 5 / 0 of 5 |
+| threaded_port | throughput | 5.588 M/s | 6.454 M/s | 6.211 M/s | +9.4% | +11.1% | 7.4 / 4.4 / 8.1% | 5 / 0 of 5 |
+| threaded_dynamic | throughput | 1.931 M/s | 2.058 M/s | 2.120 M/s | +1.6% | +9.8% | 11.1 / 8.9 / 7.6% | 1 / 0 of 5 |
+| threaded_elastic | throughput | 14.538 M/s | 15.795 M/s | 15.963 M/s | +3.6% | +9.8% | 7.5 / 11.2 / 11.9% | 1 / 0 of 5 |
+| threaded_elastic | CPU/tuple | 69 ns | 63 ns | 63 ns | +3.6% | +9.4% | 7.7 / 9.4 / 13.4% | 1 / 0 of 5 |
+| windowed_aggregate | throughput | 5.896 M/s | 6.292 M/s | 6.245 M/s | +3.7% | +5.9% | 8.4 / 2.8 / 1.8% | 3 / 0 of 5 |
+| latency_fused | p90 | 369 ns | 269 ns | 256 ns | +13.9% | +30.6% | 115.6 / 14.8 / 39.1% | 1 / 0 of 5 |
+| latency_threaded | p99 | 357.7 us | 197.7 us | 148.1 us | +21.8% | +58.6% | 73.3 / 31.0 / 15.8% | 1 / 0 of 5 |
+| tcp_hop | throughput | 7.576 M/s | 7.949 M/s | 8.240 M/s | +0.5% | +8.8% | 5.8 / 5.4 / 1.3% | 2 / 0 of 5 |
+| latency_tcp | p90 | 39.0 us | 34.8 us | 36.8 us | +8.3% | +5.5% | 64.3 / 21.0 / 11.5% | 4 / 1 of 5 |
+
+With aligned builds no benchmark is below both A medians in more than one run,
+and `fused_pipeline_strings` gains 21% in every run; `fused_pipeline` is between
+A and A2, `fused_pipeline_nofacade` above both. So the change costs nothing,
+and the first gate's 5-6% was where the code landed. (This gate ran after a
+reboot onto a 2.10 GHz host, hence the lower numbers, and A2 drifted up by
+5-10%; the comparison is within the boot.)
+
+**3. Window trigger**, A = `66f4bba`, B = `857f756`; byte-identical runtime
+libraries, and only `windowed_aggregate`'s application differs. Raw results
+[A](benchmark-results/20261213-tuplealloc-window-ab-strings.json),
+[B](benchmark-results/20261213-tuplealloc-window-ab-window.json),
+[A2](benchmark-results/20261213-tuplealloc-window-ab-strings-2.json):
+
+| benchmark | metric | A | B | A2 | B vs A, A2 | A2 drift | CV A / B / A2 | B runs above / below both |
+|---|---|---:|---:|---:|---:|---:|---:|---:|
+| fused_pipeline | throughput | 20.944 M/s | 21.034 M/s | 20.989 M/s | +0.3% | +0.2% | 1.1 / 1.5 / 1.3% | 3 / 2 of 5 |
+| fused_pipeline_nofacade | throughput | 21.006 M/s | 21.230 M/s | 21.326 M/s | +0.3% | +1.5% | 5.4 / 1.5 / 0.3% | 2 / 0 of 5 |
+| fused_pipeline_strings | throughput | 6.186 M/s | 6.171 M/s | 6.195 M/s | -0.3% | +0.2% | 0.6 / 2.1 / 0.9% | 2 / 3 of 5 |
+| threaded_port | throughput | 6.740 M/s | 9.102 M/s | 6.979 M/s | +32.7% | +3.5% | 25.1 / 24.1 / 21.7% | 3 / 2 of 5 |
+| threaded_dynamic | throughput | 2.146 M/s | 2.171 M/s | 2.177 M/s | +0.4% | +1.5% | 12.0 / 11.9 / 22.4% | 2 / 2 of 5 |
+| threaded_elastic | throughput | 17.405 M/s | 17.500 M/s | 17.488 M/s | +0.3% | +0.5% | 3.3 / 1.8 / 1.4% | 3 / 2 of 5 |
+| threaded_elastic | CPU/tuple | 58 ns | 57 ns | 57 ns | +0.6% | +0.5% | 3.5 / 1.7 / 1.8% | 3 / 2 of 5 |
+| windowed_aggregate | throughput | 6.925 M/s | 8.843 M/s | 6.902 M/s | +27.9% | -0.3% | 14.4 / 8.1 / 7.9% | 5 / 0 of 5 |
+| latency_fused | p90 | 190 ns | 187 ns | 187 ns | +0.8% | +1.6% | 5.2 / 3.8 / 4.0% | 2 / 0 of 5 |
+| latency_threaded | p99 | 55.6 us | 65.3 us | 55.6 us | -17.5% | -0.1% | 71.3 / 32.0 / 26.5% | 1 / 4 of 5 |
+| tcp_hop | throughput | 9.585 M/s | 9.631 M/s | 9.275 M/s | +2.1% | -3.2% | 4.3 / 4.6 / 2.4% | 4 / 0 of 5 |
+| latency_tcp | p90 | 22.1 us | 22.9 us | 27.0 us | +6.6% | -22.4% | 12.1 / 14.8 / 15.0% | 2 / 0 of 5 |
+
+`windowed_aggregate` gains 28%, every run above both A medians: 9% fewer
+instructions, and the node that `insert` allocated and freed was also hashed and
+compared. The other applications are identical between A and B: their
+differences (`threaded_port` +33%, `latency_threaded` -18% with CVs of 24-71%)
+are their usual scatter.
+
+### What was not changed, and why
+
+- **Output tuples kept as operator members** (no construction per tuple at
+  all): an operator's `process` can run on several threads at once (threaded
+  ports, the dynamic model, several input ports), and in a fused graph an
+  operator can be re-entered (operator instances of one generated class share
+  code, and graphs may have cycles), so a member tuple would be a data race or
+  be overwritten while downstream operators still read it. Thread-local
+  storage has the same re-entrancy problem. Change 1 removes the allocation
+  without sharing anything.
+- **List literals** (4 of the 7 allocations left in
+  `fused_pipeline_strings`): the code generator emits `list<T>().add(a).add(b)`,
+  so the vector grows one element at a time, and `add` returns an lvalue, so the
+  finished literal is copied rather than moved into the tuple. A literal could
+  reserve its size and be moved, but that needs a new public `list` member (or
+  braced initializer lists in generated code, which turn some implicit
+  conversions of element expressions into narrowing errors). Left open.
+- **The window's copy of each tuple** (the 1 allocation left in
+  `windowed_aggregate`): the windows keep pointers to tuples they own; a pool
+  or by-value storage would change the window templates that toolkits
+  compile against. Left open.
+- **Move operations for generated tuples, `map`, `set`, `ustring`, `blob`**:
+  not on the measured paths; they would let windows, queues and collections of
+  tuples move instead of copy. Left open.
+
+### A faster allocator: mimalloc (not adopted)
+
+mimalloc 2.1.2 (Ubuntu 24.04's `libmimalloc2.0`), preloaded (`LD_PRELOAD`) into
+the benchmark containers.
+
+**It does not work with the PE's JVM as the runtime loads it.** Every
+standalone PE, and every distributed PE with Java operators, starts a JVM in
+the process (`SPL::JNI::JVMFactory::createJavaVM`,
+`Runtime/Utility/JNIUtils.cpp`), which loads `libjvm.so` and `libawt.so` with `dlopen(..., RTLD_LAZY | RTLD_DEEPBIND)`.
+With `RTLD_DEEPBIND` those libraries, and `libjava.so`, which `libawt.so` pulls
+in, look up `malloc` and `free` in their own dependencies first, that is in
+glibc, not in the preloaded allocator. Memory that one allocator hands out
+reaches the other's `free`, and every PE aborts while its JVM starts (`free():
+invalid pointer` in `libjvm.so`, then `munmap_chunk(): invalid pointer` in
+`libjava.so`'s `TimeZone.getSystemTimeZoneID` once `libjvm.so` alone is loaded
+without it). Linking mimalloc into the PE instead of preloading it would fail
+the same way. The `RTLD_DEEPBIND` of `libawt.so` dates from Streams (a comment
+names a `librum.so` whose `JNI_OnLoad` it must not pick up); that of `libjvm.so`
+is not explained.
+
+To measure what mimalloc would give, the final install was built again with
+both `dlopen` calls without `RTLD_DEEPBIND` (a local change, not committed;
+"no-deepbind" below), and run with and without mimalloc:
+
+Instructions per tuple (Callgrind as above, without the JVM; in brackets those
+in the allocator: `malloc`, `free`, `operator new`/`delete` and mimalloc's
+functions):
+
+| benchmark | glibc `malloc` | mimalloc | change |
+|---|---:|---:|---:|
+| `fused_pipeline` (no allocation per tuple) | 667 (0) | 666 (0) | 0% |
+| `fused_pipeline_strings` (7 per tuple) | 2463 (1100) | 1770 (392) | -28% |
+| `windowed_aggregate` (1 per tuple) | 1665 (170) | 1550 (50) | -7% |
+
+A/B/A, A = no-deepbind with glibc, B = the same install and applications with
+mimalloc preloaded (`sc` compiled the applications without it, see below);
+default set, 5 runs per install; raw results
+[A](benchmark-results/20261214-tuplealloc-mimalloc-ab-glibc.json),
+[B](benchmark-results/20261214-tuplealloc-mimalloc-ab-mimalloc.json),
+[A2](benchmark-results/20261214-tuplealloc-mimalloc-ab-glibc-2.json):
+
+| benchmark | metric | A | B | A2 | B vs A, A2 | A2 drift | CV A / B / A2 | B runs above / below both |
+|---|---|---:|---:|---:|---:|---:|---:|---:|
+| fused_pipeline | throughput | 18.839 M/s | 18.559 M/s | 18.145 M/s | +0.4% | -3.7% | 7.1 / 4.3 / 5.4% | 2 / 2 of 5 |
+| fused_pipeline_nofacade | throughput | 19.105 M/s | 18.352 M/s | 18.600 M/s | -2.7% | -2.6% | 3.4 / 2.9 / 3.8% | 1 / 3 of 5 |
+| fused_pipeline_strings | throughput | 5.129 M/s | 6.878 M/s | 5.291 M/s | +32.0% | +3.1% | 5.2 / 4.6 / 6.6% | 5 / 0 of 5 |
+| threaded_port | throughput | 6.707 M/s | 6.887 M/s | 6.779 M/s | +2.1% | +1.1% | 7.2 / 8.8 / 6.1% | 3 / 2 of 5 |
+| threaded_dynamic | throughput | 2.103 M/s | 2.535 M/s | 2.009 M/s | +23.3% | -4.5% | 6.5 / 5.2 / 5.8% | 5 / 0 of 5 |
+| threaded_elastic | throughput | 14.964 M/s | 14.421 M/s | 14.830 M/s | -3.2% | -0.9% | 7.4 / 4.4 / 4.9% | 1 / 4 of 5 |
+| threaded_elastic | CPU/tuple | 67 ns | 69 ns | 68 ns | -2.6% | -1.2% | 6.8 / 3.9 / 4.9% | 1 / 3 of 5 |
+| windowed_aggregate | throughput | 6.915 M/s | 6.962 M/s | 6.902 M/s | +0.8% | -0.2% | 4.5 / 3.3 / 2.9% | 3 / 2 of 5 |
+| latency_fused | p90 | 259 ns | 261 ns | 251 ns | -2.4% | +3.1% | 8.7 / 4.5 / 2.4% | 0 / 3 of 5 |
+| latency_threaded | p99 | 157.0 us | 144.8 us | 174.8 us | +12.7% | -11.4% | 26.8 / 32.6 / 18.6% | 4 / 1 of 5 |
+| tcp_hop | throughput | 8.419 M/s | 8.267 M/s | 7.882 M/s | +1.4% | -6.4% | 3.5 / 4.8 / 4.8% | 2 / 1 of 5 |
+| latency_tcp | p90 | 33.5 us | 32.4 us | 30.5 us | -1.2% | +8.9% | 18.8 / 11.2 / 7.1% | 2 / 2 of 5 |
+
+`fused_pipeline_strings` gains 32% (every run above both A medians), with its
+7 allocations per tuple. `threaded_dynamic` gains 23%, although it allocates
+nothing per tuple; a likely cause (not checked) is where mimalloc puts what the
+PE allocates at start, such as the scheduler's queues and their locks: this
+benchmark moves with placement (see the build options section). The others are
+within their scatter (`threaded_elastic` -3%, 4 of 5 runs below both, CPU per
+tuple 2.6% higher).
+
+The `scheduler` set, 5 runs per install; raw results
+[A](benchmark-results/20261214-tuplealloc-mimalloc-sched-ab-glibc.json),
+[B](benchmark-results/20261214-tuplealloc-mimalloc-sched-ab-mimalloc.json),
+[A2](benchmark-results/20261214-tuplealloc-mimalloc-sched-ab-glibc-2.json):
+
+| benchmark | metric | A | B | A2 | B vs A, A2 | A2 drift | CV A / B / A2 | B runs above / below both |
+|---|---|---:|---:|---:|---:|---:|---:|---:|
+| threaded_port | throughput | 6.981 M/s | 7.394 M/s | 6.980 M/s | +5.9% | -0.0% | 5.8 / 4.8 / 5.1% | 4 / 1 of 5 |
+| threaded_dynamic | throughput | 2.026 M/s | 2.473 M/s | 2.050 M/s | +21.3% | +1.2% | 3.1 / 3.9 / 13.8% | 5 / 0 of 5 |
+| threaded_elastic | throughput | 14.737 M/s | 14.472 M/s | 14.526 M/s | -1.1% | -1.4% | 1.5 / 1.8 / 1.7% | 2 / 3 of 5 |
+| threaded_elastic | CPU/tuple | 68 ns | 69 ns | 68 ns | -1.6% | -0.6% | 1.8 / 2.2 / 1.7% | 2 / 3 of 5 |
+| latency_threaded | p99 | 156.2 us | 236.3 us | 368.0 us | +9.8% | -135.6% | 62.2 / 56.2 / 53.3% | 1 / 1 of 5 |
+| elastic_adapt | throughput | 0.391 M/s | 0.388 M/s | 0.381 M/s | +0.4% | -2.7% | 1.7 / 1.2 / 1.3% | 1 / 1 of 5 |
+
+`threaded_dynamic` +21% again, `threaded_port` +6%; the elastic benchmarks
+unchanged; `latency_threaded`'s p99 scatters too much to tell (A2 drifted by
+136%).
+
+Long runs, one each, pinned to CPUs 1-3: throughput and the PE's maximum
+resident set size (its JVM included):
+
+| run | glibc `malloc` | mimalloc |
+|---|---:|---:|
+| `windowed_aggregate`, 100 million tuples, 4096 partitions | 6.72 M/s, 172 MB | 7.02 M/s, 175 MB (+2.1%) |
+| `windowed_aggregate`, 100 million tuples, 262144 partitions (4.2 million tuples in the windows) | 4.25 M/s, 642 MB | 4.34 M/s, 661 MB (+2.9%) |
+| `fused_pipeline_strings`, 60 million tuples | 5.22 M/s, 165 MB | 6.95 M/s, 170 MB (+3.0%) |
+
+The JVM: with the no-deepbind install every benchmark PE starts its JVM under
+mimalloc, and a Java operator (`spl.utility::JavaOp` with the API's
+`PassThrough` sample, typed and facade tuples, compiled without mimalloc) passes
+4000 tuples through JNI with the same output as with glibc. `sc` itself
+aborts under mimalloc: `spl-make-toolkit` loads `libjvm.so` with
+`RTLD_DEEPBIND` too (`Core/MakeToolkit.cpp`), as does the PE for checkpoint
+store adapters (`DataStoreAdapterFactory.cpp`). Python operators were not
+tried.
+
+**Verdict: not adopted, neither as the default nor as an option.** As the
+runtime loads the JVM, a preloaded (or linked) mimalloc aborts every PE that
+starts one and `sc`. Loading `libjvm.so` and `libawt.so` without
+`RTLD_DEEPBIND` (and `libjvm.so` in `MakeToolkit.cpp`, the checkpoint store
+adapters in `DataStoreAdapterFactory.cpp`) is a prerequisite with risks of its
+own: it changes which definitions the JVM's, the Java operators' and the
+adapters' native libraries bind to, and why the flags were set is not recorded
+beyond the `librum.so` comment. That belongs in a change of its own, tested
+with Java operators, checkpoint stores and the Kubernetes end-to-end tests.
+With it, mimalloc pays where tuples still allocate (`fused_pipeline_strings`
++32%, 28% fewer instructions; most real applications carry strings), costs
+2-3% more memory, and is neutral on the benchmarks that the changes above made
+free of allocations (`threaded_dynamic`'s +21-23% is not explained by
+allocation and needs a look of its own). See [HANDOFF.md](HANDOFF.md)
+(backlog).
+
 ## Noise and how to get trustworthy numbers
 
 * **Absolute numbers need dedicated hardware.** On a shared or virtualized machine,
