@@ -992,16 +992,30 @@ required), TLS 1.2 and a certificate of another CA (alert 48, unknown CA)
 are refused before the receiver reads a byte of theirs.
 
 **Accepting connections.** A receiver accepts its connections in a thread
-of its own (with or without TLS): it makes the TLS handshake and reads the
-connection handshake without blocking, both within a deadline from the
-connection (the TLS handshake 5 s, `STREAMS_DATA_TLS_HANDSHAKE_TIMEOUT_USEC`,
-plus the connection handshake's, `STREAMS_CONN_HANDSHAKE_TIMEOUT_USEC`, 1 s
-in clear, 5 s with TLS), a connection handshake of 64 KiB at most, at most
-64 connections being accepted at a time and 8 from one address (more are
-closed at once), and hands the connections it accepts to the thread that
-receives the tuples. A client that connects and sends nothing, or a byte
-now and then, delays no tuple of the connections there are
-(`transport-tls-test` checks it, in clear and with TLS).
+of its own, with or without TLS (the plain transport changed there too: per
+connection, not per tuple). The thread makes the TLS handshake and reads the
+connection handshake without blocking, each against an absolute deadline:
+the TLS handshake 2 s after the connection
+(`STREAMS_DATA_TLS_ACCEPT_TIMEOUT_USEC`), then the connection handshake its
+own timeout (`STREAMS_CONN_HANDSHAKE_TIMEOUT_USEC`: 1 s in clear, from the
+connection; 5 s with TLS, from the end of the TLS handshake); a connection
+handshake of 64 KiB at most. At most 64 connections not past their TLS
+handshake (in clear: not handed over) at a time, 8 of one address
+(`STREAMS_TCP_ACCEPT_MAX_PENDING`, `STREAMS_TCP_ACCEPT_MAX_PENDING_PER_ADDRESS`):
+a new connection closes the oldest of them (of its address if the address
+has its share) rather than wait, so clients that hold the slots delay a
+sender's connection by a handshake, never keep it out; a connection past
+its TLS handshake (a PE of the installation) no longer counts. The thread
+hands the connections it accepts to the thread that receives the tuples.
+A client that connects and sends nothing, or a byte now and then, delays no
+tuple of the connections there are (`transport-tls-test` checks it, in clear
+and with TLS, and that a sender gets in while such clients hold every slot,
+that a client whose handshakes are slow but in time is kept, and what the
+acceptor counts: closed for a newer one, at the deadline, refused). A sender
+whose connection is closed that way (it was the oldest in its handshake:
+a slow network, a flood) connects again, as after any refusal; in clear it
+learns it at its next writes, and the tuples it wrote meanwhile are lost
+until the region resets, as with any connection that ends.
 
 **The CA.** The controller makes the installation's data-plane CA (ECDSA
 P-256, valid `tls.dataPlane.caDuration`, 87600h) when it starts with
@@ -1011,32 +1025,45 @@ reads it through the API. The chart renders no CA: its key is not in Helm's
 release secrets. The controller trusts that secret only as far as it can
 check it:
 
-- at start, it keeps the CA there only if the jobs' secrets trust it
-  already; otherwise (no job has a secret yet, or none trusts it: a CA that
-  someone else put there) it replaces it with a new one (a
-  `DataTlsCaReplaced` event on the secret: Warning if jobs have secrets,
-  Normal if none has), and the CAs that the jobs trust stay trusted for the
-  overlap. A secret of that name of another type is never used (fail
-  closed, below);
+- at start, it decides with the jobs' secrets as it reads them (a CA's
+  secret that cannot be read is read again, and if it still cannot be, the
+  CA is decided at a later round with the same secrets, never as if no job
+  had one; the jobs wait meanwhile). It keeps the CA there only if every
+  job's secret trusts it already, and of its previous CAs only those that
+  every job's secret trusts, unexpired and within their overlap (its
+  annotations count only as far as they can be true: made no later than
+  now, previous CAs trusted no longer than the switch delay and the overlap
+  after it). Otherwise it replaces it with a new one (a Warning event
+  `DataTlsCaReplaced` on the secret), and the CAs that every job's secret
+  trusts stay trusted for the overlap: the controller never gives the jobs
+  a CA that not every job trusted already. With no job's secret, nothing
+  tells an earlier controller's CA from another one: it makes a new one (a
+  Normal event `DataTlsCaReplaced`). A secret of that name of another type
+  is never used (fail closed, below);
 - while it runs, it keeps its CA in memory: a secret changed to another CA
   is written back with the controller's (a Warning event
   `DataTlsCaRefused`), and the jobs never get that CA; a deleted secret is a
-  rotation (below);
+  rotation (below); previous CAs whose overlap ended leave the secret;
 - a previous CA's key is never kept (an earlier version kept it as
   `previous.key`: it is removed at start).
 
-Whoever may write the namespace's secrets controls the data plane all the
-same: they may write the jobs' secrets too (the controller repairs what it
-sees at its next round, below, but a PE may have read the files by then),
-or a CA and a job secret that trusts it while the controller is stopped.
-The controller's Role grants `create` and `update` on every secret of the
-namespace (RBAC cannot limit `create` to names, and the jobs' secrets have
-random names). Keep that right to the controller: where the namespace is
-shared, a `ValidatingAdmissionPolicy` that lets only the controller's
-service account create or update secrets of the types
+Write access to the namespace's secrets amounts to control of the data
+plane. Whoever has it may write the jobs' secrets: the controller sees the
+change at once (it watches the secrets) and repairs it, but the kubelet may
+have given the PEs the forged files meanwhile (it updates a mounted secret
+within a minute or so, and a PE reads its files again at most every 10 s),
+so for that window a forged certificate can make new connections. And a CA
+forged together with every job's secret while the controller is stopped
+cannot be told from the controller's own at its next start: it keeps it.
+The controller's Role grants `create`, `update` and `watch` on every secret
+of the namespace (RBAC cannot limit `create` to names, and the jobs'
+secrets have random names). Keep that right to the controller: where the
+namespace is shared, a `ValidatingAdmissionPolicy` that lets only the
+controller's service account create or update secrets of the types
 `streams.ibm.com/data-tls` and `streams.ibm.com/data-tls-ca` (match on
-`object.type`, and on `oldObject.type` for updates) closes it; the chart
-ships none, and none is tested.
+`object.type`, and on `oldObject.type` for updates) would close it; the
+chart ships none yet (it is GA from Kubernetes 1.30, the chart supports
+1.29; see [HANDOFF.md](HANDOFF.md)).
 
 **The jobs' certificates.** Each job gets a certificate of its own when it
 is submitted (valid `tls.dataPlane.certDuration`, 720h), in a secret that
@@ -1051,11 +1078,13 @@ names only if it has that type and label and is owned by the job (its UID),
 and only once it has checked what it holds: a certificate of its CA (or of
 the previous one during the switch delay, below) that names the job, the
 certificate's key, and the CAs to trust, no other. It writes good contents
-into a secret that has others (a Warning event `DataTlsRepaired`). A job's
-secret that is deleted, or replaced by another of the same name, is handled
-at the next round (30 s): the job gets a new secret (or the one there,
-checked and repaired), and the PEs whose pod mounts another are launched
-again. Only the job's PE containers mount it (not the init containers): no
+into a secret that has others (a Warning event `DataTlsRepaired`). The
+controller watches the namespace's secrets: a job's secret that changes,
+is deleted, or is replaced by another of the same name is checked at once
+(the job gets a new secret, or the one there checked and repaired), and
+until then no new pod gets it; the PEs whose pod mounts another are
+launched again. Without the watch (it ended, or the controller may not
+watch secrets) the rounds (every 30 s) do the same. Only the job's PE containers mount it (not the init containers): no
 key is in a config map, a resource other than its secret, a variable, an
 argument, an event or a log; the end-to-end tests check it (secret volumes,
 projected volumes and variables of every pod). No job may name these
@@ -1094,9 +1123,9 @@ certificate is issued again by the new CA; nothing is ever issued by a
 previous CA again, whose key is not kept. The previous CA leaves `ca.crt`
 after `tls.dataPlane.caOverlap` (24h) more. No PE is launched again;
 `tests/e2e/tls.sh` checks it. The controller warns, and uses twice the sum,
-if `caDuration` is not above `certDuration + renewBefore +
-caSwitchDelaySeconds` (every round would make a new CA); the chart refuses
-such values.
+if `caDuration` is below twice `certDuration + renewBefore +
+caSwitchDelaySeconds` (it would make new CAs too often, at every round below
+the sum); the chart refuses such values.
 
 **Emergency rotation** (a CA key, or a job's key, is out):
 
@@ -1145,9 +1174,12 @@ transport's security (`spec.processingElement.transportSecurityType`, from
 Streams) are not launched again in clear. Their pods keep running as they
 are (with TLS, or with Streams' transport security after an upgrade from a
 controller before this one), a PE whose pod ends gets no other, and the job
-gets a Warning event `DataTlsRequired`. To go on: turn
-`tls.dataPlane.enabled` on (the PEs get their pods, with TLS), or delete the
-job and submit it again without `transportSecurityType`.
+gets a Warning event `DataTlsRequired`. A PE that still runs with Streams'
+transport security keeps the connections it has, but the controller removes
+Streams' key and certificate from the job's config map when it starts, so
+a connection of it that ends is not made again: its tuples stop. To go on:
+turn `tls.dataPlane.enabled` on (the PEs get their pods, with TLS), or
+delete the job and submit it again without `transportSecurityType`.
 
 **Settings.** The chart's `tls.dataPlane` values become the controller's
 variables:
@@ -1157,7 +1189,7 @@ variables:
 | `enabled` | `false` | `STREAMS_DATA_TLS` |
 | `certDuration` | `720h` | `STREAMS_DATA_TLS_CERT_DURATION` |
 | `renewBefore` | `240h` (below `certDuration`; the controller uses a third of `certDuration` otherwise) | `STREAMS_DATA_TLS_RENEW_BEFORE` |
-| `caDuration` | `87600h` (above `certDuration + renewBefore + caSwitchDelaySeconds`) | `STREAMS_DATA_TLS_CA_DURATION` |
+| `caDuration` | `87600h` (at least twice `certDuration + renewBefore + caSwitchDelaySeconds`) | `STREAMS_DATA_TLS_CA_DURATION` |
 | `caOverlap` | `24h` (`0s` for an emergency rotation) | `STREAMS_DATA_TLS_CA_OVERLAP` |
 | `caSwitchDelaySeconds` | `300` | `STREAMS_DATA_TLS_SWITCH_DELAY` |
 | (the CA's secret) | `<fullname>-data-plane-ca` | `STREAMS_DATA_TLS_CA_SECRET` |
@@ -1180,7 +1212,8 @@ quarter less data in 64 KiB tuples; its CPU time per tuple doubles for small
 tuples and grows by 50-60% for the others; a hop's median latency grows by 4-7 us
 (17 us in clear). Most of it is OpenSSL 3.0's work per TLS record (a record
 per tuple), not the cipher. That is far above the project's gate for
-runtime changes (5%), while the plain transport, the default, is unchanged.
+runtime changes (5%), while the plain transport, the default, is unchanged
+per tuple (its connections are accepted as above).
 Turn it on where the pod network is not encrypted otherwise (a CNI with
 WireGuard or IPsec encrypts between nodes at a lower cost, but
 authenticates nodes, not jobs).
@@ -1591,11 +1624,12 @@ What the controller calls (fabric8 kubernetes-client 7.9, JDK HTTP client):
   events; get secrets (the one a job names in `spec.bundle.secret`: a GitHub
   token or registry credentials); get secrets, and with `api.auth.jobTokens`
   create them (the jobs' tokens, owned by their jobs: the garbage collector
-  deletes them); with `tls.dataPlane.enabled`, create and update them (the
-  data-plane CA's secret and the jobs' certificates, renewed in place:
-  every secret of the namespace, RBAC cannot limit it to names; see
+  deletes them); with `tls.dataPlane.enabled`, create, update and watch them
+  (the data-plane CA's secret and the jobs' certificates, renewed in place,
+  checked at once when they change: every secret of the namespace, RBAC
+  cannot limit it to names or types; see
   [TLS between PEs](#tls-between-pes-the-data-plane) for an admission
-  policy that keeps the data plane's secrets to the controller);
+  policy that would keep the data plane's secrets to the controller);
   create and list
   Jobs (batch/v1) and get
   persistent volume claims, for the checkpoints of deleted jobs: the Job that

@@ -2976,12 +2976,14 @@ builder image; see [KUBERNETES.md](KUBERNETES.md#tls-between-pes-the-data-plane)
 behind `tls.dataPlane.enabled`. Two questions: does the plain transport, the default, stay
 as it was; and what does TLS cost.
 
-**Result:** the plain transport is unchanged: the same throughput and latency within the
+**Result:** the plain transport is unchanged per message (its connections are now accepted
+by a thread of their own, with deadlines and limits: see
+[KUBERNETES.md](KUBERNETES.md#tls-between-pes-the-data-plane)): the same throughput and latency within the
 drift between the runs of the base, and 1-2% fewer instructions per message (also after the
 review, which moved the accepting of connections to a thread of its own: see
 [below](#after-the-review-the-acceptor-thread)). TLS costs 39-45% of the messages per second
 with 64-byte messages, 22-27% with 1 KiB and 19-26% of the bytes per second with 64 KiB
-(three gates); the CPU time per message of the two processes doubles for 64 bytes and grows
+(four gates); the CPU time per message of the two processes doubles for 64 bytes and grows
 by 50-60% for the others; the median latency of a hop grows by 4-7 us (17 us plain). That
 is why data-plane TLS is off by default.
 
@@ -3081,10 +3083,34 @@ made one of the branch's paced runs look 280 instructions per message cheaper):
 | 1 KiB, paced | 1,204 | 1,188 (-1.3%) |
 | 64 KiB, throughput | 34,427-34,428 | 34,432-34,433 (+0.02%) |
 
-So the plain path is unchanged. With TLS, B costs what it cost before the review: -39% of
+So the plain path is unchanged per message. With TLS, B costs what it cost before the review: -39% of
 the messages per second at 64 B, -22% at 1 KiB, -19% of the bytes at 64 KiB, the CPU time
 per message +95%, +53%, +50%, the median latency +4 us. Raw lines: `gate3` and
 `interleaved` in
+[`20261215-data-tls-transbench.json`](benchmark-results/20261215-data-tls-transbench.json).
+
+### After the second review: the acceptor makes room
+
+The second review changed the acceptor (a new connection closes the oldest one still in its
+handshake instead of being refused; a TLS deadline of its own; counters) and the receive
+loop's hand-over path (connections closed when a registration throws). The gate again, one
+boot, same base, load 0.7 to 1.5:
+
+| Case | A | B | A2 | B2 | B with TLS |
+|---|---|---|---|---|---|
+| 64 B, msgs/s | 799,393 | 872,527 | 851,491 | 878,450 | 532,498 |
+| 1 KiB, msgs/s | 581,934 | 578,486 | 587,180 | 593,500 | 455,915 |
+| 64 KiB, msgs/s | 35,495 (cv 20%) | 33,812 (cv 28%) | 39,446 | 42,265 | 28,866 (1,892 MB/s) |
+| latency p50 / p99, us | 17.7 / 62.2 | 20.75 / 74.2 | 17.7 / 59.1 | 17.3 / 53.2 | 21.3 / 75.8 |
+
+B's 64 KiB and latency medians looked off (B2, the same binary, did not), so those two cases
+ran interleaved, 20 pairs each, A and B alternating which goes first: 64 KiB A 41,562 / B
+45,587 msgs/s (CVs 16-22%), the CPU time per message of either process within 8% (B's
+lower); latency p50 16.8 / 16.8 us, p99 43.7 / 44.6. Instructions per message without the
+receiver's shutdown exception: 64 B paced 932 / 913, 1 KiB paced 1,204 / 1,187, 64 KiB
+34,424 / 34,379. The plain path is unchanged per message; with TLS: -39%, -22% and -23%,
+the CPU time per message +97%, +54%, +58%, the median latency +4 us. Raw lines: `gate4` and
+`interleaved2` in
 [`20261215-data-tls-transbench.json`](benchmark-results/20261215-data-tls-transbench.json).
 
 Where it goes: every message is a TLS record (the transport writes each tuple at once; a
