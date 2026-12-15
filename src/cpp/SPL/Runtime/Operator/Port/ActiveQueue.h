@@ -23,6 +23,7 @@
 #include <SPL/Runtime/Operator/Port/ProcessSignal.h>
 #include <SPL/Runtime/Operator/Port/Punctuation.h>
 #include <SPL/Runtime/Type/Tuple.h>
+#include <SPL/Runtime/Utility/CacheLine.h>
 #include <SPL/Runtime/Utility/Thread.h>
 #include <SPL/Toolkit/CircularQueue.h>
 #include <UTILS/CV.h>
@@ -312,23 +313,34 @@ class ActiveQueue
 
     bool dropTupleFromQueue();
 
-    Distillery::CV prodCV_;
-    Distillery::CV consCV_;
-    Distillery::Mutex mutex_;
-    Distillery::Mutex mutexProd_;
-    Distillery::Mutex mutexCons_;
+    // The members are grouped by the threads that write them, each group on cache lines of its
+    // own, so that one thread's writes do not invalidate what the other reads for every item.
 
+    // Read by the producer for every push and by the consumer for every item; written by the
+    // constructor, and isShutdown_ and isDraining_ once more at the end.
     CongestionPolicy const congestionMode_;
     uint32_t const maxSize_;
     bool const singleThreadedOnInput_;
-    uint32_t currentSize_;
-    std::atomic<bool> prodWait_;
     std::atomic<bool> isShutdown_;
     std::atomic<bool> isDraining_;
-    std::list<Data> queue_;
     CircularQueue<Data>* queueLF_; // lock-free
     ProcessSignal* signal_;
     OperatorMetricsImpl& operMetric_;
+
+    // The consumer waits for work, the producer signals it.
+    alignas(cacheLineSize) Distillery::Mutex mutexCons_;
+    Distillery::CV consCV_;
+
+    // The producer waits for room (prodWait_), the consumer signals it.
+    alignas(cacheLineSize) Distillery::Mutex mutexProd_;
+    Distillery::CV prodCV_;
+    std::atomic<bool> prodWait_;
+
+    // Pushes take mutex_ if the port has more than one upstream thread; the DropFirst policy keeps
+    // its queue (queue_, currentSize_) under it.
+    alignas(cacheLineSize) Distillery::Mutex mutex_;
+    uint32_t currentSize_;
+    std::list<Data> queue_;
 };
 }
 

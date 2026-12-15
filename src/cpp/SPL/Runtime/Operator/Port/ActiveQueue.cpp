@@ -33,13 +33,13 @@ ActiveQueue::ActiveQueue(OperatorImpl& oper,
   , congestionMode_(congestionMode)
   , maxSize_(maxSize ? maxSize : 1)
   , singleThreadedOnInput_(singleThreadedOnInput)
-  , currentSize_(0)
-  , prodWait_(false)
   , isShutdown_(false)
   , isDraining_(false)
   , queueLF_(NULL)
   , signal_(oper_.process_[index_].get())
   , operMetric_(oper.getContextImpl().getMetricsImpl())
+  , prodWait_(false)
+  , currentSize_(0)
 {
     // we want to use a lock-free implementation for this case
     if (congestionMode_ != DropFirst) {
