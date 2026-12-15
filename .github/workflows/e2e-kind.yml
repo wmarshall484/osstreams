@@ -17,7 +17,11 @@
 #         pinned to it, and their PE pods pull it by digest), and
 #         the width of a parallel region changed with kubectl scale, a patch
 #         of spec.width and a HorizontalPodAutoscaler (tests/e2e/parallel.sh:
-#         PE pods and the tuples of every channel follow the width), a job
+#         PE pods and the tuples of every channel follow the width), the width
+#         changed by KEDA on the PEs' metrics in Prometheus (tests/e2e/
+#         autoscale.sh: the Prometheus Operator scraping the chart's
+#         ServiceMonitor; the region widens under load and narrows when it
+#         drops, within bounds, and the sink misses no tuple of a run), a job
 #         pinned to a bundle whose tag moves (tests/e2e/oci-pin.sh: its PEs
 #         relaunched, after a new controller pod with an empty bundle
 #         repository too, and its width change run the bundle it was
@@ -298,6 +302,15 @@ jobs:
           CLUSTER: e2e-parallel
           ARTIFACTS: build/e2e/parallel
         run: tests/e2e/parallel.sh
+
+      - name: End-to-end test, autoscaling on Prometheus metrics
+        if: ${{ !cancelled() && steps.e2e-current.conclusion != 'skipped' }}
+        timeout-minutes: 30
+        env:
+          KIND_NODE_IMAGE: ${{ env.NODE_IMAGE_CURRENT }}
+          CLUSTER: e2e-autoscale
+          ARTIFACTS: build/e2e/autoscale
+        run: tests/e2e/autoscale.sh
 
       - name: End-to-end test, bundles pinned in an OCI registry
         if: ${{ !cancelled() && steps.e2e-current.conclusion != 'skipped' }}
