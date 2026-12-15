@@ -41,6 +41,7 @@ import com.ibm.streams.controller.k8s.pods.PodStore;
 import com.ibm.streams.controller.k8s.pods.pes.PodSpecBuilder;
 import com.ibm.streams.controller.k8s.pods.pes.ProcessingElementRelauncher;
 import com.ibm.streams.controller.k8s.utils.EventUtils;
+import com.ibm.streams.controller.tls.DataPlaneTls;
 import com.ibm.streams.controller.utils.CommonEnvironment;
 import com.ibm.streams.controller.utils.OperationInProgressException;
 import io.fabric8.kubernetes.api.model.ConfigMap;
@@ -153,6 +154,7 @@ public class PodStateMachine implements Runnable, IEventConsumerDelegate<HasMeta
   private final IExecutor executor;
   private final CommonEnvironment env;
   private final JobTokens jobTokens;
+  private final DataPlaneTls dataPlaneTls;
   /* The secret refusals reported on a job (job UID/reason): once each. */
   private final Set<String> reportedRefusals = ConcurrentHashMap.newKeySet();
   private static final String COMPONENT_NAME = "streams-pe-controller";
@@ -167,7 +169,8 @@ public class PodStateMachine implements Runnable, IEventConsumerDelegate<HasMeta
       PodFactory podFactory,
       IExecutor executor,
       CommonEnvironment env,
-      JobTokens jobTokens) {
+      JobTokens jobTokens,
+      DataPlaneTls dataPlaneTls) {
     states = new ConcurrentHashMap<>();
     eventQueue = new LinkedBlockingQueue<>();
     keepRunning = new AtomicBoolean(true);
@@ -181,6 +184,7 @@ public class PodStateMachine implements Runnable, IEventConsumerDelegate<HasMeta
     this.executor = executor;
     this.env = env;
     this.jobTokens = jobTokens;
+    this.dataPlaneTls = dataPlaneTls;
   }
 
   @Override
@@ -608,9 +612,26 @@ public class PodStateMachine implements Runnable, IEventConsumerDelegate<HasMeta
           tokenSecret = Optional.ofNullable(token.get().getSecretName());
           stamp = token.get().getStamp();
         }
+        /*
+         * The job's data-plane TLS certificate: with data-plane TLS on, a PE whose job has none
+         * yet waits for its pod (never a pod that would talk in clear: fail closed); DataPlaneTls
+         * reports it, tries again, and has the pods created once it can (retryPods).
+         */
+        Optional<String> dataTlsSecret = Optional.empty();
+        var dataTlsStamp = DataPlaneTls.OFF_STAMP;
+        if (dataPlaneTls.enabled()) {
+          var tls = dataPlaneTls.current(job.get());
+          if (tls.isEmpty()) {
+            LOGGER.info("{} - Waits for the data-plane TLS certificate of job {}", header, jobName);
+            break;
+          }
+          dataTlsSecret = Optional.of(tls.get().getSecretName());
+          dataTlsStamp = tls.get().getStamp();
+        }
         var builder =
             new PodSpecBuilder(client, job.get(), pe.get(), cm.get(), hp, env)
-                .withApiTokenSecret(tokenSecret);
+                .withApiTokenSecret(tokenSecret)
+                .withDataTlsSecret(dataTlsSecret);
         /*
          * A job accepted earlier that names a secret no job may use (ProtectedSecrets): its PE
          * waits for its pod rather than run without the secret, and the job says why (a Warning
@@ -640,9 +661,10 @@ public class PodStateMachine implements Runnable, IEventConsumerDelegate<HasMeta
           break;
         }
         var apiTokenStamp = stamp;
+        var podDataTlsStamp = dataTlsStamp;
         executor.execute(
             EExecutionCommand.ADD_POD,
-            () -> podFactory.addPod(pe.get(), builder.build(), apiTokenStamp));
+            () -> podFactory.addPod(pe.get(), builder.build(), apiTokenStamp, podDataTlsStamp));
         jobState.launched.put(peId, launchOf(pe.get()));
         break;
     }

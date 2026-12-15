@@ -67,7 +67,7 @@ import com.ibm.streams.controller.k8s.services.ServiceStore;
 import com.ibm.streams.controller.k8s.utils.ConfigMapUtils;
 import com.ibm.streams.controller.k8s.utils.ProtectedSecrets;
 import com.ibm.streams.controller.k8s.utils.ResourceRequirementsUtils;
-import com.ibm.streams.controller.security.Certificate;
+import com.ibm.streams.controller.tls.DataPlaneTls;
 import com.ibm.streams.controller.utils.CommonEnvironment;
 import com.ibm.streams.controller.utils.ObjectUtils;
 import com.ibm.streams.instance.sam.model.InputPort;
@@ -75,10 +75,6 @@ import com.ibm.streams.instance.sam.model.OutputPort;
 import io.fabric8.kubernetes.api.model.ResourceRequirements;
 import java.io.StringWriter;
 import java.math.BigInteger;
-import java.security.KeyPair;
-import java.security.KeyPairGenerator;
-import java.security.NoSuchAlgorithmException;
-import java.security.cert.X509Certificate;
 import java.util.AbstractMap;
 import java.util.ArrayList;
 import java.util.Collection;
@@ -139,8 +135,7 @@ public class JobLauncher {
   private final Set<String> resuming;
   private final CommonEnvironment env;
   private final JobTokens jobTokens;
-
-  private KeyPairGenerator keygen;
+  private final DataPlaneTls dataPlaneTls;
 
   public JobLauncher(
       JobFactory jobFactory,
@@ -166,7 +161,8 @@ public class JobLauncher {
       IServiceCoordinator svcCoordinator,
       IExecutor executor,
       CommonEnvironment env,
-      JobTokens jobTokens) {
+      JobTokens jobTokens,
+      DataPlaneTls dataPlaneTls) {
     this.cmFactory = cmFactory;
     this.cmStore = cmStore;
     this.expFactory = expFactory;
@@ -197,20 +193,12 @@ public class JobLauncher {
      */
     this.env = env;
     this.jobTokens = jobTokens;
+    this.dataPlaneTls = dataPlaneTls;
     /*
      * The JobBridge knows about both the Kube, CRD kind of "Job" and the SAM, Pipeline model
      * kind of "Job." On this side of the bridge, we only know about the CRD kind of "Job."
      */
     this.jobBridge = new JobBridge(env);
-    /*
-     * Create a RSA keypair generator.
-     */
-    try {
-      this.keygen = KeyPairGenerator.getInstance("RSA");
-      this.keygen.initialize(2048);
-    } catch (NoSuchAlgorithmException e) {
-      LOGGER.error(e.getMessage());
-    }
   }
 
   private void addConfigMaps(Job job, JobModelContext context) {
@@ -253,17 +241,9 @@ public class JobLauncher {
        */
       HashMap<String, String> data = new HashMap<>();
       /*
-       * Generate a certificate if there is any transport security.
+       * No key here: the transport's TLS certificate of a job is in a secret of its own, which
+       * its PEs alone mount (DataPlaneTls).
        */
-      if (job.getSpec().getProcessingElement().hasTransportSecurity()) {
-        String dn = "CN=Streams, L=NewYork, C=US";
-        KeyPair keys = keygen.generateKeyPair();
-        X509Certificate cert =
-            Certificate.generateCertificate(
-                dn, keys, job.getSpec().getTransportCertificateValidityInDays());
-        data.put("transport.cert", Certificate.certificateToPemString(cert));
-        data.put("transport.key", Certificate.privateKeyToPemString(keys));
-      }
       /*
        * Populate the config map.
        */
@@ -658,6 +638,7 @@ public class JobLauncher {
     var jobStat = getStatistics(context);
     var allAnnotations = new HashMap<String, String>(annotations);
     allAnnotations.putAll(jobTokens.annotations(job));
+    allAnnotations.putAll(dataPlaneTls.annotations(job));
     /*
      * Update the job. If that fails, the job keeps running the generation it had.
      */
@@ -772,6 +753,23 @@ public class JobLauncher {
      */
     ProtectedSecrets.check(job, env);
     /*
+     * A job that asks for the transport's security (spec.processingElement.transportSecurityType)
+     * gets the installation's data-plane TLS; without it, the job is refused rather than run in
+     * clear.
+     */
+    if (job.getSpec().getProcessingElement() != null
+        && job.getSpec().getProcessingElement().hasTransportSecurity()
+        && !dataPlaneTls.enabled()) {
+      throw new IllegalArgumentException(
+          "job "
+              + jobName
+              + " asks for the transport's security (spec.processingElement"
+              + ".transportSecurityType "
+              + job.getSpec().getProcessingElement().getTransportSecurityType()
+              + "), but the connections between PEs do not use TLS here (the chart's"
+              + " tls.dataPlane.enabled)");
+    }
+    /*
      * Create the job models (logical, topological and final fusion).
      */
     var jobNamespace = job.getMetadata().getNamespace();
@@ -793,6 +791,14 @@ public class JobLauncher {
      */
     if (jobTokens.enabled()) {
       jobTokens.ensure(job);
+    }
+    /*
+     * The job's data-plane TLS certificate, in a secret it owns, now that it has an ID: its PEs
+     * mount it. If it cannot be had now, it is tried again in the background and the PEs wait for
+     * it (DataPlaneTls).
+     */
+    if (dataPlaneTls.enabled()) {
+      dataPlaneTls.current(job, jobId);
     }
     /*
      * Since this is the first launch of this job, its generation ID is 0. Its status is the one of
@@ -1271,14 +1277,14 @@ public class JobLauncher {
      * the controller started): the update below replaces the annotations.
      */
     var current = job.getMetadata().getAnnotations();
-    jobTokens
-        .annotations(job)
-        .forEach(
-            (key, value) -> {
-              if (current == null || !value.equals(current.get(key))) {
-                annotations.put(key, value);
-              }
-            });
+    var known = new HashMap<String, String>(jobTokens.annotations(job));
+    known.putAll(dataPlaneTls.annotations(job));
+    known.forEach(
+        (key, value) -> {
+          if (current == null || !value.equals(current.get(key))) {
+            annotations.put(key, value);
+          }
+        });
     var statsChanged = !toJson(stats).equals(toJson(job.getSpec().getStatistics()));
     if (statsChanged) {
       /*

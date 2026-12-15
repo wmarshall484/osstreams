@@ -233,6 +233,15 @@ public class MockResource extends MockResourceBase {
     env.setRelaunchBackoff(relaunchBackoff);
     env.setTlsSecret(tlsSecret);
     env.setJobApiTokens(jobApiTokens);
+    env.setDataPlaneTls(dataPlaneTls);
+    if (dataTlsDurations != null) {
+      env.setDataTlsDurations(
+          dataTlsDurations[0],
+          dataTlsDurations[1],
+          dataTlsDurations[2],
+          dataTlsDurations[3],
+          dataTlsDurations[4]);
+    }
     if (bundleLoader != null) {
       env.setBundleLoader(bundleLoader.apply(controllerClient));
     }
@@ -353,6 +362,31 @@ public class MockResource extends MockResourceBase {
   }
 
   private volatile boolean jobApiTokens = true;
+
+  /*
+   * STREAMS_DATA_TLS of the controller that runs and of those that start later: off unless set.
+   */
+  public void setDataPlaneTls(boolean value) {
+    dataPlaneTls = value;
+    if (env != null) {
+      env.setDataPlaneTls(value);
+    }
+  }
+
+  private volatile boolean dataPlaneTls;
+
+  /*
+   * The data-plane certificates' validity, renewal, the CA's validity, the switch delay and the
+   * overlap, of the controller that runs and of those that start later.
+   */
+  public void setDataTlsDurations(java.time.Duration... durations) {
+    dataTlsDurations = durations.clone();
+    if (env != null) {
+      env.setDataTlsDurations(durations[0], durations[1], durations[2], durations[3], durations[4]);
+    }
+  }
+
+  private volatile java.time.Duration[] dataTlsDurations;
 
   /* STREAMS_INSECURE_REGISTRIES of the controller that runs. */
   public void setInsecureRegistries(String registries) {
