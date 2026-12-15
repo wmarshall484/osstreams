@@ -1541,8 +1541,9 @@ no cost per tuple. For a region:
   channels fall behind, not how many more the region needs.
 - `op_input_n_tuples_queued`, `op_input_queue_size` (gauges): tuples queued
   at the region's input ports, for threaded ports only (`threadedPort`,
-  `@threading(model=dedicated)`); 0 otherwise. Full or empty, like the
-  congestion factor.
+  `@threading(model=dedicated)`); 0 otherwise. The queue fills as soon as
+  the channels fall behind, but like the congestion factor it tells that
+  they do, not how many more the region needs.
 - CPU of the channels' pods, through metrics-server (an HPA `Resource`
   metric): give the PEs CPU requests (`spec.processingElement.resources`).
 
@@ -1623,16 +1624,16 @@ channels handle up to 100 tuples per second each:
    `AverageValue` the width is that value divided by the threshold, rounded
    up, from 1 to 4: 40 tuples per second, 1 channel; 160, 3.
 
-What the test shows (a local kind run; CI's are alike): at 40 tuples per
-second the width stays 1 (the query reads 40, the autoscaler wants 1).
-Raised to 160, the width went to 2 after 20 seconds, while the query's range
-filled with the new rate, and to 3 after 70 (the job's generations 1 and 2),
+What the test shows (two local kind runs): at 40 tuples per second the
+width stays 1 (the query reads 40, the autoscaler wants 1). Raised to 160,
+the width went to 2 after about 20 seconds, while the query's range filled
+with the new rate, and to 3 after 66 to 70 (the job's generations 1 and 2),
 and stayed 3 through the dip after the last restart: the query fell to 115
 for a moment, the autoscaler's recommendation to 2, and the scale-down
-window kept 3. Back to 40, the width went to 2 after 150 seconds and to 1
-after 175. Each change resubmitted the job and launched its PEs again; the
-sink printed every tuple of the source's run in each generation once, none
-missing.
+window kept 3. Back to 40, the width went to 2 after about 150 seconds and
+to 1 after 175. Each change resubmitted the job and launched its PEs again;
+in each generation the sink printed every tuple of the source's run once
+(15000 tuples at width 3), none missing.
 
 `deploy/examples/parallel-region-keda.yaml` is the same for the job of the
 examples, with production windows; `deploy/examples/parallel-region-hpa.yaml`
