@@ -6,6 +6,7 @@
 
 #include <sched.h>
 #include <sys/stat.h>
+#include <unistd.h>
 
 #include <algorithm>
 #include <cstdlib>
@@ -139,10 +140,13 @@ double cpuBudget(double affinityCPUs, double quotaCPUs)
 
 double processCPUBudget()
 {
-    double affinity = 1;
+    // Without an affinity mask (sched_getaffinity fails, e.g. with more CPUs than a cpu_set_t
+    // holds), the CPUs online: a budget of 1 would keep elasticity from trying any new count.
+    long online = ::sysconf(_SC_NPROCESSORS_ONLN);
+    double affinity = online > 0 ? static_cast<double>(online) : 1;
     cpu_set_t cpus;
     CPU_ZERO(&cpus);
-    if (sched_getaffinity(0, sizeof(cpu_set_t), &cpus) == 0) {
+    if (sched_getaffinity(0, sizeof(cpu_set_t), &cpus) == 0 && CPU_COUNT(&cpus) > 0) {
         affinity = CPU_COUNT(&cpus);
     }
     std::string self;
