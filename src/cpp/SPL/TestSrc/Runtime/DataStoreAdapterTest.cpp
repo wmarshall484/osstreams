@@ -27,6 +27,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <fcntl.h>
 #include <iostream>
 #include <memory>
 #include <netinet/in.h>
@@ -43,6 +44,12 @@ using namespace SPL;
 namespace {
 
 int failures = 0;
+
+// Progress, unbuffered, so that a test that ctest stops at its timeout shows where it was.
+void step(const std::string& what)
+{
+    std::fprintf(stderr, "step: %s\n", what.c_str());
+}
 
 #define CHECK(cond)                                                                                \
     do {                                                                                           \
@@ -167,12 +174,16 @@ void exerciseAdapter(const std::string& type, const std::string& configuration)
         // named as CheckpointNaming names them: <domain>/<instance>/<job>/<operator>
         std::string name = "test/instance/7/" + std::to_string(round);
         {
+            step(name + ": open");
             std::unique_ptr<DataStoreEntry> entry(adapter->getDataStoreEntry(name, option));
+            step(name + ": values");
             values(*entry);
+            step(name + ": byte buffers");
             byteBuffers(*entry, *adapter);
         }
         CHECK(adapter->isExistingDataStoreEntry(name));
     }
+    step("names");
     std::unordered_set<std::string> names;
     adapter->getDataStoreEntryNames("test/instance/7", names);
     CHECK(names.size() == 3 && names.count("test/instance/7/2") == 1);
@@ -180,6 +191,7 @@ void exerciseAdapter(const std::string& type, const std::string& configuration)
     for (int round = 0; round < 3; ++round) {
         CHECK(!adapter->isExistingDataStoreEntry("test/instance/7/" + std::to_string(round)));
     }
+    step("close");
 }
 
 void exercise(const std::string& type, const std::string& configuration)
@@ -195,6 +207,7 @@ void exercise(const std::string& type, const std::string& configuration)
         std::cerr << "FAIL " << type << ": " << e.what() << std::endl;
         ++failures;
     }
+    step(type + " closed");
     std::cout << type << ": " << (failures == before ? "passed" : "FAILED") << std::endl;
 }
 
@@ -210,6 +223,47 @@ bool listening(int port)
     return ok;
 }
 
+// Starts redis-server on a free port with its files in dir; returns its pid, or 0.
+pid_t startRedis(const char* server, const char* dir, int& port)
+{
+    port = 20000 + getpid() % 20000;
+    while (listening(port)) {
+        ++port;
+    }
+    pid_t pid = fork();
+    if (pid == 0) {
+        std::string p = std::to_string(port);
+        int null = open("/dev/null", O_WRONLY);
+        if (null < 0 || dup2(null, STDOUT_FILENO) < 0) {
+            _exit(127);
+        }
+        execl(server, server, "--port", p.c_str(), "--bind", "127.0.0.1", "--save", "",
+              "--appendonly", "no", "--dir", dir, "--loglevel", "warning", (char*)NULL);
+        _exit(127);
+    }
+    for (int i = 0; i < 100 && !listening(port); ++i) {
+        usleep(50000);
+    }
+    if (!listening(port)) {
+        std::cerr << "FAIL: redis-server does not listen on port " << port << std::endl;
+        ++failures;
+    }
+    return pid;
+}
+
+void stopRedis(pid_t pid)
+{
+    kill(pid, SIGTERM);
+    for (int i = 0; i < 100; ++i) {
+        if (waitpid(pid, NULL, WNOHANG) == pid) {
+            return;
+        }
+        usleep(50000);
+    }
+    kill(pid, SIGKILL);
+    waitpid(pid, NULL, 0);
+}
+
 } // namespace
 
 int main()
@@ -219,55 +273,42 @@ int main()
         std::perror("mkdtemp");
         return EXIT_FAILURE;
     }
-    {
-        // The PE creates the job's directory before its operators open their entries.
-        std::string mkdir = std::string("mkdir -p ") + dir + "/test/instance/7";
-        if (std::system(mkdir.c_str()) != 0) {
-            std::cerr << "cannot create " << dir << "/test/instance/7" << std::endl;
-            return EXIT_FAILURE;
-        }
-        exercise("fileSystem", std::string("{ \"Dir\" : \"") + dir + "\" }");
+    // The PE creates the job's directory before its operators open their entries; redis-server
+    // gets a directory of its own.
+    std::string mkdir = std::string("mkdir -p ") + dir + "/test/instance/7 " + dir + "/redis";
+    if (std::system(mkdir.c_str()) != 0) {
+        std::cerr << "cannot create the directories in " << dir << std::endl;
+        return EXIT_FAILURE;
+    }
+    // redis-server first, while this process has one thread (fork).
+    const char* server = std::getenv("REDIS_SERVER");
+    pid_t redis = 0;
+    int port = 0;
+    if (server != NULL && *server != '\0') {
+        step("start redis-server");
+        redis = startRedis(server, (std::string(dir) + "/redis").c_str(), port);
+    }
 
-        const char* server = std::getenv("REDIS_SERVER");
-        if (server == NULL || *server == '\0') {
-            std::cout << "SKIP redis: REDIS_SERVER is not set" << std::endl;
-        } else {
-            int port = 20000 + getpid() % 20000;
-            while (listening(port)) {
-                ++port;
-            }
-            pid_t pid = fork();
-            if (pid == 0) {
-                std::string p = std::to_string(port);
-                if (freopen("/dev/null", "w", stdout) == NULL) {
-                    _exit(127);
-                }
-                execl(server, server, "--port", p.c_str(), "--bind", "127.0.0.1", "--save", "",
-                      "--appendonly", "no", "--dir", dir, "--loglevel", "warning", (char*)NULL);
-                std::perror("execl redis-server");
-                _exit(127);
-            }
-            for (int i = 0; i < 100 && !listening(port); ++i) {
-                usleep(50000);
-            }
-            if (!listening(port)) {
-                std::cerr << "FAIL: redis-server does not listen on port " << port << std::endl;
-                ++failures;
-            } else {
-                std::ostringstream config;
-                config << "{ \"replicas\" : 1, \"shards\" : 1, \"replicaGroups\" : [ { \"servers\" "
-                          ": [ \"127.0.0.1:"
-                       << port << "\" ], \"description\" : \"test\" } ] }";
-                exercise("redis", config.str());
-            }
-            kill(pid, SIGTERM);
-            waitpid(pid, NULL, 0);
+    exercise("fileSystem", std::string("{ \"Dir\" : \"") + dir + "\" }");
+
+    if (server == NULL || *server == '\0') {
+        std::cout << "SKIP redis: REDIS_SERVER is not set" << std::endl;
+    } else {
+        if (listening(port)) {
+            std::ostringstream config;
+            config << "{ \"replicas\" : 1, \"shards\" : 1, \"replicaGroups\" : [ { \"servers\" "
+                      ": [ \"127.0.0.1:"
+                   << port << "\" ], \"description\" : \"test\" } ] }";
+            exercise("redis", config.str());
         }
+        step("stop redis-server");
+        stopRedis(redis);
     }
     std::string rm = std::string("rm -rf ") + dir;
     if (std::system(rm.c_str()) != 0) {
         std::cerr << "cannot remove " << dir << std::endl;
     }
+    step("done");
     std::cout << (failures == 0 ? "PASS" : "FAILED") << std::endl;
     return failures == 0 ? EXIT_SUCCESS : EXIT_FAILURE;
 }
