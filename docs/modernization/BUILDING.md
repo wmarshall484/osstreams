@@ -56,6 +56,7 @@ you, so files in `build/` stay owned by your user.
 | `runtime-doc` | Generates the SPL and C++ API documentation. |
 | `python-toolkit` | Builds the Python application toolkit (`contrib/streamsx.topology`) into the install tree, `toolkits/com.ibm.streamsx.topology`; needs `runtime` first. See [PYTHON.md](PYTHON.md). |
 | `python-test` | Compiles the sample Python application into a bundle and runs it standalone, checking its output; needs `python-toolkit`. |
+| `java-test` | Compiles `tests/runtime/java` (an annotated Java primitive operator that uses AWT, Java functions, `JavaOp`), with typed and facade tuples, and runs it standalone with each heap allocator (`STREAMS_ALLOCATOR=glibc` and `mimalloc`); the output must match `expected.txt`. See [Heap allocator](#heap-allocator). |
 | `messages-test` | Indexes the test toolkit `tests/toolkits/messageset` with the install's `spl-make-toolkit`, which turns its XLIFF message files into a C++ header, a Perl module and an ICU bundle (`spl-make-resource`), and checks all three; needs `runtime` first. |
 | `format`, `lint` | clang-format and clang-tidy over the C++ sources (`format` rewrites files). CI fails when `make format` would change a file; the formatting-only commits are listed in `.git-blame-ignore-revs` (`git config blame.ignoreRevsFile .git-blame-ignore-revs`). |
 | `shell CMD='...'` | Runs a shell command line in the builder, from the source tree, e.g. `make shell CMD='gcc --version && mvn -v'`. Without `CMD`, opens a shell. |
@@ -158,6 +159,50 @@ with `PGO=USE`. The profiles name the object files by their absolute path, so
 both builds use the same build directory. Profiles go stale when the sources
 change: GCC then warns (`-Wcoverage-mismatch`) and ignores the profile of
 that function; rerun the script.
+
+## Heap allocator
+
+Processing elements run on mimalloc where it is installed: their launchers
+put `libmimalloc.so.2` (Ubuntu's `libmimalloc2.0`) first in `LD_PRELOAD`.
+`STREAMS_ALLOCATOR` chooses:
+
+| `STREAMS_ALLOCATOR` | Allocator |
+|---|---|
+| unset or empty | mimalloc where `libmimalloc.so.2` is installed, else glibc's `malloc`; glibc's under a debugger or valgrind |
+| `mimalloc` | mimalloc; an error where it is not installed |
+| `glibc` | the C library's `malloc` |
+
+`system/impl/bin/streams-allocator` decides, and prints the library to
+preload; it refuses an unknown name, `mimalloc` where it is not installed,
+and `mimalloc` in a sanitizer build (`SANITIZE=`), whose run-time library
+replaces `malloc` (CMake writes the sanitizers into the script). Its users:
+
+- the standalone launcher (`output/bin/standalone`, `java -jar app.sab`:
+  `BundleLoaderImpl` sets `LD_PRELOAD` for the standalone process, not for
+  its own JVM), so a standalone application runs on mimalloc in the builder
+  image and the `streams-runtime-modern` image, which install it;
+- the Kubernetes PE bootstrap (`streams-k8s-bootstrap`); the chart's
+  `processingElements.allocator` sets `STREAMS_ALLOCATOR` for every PE (see
+  [KUBERNETES.md](KUBERNETES.md#runtime-image)).
+
+An explicit choice that cannot be honoured stops the launcher with
+streams-allocator's message instead of falling back. `LD_PRELOAD` is
+inherited: programs a PE starts (an operator's `system()`) run on mimalloc
+too. A PE whose executable has file capabilities (operators with
+capabilities in standalone mode, `setcap`) runs in secure-execution mode,
+where the dynamic loader ignores `LD_PRELOAD` paths with a slash: it runs on
+glibc's `malloc`.
+
+`sc` and `spl-make-toolkit` are not preloaded. They work with mimalloc
+(`LD_PRELOAD=libmimalloc.so.2 sc ...`, which also preloads it into `make`
+and `g++`; `make java-test` compiles one variant that way).
+
+This needs the JVM loaded without `RTLD_DEEPBIND` (OSStreams before this
+change: every PE that starts a JVM, and `sc`, abort under mimalloc), and the
+same for the checkpoint store adapters. Tests: `make java-test` (Java
+operators, Java functions, AWT, `sc`, with each allocator) and the ctest
+`data-store-adapter-test` (the file system and Redis checkpoint stores, also
+with mimalloc preloaded).
 
 ## Running non-interactively
 

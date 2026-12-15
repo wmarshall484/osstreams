@@ -65,10 +65,11 @@ environment used so far. State as of 2026-12-13 20:30 UTC.
 | `mod/tuple-alloc` | Fewer heap allocations per tuple. Every allocation per tuple of the default set counted with Callgrind and attributed (inventory in [BENCHMARKS.md](BENCHMARKS.md#result-fewer-heap-allocations-per-tuple)); the runtime's own per-tuple code allocates nothing. Facade tuples keep their data in the tuple object (they allocated it in every constructor): 2 allocations per tuple gone in the fused, threaded, latency and TCP benchmarks, `fused_pipeline` 1012 → 666 instructions per tuple, A/B/A `fused_pipeline` +47%, `threaded_port` +68%, `threaded_elastic` +37% (27% less CPU per tuple), `latency_fused` p90 -20%, `windowed_aggregate` +11%. `rstring` and `list` got move operations and generated tuples take string and list attributes by value (additions only; source and binary compatibility in [API-CHANGES.md](API-CHANGES.md#move-operations-tuple-constructors-and-facade-tuple-layout)): `fused_pipeline_strings` 9 → 7 allocations, A/B/A +17-21%; the first gate's -5-6% on two fused benchmarks at the same instruction count was code layout (with aligned builds none is below). Sliding windows with count triggers allocate no node per tuple: `windowed_aggregate` 4 → 1, A/B/A +28%. mimalloc not adopted: preloaded, it aborts every PE (and `sc`) when the JVM starts, because the runtime loads `libjvm.so`/`libawt.so` with `RTLD_DEEPBIND`; measured without that flag, `fused_pipeline_strings` +32%, memory +2-3%. New `make tuples-test` (in CI): every standard operator that builds, copies or keeps tuples, typed and facade, output compared with the base's. |
 
 Test baselines on the modern toolchain:
-- `make platform-test`: 319 Java tests, 0 failed, 2 skipped (312 before the build ID evidence tests, 271 before the bundle pinning tests, 128 before the Kubernetes merge, 131 before the OCI bundle tests, 186 before the parallel region tests, 195 before the host pool tag tests, 198 before the controller restart tests, 209 before the bundle repository tests, 218 before the REST API authentication tests, 230 before the consistent region tests, 240 before the relaunch backoff tests, 252 before the checkpoint cleanup tests).
-- `make runtime-test`: 47/47 ctest (42 before the fuzzing merge added 5 corpus replays); 46 under the sanitizers.
+- `make platform-test`: 321 Java tests, 0 failed, 2 skipped (319 before the PE allocator tests, 312 before the build ID evidence tests, 271 before the bundle pinning tests, 128 before the Kubernetes merge, 131 before the OCI bundle tests, 186 before the parallel region tests, 195 before the host pool tag tests, 198 before the controller restart tests, 209 before the bundle repository tests, 218 before the REST API authentication tests, 230 before the consistent region tests, 240 before the relaunch backoff tests, 252 before the checkpoint cleanup tests).
+- `make runtime-test`: 49/49 ctest in the builder image, which has `redis-server` and `libmimalloc2.0` (47 before `data-store-adapter-test` and its mimalloc run, 42 before the fuzzing merge added 5 corpus replays); 47 under the sanitizers (no mimalloc run there). An older local builder image without those packages registers 48 and skips the Redis part.
 - `make threading-test`: the threading models end to end (`tests/runtime/threading`, three applications; `LOOP=n` repeats them).
 - `make tuples-test`: tuple types end to end (`tests/runtime/tuples`): typed and facade tuples through the standard operators, output compared with `expected.txt` (1260 lines).
+- `make java-test`: the JVM of `sc`, `spl-make-toolkit` and the PE (`tests/runtime/java`: an annotated Java primitive operator that uses AWT, Java functions, `JavaOp`), typed and facade tuples, each run with glibc's `malloc` and with mimalloc; output compared with `expected.txt` (2021 lines).
 
 ## Open branches and the next step for each
 
@@ -108,6 +109,17 @@ Test baselines on the modern toolchain:
      average shows late: wait until it has stayed below 0.4 for a minute and no
      Valgrind run or build of your own is running (a `mod/tuple-alloc` gate whose
      first A ran next to Callgrind runs had to be repeated).
+   - The heap allocator is part of the gate. PEs run on the image's default:
+     mimalloc in the builder image, which has `libmimalloc2.0` since
+     `mod/deepbind-mimalloc` (rebuild it locally with `make builder`), glibc's
+     where it is missing. An install from before that branch has no
+     `streams-allocator` and always runs on glibc's: give the candidate
+     `--allocator glibc` against it, or rebuild the base. `results.json`
+     records each run's allocator (`allocator`), and `compare.py` warns when
+     base and candidate differ. Changes that add or remove allocations per
+     tuple, or change what the PE allocates at start (queues, windows, metrics),
+     run the default set with both allocators (`--allocator glibc` and the
+     default): `threaded_dynamic` moves by 20% with where its queues land.
    - Changes to the code generator templates, the generated tuple classes or the
      SPL value types (`rstring`, `list`, ...) also run `make tuples-test` (in CI)
      and count allocations per tuple with Callgrind (`--separate-callers`, see
