@@ -2514,8 +2514,8 @@ on glibc. `latency_threaded`'s p99 scatters by 50-100%.
 ### Why `threaded_dynamic` gains
 
 `threaded_dynamic` allocates nothing per tuple (Callgrind, `mod/tuple-alloc`),
-yet it gains 17-21% (default set and both
-scheduler gates; `mod/tuple-alloc` measured +21-23%). The PE's threads share
+yet it gains 17-21% (default set and both scheduler gates; `mod/tuple-alloc`
+measured +21-23%). The PE's threads share
 what it allocates at start: each scheduled port's `CircularQueue` (32 bytes:
 `head_`, `tail_`, written by the consumer and the producer for every tuple),
 its `SPSCEnforcer` (the producer and consumer lock flags, taken with a
@@ -2541,14 +2541,13 @@ boot, 10 runs each, padding only the blocks of up to 64 bytes (the queues'
 control objects among them) gives +17.8%, padding only the larger ones (the
 queues' slot arrays among them, which glibc starts 16 bytes into a cache
 line) +13.3%, mimalloc +14.2% (glibc 2.635 M/s; that boot's host ran this
-benchmark 25% faster). So the gain is false sharing
-between the threads of the dynamic model, which glibc's packing creates and
+benchmark 25% faster). So the gain is false sharing between the threads of
+the dynamic model, which glibc's packing creates and
 which the PE's layout does not prevent: the backlog's "pad the queue's head
 and tail, and the lock flags, apart" ([HANDOFF.md](HANDOFF.md#backlog)) would
 give it to glibc too, and would take `threaded_dynamic`'s placement lottery
 (it moved by 20-30% between builds and boots in earlier gates) out of its
-numbers.
-That change touches `CircularQueue.h`, a toolkit header that applications
+numbers. That change touches `CircularQueue.h`, a toolkit header that applications
 compile against, and is left to a change of its own.
 
 ### Memory and long runs
@@ -2595,9 +2594,10 @@ sc ...` gives it to those who want it.
 checkpoint store adapters. It protected against no symbol of the runtime,
 its dependencies or the tools, and only kept the JDK and the adapters on
 glibc's allocator when the process had another; the `JNI_OnLoad` case it was
-added for cannot happen with OpenJDK. Same instructions per tuple, and with aligned builds the same throughput;
-the unaligned layout moved the hot code by 48 bytes, which costs the fused
-benchmarks 6-10% until the next change moves it again.
+added for cannot happen with OpenJDK. Same instructions per tuple, and with
+aligned builds the same throughput; the unaligned layout moved the hot code
+by 48 bytes, which costs the fused benchmarks 6-10% until the next change
+moves it again.
 
 **mimalloc: the default** for processing elements wherever it is installed
 (the runtime and SDK images, the builder image), off with
@@ -2605,9 +2605,9 @@ benchmarks 6-10% until the next change moves it again.
 glibc`:
 
 - it pays where tuples allocate: `fused_pipeline_strings` +32% (31% fewer
-  instructions), `windowed_aggregate` 7.6% fewer instructions and 3-4% more throughput in
-  long runs;
-  most real applications carry strings, lists or windows;
+  instructions), `windowed_aggregate` 7.6% fewer instructions and 3-4%
+  more throughput in long runs; most real applications carry strings,
+  lists or windows;
 - `threaded_dynamic` +17-21%, because glibc's packing puts the dynamic
   model's shared control words on shared cache lines; any allocator that
   keeps blocks apart does the same;
