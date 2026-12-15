@@ -529,11 +529,12 @@ or issued (the API server refuses the secret: a role without `create` on
 secrets, an admission webhook; a secret of that name that is not the job's
 token, by its labels, owner or type, which is neither used nor replaced; a
 secret being deleted), the controller serves its API all the same, reports
-it with a Warning event `ApiTokenFailed` on the job (not for refusals that
-pass: 409, 429, 5xx) and a log line, and tries again after 5 seconds, then
-twice as late each time, at least every 5 minutes. Meanwhile the job's PEs
-are not launched again (they have the instance's token, from before the
-upgrade: launching them again would revoke nothing and stop the job), and
+it with a Warning event `ApiTokenFailed` on the job (not for what passes:
+409, 429, 5xx, a secret being deleted) and a log line, and tries again
+after 5 seconds, then twice as late each time, at least every 5 minutes.
+Meanwhile the job's PEs are not launched again (after an upgrade they have
+the instance's token: launching them again would revoke nothing and stop
+the job), and
 the PEs and operator it launches get the instance's token too (rather than
 wait for a secret that does not exist). Once the token is issued (an
 `ApiTokenIssued` event), its operator's deployment is replaced and its PEs
