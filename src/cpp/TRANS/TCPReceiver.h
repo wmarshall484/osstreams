@@ -28,6 +28,7 @@
 #include <UTILS/UTILSTypes.h>
 #include <netinet/in.h>
 
+#include <atomic>
 #include <string>
 #include <vector>
 
@@ -73,7 +74,8 @@ class TCPReceiver : public DataReceiver
     int _epoll_fd;
     int _shutdown_fd;
     int _shutdown_other_fd;
-    volatile bool _shutdown_requested;
+    // Written by shutdown(), from another thread; read by the receive loop
+    std::atomic<bool> _shutdown_requested;
     typedef std::list<internal_port_data_t*> PortList;
     PortList _port_data;
 
