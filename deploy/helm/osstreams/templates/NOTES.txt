@@ -31,7 +31,9 @@ use, wants a token with every request (Authorization: Bearer <token>): the
 instance's, in the secret {{ include "osstreams.apiSecretName" . }}, which may do anything,
 {{- if .Values.api.auth.jobTokens }}
 or a job's, which its processing elements get (secret <job>-api-token-<UID
-prefix>) and which reaches that job only.
+prefix>) and which reaches that job only. After an upgrade from a release
+without job tokens, rotate the instance's token once every PE has its job's
+(KUBERNETES.md, REST API: every PE had it before).
 {{- else }}
 which the processing elements get too (api.auth.jobTokens=false): the code of
 any application can act on every job of the namespace.

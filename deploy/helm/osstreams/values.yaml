@@ -114,10 +114,13 @@ api:
     # code of an application can act on its own job only (403 for the
     # others). false: the processing elements get the instance's token, as
     # before, and can act on every job of the namespace. Changing it at an
-    # upgrade needs no other step: the controller launches the running PEs
-    # again, and replaces the consistent region operators, with the token of
-    # the new setting (the bundles of the repository must still be there:
-    # repository.persistence).
+    # upgrade: the controller launches the running PEs again, and replaces
+    # the consistent region operators, with the token of the new setting
+    # (the bundles of the repository must still be there:
+    # repository.persistence). After an upgrade that turns it on, rotate
+    # the instance's token (every PE had it before); to roll back to a chart
+    # without job tokens, upgrade with false first. See KUBERNETES.md, REST
+    # API. The controller's role may create secrets only when this is true.
     jobTokens: true
 
 # TLS of the REST APIs (the controller's, streams-api:10000, and those of the
