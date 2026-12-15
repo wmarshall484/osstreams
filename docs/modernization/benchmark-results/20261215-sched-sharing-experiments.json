@@ -1,0 +1,2351 @@
+{
+ "description": "mod/sched-sharing, 2026-12-15, one boot, pinned to CPUs 1-3. A0 = modernization ba935e0; B2 = first layout (queue indexes on lines of their own, 7606909); B3 = the branch (indexes together, 107c759). screening: threaded_dynamic and threaded_port standalone, round robin over the variants. long_runs: elastic_adapt (count 50M, warmup 3M) and a variant with a source that blocks 1 ms before each burst of 500 tuples (count 40M), A0 and B2 (ea, io), A0 and B3 (ea3, io3) in turn, with the adaptation trace. census: lines shared per tuple between threads, false sharing, per PE start.",
+ "screening": {
+  "scr2": [
+   {
+    "variant": "A0-glibc",
+    "rep": 1,
+    "result": {
+     "bench": "threaded_dynamic",
+     "kind": "throughput",
+     "tuples": 9000000,
+     "elapsed_ns": 3459419831,
+     "tuples_per_sec": 2601592,
+     "sink_tuples": 8574219,
+     "cpu_ns": 9524317433
+    }
+   },
+   {
+    "variant": "B2-glibc",
+    "rep": 1,
+    "result": {
+     "bench": "threaded_dynamic",
+     "kind": "throughput",
+     "tuples": 9000000,
+     "elapsed_ns": 1943624963,
+     "tuples_per_sec": 4630522,
+     "sink_tuples": 8574219,
+     "cpu_ns": 4993832876
+    }
+   },
+   {
+    "variant": "A0-mimalloc",
+    "rep": 1,
+    "result": {
+     "bench": "threaded_dynamic",
+     "kind": "throughput",
+     "tuples": 9000000,
+     "elapsed_ns": 2907005471,
+     "tuples_per_sec": 3095969,
+     "sink_tuples": 8574219,
+     "cpu_ns": 7594691980
+    }
+   },
+   {
+    "variant": "B2-mimalloc",
+    "rep": 1,
+    "result": {
+     "bench": "threaded_dynamic",
+     "kind": "throughput",
+     "tuples": 9000000,
+     "elapsed_ns": 2020473495,
+     "tuples_per_sec": 4454401,
+     "sink_tuples": 8574219,
+     "cpu_ns": 5111668701
+    }
+   },
+   {
+    "variant": "A0-glibc",
+    "rep": 2,
+    "result": {
+     "bench": "threaded_dynamic",
+     "kind": "throughput",
+     "tuples": 9000000,
+     "elapsed_ns": 3482096992,
+     "tuples_per_sec": 2584649,
+     "sink_tuples": 8574219,
+     "cpu_ns": 9540924932
+    }
+   },
+   {
+    "variant": "B2-glibc",
+    "rep": 2,
+    "result": {
+     "bench": "threaded_dynamic",
+     "kind": "throughput",
+     "tuples": 9000000,
+     "elapsed_ns": 2009746813,
+     "tuples_per_sec": 4478176,
+     "sink_tuples": 8574219,
+     "cpu_ns": 5160803339
+    }
+   },
+   {
+    "variant": "A0-mimalloc",
+    "rep": 2,
+    "result": {
+     "bench": "threaded_dynamic",
+     "kind": "throughput",
+     "tuples": 9000000,
+     "elapsed_ns": 3189742010,
+     "tuples_per_sec": 2821544,
+     "sink_tuples": 8574219,
+     "cpu_ns": 8555078845
+    }
+   },
+   {
+    "variant": "B2-mimalloc",
+    "rep": 2,
+    "result": {
+     "bench": "threaded_dynamic",
+     "kind": "throughput",
+     "tuples": 9000000,
+     "elapsed_ns": 2027862781,
+     "tuples_per_sec": 4438170,
+     "sink_tuples": 8574219,
+     "cpu_ns": 5148388015
+    }
+   },
+   {
+    "variant": "A0-glibc",
+    "rep": 3,
+    "result": {
+     "bench": "threaded_dynamic",
+     "kind": "throughput",
+     "tuples": 9000000,
+     "elapsed_ns": 3474569551,
+     "tuples_per_sec": 2590248,
+     "sink_tuples": 8574219,
+     "cpu_ns": 9483796511
+    }
+   },
+   {
+    "variant": "B2-glibc",
+    "rep": 3,
+    "result": {
+     "bench": "threaded_dynamic",
+     "kind": "throughput",
+     "tuples": 9000000,
+     "elapsed_ns": 2015002910,
+     "tuples_per_sec": 4466494,
+     "sink_tuples": 8574219,
+     "cpu_ns": 5095996143
+    }
+   },
+   {
+    "variant": "A0-mimalloc",
+    "rep": 3,
+    "result": {
+     "bench": "threaded_dynamic",
+     "kind": "throughput",
+     "tuples": 9000000,
+     "elapsed_ns": 3027847615,
+     "tuples_per_sec": 2972408,
+     "sink_tuples": 8574219,
+     "cpu_ns": 7977231698
+    }
+   },
+   {
+    "variant": "B2-mimalloc",
+    "rep": 3,
+    "result": {
+     "bench": "threaded_dynamic",
+     "kind": "throughput",
+     "tuples": 9000000,
+     "elapsed_ns": 2261181391,
+     "tuples_per_sec": 3980220,
+     "sink_tuples": 8574219,
+     "cpu_ns": 5673034975
+    }
+   },
+   {
+    "variant": "A0-glibc",
+    "rep": 4,
+    "result": {
+     "bench": "threaded_dynamic",
+     "kind": "throughput",
+     "tuples": 9000000,
+     "elapsed_ns": 3044059225,
+     "tuples_per_sec": 2956578,
+     "sink_tuples": 8574219,
+     "cpu_ns": 8002187673
+    }
+   },
+   {
+    "variant": "B2-glibc",
+    "rep": 4,
+    "result": {
+     "bench": "threaded_dynamic",
+     "kind": "throughput",
+     "tuples": 9000000,
+     "elapsed_ns": 1865730689,
+     "tuples_per_sec": 4823847,
+     "sink_tuples": 8574219,
+     "cpu_ns": 4831392681
+    }
+   },
+   {
+    "variant": "A0-mimalloc",
+    "rep": 4,
+    "result": {
+     "bench": "threaded_dynamic",
+     "kind": "throughput",
+     "tuples": 9000000,
+     "elapsed_ns": 2904911780,
+     "tuples_per_sec": 3098200,
+     "sink_tuples": 8574219,
+     "cpu_ns": 7622337649
+    }
+   },
+   {
+    "variant": "B2-mimalloc",
+    "rep": 4,
+    "result": {
+     "bench": "threaded_dynamic",
+     "kind": "throughput",
+     "tuples": 9000000,
+     "elapsed_ns": 1990868091,
+     "tuples_per_sec": 4520641,
+     "sink_tuples": 8574219,
+     "cpu_ns": 5073973079
+    }
+   },
+   {
+    "variant": "A0-glibc",
+    "rep": 5,
+    "result": {
+     "bench": "threaded_dynamic",
+     "kind": "throughput",
+     "tuples": 9000000,
+     "elapsed_ns": 3455569993,
+     "tuples_per_sec": 2604490,
+     "sink_tuples": 8574219,
+     "cpu_ns": 9439724087
+    }
+   },
+   {
+    "variant": "B2-glibc",
+    "rep": 5,
+    "result": {
+     "bench": "threaded_dynamic",
+     "kind": "throughput",
+     "tuples": 9000000,
+     "elapsed_ns": 2009125997,
+     "tuples_per_sec": 4479559,
+     "sink_tuples": 8574219,
+     "cpu_ns": 5152982998
+    }
+   },
+   {
+    "variant": "A0-mimalloc",
+    "rep": 5,
+    "result": {
+     "bench": "threaded_dynamic",
+     "kind": "throughput",
+     "tuples": 9000000,
+     "elapsed_ns": 2912774581,
+     "tuples_per_sec": 3089837,
+     "sink_tuples": 8574219,
+     "cpu_ns": 7635561049
+    }
+   },
+   {
+    "variant": "B2-mimalloc",
+    "rep": 5,
+    "result": {
+     "bench": "threaded_dynamic",
+     "kind": "throughput",
+     "tuples": 9000000,
+     "elapsed_ns": 1981329762,
+     "tuples_per_sec": 4542403,
+     "sink_tuples": 8574219,
+     "cpu_ns": 5070338508
+    }
+   },
+   {
+    "variant": "A0-glibc",
+    "rep": 6,
+    "result": {
+     "bench": "threaded_dynamic",
+     "kind": "throughput",
+     "tuples": 9000000,
+     "elapsed_ns": 3435944205,
+     "tuples_per_sec": 2619367,
+     "sink_tuples": 8574219,
+     "cpu_ns": 9447352168
+    }
+   },
+   {
+    "variant": "B2-glibc",
+    "rep": 6,
+    "result": {
+     "bench": "threaded_dynamic",
+     "kind": "throughput",
+     "tuples": 9000000,
+     "elapsed_ns": 1937403176,
+     "tuples_per_sec": 4645393,
+     "sink_tuples": 8574219,
+     "cpu_ns": 4981753092
+    }
+   },
+   {
+    "variant": "A0-mimalloc",
+    "rep": 6,
+    "result": {
+     "bench": "threaded_dynamic",
+     "kind": "throughput",
+     "tuples": 9000000,
+     "elapsed_ns": 3015658711,
+     "tuples_per_sec": 2984422,
+     "sink_tuples": 8574219,
+     "cpu_ns": 7897310779
+    }
+   },
+   {
+    "variant": "B2-mimalloc",
+    "rep": 6,
+    "result": {
+     "bench": "threaded_dynamic",
+     "kind": "throughput",
+     "tuples": 9000000,
+     "elapsed_ns": 2196753977,
+     "tuples_per_sec": 4096954,
+     "sink_tuples": 8574219,
+     "cpu_ns": 5578875300
+    }
+   },
+   {
+    "variant": "A0-glibc",
+    "rep": 7,
+    "result": {
+     "bench": "threaded_dynamic",
+     "kind": "throughput",
+     "tuples": 9000000,
+     "elapsed_ns": 3462813249,
+     "tuples_per_sec": 2599042,
+     "sink_tuples": 8574219,
+     "cpu_ns": 9466022134
+    }
+   },
+   {
+    "variant": "B2-glibc",
+    "rep": 7,
+    "result": {
+     "bench": "threaded_dynamic",
+     "kind": "throughput",
+     "tuples": 9000000,
+     "elapsed_ns": 2039016427,
+     "tuples_per_sec": 4413892,
+     "sink_tuples": 8574219,
+     "cpu_ns": 5236340585
+    }
+   },
+   {
+    "variant": "A0-mimalloc",
+    "rep": 7,
+    "result": {
+     "bench": "threaded_dynamic",
+     "kind": "throughput",
+     "tuples": 9000000,
+     "elapsed_ns": 2955491899,
+     "tuples_per_sec": 3045178,
+     "sink_tuples": 8574219,
+     "cpu_ns": 7775452151
+    }
+   },
+   {
+    "variant": "B2-mimalloc",
+    "rep": 7,
+    "result": {
+     "bench": "threaded_dynamic",
+     "kind": "throughput",
+     "tuples": 9000000,
+     "elapsed_ns": 2157949043,
+     "tuples_per_sec": 4170626,
+     "sink_tuples": 8574219,
+     "cpu_ns": 5438612978
+    }
+   },
+   {
+    "variant": "A0-glibc",
+    "rep": 8,
+    "result": {
+     "bench": "threaded_dynamic",
+     "kind": "throughput",
+     "tuples": 9000000,
+     "elapsed_ns": 3438738254,
+     "tuples_per_sec": 2617239,
+     "sink_tuples": 8574219,
+     "cpu_ns": 9426059391
+    }
+   },
+   {
+    "variant": "B2-glibc",
+    "rep": 8,
+    "result": {
+     "bench": "threaded_dynamic",
+     "kind": "throughput",
+     "tuples": 9000000,
+     "elapsed_ns": 2051847368,
+     "tuples_per_sec": 4386291,
+     "sink_tuples": 8574219,
+     "cpu_ns": 5247747876
+    }
+   },
+   {
+    "variant": "A0-mimalloc",
+    "rep": 8,
+    "result": {
+     "bench": "threaded_dynamic",
+     "kind": "throughput",
+     "tuples": 9000000,
+     "elapsed_ns": 2983091818,
+     "tuples_per_sec": 3017004,
+     "sink_tuples": 8574219,
+     "cpu_ns": 7749221644
+    }
+   },
+   {
+    "variant": "B2-mimalloc",
+    "rep": 8,
+    "result": {
+     "bench": "threaded_dynamic",
+     "kind": "throughput",
+     "tuples": 9000000,
+     "elapsed_ns": 1982062406,
+     "tuples_per_sec": 4540724,
+     "sink_tuples": 8574219,
+     "cpu_ns": 5053713061
+    }
+   }
+  ],
+  "scr2tp": [
+   {
+    "variant": "A0-glibc",
+    "rep": 1,
+    "result": {
+     "bench": "threaded_port",
+     "kind": "throughput",
+     "tuples": 18000000,
+     "elapsed_ns": 2452708593,
+     "tuples_per_sec": 7338825,
+     "sink_tuples": 17148437,
+     "cpu_ns": 4407976345
+    }
+   },
+   {
+    "variant": "B2-glibc",
+    "rep": 1,
+    "result": {
+     "bench": "threaded_port",
+     "kind": "throughput",
+     "tuples": 18000000,
+     "elapsed_ns": 2564895794,
+     "tuples_per_sec": 7017828,
+     "sink_tuples": 17148437,
+     "cpu_ns": 4596756949
+    }
+   },
+   {
+    "variant": "A0-mimalloc",
+    "rep": 1,
+    "result": {
+     "bench": "threaded_port",
+     "kind": "throughput",
+     "tuples": 18000000,
+     "elapsed_ns": 2372269897,
+     "tuples_per_sec": 7587669,
+     "sink_tuples": 17148437,
+     "cpu_ns": 4275393925
+    }
+   },
+   {
+    "variant": "B2-mimalloc",
+    "rep": 1,
+    "result": {
+     "bench": "threaded_port",
+     "kind": "throughput",
+     "tuples": 18000000,
+     "elapsed_ns": 2439275006,
+     "tuples_per_sec": 7379241,
+     "sink_tuples": 17148437,
+     "cpu_ns": 4219776611
+    }
+   },
+   {
+    "variant": "A0-glibc",
+    "rep": 2,
+    "result": {
+     "bench": "threaded_port",
+     "kind": "throughput",
+     "tuples": 18000000,
+     "elapsed_ns": 2239891655,
+     "tuples_per_sec": 8036102,
+     "sink_tuples": 17148437,
+     "cpu_ns": 4223248550
+    }
+   },
+   {
+    "variant": "B2-glibc",
+    "rep": 2,
+    "result": {
+     "bench": "threaded_port",
+     "kind": "throughput",
+     "tuples": 18000000,
+     "elapsed_ns": 2416464961,
+     "tuples_per_sec": 7448897,
+     "sink_tuples": 17148437,
+     "cpu_ns": 4324249624
+    }
+   },
+   {
+    "variant": "A0-mimalloc",
+    "rep": 2,
+    "result": {
+     "bench": "threaded_port",
+     "kind": "throughput",
+     "tuples": 18000000,
+     "elapsed_ns": 2035780762,
+     "tuples_per_sec": 8841816,
+     "sink_tuples": 17148437,
+     "cpu_ns": 3662136101
+    }
+   },
+   {
+    "variant": "B2-mimalloc",
+    "rep": 2,
+    "result": {
+     "bench": "threaded_port",
+     "kind": "throughput",
+     "tuples": 18000000,
+     "elapsed_ns": 2379319570,
+     "tuples_per_sec": 7565188,
+     "sink_tuples": 17148437,
+     "cpu_ns": 4168940840
+    }
+   },
+   {
+    "variant": "A0-glibc",
+    "rep": 3,
+    "result": {
+     "bench": "threaded_port",
+     "kind": "throughput",
+     "tuples": 18000000,
+     "elapsed_ns": 2388847917,
+     "tuples_per_sec": 7535012,
+     "sink_tuples": 17148437,
+     "cpu_ns": 4345744188
+    }
+   },
+   {
+    "variant": "B2-glibc",
+    "rep": 3,
+    "result": {
+     "bench": "threaded_port",
+     "kind": "throughput",
+     "tuples": 18000000,
+     "elapsed_ns": 2356272984,
+     "tuples_per_sec": 7639182,
+     "sink_tuples": 17148437,
+     "cpu_ns": 4267952356
+    }
+   },
+   {
+    "variant": "A0-mimalloc",
+    "rep": 3,
+    "result": {
+     "bench": "threaded_port",
+     "kind": "throughput",
+     "tuples": 18000000,
+     "elapsed_ns": 2182761845,
+     "tuples_per_sec": 8246433,
+     "sink_tuples": 17148437,
+     "cpu_ns": 3961753688
+    }
+   },
+   {
+    "variant": "B2-mimalloc",
+    "rep": 3,
+    "result": {
+     "bench": "threaded_port",
+     "kind": "throughput",
+     "tuples": 18000000,
+     "elapsed_ns": 2428534304,
+     "tuples_per_sec": 7411878,
+     "sink_tuples": 17148437,
+     "cpu_ns": 4251737098
+    }
+   },
+   {
+    "variant": "A0-glibc",
+    "rep": 4,
+    "result": {
+     "bench": "threaded_port",
+     "kind": "throughput",
+     "tuples": 18000000,
+     "elapsed_ns": 2340981747,
+     "tuples_per_sec": 7689081,
+     "sink_tuples": 17148437,
+     "cpu_ns": 4326305396
+    }
+   },
+   {
+    "variant": "B2-glibc",
+    "rep": 4,
+    "result": {
+     "bench": "threaded_port",
+     "kind": "throughput",
+     "tuples": 18000000,
+     "elapsed_ns": 2398744364,
+     "tuples_per_sec": 7503925,
+     "sink_tuples": 17148437,
+     "cpu_ns": 4341609746
+    }
+   },
+   {
+    "variant": "A0-mimalloc",
+    "rep": 4,
+    "result": {
+     "bench": "threaded_port",
+     "kind": "throughput",
+     "tuples": 18000000,
+     "elapsed_ns": 2125740180,
+     "tuples_per_sec": 8467638,
+     "sink_tuples": 17148437,
+     "cpu_ns": 3776578809
+    }
+   },
+   {
+    "variant": "B2-mimalloc",
+    "rep": 4,
+    "result": {
+     "bench": "threaded_port",
+     "kind": "throughput",
+     "tuples": 18000000,
+     "elapsed_ns": 2361220039,
+     "tuples_per_sec": 7623177,
+     "sink_tuples": 17148437,
+     "cpu_ns": 4191755213
+    }
+   },
+   {
+    "variant": "A0-glibc",
+    "rep": 5,
+    "result": {
+     "bench": "threaded_port",
+     "kind": "throughput",
+     "tuples": 18000000,
+     "elapsed_ns": 2239830322,
+     "tuples_per_sec": 8036323,
+     "sink_tuples": 17148437,
+     "cpu_ns": 4121035095
+    }
+   },
+   {
+    "variant": "B2-glibc",
+    "rep": 5,
+    "result": {
+     "bench": "threaded_port",
+     "kind": "throughput",
+     "tuples": 18000000,
+     "elapsed_ns": 2452439089,
+     "tuples_per_sec": 7339631,
+     "sink_tuples": 17148437,
+     "cpu_ns": 4447196772
+    }
+   },
+   {
+    "variant": "A0-mimalloc",
+    "rep": 5,
+    "result": {
+     "bench": "threaded_port",
+     "kind": "throughput",
+     "tuples": 18000000,
+     "elapsed_ns": 2115783080,
+     "tuples_per_sec": 8507488,
+     "sink_tuples": 17148437,
+     "cpu_ns": 3777322516
+    }
+   },
+   {
+    "variant": "B2-mimalloc",
+    "rep": 5,
+    "result": {
+     "bench": "threaded_port",
+     "kind": "throughput",
+     "tuples": 18000000,
+     "elapsed_ns": 2495260002,
+     "tuples_per_sec": 7213677,
+     "sink_tuples": 17148437,
+     "cpu_ns": 4359663498
+    }
+   }
+  ],
+  "scr3": [
+   {
+    "variant": "A0-mimalloc",
+    "rep": 1,
+    "result": {
+     "bench": "threaded_dynamic",
+     "kind": "throughput",
+     "tuples": 9000000,
+     "elapsed_ns": 2927209073,
+     "tuples_per_sec": 3074601,
+     "sink_tuples": 8574219,
+     "cpu_ns": 7659031324
+    }
+   },
+   {
+    "variant": "B2-mimalloc",
+    "rep": 1,
+    "result": {
+     "bench": "threaded_dynamic",
+     "kind": "throughput",
+     "tuples": 9000000,
+     "elapsed_ns": 2014212157,
+     "tuples_per_sec": 4468248,
+     "sink_tuples": 8574219,
+     "cpu_ns": 5162002665
+    }
+   },
+   {
+    "variant": "B3-mimalloc",
+    "rep": 1,
+    "result": {
+     "bench": "threaded_dynamic",
+     "kind": "throughput",
+     "tuples": 9000000,
+     "elapsed_ns": 1713001280,
+     "tuples_per_sec": 5253936,
+     "sink_tuples": 8574219,
+     "cpu_ns": 4475108935
+    }
+   },
+   {
+    "variant": "A0-glibc",
+    "rep": 1,
+    "result": {
+     "bench": "threaded_dynamic",
+     "kind": "throughput",
+     "tuples": 9000000,
+     "elapsed_ns": 2793279545,
+     "tuples_per_sec": 3222019,
+     "sink_tuples": 8574219,
+     "cpu_ns": 7318903646
+    }
+   },
+   {
+    "variant": "B2-glibc",
+    "rep": 1,
+    "result": {
+     "bench": "threaded_dynamic",
+     "kind": "throughput",
+     "tuples": 9000000,
+     "elapsed_ns": 2000878575,
+     "tuples_per_sec": 4498024,
+     "sink_tuples": 8574219,
+     "cpu_ns": 5112174114
+    }
+   },
+   {
+    "variant": "B3-glibc",
+    "rep": 1,
+    "result": {
+     "bench": "threaded_dynamic",
+     "kind": "throughput",
+     "tuples": 9000000,
+     "elapsed_ns": 1781531186,
+     "tuples_per_sec": 5051834,
+     "sink_tuples": 8574219,
+     "cpu_ns": 4650270108
+    }
+   },
+   {
+    "variant": "A0-mimalloc",
+    "rep": 2,
+    "result": {
+     "bench": "threaded_dynamic",
+     "kind": "throughput",
+     "tuples": 9000000,
+     "elapsed_ns": 2908071683,
+     "tuples_per_sec": 3094834,
+     "sink_tuples": 8574219,
+     "cpu_ns": 7725819400
+    }
+   },
+   {
+    "variant": "B2-mimalloc",
+    "rep": 2,
+    "result": {
+     "bench": "threaded_dynamic",
+     "kind": "throughput",
+     "tuples": 9000000,
+     "elapsed_ns": 2051255327,
+     "tuples_per_sec": 4387557,
+     "sink_tuples": 8574219,
+     "cpu_ns": 5176471767
+    }
+   },
+   {
+    "variant": "B3-mimalloc",
+    "rep": 2,
+    "result": {
+     "bench": "threaded_dynamic",
+     "kind": "throughput",
+     "tuples": 9000000,
+     "elapsed_ns": 1681270980,
+     "tuples_per_sec": 5353093,
+     "sink_tuples": 8574219,
+     "cpu_ns": 4416986547
+    }
+   },
+   {
+    "variant": "A0-glibc",
+    "rep": 2,
+    "result": {
+     "bench": "threaded_dynamic",
+     "kind": "throughput",
+     "tuples": 9000000,
+     "elapsed_ns": 3515497977,
+     "tuples_per_sec": 2560092,
+     "sink_tuples": 8574219,
+     "cpu_ns": 9646866129
+    }
+   },
+   {
+    "variant": "B2-glibc",
+    "rep": 2,
+    "result": {
+     "bench": "threaded_dynamic",
+     "kind": "throughput",
+     "tuples": 9000000,
+     "elapsed_ns": 1965690649,
+     "tuples_per_sec": 4578543,
+     "sink_tuples": 8574219,
+     "cpu_ns": 5025855473
+    }
+   },
+   {
+    "variant": "B3-glibc",
+    "rep": 2,
+    "result": {
+     "bench": "threaded_dynamic",
+     "kind": "throughput",
+     "tuples": 9000000,
+     "elapsed_ns": 1732842066,
+     "tuples_per_sec": 5193779,
+     "sink_tuples": 8574219,
+     "cpu_ns": 4538976013
+    }
+   },
+   {
+    "variant": "A0-mimalloc",
+    "rep": 3,
+    "result": {
+     "bench": "threaded_dynamic",
+     "kind": "throughput",
+     "tuples": 9000000,
+     "elapsed_ns": 3035120651,
+     "tuples_per_sec": 2965285,
+     "sink_tuples": 8574219,
+     "cpu_ns": 7916904304
+    }
+   },
+   {
+    "variant": "B2-mimalloc",
+    "rep": 3,
+    "result": {
+     "bench": "threaded_dynamic",
+     "kind": "throughput",
+     "tuples": 9000000,
+     "elapsed_ns": 1843545495,
+     "tuples_per_sec": 4881897,
+     "sink_tuples": 8574219,
+     "cpu_ns": 4682884106
+    }
+   },
+   {
+    "variant": "B3-mimalloc",
+    "rep": 3,
+    "result": {
+     "bench": "threaded_dynamic",
+     "kind": "throughput",
+     "tuples": 9000000,
+     "elapsed_ns": 1797321433,
+     "tuples_per_sec": 5007451,
+     "sink_tuples": 8574219,
+     "cpu_ns": 4647112123
+    }
+   },
+   {
+    "variant": "A0-glibc",
+    "rep": 3,
+    "result": {
+     "bench": "threaded_dynamic",
+     "kind": "throughput",
+     "tuples": 9000000,
+     "elapsed_ns": 3607508041,
+     "tuples_per_sec": 2494796,
+     "sink_tuples": 8574219,
+     "cpu_ns": 10059590644
+    }
+   },
+   {
+    "variant": "B2-glibc",
+    "rep": 3,
+    "result": {
+     "bench": "threaded_dynamic",
+     "kind": "throughput",
+     "tuples": 9000000,
+     "elapsed_ns": 1855301089,
+     "tuples_per_sec": 4850964,
+     "sink_tuples": 8574219,
+     "cpu_ns": 4773162368
+    }
+   },
+   {
+    "variant": "B3-glibc",
+    "rep": 3,
+    "result": {
+     "bench": "threaded_dynamic",
+     "kind": "throughput",
+     "tuples": 9000000,
+     "elapsed_ns": 1736171883,
+     "tuples_per_sec": 5183818,
+     "sink_tuples": 8574219,
+     "cpu_ns": 4536544830
+    }
+   },
+   {
+    "variant": "A0-mimalloc",
+    "rep": 4,
+    "result": {
+     "bench": "threaded_dynamic",
+     "kind": "throughput",
+     "tuples": 9000000,
+     "elapsed_ns": 2947149868,
+     "tuples_per_sec": 3053797,
+     "sink_tuples": 8574219,
+     "cpu_ns": 7700414965
+    }
+   },
+   {
+    "variant": "B2-mimalloc",
+    "rep": 4,
+    "result": {
+     "bench": "threaded_dynamic",
+     "kind": "throughput",
+     "tuples": 9000000,
+     "elapsed_ns": 1965987190,
+     "tuples_per_sec": 4577852,
+     "sink_tuples": 8574219,
+     "cpu_ns": 5017792067
+    }
+   },
+   {
+    "variant": "B3-mimalloc",
+    "rep": 4,
+    "result": {
+     "bench": "threaded_dynamic",
+     "kind": "throughput",
+     "tuples": 9000000,
+     "elapsed_ns": 1597588698,
+     "tuples_per_sec": 5633490,
+     "sink_tuples": 8574219,
+     "cpu_ns": 4186742765
+    }
+   },
+   {
+    "variant": "A0-glibc",
+    "rep": 4,
+    "result": {
+     "bench": "threaded_dynamic",
+     "kind": "throughput",
+     "tuples": 9000000,
+     "elapsed_ns": 3302203755,
+     "tuples_per_sec": 2725452,
+     "sink_tuples": 8574219,
+     "cpu_ns": 9131971767
+    }
+   },
+   {
+    "variant": "B2-glibc",
+    "rep": 4,
+    "result": {
+     "bench": "threaded_dynamic",
+     "kind": "throughput",
+     "tuples": 9000000,
+     "elapsed_ns": 1974434587,
+     "tuples_per_sec": 4558266,
+     "sink_tuples": 8574219,
+     "cpu_ns": 5043506208
+    }
+   },
+   {
+    "variant": "B3-glibc",
+    "rep": 4,
+    "result": {
+     "bench": "threaded_dynamic",
+     "kind": "throughput",
+     "tuples": 9000000,
+     "elapsed_ns": 1717843750,
+     "tuples_per_sec": 5239126,
+     "sink_tuples": 8574219,
+     "cpu_ns": 4497450035
+    }
+   },
+   {
+    "variant": "A0-mimalloc",
+    "rep": 5,
+    "result": {
+     "bench": "threaded_dynamic",
+     "kind": "throughput",
+     "tuples": 9000000,
+     "elapsed_ns": 2778162569,
+     "tuples_per_sec": 3239551,
+     "sink_tuples": 8574219,
+     "cpu_ns": 7370845447
+    }
+   },
+   {
+    "variant": "B2-mimalloc",
+    "rep": 5,
+    "result": {
+     "bench": "threaded_dynamic",
+     "kind": "throughput",
+     "tuples": 9000000,
+     "elapsed_ns": 2043210745,
+     "tuples_per_sec": 4404831,
+     "sink_tuples": 8574219,
+     "cpu_ns": 5182491051
+    }
+   },
+   {
+    "variant": "B3-mimalloc",
+    "rep": 5,
+    "result": {
+     "bench": "threaded_dynamic",
+     "kind": "throughput",
+     "tuples": 9000000,
+     "elapsed_ns": 1752397129,
+     "tuples_per_sec": 5135822,
+     "sink_tuples": 8574219,
+     "cpu_ns": 4576581273
+    }
+   },
+   {
+    "variant": "A0-glibc",
+    "rep": 5,
+    "result": {
+     "bench": "threaded_dynamic",
+     "kind": "throughput",
+     "tuples": 9000000,
+     "elapsed_ns": 3572746335,
+     "tuples_per_sec": 2519070,
+     "sink_tuples": 8574219,
+     "cpu_ns": 9830516006
+    }
+   },
+   {
+    "variant": "B2-glibc",
+    "rep": 5,
+    "result": {
+     "bench": "threaded_dynamic",
+     "kind": "throughput",
+     "tuples": 9000000,
+     "elapsed_ns": 1916012773,
+     "tuples_per_sec": 4697254,
+     "sink_tuples": 8574219,
+     "cpu_ns": 4867068644
+    }
+   },
+   {
+    "variant": "B3-glibc",
+    "rep": 5,
+    "result": {
+     "bench": "threaded_dynamic",
+     "kind": "throughput",
+     "tuples": 9000000,
+     "elapsed_ns": 1765786593,
+     "tuples_per_sec": 5096878,
+     "sink_tuples": 8574219,
+     "cpu_ns": 4659956955
+    }
+   },
+   {
+    "variant": "A0-mimalloc",
+    "rep": 6,
+    "result": {
+     "bench": "threaded_dynamic",
+     "kind": "throughput",
+     "tuples": 9000000,
+     "elapsed_ns": 2889576853,
+     "tuples_per_sec": 3114642,
+     "sink_tuples": 8574219,
+     "cpu_ns": 7641439995
+    }
+   },
+   {
+    "variant": "B2-mimalloc",
+    "rep": 6,
+    "result": {
+     "bench": "threaded_dynamic",
+     "kind": "throughput",
+     "tuples": 9000000,
+     "elapsed_ns": 1937965459,
+     "tuples_per_sec": 4644045,
+     "sink_tuples": 8574219,
+     "cpu_ns": 5001282657
+    }
+   },
+   {
+    "variant": "B3-mimalloc",
+    "rep": 6,
+    "result": {
+     "bench": "threaded_dynamic",
+     "kind": "throughput",
+     "tuples": 9000000,
+     "elapsed_ns": 1761036220,
+     "tuples_per_sec": 5110627,
+     "sink_tuples": 8574219,
+     "cpu_ns": 4638859978
+    }
+   },
+   {
+    "variant": "A0-glibc",
+    "rep": 6,
+    "result": {
+     "bench": "threaded_dynamic",
+     "kind": "throughput",
+     "tuples": 9000000,
+     "elapsed_ns": 3490687185,
+     "tuples_per_sec": 2578288,
+     "sink_tuples": 8574219,
+     "cpu_ns": 9717051523
+    }
+   },
+   {
+    "variant": "B2-glibc",
+    "rep": 6,
+    "result": {
+     "bench": "threaded_dynamic",
+     "kind": "throughput",
+     "tuples": 9000000,
+     "elapsed_ns": 1982453401,
+     "tuples_per_sec": 4539829,
+     "sink_tuples": 8574219,
+     "cpu_ns": 5081117024
+    }
+   },
+   {
+    "variant": "B3-glibc",
+    "rep": 6,
+    "result": {
+     "bench": "threaded_dynamic",
+     "kind": "throughput",
+     "tuples": 9000000,
+     "elapsed_ns": 1816871564,
+     "tuples_per_sec": 4953569,
+     "sink_tuples": 8574219,
+     "cpu_ns": 4799222535
+    }
+   }
+  ],
+  "scr3tp": [
+   {
+    "variant": "A0-mimalloc",
+    "rep": 1,
+    "result": {
+     "bench": "threaded_port",
+     "kind": "throughput",
+     "tuples": 18000000,
+     "elapsed_ns": 1992918856,
+     "tuples_per_sec": 9031978,
+     "sink_tuples": 17148437,
+     "cpu_ns": 3576491492
+    }
+   },
+   {
+    "variant": "B2-mimalloc",
+    "rep": 1,
+    "result": {
+     "bench": "threaded_port",
+     "kind": "throughput",
+     "tuples": 18000000,
+     "elapsed_ns": 2199030004,
+     "tuples_per_sec": 8185427,
+     "sink_tuples": 17148437,
+     "cpu_ns": 3904232862
+    }
+   },
+   {
+    "variant": "B3-mimalloc",
+    "rep": 1,
+    "result": {
+     "bench": "threaded_port",
+     "kind": "throughput",
+     "tuples": 18000000,
+     "elapsed_ns": 1910401241,
+     "tuples_per_sec": 9422104,
+     "sink_tuples": 17148437,
+     "cpu_ns": 3460247320
+    }
+   },
+   {
+    "variant": "A0-glibc",
+    "rep": 1,
+    "result": {
+     "bench": "threaded_port",
+     "kind": "throughput",
+     "tuples": 18000000,
+     "elapsed_ns": 2025850481,
+     "tuples_per_sec": 8885157,
+     "sink_tuples": 17148437,
+     "cpu_ns": 3869601977
+    }
+   },
+   {
+    "variant": "B2-glibc",
+    "rep": 1,
+    "result": {
+     "bench": "threaded_port",
+     "kind": "throughput",
+     "tuples": 18000000,
+     "elapsed_ns": 2399067150,
+     "tuples_per_sec": 7502916,
+     "sink_tuples": 17148437,
+     "cpu_ns": 4371517144
+    }
+   },
+   {
+    "variant": "B3-glibc",
+    "rep": 1,
+    "result": {
+     "bench": "threaded_port",
+     "kind": "throughput",
+     "tuples": 18000000,
+     "elapsed_ns": 1966649739,
+     "tuples_per_sec": 9152621,
+     "sink_tuples": 17148437,
+     "cpu_ns": 3729103452
+    }
+   },
+   {
+    "variant": "A0-mimalloc",
+    "rep": 2,
+    "result": {
+     "bench": "threaded_port",
+     "kind": "throughput",
+     "tuples": 18000000,
+     "elapsed_ns": 1993549388,
+     "tuples_per_sec": 9029121,
+     "sink_tuples": 17148437,
+     "cpu_ns": 3690432343
+    }
+   },
+   {
+    "variant": "B2-mimalloc",
+    "rep": 2,
+    "result": {
+     "bench": "threaded_port",
+     "kind": "throughput",
+     "tuples": 18000000,
+     "elapsed_ns": 2572892414,
+     "tuples_per_sec": 6996017,
+     "sink_tuples": 17148437,
+     "cpu_ns": 4157922137
+    }
+   },
+   {
+    "variant": "B3-mimalloc",
+    "rep": 2,
+    "result": {
+     "bench": "threaded_port",
+     "kind": "throughput",
+     "tuples": 18000000,
+     "elapsed_ns": 2062389954,
+     "tuples_per_sec": 8727738,
+     "sink_tuples": 17148437,
+     "cpu_ns": 3704301683
+    }
+   },
+   {
+    "variant": "A0-glibc",
+    "rep": 2,
+    "result": {
+     "bench": "threaded_port",
+     "kind": "throughput",
+     "tuples": 18000000,
+     "elapsed_ns": 2200377876,
+     "tuples_per_sec": 8180413,
+     "sink_tuples": 17148437,
+     "cpu_ns": 4114411210
+    }
+   },
+   {
+    "variant": "B2-glibc",
+    "rep": 2,
+    "result": {
+     "bench": "threaded_port",
+     "kind": "throughput",
+     "tuples": 18000000,
+     "elapsed_ns": 2384963967,
+     "tuples_per_sec": 7547283,
+     "sink_tuples": 17148437,
+     "cpu_ns": 4330908275
+    }
+   },
+   {
+    "variant": "B3-glibc",
+    "rep": 2,
+    "result": {
+     "bench": "threaded_port",
+     "kind": "throughput",
+     "tuples": 18000000,
+     "elapsed_ns": 2136666654,
+     "tuples_per_sec": 8424337,
+     "sink_tuples": 17148437,
+     "cpu_ns": 4021512622
+    }
+   },
+   {
+    "variant": "A0-mimalloc",
+    "rep": 3,
+    "result": {
+     "bench": "threaded_port",
+     "kind": "throughput",
+     "tuples": 18000000,
+     "elapsed_ns": 1894957794,
+     "tuples_per_sec": 9498892,
+     "sink_tuples": 17148437,
+     "cpu_ns": 3484801789
+    }
+   },
+   {
+    "variant": "B2-mimalloc",
+    "rep": 3,
+    "result": {
+     "bench": "threaded_port",
+     "kind": "throughput",
+     "tuples": 18000000,
+     "elapsed_ns": 2043194363,
+     "tuples_per_sec": 8809734,
+     "sink_tuples": 17148437,
+     "cpu_ns": 3552339715
+    }
+   },
+   {
+    "variant": "B3-mimalloc",
+    "rep": 3,
+    "result": {
+     "bench": "threaded_port",
+     "kind": "throughput",
+     "tuples": 18000000,
+     "elapsed_ns": 1886353278,
+     "tuples_per_sec": 9542221,
+     "sink_tuples": 17148437,
+     "cpu_ns": 3513689152
+    }
+   },
+   {
+    "variant": "A0-glibc",
+    "rep": 3,
+    "result": {
+     "bench": "threaded_port",
+     "kind": "throughput",
+     "tuples": 18000000,
+     "elapsed_ns": 2080619588,
+     "tuples_per_sec": 8651269,
+     "sink_tuples": 17148437,
+     "cpu_ns": 3862641150
+    }
+   },
+   {
+    "variant": "B2-glibc",
+    "rep": 3,
+    "result": {
+     "bench": "threaded_port",
+     "kind": "throughput",
+     "tuples": 18000000,
+     "elapsed_ns": 2465435384,
+     "tuples_per_sec": 7300941,
+     "sink_tuples": 17148437,
+     "cpu_ns": 4479350387
+    }
+   },
+   {
+    "variant": "B3-glibc",
+    "rep": 3,
+    "result": {
+     "bench": "threaded_port",
+     "kind": "throughput",
+     "tuples": 18000000,
+     "elapsed_ns": 2120009012,
+     "tuples_per_sec": 8490529,
+     "sink_tuples": 17148437,
+     "cpu_ns": 3984769308
+    }
+   },
+   {
+    "variant": "A0-mimalloc",
+    "rep": 4,
+    "result": {
+     "bench": "threaded_port",
+     "kind": "throughput",
+     "tuples": 18000000,
+     "elapsed_ns": 1967152544,
+     "tuples_per_sec": 9150281,
+     "sink_tuples": 17148437,
+     "cpu_ns": 3684892719
+    }
+   },
+   {
+    "variant": "B2-mimalloc",
+    "rep": 4,
+    "result": {
+     "bench": "threaded_port",
+     "kind": "throughput",
+     "tuples": 18000000,
+     "elapsed_ns": 2233801751,
+     "tuples_per_sec": 8058011,
+     "sink_tuples": 17148437,
+     "cpu_ns": 3981353279
+    }
+   },
+   {
+    "variant": "B3-mimalloc",
+    "rep": 4,
+    "result": {
+     "bench": "threaded_port",
+     "kind": "throughput",
+     "tuples": 18000000,
+     "elapsed_ns": 2208016459,
+     "tuples_per_sec": 8152113,
+     "sink_tuples": 17148437,
+     "cpu_ns": 3822355326
+    }
+   },
+   {
+    "variant": "A0-glibc",
+    "rep": 4,
+    "result": {
+     "bench": "threaded_port",
+     "kind": "throughput",
+     "tuples": 18000000,
+     "elapsed_ns": 2080026005,
+     "tuples_per_sec": 8653737,
+     "sink_tuples": 17148437,
+     "cpu_ns": 3960672544
+    }
+   },
+   {
+    "variant": "B2-glibc",
+    "rep": 4,
+    "result": {
+     "bench": "threaded_port",
+     "kind": "throughput",
+     "tuples": 18000000,
+     "elapsed_ns": 2212203625,
+     "tuples_per_sec": 8136683,
+     "sink_tuples": 17148437,
+     "cpu_ns": 4022327139
+    }
+   },
+   {
+    "variant": "B3-glibc",
+    "rep": 4,
+    "result": {
+     "bench": "threaded_port",
+     "kind": "throughput",
+     "tuples": 18000000,
+     "elapsed_ns": 2007143126,
+     "tuples_per_sec": 8967970,
+     "sink_tuples": 17148437,
+     "cpu_ns": 3792562284
+    }
+   },
+   {
+    "variant": "A0-mimalloc",
+    "rep": 5,
+    "result": {
+     "bench": "threaded_port",
+     "kind": "throughput",
+     "tuples": 18000000,
+     "elapsed_ns": 1863918887,
+     "tuples_per_sec": 9657072,
+     "sink_tuples": 17148437,
+     "cpu_ns": 3405503528
+    }
+   },
+   {
+    "variant": "B2-mimalloc",
+    "rep": 5,
+    "result": {
+     "bench": "threaded_port",
+     "kind": "throughput",
+     "tuples": 18000000,
+     "elapsed_ns": 2295350712,
+     "tuples_per_sec": 7841938,
+     "sink_tuples": 17148437,
+     "cpu_ns": 4060115091
+    }
+   },
+   {
+    "variant": "B3-mimalloc",
+    "rep": 5,
+    "result": {
+     "bench": "threaded_port",
+     "kind": "throughput",
+     "tuples": 18000000,
+     "elapsed_ns": 1990552318,
+     "tuples_per_sec": 9042716,
+     "sink_tuples": 17148437,
+     "cpu_ns": 3546594937
+    }
+   },
+   {
+    "variant": "A0-glibc",
+    "rep": 5,
+    "result": {
+     "bench": "threaded_port",
+     "kind": "throughput",
+     "tuples": 18000000,
+     "elapsed_ns": 2011334567,
+     "tuples_per_sec": 8949281,
+     "sink_tuples": 17148437,
+     "cpu_ns": 3784348266
+    }
+   },
+   {
+    "variant": "B2-glibc",
+    "rep": 5,
+    "result": {
+     "bench": "threaded_port",
+     "kind": "throughput",
+     "tuples": 18000000,
+     "elapsed_ns": 2319197323,
+     "tuples_per_sec": 7761305,
+     "sink_tuples": 17148437,
+     "cpu_ns": 4217342100
+    }
+   },
+   {
+    "variant": "B3-glibc",
+    "rep": 5,
+    "result": {
+     "bench": "threaded_port",
+     "kind": "throughput",
+     "tuples": 18000000,
+     "elapsed_ns": 2293461218,
+     "tuples_per_sec": 7848399,
+     "sink_tuples": 17148437,
+     "cpu_ns": 4295093721
+    }
+   },
+   {
+    "variant": "A0-mimalloc",
+    "rep": 6,
+    "result": {
+     "bench": "threaded_port",
+     "kind": "throughput",
+     "tuples": 18000000,
+     "elapsed_ns": 2011760816,
+     "tuples_per_sec": 8947385,
+     "sink_tuples": 17148437,
+     "cpu_ns": 3671697786
+    }
+   },
+   {
+    "variant": "B2-mimalloc",
+    "rep": 6,
+    "result": {
+     "bench": "threaded_port",
+     "kind": "throughput",
+     "tuples": 18000000,
+     "elapsed_ns": 2200859622,
+     "tuples_per_sec": 8178622,
+     "sink_tuples": 17148437,
+     "cpu_ns": 3846961538
+    }
+   },
+   {
+    "variant": "B3-mimalloc",
+    "rep": 6,
+    "result": {
+     "bench": "threaded_port",
+     "kind": "throughput",
+     "tuples": 18000000,
+     "elapsed_ns": 1930916672,
+     "tuples_per_sec": 9321997,
+     "sink_tuples": 17148437,
+     "cpu_ns": 3464876166
+    }
+   },
+   {
+    "variant": "A0-glibc",
+    "rep": 6,
+    "result": {
+     "bench": "threaded_port",
+     "kind": "throughput",
+     "tuples": 18000000,
+     "elapsed_ns": 1983303729,
+     "tuples_per_sec": 9075765,
+     "sink_tuples": 17148437,
+     "cpu_ns": 3799345381
+    }
+   },
+   {
+    "variant": "B2-glibc",
+    "rep": 6,
+    "result": {
+     "bench": "threaded_port",
+     "kind": "throughput",
+     "tuples": 18000000,
+     "elapsed_ns": 2411259692,
+     "tuples_per_sec": 7464977,
+     "sink_tuples": 17148437,
+     "cpu_ns": 4439103825
+    }
+   },
+   {
+    "variant": "B3-glibc",
+    "rep": 6,
+    "result": {
+     "bench": "threaded_port",
+     "kind": "throughput",
+     "tuples": 18000000,
+     "elapsed_ns": 2073787914,
+     "tuples_per_sec": 8679768,
+     "sink_tuples": 17148437,
+     "cpu_ns": 3809916662
+    }
+   }
+  ]
+ },
+ "long_runs": {
+  "ea-A0-1": {
+   "result": {
+    "bench": "elastic_adapt",
+    "kind": "throughput",
+    "tuples": 47000000,
+    "elapsed_ns": 147312735458,
+    "tuples_per_sec": 319049,
+    "sink_tuples": 50000000,
+    "cpu_ns": 434945451762
+   },
+   "trace": [
+    "PE application directory is set to: '/tmp/2671320552292839149/build-A0-ElasticAdapt/toolkits/osstreams.benchmarks'",
+    "Dynamic threading active with 2 active threads, min 2, max 3 and elasticity is: 1",
+    "turn on 3 scheduled ports, found 0 non changable ports",
+    "turn on 1 scheduled ports, found 0 non changable ports",
+    "turn off 1 scheduled ports, found 0 non changable ports",
+    "2 threads -> 1.44913e+06 tuples/s; now has 2 threads",
+    "throughput now 1.43908e+06 previous 1.44913e+06",
+    "2 threads -> 1.43908e+06 tuples/s; now has 3 threads",
+    "turn on 1 scheduled ports, found 0 non changable ports",
+    "turn off 1 scheduled ports, found 0 non changable ports",
+    "3 threads -> 898638 tuples/s; now has 2 threads",
+    "throughput now 1.46074e+06 previous 898638",
+    "2 threads -> 1.46074e+06 tuples/s; now has 2 threads",
+    "throughput now 1.46411e+06 previous 1.46074e+06",
+    "2 threads -> 1.46411e+06 tuples/s; now has 2 threads",
+    "throughput now 1.48105e+06 previous 1.46411e+06",
+    "2 threads -> 1.48105e+06 tuples/s; now has 2 threads",
+    "throughput now 1.49139e+06 previous 1.48105e+06",
+    "2 threads -> 1.49139e+06 tuples/s; now has 2 threads",
+    "throughput now 1.46683e+06 previous 1.49139e+06",
+    "2 threads -> 1.46683e+06 tuples/s; now has 2 threads"
+   ]
+  },
+  "ea-A0-2": {
+   "result": {
+    "bench": "elastic_adapt",
+    "kind": "throughput",
+    "tuples": 47000000,
+    "elapsed_ns": 147320058568,
+    "tuples_per_sec": 319033,
+    "sink_tuples": 50000000,
+    "cpu_ns": 433917635653
+   },
+   "trace": [
+    "PE application directory is set to: '/tmp/8292703684555936417/build-A0-ElasticAdapt/toolkits/osstreams.benchmarks'",
+    "Dynamic threading active with 2 active threads, min 2, max 3 and elasticity is: 1",
+    "turn on 3 scheduled ports, found 0 non changable ports",
+    "turn on 1 scheduled ports, found 0 non changable ports",
+    "turn off 1 scheduled ports, found 0 non changable ports",
+    "2 threads -> 1.48035e+06 tuples/s; now has 2 threads",
+    "throughput now 1.47751e+06 previous 1.48035e+06",
+    "2 threads -> 1.47751e+06 tuples/s; now has 3 threads",
+    "turn on 1 scheduled ports, found 0 non changable ports",
+    "turn off 1 scheduled ports, found 0 non changable ports",
+    "3 threads -> 878446 tuples/s; now has 2 threads",
+    "throughput now 1.45998e+06 previous 878446",
+    "2 threads -> 1.45998e+06 tuples/s; now has 2 threads",
+    "throughput now 1.47087e+06 previous 1.45998e+06",
+    "2 threads -> 1.47087e+06 tuples/s; now has 2 threads",
+    "throughput now 1.43428e+06 previous 1.47087e+06",
+    "2 threads -> 1.43428e+06 tuples/s; now has 2 threads",
+    "throughput now 1.44236e+06 previous 1.43428e+06",
+    "2 threads -> 1.44236e+06 tuples/s; now has 2 threads",
+    "throughput now 1.46259e+06 previous 1.44236e+06",
+    "2 threads -> 1.46259e+06 tuples/s; now has 2 threads"
+   ]
+  },
+  "ea-B2-1": {
+   "result": {
+    "bench": "elastic_adapt",
+    "kind": "throughput",
+    "tuples": 47000000,
+    "elapsed_ns": 125268569461,
+    "tuples_per_sec": 375193,
+    "sink_tuples": 50000000,
+    "cpu_ns": 372193357209
+   },
+   "trace": [
+    "PE application directory is set to: '/tmp/1104755017059991253/build-B2-ElasticAdapt/toolkits/osstreams.benchmarks'",
+    "Dynamic threading active with 2 active threads, min 2, max 3 and elasticity is: 1",
+    "CPUs busy 0.999998 of 3",
+    "turn on 3 scheduled ports, found 0 non changable ports",
+    "CPUs busy 2.96595 of 3",
+    "turn on 1 scheduled ports, found 0 non changable ports",
+    "CPUs busy 2.96292 of 3",
+    "turn off 1 scheduled ports, found 0 non changable ports",
+    "CPUs busy 2.97649 of 3",
+    "CPUs busy 2.97989 of 3",
+    "at most 2 threads: 0.0201112 of 3 CPUs idle",
+    "2 threads -> 1.50576e+06 tuples/s; now has 2 threads",
+    "CPUs busy 2.96853 of 3",
+    "throughput now 1.49559e+06 previous 1.50576e+06",
+    "at most 2 threads: 0.0314688 of 3 CPUs idle",
+    "2 threads -> 1.49559e+06 tuples/s; now has 2 threads",
+    "CPUs busy 2.97067 of 3",
+    "throughput now 1.50064e+06 previous 1.49559e+06",
+    "at most 2 threads: 0.0293332 of 3 CPUs idle",
+    "2 threads -> 1.50064e+06 tuples/s; now has 2 threads",
+    "CPUs busy 2.9732 of 3",
+    "throughput now 1.51696e+06 previous 1.50064e+06",
+    "at most 2 threads: 0.0267958 of 3 CPUs idle",
+    "2 threads -> 1.51696e+06 tuples/s; now has 2 threads",
+    "CPUs busy 2.9726 of 3",
+    "throughput now 1.51729e+06 previous 1.51696e+06",
+    "at most 2 threads: 0.0274018 of 3 CPUs idle",
+    "2 threads -> 1.51729e+06 tuples/s; now has 2 threads",
+    "CPUs busy 2.96274 of 3",
+    "throughput now 1.49202e+06 previous 1.51729e+06",
+    "at most 2 threads: 0.0372589 of 3 CPUs idle",
+    "2 threads -> 1.49202e+06 tuples/s; now has 2 threads",
+    "CPUs busy 2.97724 of 3",
+    "throughput now 1.52149e+06 previous 1.49202e+06",
+    "at most 2 threads: 0.0227648 of 3 CPUs idle",
+    "2 threads -> 1.52149e+06 tuples/s; now has 2 threads",
+    "CPUs busy 2.97181 of 3",
+    "throughput now 1.50552e+06 previous 1.52149e+06",
+    "at most 2 threads: 0.0281921 of 3 CPUs idle",
+    "2 threads -> 1.50552e+06 tuples/s; now has 2 threads",
+    "CPUs busy 2.96964 of 3",
+    "throughput now 1.50398e+06 previous 1.50552e+06",
+    "at most 2 threads: 0.0303637 of 3 CPUs idle",
+    "2 threads -> 1.50398e+06 tuples/s; now has 2 threads",
+    "CPUs busy 2.97317 of 3",
+    "throughput now 1.49267e+06 previous 1.50398e+06",
+    "at most 2 threads: 0.026832 of 3 CPUs idle",
+    "2 threads -> 1.49267e+06 tuples/s; now has 2 threads"
+   ]
+  },
+  "ea-B2-2": {
+   "result": {
+    "bench": "elastic_adapt",
+    "kind": "throughput",
+    "tuples": 47000000,
+    "elapsed_ns": 124477304632,
+    "tuples_per_sec": 377578,
+    "sink_tuples": 50000000,
+    "cpu_ns": 370147274921
+   },
+   "trace": [
+    "PE application directory is set to: '/tmp/16135660103973235135/build-B2-ElasticAdapt/toolkits/osstreams.benchmarks'",
+    "Dynamic threading active with 2 active threads, min 2, max 3 and elasticity is: 1",
+    "CPUs busy 0.999072 of 3",
+    "turn on 3 scheduled ports, found 0 non changable ports",
+    "CPUs busy 2.96775 of 3",
+    "turn on 1 scheduled ports, found 0 non changable ports",
+    "CPUs busy 2.96685 of 3",
+    "turn off 1 scheduled ports, found 0 non changable ports",
+    "CPUs busy 2.97676 of 3",
+    "CPUs busy 2.97563 of 3",
+    "at most 2 threads: 0.0243706 of 3 CPUs idle",
+    "2 threads -> 1.50742e+06 tuples/s; now has 2 threads",
+    "CPUs busy 2.97129 of 3",
+    "throughput now 1.49968e+06 previous 1.50742e+06",
+    "at most 2 threads: 0.0287092 of 3 CPUs idle",
+    "2 threads -> 1.49968e+06 tuples/s; now has 2 threads",
+    "CPUs busy 2.97836 of 3",
+    "throughput now 1.50939e+06 previous 1.49968e+06",
+    "at most 2 threads: 0.0216422 of 3 CPUs idle",
+    "2 threads -> 1.50939e+06 tuples/s; now has 2 threads",
+    "CPUs busy 2.97201 of 3",
+    "throughput now 1.50658e+06 previous 1.50939e+06",
+    "at most 2 threads: 0.0279929 of 3 CPUs idle",
+    "2 threads -> 1.50658e+06 tuples/s; now has 2 threads",
+    "CPUs busy 2.97984 of 3",
+    "throughput now 1.52168e+06 previous 1.50658e+06",
+    "at most 2 threads: 0.0201577 of 3 CPUs idle",
+    "2 threads -> 1.52168e+06 tuples/s; now has 2 threads",
+    "CPUs busy 2.96781 of 3",
+    "throughput now 1.49891e+06 previous 1.52168e+06",
+    "at most 2 threads: 0.0321899 of 3 CPUs idle",
+    "2 threads -> 1.49891e+06 tuples/s; now has 2 threads",
+    "CPUs busy 2.97629 of 3",
+    "throughput now 1.51927e+06 previous 1.49891e+06",
+    "at most 2 threads: 0.0237073 of 3 CPUs idle",
+    "2 threads -> 1.51927e+06 tuples/s; now has 2 threads",
+    "CPUs busy 2.96675 of 3",
+    "throughput now 1.49906e+06 previous 1.51927e+06",
+    "at most 2 threads: 0.0332475 of 3 CPUs idle",
+    "2 threads -> 1.49906e+06 tuples/s; now has 2 threads",
+    "CPUs busy 2.97655 of 3",
+    "throughput now 1.52904e+06 previous 1.49906e+06",
+    "at most 2 threads: 0.0234455 of 3 CPUs idle",
+    "2 threads -> 1.52904e+06 tuples/s; now has 2 threads"
+   ]
+  },
+  "ea3-A0-1": {
+   "result": {
+    "bench": "elastic_adapt",
+    "kind": "throughput",
+    "tuples": 47000000,
+    "elapsed_ns": 146830308577,
+    "tuples_per_sec": 320097,
+    "sink_tuples": 50000000,
+    "cpu_ns": 432133635619
+   },
+   "trace": [
+    "PE application directory is set to: '/tmp/16285769239204819326/build-A0-ElasticAdapt/toolkits/osstreams.benchmarks'",
+    "Dynamic threading active with 2 active threads, min 2, max 3 and elasticity is: 1",
+    "turn on 3 scheduled ports, found 0 non changable ports",
+    "turn on 1 scheduled ports, found 0 non changable ports",
+    "turn off 1 scheduled ports, found 0 non changable ports",
+    "2 threads -> 1.47564e+06 tuples/s; now has 2 threads",
+    "throughput now 1.45736e+06 previous 1.47564e+06",
+    "2 threads -> 1.45736e+06 tuples/s; now has 3 threads",
+    "turn on 1 scheduled ports, found 0 non changable ports",
+    "turn off 1 scheduled ports, found 0 non changable ports",
+    "3 threads -> 845249 tuples/s; now has 2 threads",
+    "throughput now 1.47276e+06 previous 845249",
+    "2 threads -> 1.47276e+06 tuples/s; now has 2 threads",
+    "throughput now 1.49503e+06 previous 1.47276e+06",
+    "2 threads -> 1.49503e+06 tuples/s; now has 2 threads",
+    "throughput now 1.46922e+06 previous 1.49503e+06",
+    "2 threads -> 1.46922e+06 tuples/s; now has 2 threads",
+    "throughput now 1.45418e+06 previous 1.46922e+06",
+    "2 threads -> 1.45418e+06 tuples/s; now has 2 threads",
+    "throughput now 1.41973e+06 previous 1.45418e+06",
+    "2 threads -> 1.41973e+06 tuples/s; now has 2 threads"
+   ]
+  },
+  "ea3-B3-1": {
+   "result": {
+    "bench": "elastic_adapt",
+    "kind": "throughput",
+    "tuples": 47000000,
+    "elapsed_ns": 126486919454,
+    "tuples_per_sec": 371579,
+    "sink_tuples": 50000000,
+    "cpu_ns": 375219530983
+   },
+   "trace": [
+    "PE application directory is set to: '/tmp/8600649752789136994/build-B3-ElasticAdapt/toolkits/osstreams.benchmarks'",
+    "Dynamic threading active with 2 active threads, min 2, max 3 and elasticity is: 1",
+    "CPUs busy 0.999701 of 3",
+    "turn on 3 scheduled ports, found 0 non changable ports",
+    "CPUs busy 2.97205 of 3",
+    "turn on 1 scheduled ports, found 0 non changable ports",
+    "CPUs busy 2.94436 of 3",
+    "turn off 1 scheduled ports, found 0 non changable ports",
+    "CPUs busy 2.96593 of 3",
+    "CPUs busy 2.96133 of 3",
+    "at most 2 threads: 0.038671 of 3 CPUs idle",
+    "2 threads -> 1.47693e+06 tuples/s; now has 2 threads",
+    "CPUs busy 2.97632 of 3",
+    "throughput now 1.49854e+06 previous 1.47693e+06",
+    "at most 2 threads: 0.0236825 of 3 CPUs idle",
+    "2 threads -> 1.49854e+06 tuples/s; now has 2 threads",
+    "CPUs busy 2.96367 of 3",
+    "throughput now 1.48533e+06 previous 1.49854e+06",
+    "at most 2 threads: 0.0363346 of 3 CPUs idle",
+    "2 threads -> 1.48533e+06 tuples/s; now has 2 threads",
+    "CPUs busy 2.96749 of 3",
+    "throughput now 1.48089e+06 previous 1.48533e+06",
+    "at most 2 threads: 0.0325076 of 3 CPUs idle",
+    "2 threads -> 1.48089e+06 tuples/s; now has 2 threads",
+    "CPUs busy 2.97565 of 3",
+    "throughput now 1.50335e+06 previous 1.48089e+06",
+    "at most 2 threads: 0.0243467 of 3 CPUs idle",
+    "2 threads -> 1.50335e+06 tuples/s; now has 2 threads",
+    "CPUs busy 2.95551 of 3",
+    "throughput now 1.47853e+06 previous 1.50335e+06",
+    "at most 2 threads: 0.0444854 of 3 CPUs idle",
+    "2 threads -> 1.47853e+06 tuples/s; now has 2 threads",
+    "CPUs busy 2.96376 of 3",
+    "throughput now 1.47215e+06 previous 1.47853e+06",
+    "at most 2 threads: 0.0362375 of 3 CPUs idle",
+    "2 threads -> 1.47215e+06 tuples/s; now has 2 threads",
+    "CPUs busy 2.96702 of 3",
+    "throughput now 1.48785e+06 previous 1.47215e+06",
+    "at most 2 threads: 0.0329759 of 3 CPUs idle",
+    "2 threads -> 1.48785e+06 tuples/s; now has 2 threads",
+    "CPUs busy 2.97516 of 3",
+    "throughput now 1.496e+06 previous 1.48785e+06",
+    "at most 2 threads: 0.0248423 of 3 CPUs idle",
+    "2 threads -> 1.496e+06 tuples/s; now has 2 threads",
+    "CPUs busy 2.97328 of 3",
+    "throughput now 1.48939e+06 previous 1.496e+06",
+    "at most 2 threads: 0.0267166 of 3 CPUs idle",
+    "2 threads -> 1.48939e+06 tuples/s; now has 2 threads"
+   ]
+  },
+  "io-A0-1": {
+   "result": {
+    "bench": "elastic_adapt_io",
+    "kind": "throughput",
+    "tuples": 37000000,
+    "elapsed_ns": 125542350178,
+    "tuples_per_sec": 294721,
+    "sink_tuples": 40000000,
+    "cpu_ns": 335090678978
+   },
+   "trace": [
+    "PE application directory is set to: '/tmp/11604628702468946016/build-A0-ElasticAdaptIO/toolkits/osstreams.benchmarks'",
+    "Dynamic threading active with 2 active threads, min 2, max 3 and elasticity is: 1",
+    "turn on 3 scheduled ports, found 0 non changable ports",
+    "turn on 1 scheduled ports, found 0 non changable ports",
+    "turn off 1 scheduled ports, found 0 non changable ports",
+    "2 threads -> 1.11599e+06 tuples/s; now has 2 threads",
+    "throughput now 1.10762e+06 previous 1.11599e+06",
+    "2 threads -> 1.10762e+06 tuples/s; now has 3 threads",
+    "turn on 1 scheduled ports, found 0 non changable ports",
+    "turn off 1 scheduled ports, found 0 non changable ports",
+    "3 threads -> 1.19675e+06 tuples/s; now has 3 threads",
+    "throughput now 1.21023e+06 previous 1.19675e+06",
+    "3 threads -> 1.21023e+06 tuples/s; now has 3 threads",
+    "throughput now 1.17938e+06 previous 1.21023e+06",
+    "3 threads -> 1.17938e+06 tuples/s; now has 3 threads",
+    "throughput now 1.21438e+06 previous 1.17938e+06",
+    "3 threads -> 1.21438e+06 tuples/s; now has 3 threads"
+   ]
+  },
+  "io-A0-2": {
+   "result": {
+    "bench": "elastic_adapt_io",
+    "kind": "throughput",
+    "tuples": 37000000,
+    "elapsed_ns": 120355426168,
+    "tuples_per_sec": 307422,
+    "sink_tuples": 40000000,
+    "cpu_ns": 321696742691
+   },
+   "trace": [
+    "PE application directory is set to: '/tmp/17332668425402923142/build-A0-ElasticAdaptIO/toolkits/osstreams.benchmarks'",
+    "Dynamic threading active with 2 active threads, min 2, max 3 and elasticity is: 1",
+    "turn on 3 scheduled ports, found 0 non changable ports",
+    "turn on 1 scheduled ports, found 0 non changable ports",
+    "turn off 1 scheduled ports, found 0 non changable ports",
+    "2 threads -> 1.12264e+06 tuples/s; now has 2 threads",
+    "throughput now 1.12398e+06 previous 1.12264e+06",
+    "2 threads -> 1.12398e+06 tuples/s; now has 3 threads",
+    "turn on 1 scheduled ports, found 0 non changable ports",
+    "turn off 1 scheduled ports, found 0 non changable ports",
+    "3 threads -> 1.30821e+06 tuples/s; now has 3 threads",
+    "throughput now 1.29284e+06 previous 1.30821e+06",
+    "3 threads -> 1.29284e+06 tuples/s; now has 3 threads",
+    "throughput now 1.29199e+06 previous 1.29284e+06",
+    "3 threads -> 1.29199e+06 tuples/s; now has 3 threads"
+   ]
+  },
+  "io-B2-1": {
+   "result": {
+    "bench": "elastic_adapt_io",
+    "kind": "throughput",
+    "tuples": 37000000,
+    "elapsed_ns": 123088507452,
+    "tuples_per_sec": 300596,
+    "sink_tuples": 40000000,
+    "cpu_ns": 327979291114
+   },
+   "trace": [
+    "PE application directory is set to: '/tmp/15170555757528362938/build-B2-ElasticAdaptIO/toolkits/osstreams.benchmarks'",
+    "Dynamic threading active with 2 active threads, min 2, max 3 and elasticity is: 1",
+    "CPUs busy 0.786381 of 3",
+    "turn on 3 scheduled ports, found 0 non changable ports",
+    "CPUs busy 2.35937 of 3",
+    "turn on 1 scheduled ports, found 0 non changable ports",
+    "CPUs busy 2.35998 of 3",
+    "turn off 1 scheduled ports, found 0 non changable ports",
+    "CPUs busy 2.36215 of 3",
+    "CPUs busy 2.3605 of 3",
+    "2 threads -> 1.14593e+06 tuples/s; now has 2 threads",
+    "CPUs busy 2.36196 of 3",
+    "throughput now 1.14853e+06 previous 1.14593e+06",
+    "2 threads -> 1.14853e+06 tuples/s; now has 3 threads",
+    "CPUs busy 2.85511 of 3",
+    "CPUs busy 2.84108 of 3",
+    "turn on 1 scheduled ports, found 0 non changable ports",
+    "CPUs busy 2.79346 of 3",
+    "turn off 1 scheduled ports, found 0 non changable ports",
+    "CPUs busy 2.82377 of 3",
+    "CPUs busy 2.83399 of 3",
+    "3 threads -> 1.23495e+06 tuples/s; now has 3 threads",
+    "CPUs busy 2.82007 of 3",
+    "throughput now 1.22458e+06 previous 1.23495e+06",
+    "3 threads -> 1.22458e+06 tuples/s; now has 3 threads",
+    "CPUs busy 2.81419 of 3",
+    "throughput now 1.20636e+06 previous 1.22458e+06",
+    "3 threads -> 1.20636e+06 tuples/s; now has 3 threads",
+    "CPUs busy 2.83582 of 3",
+    "throughput now 1.25974e+06 previous 1.20636e+06",
+    "3 threads -> 1.25974e+06 tuples/s; now has 3 threads"
+   ]
+  },
+  "io-B2-2": {
+   "result": {
+    "bench": "elastic_adapt_io",
+    "kind": "throughput",
+    "tuples": 37000000,
+    "elapsed_ns": 115802053326,
+    "tuples_per_sec": 319510,
+    "sink_tuples": 40000000,
+    "cpu_ns": 307942988843
+   },
+   "trace": [
+    "PE application directory is set to: '/tmp/7113770275413209536/build-B2-ElasticAdaptIO/toolkits/osstreams.benchmarks'",
+    "Dynamic threading active with 2 active threads, min 2, max 3 and elasticity is: 1",
+    "CPUs busy 0.776037 of 3",
+    "turn on 3 scheduled ports, found 0 non changable ports",
+    "CPUs busy 2.34319 of 3",
+    "turn on 1 scheduled ports, found 0 non changable ports",
+    "CPUs busy 2.35318 of 3",
+    "turn off 1 scheduled ports, found 0 non changable ports",
+    "CPUs busy 2.35278 of 3",
+    "CPUs busy 2.35872 of 3",
+    "2 threads -> 1.16958e+06 tuples/s; now has 2 threads",
+    "CPUs busy 2.35089 of 3",
+    "throughput now 1.1937e+06 previous 1.16958e+06",
+    "2 threads -> 1.1937e+06 tuples/s; now has 3 threads",
+    "CPUs busy 2.85558 of 3",
+    "CPUs busy 2.84821 of 3",
+    "turn on 1 scheduled ports, found 0 non changable ports",
+    "CPUs busy 2.82228 of 3",
+    "turn off 1 scheduled ports, found 0 non changable ports",
+    "CPUs busy 2.85093 of 3",
+    "CPUs busy 2.84573 of 3",
+    "3 threads -> 1.29845e+06 tuples/s; now has 3 threads",
+    "CPUs busy 2.84779 of 3",
+    "throughput now 1.33411e+06 previous 1.29845e+06",
+    "3 threads -> 1.33411e+06 tuples/s; now has 3 threads",
+    "CPUs busy 2.82951 of 3",
+    "throughput now 1.34377e+06 previous 1.33411e+06",
+    "3 threads -> 1.34377e+06 tuples/s; now has 3 threads"
+   ]
+  },
+  "io3-A0-1": {
+   "result": {
+    "bench": "elastic_adapt_io",
+    "kind": "throughput",
+    "tuples": 37000000,
+    "elapsed_ns": 132601688620,
+    "tuples_per_sec": 279031,
+    "sink_tuples": 40000000,
+    "cpu_ns": 353369434009
+   },
+   "trace": [
+    "PE application directory is set to: '/tmp/3299899919090374707/build-A0-ElasticAdaptIO/toolkits/osstreams.benchmarks'",
+    "Dynamic threading active with 2 active threads, min 2, max 3 and elasticity is: 1",
+    "turn on 3 scheduled ports, found 0 non changable ports",
+    "turn on 1 scheduled ports, found 0 non changable ports",
+    "turn off 1 scheduled ports, found 0 non changable ports",
+    "2 threads -> 1.04853e+06 tuples/s; now has 2 threads",
+    "throughput now 1.05729e+06 previous 1.04853e+06",
+    "2 threads -> 1.05729e+06 tuples/s; now has 3 threads",
+    "turn on 1 scheduled ports, found 0 non changable ports",
+    "turn off 1 scheduled ports, found 0 non changable ports",
+    "3 threads -> 1.11758e+06 tuples/s; now has 3 threads",
+    "throughput now 1.17168e+06 previous 1.11758e+06",
+    "3 threads -> 1.17168e+06 tuples/s; now has 3 threads",
+    "throughput now 1.13611e+06 previous 1.17168e+06",
+    "3 threads -> 1.13611e+06 tuples/s; now has 3 threads",
+    "throughput now 1.17046e+06 previous 1.13611e+06",
+    "3 threads -> 1.17046e+06 tuples/s; now has 3 threads",
+    "throughput now 1.14666e+06 previous 1.17046e+06",
+    "3 threads -> 1.14666e+06 tuples/s; now has 3 threads"
+   ]
+  },
+  "io3-B3-1": {
+   "result": {
+    "bench": "elastic_adapt_io",
+    "kind": "throughput",
+    "tuples": 37000000,
+    "elapsed_ns": 129905578190,
+    "tuples_per_sec": 284822,
+    "sink_tuples": 40000000,
+    "cpu_ns": 342728491353
+   },
+   "trace": [
+    "PE application directory is set to: '/tmp/3720407402072972110/build-B3-ElasticAdaptIO/toolkits/osstreams.benchmarks'",
+    "Dynamic threading active with 2 active threads, min 2, max 3 and elasticity is: 1",
+    "CPUs busy 0.78073 of 3",
+    "turn on 3 scheduled ports, found 0 non changable ports",
+    "CPUs busy 2.37305 of 3",
+    "turn on 1 scheduled ports, found 0 non changable ports",
+    "CPUs busy 2.37719 of 3",
+    "turn off 1 scheduled ports, found 0 non changable ports",
+    "CPUs busy 2.37336 of 3",
+    "CPUs busy 2.37689 of 3",
+    "2 threads -> 1.10092e+06 tuples/s; now has 2 threads",
+    "CPUs busy 2.37956 of 3",
+    "throughput now 1.09873e+06 previous 1.10092e+06",
+    "2 threads -> 1.09873e+06 tuples/s; now has 3 threads",
+    "CPUs busy 2.81648 of 3",
+    "CPUs busy 2.8216 of 3",
+    "turn on 1 scheduled ports, found 0 non changable ports",
+    "CPUs busy 2.78582 of 3",
+    "turn off 1 scheduled ports, found 0 non changable ports",
+    "CPUs busy 2.82713 of 3",
+    "CPUs busy 2.80596 of 3",
+    "3 threads -> 1.16486e+06 tuples/s; now has 3 threads",
+    "CPUs busy 2.82082 of 3",
+    "throughput now 1.15082e+06 previous 1.16486e+06",
+    "3 threads -> 1.15082e+06 tuples/s; now has 2 threads",
+    "CPUs busy 2.37585 of 3",
+    "throughput now 1.09323e+06 previous 1.15082e+06",
+    "2 threads -> 1.09323e+06 tuples/s; now has 3 threads",
+    "CPUs busy 2.82131 of 3",
+    "throughput now 1.15104e+06 previous 1.09323e+06",
+    "3 threads -> 1.15104e+06 tuples/s; now has 3 threads"
+   ]
+  }
+ },
+ "census": {
+  "td-A-glibc-1": [
+   "false: 6 lines",
+   "adjacent slots: 5 lines",
+   "true: 7878 lines",
+   "",
+   "false sharing, by the objects on the line:",
+   "     1  q0.slots | q0.tuple",
+   "     1  q0.enf | q0.enf.consumer.locked | q0.enf.producer.locked | q0.enf.queue",
+   "     1  q1.slots | q1.tuple",
+   "     1  q1.enf | q1.enf.consumer.locked | q1.enf.producer.locked | q1.enf.queue",
+   "     1  q2.slots | q2.tuple",
+   "     1  q2.enf | q2.enf.consumer.locked | q2.enf.producer.locked | q2.enf.queue | sq.queues.storage"
+  ],
+  "td-A-glibc-2": [
+   "false: 5 lines",
+   "adjacent slots: 3 lines",
+   "true: 7883 lines",
+   "",
+   "false sharing, by the objects on the line:",
+   "     1  q0.enf | q0.enf.consumer.locked | q0.enf.producer.locked | q0.enf.queue",
+   "     1  q1.slots | q1.tuple",
+   "     1  q1.enf | q1.enf.consumer.locked | q1.enf.producer.locked | q1.enf.queue | q1.punct",
+   "     1  q2.slots | q2.tuple",
+   "     1  q2.enf | q2.enf.consumer.locked | q2.enf.producer.locked | q2.enf.queue | q2.punct"
+  ],
+  "td-A-glibc-3": [
+   "false: 5 lines",
+   "adjacent slots: 5 lines",
+   "true: 7882 lines",
+   "",
+   "false sharing, by the objects on the line:",
+   "     1  q0.enf | q0.enf.consumer.locked | q0.enf.producer.locked | q0.enf.queue",
+   "     1  q1.slots | q1.tuple",
+   "     1  q1.enf | q1.enf.consumer.locked | q1.enf.producer.locked | q1.enf.queue",
+   "     1  q2.slots | q2.tuple",
+   "     1  q2.enf | q2.enf.consumer.locked | q2.enf.producer.locked | q2.enf.queue | sq.queues.storage"
+  ],
+  "td-A-mimalloc-1": [
+   "false: 3 lines",
+   "adjacent slots: 0 lines",
+   "true: 5637 lines",
+   "",
+   "false sharing, by the objects on the line:",
+   "     1  q0.enf | q0.enf.consumer.locked | q0.enf.producer.locked | q0.enf.queue | q0.punct",
+   "     1  q1.enf | q1.enf.consumer.locked | q1.enf.producer.locked | q1.enf.queue | q1.punct",
+   "     1  q2.enf | q2.enf.consumer.locked | q2.enf.producer.locked | q2.enf.queue | q2.punct"
+  ],
+  "td-A-mimalloc-2": [
+   "false: 3 lines",
+   "adjacent slots: 0 lines",
+   "true: 5637 lines",
+   "",
+   "false sharing, by the objects on the line:",
+   "     1  q0.enf | q0.enf.consumer.locked | q0.enf.producer.locked | q0.enf.queue | q0.punct",
+   "     1  q1.enf | q1.enf.consumer.locked | q1.enf.producer.locked | q1.enf.queue | q1.punct",
+   "     1  q2.enf | q2.enf.consumer.locked | q2.enf.producer.locked | q2.enf.queue | q2.punct"
+  ],
+  "td-A-mimalloc-3": [
+   "false: 3 lines",
+   "adjacent slots: 0 lines",
+   "true: 5637 lines",
+   "",
+   "false sharing, by the objects on the line:",
+   "     1  q0.enf | q0.enf.consumer.locked | q0.enf.producer.locked | q0.enf.queue | q0.punct | q1.punct | q2.punct",
+   "     1  q1.enf | q1.enf.consumer.locked | q1.enf.producer.locked | q1.enf.queue | q2.punct",
+   "     1  q2.enf | q2.enf.consumer.locked | q2.enf.producer.locked | q2.enf.queue | q2.punct"
+  ],
+  "td-B-glibc-1": [
+   "false: 3 lines",
+   "adjacent slots: 3 lines",
+   "true: 7883 lines",
+   "",
+   "false sharing, by the objects on the line:",
+   "     1  q0.punct | q0.slots | q0.tuple",
+   "     1  q1.punct | q1.slots | q1.tuple",
+   "     1  q2.slots | q2.tuple"
+  ],
+  "td-B-glibc-2": [
+   "false: 3 lines",
+   "adjacent slots: 3 lines",
+   "true: 7883 lines",
+   "",
+   "false sharing, by the objects on the line:",
+   "     1  q0.punct | q0.slots | q0.tuple",
+   "     1  q1.punct | q1.slots | q1.tuple",
+   "     1  q2.slots | q2.tuple"
+  ],
+  "td-B-glibc-3": [
+   "false: 3 lines",
+   "adjacent slots: 0 lines",
+   "true: 7885 lines",
+   "",
+   "false sharing, by the objects on the line:",
+   "     1  q0.slots | q0.tuple",
+   "     1  q1.slots | q1.tuple",
+   "     1  q2.slots | q2.tuple"
+  ],
+  "td-B-mimalloc-1": [
+   "false: 0 lines",
+   "adjacent slots: 0 lines",
+   "true: 5637 lines",
+   "",
+   "false sharing, by the objects on the line:"
+  ],
+  "td-B-mimalloc-2": [
+   "false: 0 lines",
+   "adjacent slots: 0 lines",
+   "true: 5637 lines",
+   "",
+   "false sharing, by the objects on the line:"
+  ],
+  "td-B-mimalloc-3": [
+   "false: 0 lines",
+   "adjacent slots: 0 lines",
+   "true: 5637 lines",
+   "",
+   "false sharing, by the objects on the line:"
+  ],
+  "tp-A-glibc-1": [
+   "false: 2 lines",
+   "adjacent slots: 0 lines",
+   "true: 2131 lines",
+   "",
+   "false sharing, by the objects on the line:",
+   "     1  op0.in0.aq.bases | op0.in0.aq.consumer wait (mutexCons_, consCV_) | op0.in0.aq.producer wait (mutexProd_, prodCV_, prodWait_)",
+   "     1  op0.in0.aq.congestionMode_ | op0.in0.aq.consumer wait (mutexCons_, consCV_) | op0.in0.aq.maxSize_ | op0.in0.aq.producer wait (mutexProd_, prodCV_, prodWait_)"
+  ],
+  "tp-A-glibc-2": [
+   "false: 2 lines",
+   "adjacent slots: 1 lines",
+   "true: 2129 lines",
+   "",
+   "false sharing, by the objects on the line:",
+   "     1  op0.in0.aq.bases | op0.in0.aq.consumer wait (mutexCons_, consCV_) | op0.in0.aq.producer wait (mutexProd_, prodCV_, prodWait_)",
+   "     1  op0.in0.aq.congestionMode_ | op0.in0.aq.consumer wait (mutexCons_, consCV_) | op0.in0.aq.maxSize_ | op0.in0.aq.producer wait (mutexProd_, prodCV_, prodWait_)"
+  ],
+  "tp-A-glibc-3": [
+   "false: 4 lines",
+   "adjacent slots: 1 lines",
+   "true: 2128 lines",
+   "",
+   "false sharing, by the objects on the line:",
+   "     1  op0.in0.aq.bases | op0.in0.aq.producer wait (mutexProd_, prodCV_, prodWait_)",
+   "     1  op0.in0.aq.consumer wait (mutexCons_, consCV_) | op0.in0.aq.mutex_ | op0.in0.aq.producer wait (mutexProd_, prodCV_, prodWait_)",
+   "     1  op0.in0.aq.consumer wait (mutexCons_, consCV_) | op0.in0.aq.producer wait (mutexProd_, prodCV_, prodWait_)",
+   "     1  op0.in0.aq | op0.in0.aq.congestionMode_ | op0.in0.aq.consumer wait (mutexCons_, consCV_) | op0.in0.aq.currentSize_ | op0.in0.aq.isDraining_ | op0.in0.aq.isShutdown_ | op0.in0.aq.maxSize_ | op0.in0.aq.producer wait (mutexProd_, prodCV_, prodWait_) | op0.in0.aq.queueLF_ | op0.in0.aq.queue_ | op0.in0.aq.singleThreadedOnInput_"
+  ],
+  "tp-A-mimalloc-1": [
+   "false: 4 lines",
+   "adjacent slots: 0 lines",
+   "true: 1379 lines",
+   "",
+   "false sharing, by the objects on the line:",
+   "     1  op0.in0.aq.bases | op0.in0.aq.producer wait (mutexProd_, prodCV_, prodWait_)",
+   "     1  op0.in0.aq.consumer wait (mutexCons_, consCV_) | op0.in0.aq.producer wait (mutexProd_, prodCV_, prodWait_)",
+   "     1  op0.in0.aq.consumer wait (mutexCons_, consCV_) | op0.in0.aq.mutex_ | op0.in0.aq.producer wait (mutexProd_, prodCV_, prodWait_)",
+   "     1  op0.in0.aq | op0.in0.aq.congestionMode_ | op0.in0.aq.consumer wait (mutexCons_, consCV_) | op0.in0.aq.currentSize_ | op0.in0.aq.isDraining_ | op0.in0.aq.isShutdown_ | op0.in0.aq.maxSize_ | op0.in0.aq.producer wait (mutexProd_, prodCV_, prodWait_) | op0.in0.aq.singleThreadedOnInput_"
+  ],
+  "tp-A-mimalloc-2": [
+   "false: 4 lines",
+   "adjacent slots: 0 lines",
+   "true: 1379 lines",
+   "",
+   "false sharing, by the objects on the line:",
+   "     1  op0.in0.aq.bases | op0.in0.aq.producer wait (mutexProd_, prodCV_, prodWait_)",
+   "     1  op0.in0.aq.consumer wait (mutexCons_, consCV_) | op0.in0.aq.producer wait (mutexProd_, prodCV_, prodWait_)",
+   "     1  op0.in0.aq.consumer wait (mutexCons_, consCV_) | op0.in0.aq.mutex_ | op0.in0.aq.producer wait (mutexProd_, prodCV_, prodWait_)",
+   "     1  op0.in0.aq | op0.in0.aq.congestionMode_ | op0.in0.aq.consumer wait (mutexCons_, consCV_) | op0.in0.aq.currentSize_ | op0.in0.aq.isDraining_ | op0.in0.aq.isShutdown_ | op0.in0.aq.maxSize_ | op0.in0.aq.producer wait (mutexProd_, prodCV_, prodWait_) | op0.in0.aq.singleThreadedOnInput_"
+  ],
+  "tp-A-mimalloc-3": [
+   "false: 4 lines",
+   "adjacent slots: 0 lines",
+   "true: 1379 lines",
+   "",
+   "false sharing, by the objects on the line:",
+   "     1  op0.in0.aq.bases | op0.in0.aq.producer wait (mutexProd_, prodCV_, prodWait_)",
+   "     1  op0.in0.aq.consumer wait (mutexCons_, consCV_) | op0.in0.aq.producer wait (mutexProd_, prodCV_, prodWait_)",
+   "     1  op0.in0.aq.consumer wait (mutexCons_, consCV_) | op0.in0.aq.mutex_ | op0.in0.aq.producer wait (mutexProd_, prodCV_, prodWait_)",
+   "     1  op0.in0.aq | op0.in0.aq.congestionMode_ | op0.in0.aq.consumer wait (mutexCons_, consCV_) | op0.in0.aq.currentSize_ | op0.in0.aq.isDraining_ | op0.in0.aq.isShutdown_ | op0.in0.aq.maxSize_ | op0.in0.aq.producer wait (mutexProd_, prodCV_, prodWait_) | op0.in0.aq.singleThreadedOnInput_"
+  ],
+  "tp-B-glibc-1": [
+   "false: 0 lines",
+   "adjacent slots: 1 lines",
+   "true: 2131 lines",
+   "",
+   "false sharing, by the objects on the line:"
+  ],
+  "tp-B-glibc-2": [
+   "false: 0 lines",
+   "adjacent slots: 0 lines",
+   "true: 2132 lines",
+   "",
+   "false sharing, by the objects on the line:"
+  ],
+  "tp-B-glibc-3": [
+   "false: 0 lines",
+   "adjacent slots: 1 lines",
+   "true: 2131 lines",
+   "",
+   "false sharing, by the objects on the line:"
+  ],
+  "tp-B-mimalloc-1": [
+   "false: 0 lines",
+   "adjacent slots: 0 lines",
+   "true: 1382 lines",
+   "",
+   "false sharing, by the objects on the line:"
+  ],
+  "tp-B-mimalloc-2": [
+   "false: 0 lines",
+   "adjacent slots: 0 lines",
+   "true: 1382 lines",
+   "",
+   "false sharing, by the objects on the line:"
+  ],
+  "tp-B-mimalloc-3": [
+   "false: 0 lines",
+   "adjacent slots: 0 lines",
+   "true: 1382 lines",
+   "",
+   "false sharing, by the objects on the line:"
+  ]
+ }
+}

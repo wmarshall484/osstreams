@@ -1644,7 +1644,8 @@ complete and in order (p90 at most 117, 183 and 91 us).
 - **Direct calls wake no one.** With elasticity's queues off, the fixed build runs
   as fast as the base (19.0 against 19.1 M/s), where the first version ran at 1.5-3.1.
 - **The bimodality of `threaded_dynamic` remains** and does not come from the
-  sleeps; see [HANDOFF.md](HANDOFF.md) for what to try next.
+  sleeps; see [HANDOFF.md](HANDOFF.md) for what to try next. (It came from false sharing:
+  [Result: scheduler false sharing](#result-scheduler-false-sharing).)
 
 ## Result: elastic benchmarks
 
@@ -1700,7 +1701,9 @@ threading benchmarks:
 
 The third thread at 60 s cost 35% for 40 s: the dynamic model's maximum is the
 number of CPUs the PE may use (3 here), and the source thread already keeps one of
-them busy. It is outside the benchmark's window; see [HANDOFF.md](HANDOFF.md).
+them busy. It is outside the benchmark's window. Since `mod/sched-sharing` thread
+elasticity adds threads only for CPUs that the PE leaves idle, and no longer tries it; see
+[Thread elasticity's limit](#thread-elasticitys-limit).
 
 ### Stability
 
@@ -2513,6 +2516,10 @@ on glibc. `latency_threaded`'s p99 scatters by 50-100%.
 
 ### Why `threaded_dynamic` gains
 
+*Since `mod/sched-sharing` the scheduler's shared state is laid out by writer, and
+`threaded_dynamic` runs as fast under glibc's `malloc` as under mimalloc; see
+[Result: scheduler false sharing](#result-scheduler-false-sharing).*
+
 `threaded_dynamic` allocates nothing per tuple (Callgrind, `mod/tuple-alloc`),
 yet it gains 17-21% (default set and both scheduler gates; `mod/tuple-alloc`
 measured +21-23%). The PE's threads share
@@ -2618,6 +2625,268 @@ glibc`:
   `spl-make-toolkit`, Java primitive operators, Java functions, AWT; the
   checkpoint store adapters; the kind tests, Python and consistent regions
   included, with every PE pod on mimalloc), and sanitizer builds refuse it.
+
+## Result: scheduler false sharing
+
+`threaded_dynamic` ran 17-21% slower under glibc's `malloc` than under any allocator that
+keeps small blocks apart, and moved by 20-30% between builds and boots
+([Why `threaded_dynamic` gains](#why-threaded_dynamic-gains)): threads of the dynamic model
+wrote cache lines that other threads read for every tuple. `mod/sched-sharing` lays the
+scheduler's shared state out by writer ([THREADING.md](THREADING.md#memory-layout-what-each-thread-writes)),
+for both threading models, and makes thread elasticity count the PE's other busy threads
+against its maximum ([THREADING.md](THREADING.md#thread-elasticitys-limit)).
+
+**Result:** `threaded_dynamic` +64-85% (pooled over the scheduler gates, 30 runs per
+install and allocator: 3.00 to 4.93 M tuples/s under mimalloc, 2.61 to 4.83 under glibc), and
+the same under glibc's `malloc` and mimalloc (medians 2% apart, where the base's were 15%
+apart); its CPU time per tuple halves (1076 and 853 ns to 511 and 503 ns, glibc and
+mimalloc). It is no longer bimodal: under glibc 7 of the base's 44 runs in this boot fell in
+a fast mode 10-24% above the rest, none of the branch's 36. `threaded_port`,
+`threaded_elastic`, `latency_threaded` and the fused benchmarks are within their scatter;
+the hot functions execute the same instructions. In a long `elastic_adapt` run thread elasticity no longer tries the third
+thread that cost 38-43% for 50 s (+16-18% over the run); with a source that blocks between
+bursts it still adds the third thread, which pays there.
+
+### Method
+
+- A = `modernization` at `ba935e0`, B = `mod/sched-sharing` at `107c759` (the runtime
+  as it is merged; later commits change documentation only), and where noted the first
+  version of the layout (`7606909`, a queue's indexes on lines of their own); all built from
+  scratch (Release, default options) in worktrees with paths of the same length, in the same
+  builder image, each install's own `sc` compiling the benchmark applications. One boot,
+  pinned to CPUs 1-3 (Xeon at 2.10 GHz, 4 vCPUs), idle machine.
+- **No `perf c2c`:** the container's VM exposes no hardware performance counters
+  (`/sys/bus/event_source/devices` has no `cpu` PMU, `perf_event_paranoid` aside), so
+  neither `perf c2c` nor `perf mem` can sample memory accesses.
+- **Census instead.** A preloaded library (diagnostic, not committed: it reads the runtime's
+  private members) interposes `PEImpl::startScheduledQueue`, which the PE calls once all
+  operators, ports and queues exist, and writes the address and size of everything the PE's
+  threads touch per tuple or batch: each queue's indexes, lock flags, slot array, the tuple
+  and punctuation of every slot, the scheduler threads' objects, the `ScheduledQueue`
+  members and the array of queue addresses, the free-port ring, the ports (`ProcessSignal`,
+  `ScheduledPort`, `ActiveQueue`), the operators and their metric blocks. A script gives each
+  the threads that write or read it per tuple or per batch (in the dynamic model each
+  operator's executor counts as a thread of its own, since the scheduler threads run
+  different operators at the same time; a scheduler thread's own state is its own) and
+  lists every 64-byte line that two threads use, one of them writing: *true* sharing if they
+  use the same variable (a queue index that the other side reads, a slot, a tuple), *false*
+  if different ones. Three PE starts per install, allocator and benchmark (the layout of
+  glibc's heap differs from start to start: the JVM's threads allocate while the PE starts).
+- The screenings, long runs and census summaries are in
+  [`20261215-sched-sharing-experiments.json`](benchmark-results/20261215-sched-sharing-experiments.json).
+
+### Shared lines, before and after
+
+Lines that two threads use for every tuple or batch, one of them writing, for different
+variables (false sharing), in three PE starts of each benchmark, install and allocator:
+
+| benchmark | install | glibc `malloc` | mimalloc |
+|---|---|---|---|
+| `threaded_dynamic` (3 queues) | base | 5-6: each queue's lock flags and address (3); the end of a queue's slot array and a slot tuple (2-3); in 2 of 3 starts the last queue's lock flags also shared their line with the array of queue addresses that every push reads | 3: each queue's lock flags and address |
+| | branch | 3: the end of each slot array and a slot tuple (written once per 1001 items) | 0 |
+| `threaded_port` | base | 2-4: the port's mutexes and condition variables with the members read for every item (queue address, policy, flags) | 4: the same |
+| | branch | 0 | 0 |
+
+
+Shared by necessity in both: a queue's two indexes (each side reads both for every item),
+the free-port ring, and the slots and their tuples. Neighbouring slots' tuples shared 0-5
+lines per PE under glibc (glibc puts a punctuation between two slot tuples, mimalloc keeps
+the 64-byte tuples in a size class of their own, line-aligned): not changed, since the
+generated tuple classes allocate them.
+
+The first version also put a queue's head and tail on lines of their own. Each side reads
+both indexes for every item, so a push or pop then missed on two contended lines instead of
+one; measured in the same set of runs as the final version (6 runs each, round robin, pinned
+to CPUs 1-3; the base, the indexes apart, the final branch), in M tuples/s:
+
+| install | `threaded_dynamic` glibc | mimalloc | `threaded_port` glibc | mimalloc |
+|---|---:|---:|---:|---:|
+| base | 2.569 (2.49-3.22, CV 10.3%) | 3.085 (2.97-3.24) | 8.769 | 9.091 |
+| indexes apart | 4.568 (4.50-4.85) | 4.523 (4.39-4.88) | 7.525 | 8.118 |
+| branch | 5.140 (4.95-5.24, CV 2.1%) | 5.195 (5.01-5.63) | 8.585 | 9.182 |
+
+So the indexes stay together (as they were), and `CircularQueue.h`, a toolkit header, is
+unchanged. The lock flags are different: the consumer does not read the producer's flag for
+every item, but it read the queue address next to it.
+
+### Instructions per tuple
+
+Cachegrind, two tuple counts, without the JVM, as in the sections above: `fused_pipeline`
+646.1 instructions per tuple in the base and 646.3 in the branch. In the threaded benchmarks
+the count depends on how Valgrind, which runs one thread at a time, interleaves the threads
+(in one pair of `threaded_dynamic` runs 2979 and 1635, the difference being how often a push
+found the queue's lock taken and retried), so the hot functions were compared instead:
+`SPSCEnforcer::push` (177 instructions), `ScheduledQueue::schedule` (1133), `reSchedule`
+(1403), `execute` (210), `waitForWork` and `queuesMayHaveWork`, `ActiveQueue::run` (575),
+`PortSignal::submitToActiveQueue` (193) and `submitToScheduledPort` (44) have the same
+instructions in both builds, apart from displacements (the members moved) and alignment
+padding. The first version kept the queue address in a local in `SPSCEnforcer::push`, and
+gcc held it in one more callee-saved register (a push and a pop per call); it reads the
+member, as the base did.
+
+### Gates
+
+A = base, B = branch, A2 = base again; mimalloc (the default); default set, 5 runs per
+install (raw results
+[A](benchmark-results/20261215-sched-sharing-ab-base.json),
+[B](benchmark-results/20261215-sched-sharing-ab-branch.json),
+[A2](benchmark-results/20261215-sched-sharing-ab-base-2.json)):
+
+| benchmark | metric | A | B | A2 | B vs A, A2 | A2 drift | CV A / B / A2 | B runs above / below both |
+|---|---|---:|---:|---:|---:|---:|---:|---:|
+| fused_pipeline | throughput | 16.966 M/s | 16.810 M/s | 16.670 M/s | -0.0% | -1.7% | 2.4 / 1.4 / 1.7% | 1 / 1 of 5 |
+| fused_pipeline_nofacade | throughput | 17.066 M/s | 17.253 M/s | 16.358 M/s | +3.2% | -4.2% | 2.1 / 2.5 / 3.5% | 3 / 0 of 5 |
+| fused_pipeline_strings | throughput | 5.792 M/s | 5.790 M/s | 5.749 M/s | +0.3% | -0.7% | 4.2 / 1.2 / 2.4% | 2 / 1 of 5 |
+| threaded_port | throughput | 8.876 M/s | 8.873 M/s | 8.752 M/s | +0.7% | -1.4% | 4.0 / 3.4 / 4.5% | 2 / 2 of 5 |
+| threaded_dynamic | throughput | 3.101 M/s | 5.091 M/s | 2.923 M/s | +69.0% | -5.7% | 2.0 / 2.6 / 2.0% | 5 / 0 of 5 |
+| threaded_elastic | throughput | 13.435 M/s | 13.215 M/s | 13.243 M/s | -0.9% | -1.4% | 2.6 / 3.0 / 1.9% | 0 / 4 of 5 |
+| threaded_elastic | CPU/tuple | 74 ns | 76 ns | 75 ns | -1.2% | -1.7% | 2.4 / 2.7 / 1.8% | 0 / 5 of 5 |
+| windowed_aggregate | throughput | 7.024 M/s | 6.977 M/s | 6.801 M/s | +0.9% | -3.2% | 4.1 / 2.1 / 4.6% | 1 / 0 of 5 |
+| latency_fused | p90 | 257 ns | 287 ns | 280 ns | -6.9% | -8.9% | 10.6 / 4.0 / 4.1% | 0 / 3 of 5 |
+| latency_threaded | p99 | 42.0 us | 74.2 us | 166.8 us | +28.9% | -297.4% | 48.1 / 36.3 / 47.3% | 0 / 0 of 5 |
+| tcp_hop | throughput | 7.207 M/s | 7.573 M/s | 7.324 M/s | +4.2% | +1.6% | 1.2 / 4.8 / 4.9% | 4 / 1 of 5 |
+| latency_tcp | p90 | 22.3 us | 28.5 us | 32.5 us | -4.3% | -45.5% | 23.6 / 33.8 / 22.6% | 1 / 2 of 5 |
+
+`threaded_dynamic` +69% (every run above both base medians, CVs 2.0-2.6%). The fused
+benchmarks, `windowed_aggregate`, `threaded_port` and `tcp_hop` are within 0-4%; nothing that
+does not use the scheduler moved beyond its scatter, so no aligned builds were needed.
+`threaded_elastic` -0.9% (CPU per tuple +1.2%, A2 drifted by -1.4% and -1.7%): its push is a
+direct call through the same instructions. `latency_fused`'s p90 -6.9% with A2 drifting by
+-8.9%. The latency benchmarks' tails drifted more between
+A and A2 than between A and B (`latency_threaded` p99 by 297%; `compare.py` failed A2 against
+A on it, as B against A).
+
+The scheduler set, 10 runs per install, in both orders, with mimalloc and with glibc's
+`malloc` (`run.sh --allocator`). mimalloc, A = base, B = branch (raw results
+[A](benchmark-results/20261215-sched-sharing-sched-mimalloc-ab-base.json),
+[B](benchmark-results/20261215-sched-sharing-sched-mimalloc-ab-branch.json),
+[A2](benchmark-results/20261215-sched-sharing-sched-mimalloc-ab-base-2.json)):
+
+| benchmark | metric | A | B | A2 | B vs A, A2 | A2 drift | CV A / B / A2 | B runs above / below both |
+|---|---|---:|---:|---:|---:|---:|---:|---:|
+| threaded_port | throughput | 8.635 M/s | 8.533 M/s | 8.604 M/s | -1.0% | -0.4% | 3.7 / 1.4 / 4.8% | 2 / 7 of 10 |
+| threaded_dynamic | throughput | 2.997 M/s | 4.970 M/s | 3.019 M/s | +65.2% | +0.7% | 2.9 / 2.2 / 2.2% | 10 / 0 of 10 |
+| threaded_elastic | throughput | 13.388 M/s | 12.820 M/s | 12.776 M/s | -2.0% | -4.6% | 3.6 / 2.8 / 3.0% | 1 / 5 of 10 |
+| threaded_elastic | CPU/tuple | 75 ns | 78 ns | 78 ns | -2.0% | -4.1% | 3.3 / 2.9 / 2.9% | 1 / 5 of 10 |
+| latency_threaded | p99 | 130.9 us | 195.4 us | 131.4 us | -49.0% | -0.4% | 35.1 / 98.5 / 90.7% | 3 / 7 of 10 |
+| elastic_adapt | throughput | 0.368 M/s | 0.374 M/s | 0.365 M/s | +2.0% | -0.8% | 1.6 / 1.8 / 1.4% | 9 / 1 of 10 |
+
+mimalloc, A = branch, B = base, so here B's losses are the branch's gains
+([A](benchmark-results/20261215-sched-sharing-sched-mimalloc-reverse-ab-branch.json),
+[B](benchmark-results/20261215-sched-sharing-sched-mimalloc-reverse-ab-base.json),
+[A2](benchmark-results/20261215-sched-sharing-sched-mimalloc-reverse-ab-branch-2.json)):
+
+| benchmark | metric | A | B | A2 | B vs A, A2 | A2 drift | CV A / B / A2 | B runs above / below both |
+|---|---|---:|---:|---:|---:|---:|---:|---:|
+| threaded_port | throughput | 8.390 M/s | 8.332 M/s | 7.792 M/s | +3.0% | -7.1% | 3.2 / 6.3 / 4.6% | 5 / 2 of 10 |
+| threaded_dynamic | throughput | 4.987 M/s | 2.957 M/s | 4.606 M/s | -38.4% | -7.6% | 2.6 / 2.8 / 5.6% | 0 / 10 of 10 |
+| threaded_elastic | throughput | 12.855 M/s | 12.719 M/s | 11.618 M/s | +3.9% | -9.6% | 2.2 / 2.2 / 8.8% | 4 / 0 of 10 |
+| threaded_elastic | CPU/tuple | 78 ns | 79 ns | 86 ns | +4.1% | -10.3% | 2.1 / 2.1 / 10.8% | 4 / 0 of 10 |
+| latency_threaded | p99 | 92.7 us | 99.2 us | 201.5 us | +32.6% | -117.4% | 49.4 / 65.1 / 56.2% | 4 / 2 of 10 |
+| elastic_adapt | throughput | 0.372 M/s | 0.363 M/s | 0.360 M/s | -0.8% | -3.3% | 1.9 / 1.1 / 0.9% | 0 / 3 of 10 |
+
+glibc's `malloc`, A = base, B = branch
+([A](benchmark-results/20261215-sched-sharing-sched-glibc-ab-base.json),
+[B](benchmark-results/20261215-sched-sharing-sched-glibc-ab-branch.json),
+[A2](benchmark-results/20261215-sched-sharing-sched-glibc-ab-base-2.json)):
+
+| benchmark | metric | A | B | A2 | B vs A, A2 | A2 drift | CV A / B / A2 | B runs above / below both |
+|---|---|---:|---:|---:|---:|---:|---:|---:|
+| threaded_port | throughput | 7.746 M/s | 7.701 M/s | 7.841 M/s | -1.2% | +1.2% | 5.6 / 5.6 / 13.8% | 4 / 5 of 10 |
+| threaded_dynamic | throughput | 2.619 M/s | 4.703 M/s | 2.609 M/s | +79.9% | -0.4% | 4.8 / 4.8 / 6.8% | 10 / 0 of 10 |
+| threaded_elastic | throughput | 13.047 M/s | 11.857 M/s | 12.799 M/s | -8.2% | -1.9% | 4.3 / 11.8 / 2.3% | 0 / 9 of 10 |
+| threaded_elastic | CPU/tuple | 77 ns | 84 ns | 78 ns | -9.0% | -1.8% | 4.5 / 14.3 / 2.1% | 0 / 9 of 10 |
+| latency_threaded | p99 | 78.3 us | 74.0 us | 74.3 us | +3.0% | +5.2% | 48.3 / 33.3 / 63.5% | 5 / 5 of 10 |
+| elastic_adapt | throughput | 0.354 M/s | 0.362 M/s | 0.354 M/s | +2.3% | -0.1% | 1.4 / 1.4 / 1.2% | 9 / 1 of 10 |
+
+glibc's `malloc`, A = branch, B = base
+([A](benchmark-results/20261215-sched-sharing-sched-glibc-reverse-ab-branch.json),
+[B](benchmark-results/20261215-sched-sharing-sched-glibc-reverse-ab-base.json),
+[A2](benchmark-results/20261215-sched-sharing-sched-glibc-reverse-ab-branch-2.json)):
+
+| benchmark | metric | A | B | A2 | B vs A, A2 | A2 drift | CV A / B / A2 | B runs above / below both |
+|---|---|---:|---:|---:|---:|---:|---:|---:|
+| threaded_port | throughput | 8.111 M/s | 7.948 M/s | 7.965 M/s | -1.1% | -1.8% | 3.9 / 5.5 / 3.4% | 1 / 5 of 10 |
+| threaded_dynamic | throughput | 4.945 M/s | 2.545 M/s | 4.837 M/s | -48.0% | -2.2% | 2.3 / 6.9 / 3.7% | 0 / 10 of 10 |
+| threaded_elastic | throughput | 12.845 M/s | 12.928 M/s | 12.563 M/s | +1.8% | -2.2% | 3.3 / 2.9 / 5.2% | 8 / 1 of 10 |
+| threaded_elastic | CPU/tuple | 78 ns | 77 ns | 79 ns | +1.5% | -1.4% | 3.2 / 2.7 / 5.5% | 7 / 1 of 10 |
+| latency_threaded | p99 | 153.8 us | 158.5 us | 199.0 us | +10.1% | -29.4% | 67.8 / 29.9 / 48.4% | 5 / 2 of 10 |
+| elastic_adapt | throughput | 0.374 M/s | 0.360 M/s | 0.366 M/s | -2.7% | -2.3% | 1.2 / 1.0 / 1.4% | 0 / 10 of 10 |
+
+Pooled over the four gates (30 runs per install and allocator):
+
+| benchmark | allocator | base: median, CV | branch: median, CV | branch |
+|---|---|---|---|---:|
+| `threaded_dynamic` | glibc | 2.608 M/s, 6.0% | 4.829 M/s, 4.3% | +85.2% |
+| | mimalloc | 2.998 M/s, 2.7% | 4.928 M/s, 4.6% | +64.4% |
+| `threaded_port` | glibc | 7.853 M/s, 8.8% | 7.916 M/s, 5.1% | +0.8% |
+| | mimalloc | 8.530 M/s, 5.3% | 8.351 M/s, 5.7% | -2.1% |
+| `threaded_elastic` | glibc | 12.916 M/s, 3.2% | 12.520 M/s, 8.4% | -3.1% |
+| | mimalloc | 12.913 M/s, 3.6% | 12.620 M/s, 7.5% | -2.3% |
+| `latency_threaded` p99 | glibc | 98 us, 50% | 127 us, 70% | |
+| | mimalloc | 121 us, 73% | 146 us, 88% | |
+| `elastic_adapt` | glibc | 0.355 M/s, 1.4% | 0.367 M/s, 1.9% | +3.4% |
+| | mimalloc | 0.365 M/s, 1.4% | 0.370 M/s, 2.2% | +1.4% |
+
+`threaded_dynamic` is faster in every run of every gate (10 of 10 beyond both medians, in
+both orders, with both allocators): +65% and +80% in the forward gates, the base 38% and 48%
+slower in the reverse ones. Under glibc the base's runs had a fast mode (7 of its 44 runs in
+this boot, screenings included, 10-24% above the median, the others within 7% below it); the
+branch's had none (36 runs, CV 4.7%, no gap between neighbouring runs above 2.6%), and its
+glibc and mimalloc medians are 2% apart, the base's 15%.
+
+The others move within their scatter: `threaded_port` -1.0% and -1.2% in the forward
+gates; in the reverse ones the base +3.0% (A2 drifted by -7.1%) and -1.1%.
+`threaded_elastic`'s pooled medians are 2-3% lower, from a few slow runs (8.5-10.0 M/s, three
+of them in the two gates whose A2 or first B runs were disturbed: CV 8.8-11.8% there); its
+gates give -2.0%, -8.2% (with two of those runs), and +3.9% and +1.8% for the base, and a
+separate round-robin set of 10 runs each (no gate) gave base and branch 12.46 and 12.71 M/s
+under glibc and 12.24 and 12.24 under mimalloc, with slow runs in both. Its push is a direct
+call through the same instructions, and its scheduler threads stay idle. `latency_threaded`'s
+p99 scatters by 50-90% (A2 drifted by up to 297%); its p50 (15.5-16.5 us) and p90 (20-26 us)
+are the same for both installs in every gate. `elastic_adapt` +1.4% and +3.4% (its window
+ends before thread elasticity's first decision).
+
+### Thread elasticity's limit
+
+Long runs of `elastic_adapt` (50 million tuples, of which 47 timed, about 125-150 s), A and B
+in turn, pinned to CPUs 1-3, with the adaptation's trace (throughput: tuples submitted by all
+operators per second, 4 per source tuple) and the CPU time of each thread sampled every second;
+and of a variant whose source blocks for 1 ms (`block(0.001)`, as if on I/O) before each burst
+of 500 tuples, so that it keeps less than half a CPU busy while the work still needs more than
+two threads (40 million tuples, not a benchmark of the suite). Three runs each: two with the
+first build of the layout (indexes apart; the elasticity code is the same) and one with the
+final one.
+
+| run | base | branch |
+|---|---|---|
+| `elastic_adapt`, whole run | 0.319, 0.319, 0.320 M/s | 0.375, 0.378, 0.372 M/s (+16-18%) |
+| `elastic_adapt`, adaptation | 2 threads: 1.44-1.49 M/s; at 60 s 3 threads: 0.85-0.90 M/s (-38-43%), back to 2 at 110 s | 2.96-2.98 of 3 CPUs busy in every period from 20 s on (source thread 0.99, scheduler threads 1.97): at most 2 threads; 1.47-1.52 M/s all along |
+| bursty source, whole run | 0.295, 0.307, 0.279 M/s | 0.301, 0.320, 0.285 M/s |
+| bursty source, adaptation | 2 threads: 1.05-1.12 M/s; at 60 s 3 threads, kept: 1.12-1.31 M/s | 2.34-2.38 of 3 CPUs busy with 2 threads (source 0.39): at most 3; at 60 s 3 threads, kept: 1.15-1.34 M/s (2.79-2.86 busy) |
+
+In `elastic_adapt` the source thread and the two scheduler threads kept 2.97 of the 3 CPUs
+busy; a third scheduler thread could only take time from them. With the bursty source 0.6 of
+a CPU was idle, the limit allowed the third thread, and it raised the throughput by 6-17% in
+both builds, which kept it (the final build's run tried two threads again for 10 s at 120 s,
+as the base's adaptation may). The benchmark's own window (13 to 26 s) ends before the first
+thread adaptation, so the gates do not see this.
+
+### Verdict
+
+- **Merge.** `threaded_dynamic` +64-85%, independent of the allocator, and not bimodal any
+  more; its CPU per tuple halves. Nothing else moves beyond its scatter, and the hot functions
+  execute the same instructions.
+- **What was shared:** each queue's lock flags with the queue address that the other side
+  reads for every item, and, by the allocator's choice, the scheduler's small objects with
+  others (the last queue's lock flags with the array of queue addresses in two of three starts
+  under glibc); in threaded ports the mutexes and condition variables with the members read
+  for every item. A queue's head and tail stay together: each side reads both.
+- **Thread elasticity** counts what the PE's threads keep busy: no third thread in
+  `elastic_adapt` (+16-18% over a long run), and one where a CPU is idle.
+- `threaded_dynamic`'s 17-21% under mimalloc against glibc's `malloc`
+  ([above](#why-threaded_dynamic-gains)) is gone: the allocator no longer decides which of
+  the scheduler's objects share lines.
 
 ## Noise and how to get trustworthy numbers
 

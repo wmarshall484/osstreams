@@ -80,8 +80,11 @@ Source operators and PE input ports always run on threads of their own.
   (`ADAPT_PERIOD`), takes the throughput (tuples submitted by all operators) of the last
   period and, alternately:
   - *thread elasticity* (`ElasticThreadAdapter`): more or fewer threads, between `min` and
-    `max`; surplus threads are suspended (`notifySuspended` sets a flag; the thread waits in
-    `suspend()` when it next passes the top of its loop) or woken (`notifyWakeup`);
+    `max` (`max(max input ports + 1, logical CPUs)`, or `threads=N` if that is more);
+    surplus threads are suspended (`notifySuspended` sets a flag; the thread waits in
+    `suspend()` when it next passes the top of its loop) or woken (`notifyWakeup`). An
+    increase adds at most one thread for each CPU that the PE left idle in the last period
+    (see *Thread elasticity's limit* below);
   - *queue elasticity* (`ElasticPortAdapter`): turns the queues of chosen operators off
     (the port is then called directly: the producer takes the producer lock and runs the
     downstream operator while it holds it, once the queue has drained) or on again.
@@ -121,6 +124,75 @@ Source operators and PE input ports always run on threads of their own.
   threads. After an idle gap the first tuples waited until a thread polled again: in the
   test below, 2.5 to 15 ms at the median and 39 to 47 ms at the 90th percentile, up to
   90 ms; in a pipeline that ran at 27 tuples/s, 5.5 ms at the median.
+
+## Thread elasticity's limit
+
+The logical CPUs (the PE's affinity, or its container's CPU quota) bound the scheduler
+threads, but they are not all free for them: sources, threaded ports and PE input ports run on
+threads of their own. In `elastic_adapt` (3 CPUs, a source thread that is always busy,
+`threads=2`) thread elasticity tried a third scheduler thread at 60 s: four busy threads on
+three CPUs, 35-43% less throughput for the 40-50 s until it went back to two.
+
+Since `mod/sched-sharing` the adaptation thread reads the PE's CPU time
+(`CLOCK_PROCESS_CPUTIME_ID`, all of its threads) every period (`sampleCPUUsage`), and the
+CPUs that it left idle are the logical CPUs minus that time per second. An increase may add
+at most one thread for each idle CPU, counting a CPU from a quarter idle on
+(`threadLimit`: `active + floor(idle + 0.75)`, at most `max`). The PE's other busy threads
+count against the maximum without being named, and so do its scheduler threads while they
+are busy; a source that blocks (on I/O, say) counts only for the CPU time it uses. When all
+scheduler threads are busy this is the maximum minus the CPUs the other threads keep busy;
+when they are not, adding threads cannot help either way, and the throughput trend decides
+as before. Decreases, and the trial and error between `min` and the limit, are unchanged.
+The host-wide check that adds threads only while the machine's CPUs are at most 80% busy
+(`/proc/stat`, `isCPUUsageAcceptable`) stays; it did not stop the trial in `elastic_adapt`,
+where the PE may use 3 of the host's 4 CPUs.
+
+## Memory layout: what each thread writes
+
+A core that writes a cache line takes it from every other core that holds it, and their next
+access to the line misses. Two threads that write different variables on one line (false
+sharing) pay this as if they shared the variable. The state that the threads of both models
+use for every tuple or batch is laid out so that a line holds what one thread writes, or what
+no thread writes once the PE runs, or variables that the same threads use together (64-byte
+lines, `SPL::cacheLineSize` in `Runtime/Utility/CacheLine.h`, `alignas`; a class with such
+members is allocated aligned, so no other heap block shares its lines):
+
+| state | line | written by | read for every item by |
+|---|---|---|---|
+| `CircularQueue` (both models) | `head_`, `tail_` | consumer, every pop (`head_`); producer, every push (`tail_`) | both: the producer needs the length, the consumer whether the queue is empty |
+| | buffer address, capacity | constructor | both |
+| `SPSCEnforcer` (dynamic) | producer lock, queue address | producers, every push | |
+| | consumer lock, queue address | consumer, every batch | |
+| `ScheduleThread` | its own two lines | the thread: every pass through its loop, every sleep; a producer that wakes it | the thread (suspend and shutdown flags) |
+| `ScheduledQueue` | `_queues`, `_freePorts`, shutdown flags | before `start()`; at shutdown | every push and batch |
+| | idle list, `_idleCount` | a thread that goes idle or is woken | every push (`_idleCount`) |
+| | the rest | adaptation thread, start-up | |
+| array of queue addresses (`_queues`) | own block (`CacheLineAllocator`) | before `start()` | every push and batch |
+| `ScheduledPort` | own lines | constructor | every push |
+| `ActiveQueue` (threaded ports) | policy, sizes, queue address, port, shutdown flags | constructor; at shutdown | producer, consumer |
+| | `mutexCons_`, `consCV_` | consumer waiting, producer signalling | |
+| | `mutexProd_`, `prodCV_`, `prodWait_` | producer waiting, consumer signalling | consumer (`prodWait_`) |
+| | `mutex_`, the `DropFirst` list | producers if the port has several upstream threads; `DropFirst` | |
+
+Shared by necessity, and left so: a queue's indexes, the free-port ring (written by every
+scheduler thread), and each ring slot and the tuple it holds, which the producer writes and the
+consumer reads (and clears). The indexes stay on one line: each side reads the other's index
+for every item, so apart they cost a push and a pop two contended lines instead of one
+(measured: `threaded_port` 3-12% slower, `threaded_dynamic` 13% less of a gain). The ring
+slots (56-byte `ScheduledData`, 24-byte `Data`) and the slots' tuples (allocated by the
+generated tuple class) are not padded: neighbouring slots share lines, which costs only while
+the consumer is within a line of the producer, and glibc's `malloc` puts a punctuation
+between two slot tuples. The operators' queue metrics already kept their enqueue and dequeue
+counters on lines of their own (`OperatorMetricsImpl`).
+
+Until `mod/sched-sharing` each queue's two lock flags and its address shared a line, so the
+producer's lock took the line from the consumer that read the address for every item, and
+the heap allocator chose the neighbours of these small objects: glibc's `malloc` packs small
+blocks behind 16-byte headers, and in two of three starts put the last queue's lock flags on
+the line of the array of queue addresses that every push reads. In threaded ports the
+mutexes and condition variables shared lines with the members read for every item. Which
+lines were shared, before and after, under glibc's allocator and mimalloc, is in
+[BENCHMARKS.md](BENCHMARKS.md#result-scheduler-false-sharing).
 
 ## Shutdown, final punctuation and consistent regions
 
