@@ -141,4 +141,15 @@ public class LogCapture extends ExternalResource {
   public static Predicate<LoggingEvent> thrownBy(Class<? extends Throwable> type) {
     return event -> thrown(event, type);
   }
+
+  /*
+   * A reconnect of a watch that fabric8 tries after its client's executor shut down: logged when a
+   * test stops a controller while one of its watches reconnects ("Exception in reconnect",
+   * RejectedExecutionException). Accept it wherever a test stops a controller.
+   */
+  public static Predicate<LoggingEvent> watchReconnectRejected() {
+    return event ->
+        event.getLoggerName().startsWith("io.fabric8.kubernetes.client.")
+            && thrown(event, java.util.concurrent.RejectedExecutionException.class);
+  }
 }

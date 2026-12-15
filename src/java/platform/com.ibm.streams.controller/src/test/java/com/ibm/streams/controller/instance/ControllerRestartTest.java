@@ -271,7 +271,9 @@ public class ControllerRestartTest {
 
   private void assertNoErrorLogged() {
     logs.assertNoNullPointerException();
-    logs.assertNoError(LogCapture.thrownBy(PausingExecutor.ControllerStopped.class));
+    logs.assertNoError(
+        LogCapture.thrownBy(PausingExecutor.ControllerStopped.class)
+            .or(LogCapture.watchReconnectRejected()));
   }
 
   /*
@@ -877,6 +879,7 @@ public class ControllerRestartTest {
     logs.assertNoNullPointerException();
     logs.assertNoError(
         LogCapture.thrownBy(PausingExecutor.ControllerStopped.class)
+            .or(LogCapture.watchReconnectRejected())
             .or(e -> e.getLoggerName().endsWith("JobTokens")));
   }
 
@@ -983,6 +986,7 @@ public class ControllerRestartTest {
     logs.assertNoNullPointerException();
     logs.assertNoError(
         LogCapture.thrownBy(PausingExecutor.ControllerStopped.class)
+            .or(LogCapture.watchReconnectRejected())
             .or(e -> e.getLoggerName().endsWith("JobTokens")));
   }
 
