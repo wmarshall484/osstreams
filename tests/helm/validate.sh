@@ -39,7 +39,8 @@ mkdir -p "$OUT/rendered" "$OUT/schemas" "$CACHE_DIR"
 
 # Value sets: the defaults, every optional part turned on, existing secrets
 # and service accounts, an existing TLS secret shared with the consistent
-# region operators, TLS from cert-manager, and TLS turned off.
+# region operators, TLS from cert-manager, TLS turned off, and job tokens
+# turned off.
 declare -A VALUE_SETS=(
   [default]=""
   [all]="--set metrics.serviceMonitor.enabled=true
@@ -74,6 +75,7 @@ declare -A VALUE_SETS=(
                  --set tls.certManager.issuerRef.kind=ClusterIssuer
                  --set tls.clusterDomain=k8s.example.com"
   [notls]="--set tls.enabled=false"
+  [nojobtokens]="--set api.auth.jobTokens=false"
 )
 
 echo "== helm lint"
@@ -193,7 +195,20 @@ for path in sys.argv[1:]:
         e.get("valueFrom", {}).get("secretKeyRef", {}).get("name") != token
         for e in containers["repository"]["env"]
     ), path + ": the repository container has the token"
-    print("  %s: secrets %s, %s" % (path.rsplit("/", 1)[-1], password, token))
+    # Job tokens: on unless turned off. The controller creates the secret of
+    # each job's token, and reads it back: get and create on secrets, no
+    # list, watch, update or delete.
+    jobs = "false" if "nojobtokens" in path else "true"
+    assert env["STREAMS_API_JOB_TOKENS"]["value"] == jobs, path + ": STREAMS_API_JOB_TOKENS"
+    roles = {d["metadata"]["name"]: d for d in docs if d["kind"] == "Role"}
+    if "osstreams" in roles:
+        verbs = [
+            sorted(rule["verbs"])
+            for rule in roles["osstreams"]["rules"]
+            if "secrets" in rule["resources"]
+        ]
+        assert verbs == [["create", "get"]], path + ": secrets " + str(verbs)
+    print("  %s: secrets %s, %s; job tokens %s" % (path.rsplit("/", 1)[-1], password, token, jobs))
 PY
 
 # TLS: the secrets of the certificates (the chart's: the controller's and

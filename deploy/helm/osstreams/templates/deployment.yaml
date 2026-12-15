@@ -90,9 +90,9 @@ spec:
                 secretKeyRef:
                   name: {{ include "osstreams.repositorySecretName" . }}
                   key: password
-            # The token of the REST API: the one every request must carry,
-            # and the secret that the PE pods and the consistent region
-            # operators get it from.
+            # The instance's token of the REST API, which may do anything,
+            # and the secret that the consistent region operators get it from
+            # (and the PE pods, without job tokens).
             - name: STREAMS_API_SECRET
               value: {{ include "osstreams.apiSecretName" . | quote }}
             - name: STREAMS_API_TOKEN
@@ -100,6 +100,10 @@ spec:
                 secretKeyRef:
                   name: {{ include "osstreams.apiSecretName" . }}
                   key: token
+            # Whether each job gets a token of its own, which its PEs get
+            # instead of the instance's.
+            - name: STREAMS_API_JOB_TOKENS
+              value: {{ .Values.api.auth.jobTokens | quote }}
             {{- if .Values.tls.enabled }}
             # TLS: the certificate and key of the REST API, the CA that the
             # bundle repository's certificate (the same) chains to (the

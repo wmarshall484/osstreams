@@ -82,7 +82,8 @@
           "type": "object",
           "additionalProperties": false,
           "properties": {
-            "existingSecret": { "type": "string" }
+            "existingSecret": { "type": "string" },
+            "jobTokens": { "type": "boolean" }
           }
         }
       }
@@ -143,7 +144,8 @@
           "type": "object",
           "additionalProperties": false,
           "properties": {
-            "existingSecret": { "type": "string" }
+            "existingSecret": { "type": "string" },
+            "jobTokens": { "type": "boolean" }
           }
         },
         "resources": { "type": "object" },
