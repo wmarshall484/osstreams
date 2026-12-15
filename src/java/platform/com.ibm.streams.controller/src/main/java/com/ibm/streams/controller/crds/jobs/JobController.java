@@ -170,6 +170,16 @@ public class JobController extends GenericEventQueueConsumer<Job> {
         LOGGER.error(
             "Cannot update the parallel regions of job {}", cur.getMetadata().getName(), e);
       }
+      /*
+       * The PEs that a submission resumed at start kept from an earlier controller, with another
+       * TLS or token: launched again now that the submission is done.
+       */
+      try {
+        jobRecovery.relaunchPesOfOtherSettings(cur);
+      } catch (RuntimeException e) {
+        LOGGER.error(
+            "Cannot check the settings of the PEs of job {}", cur.getMetadata().getName(), e);
+      }
       if (env.enableNotifications()) {
         var message = MessageFormat.format("Running job {0}", cur.getMetadata().getName());
         EventUtils.sendEvent(

@@ -185,6 +185,20 @@ public class JobTokens {
         }
       } catch (IllegalStateException e) {
         LOGGER.error("Job {}: {}; its PEs cannot use the REST API", name, e.getMessage());
+      } catch (KubernetesClientException e) {
+        /*
+         * The API server refuses (the controller may not create secrets, an invalid secret): no
+         * use waiting for it; the other jobs go on. Anything else (unreachable) is tried again.
+         */
+        if (e.getCode() != HttpURLConnection.HTTP_FORBIDDEN && e.getCode() != 422) {
+          throw e;
+        }
+        LOGGER.error(
+            "Job {}: cannot issue its token for the REST APIs ({}); its PEs cannot use the API."
+                + " The controller's role must allow create on secrets, or api.auth.jobTokens be"
+                + " false",
+            name,
+            e.getStatus() == null ? e.getMessage() : e.getStatus().getMessage());
       }
     }
     loaded = true;

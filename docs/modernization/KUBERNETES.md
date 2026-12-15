@@ -614,7 +614,13 @@ the old operator for a few seconds (it knows the instance's token only);
 they call again, and the regions reset with the new operator anyway.
 `api.auth.jobTokens: false` gives the PEs the instance's token again (and
 launches them again with it): to defer the relaunch of an upgrade to a
-quieter time, upgrade with it, then turn it on. There is no transition mode
+quieter time, upgrade with it, then turn it on. With `rbac.create: false`,
+give the controller's role `create` on secrets first: without it, new jobs
+fail their submission (`SubmissionFailed`) and running ones get no token
+(an error in the log says so). A job being submitted while the controller
+is replaced (its first submission or a width change) keeps the PEs it has
+until its submission is done; then those with the instance's token are
+launched again too. There is no transition mode
 in which a PE holds both tokens: the boundary is the point, and a PE that
 keeps the instance's token keeps every job.
 
