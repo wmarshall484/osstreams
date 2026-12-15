@@ -1074,6 +1074,7 @@ Environment variables (the chart sets them):
 | `STREAMS_REGISTRY_HTTPS_PROXY`, `STREAMS_REGISTRY_NO_PROXY` | unset | the HTTP proxy of the requests to registries and the hosts reached without it, for the controller and the init containers |
 | `STREAMS_CONTROLLER_IMAGE` | the default runtime image | the controller's own image, which the init containers that pull bundles run |
 | `STREAMS_PE_PULL_BUNDLES` | `true` | `false`: the PE pods of pinned jobs fetch the bundle from the repository |
+| `STREAMS_PE_ALLOCATOR` | empty | heap allocator of the PEs, `mimalloc` or `glibc`: the PE containers get it as `STREAMS_ALLOCATOR`; empty: the image's default (see [Runtime image](#runtime-image)) |
 | `STREAMS_REPOSITORY_PASSWORD` | unset (no `AUTH`) | the bundle repository's password (the chart sets it from the repository's secret); see [Bundle repository](#bundle-repository) |
 | `STREAMS_REPOSITORY_SECRET` | unset (PE pods get no password) | the secret in the controller's namespace with the repository's password under the key `password`: PE pods get `REDISCLI_AUTH` from it |
 | `STREAMS_API_TOKEN` | required | the token that every request to the REST API must carry (the chart sets it from the API's secret); see [REST API](#rest-api) |
@@ -1550,6 +1551,7 @@ Main values (all in `values.yaml`, checked by `values.schema.json`):
 | `controller.image`, `repository.image`, `processingElements.image` | `{}` | per-component overrides of `image` |
 | `processingElements.imagePullPolicy` | `IfNotPresent` | `STREAMS_IMAGE_PULL_POLICY` |
 | `processingElements.pullBundles` | `true` | the PE pods of jobs pinned to a bundle of a registry pull it in an init container; `false`: from the repository (`STREAMS_PE_PULL_BUNDLES`), see [Bundle sources](#bundle-sources) |
+| `processingElements.allocator` | empty | heap allocator of the PEs: `mimalloc` or `glibc` (`STREAMS_PE_ALLOCATOR` of the controller, `STREAMS_ALLOCATOR` of the PE containers); empty: the image's default, mimalloc. See [Runtime image](#runtime-image) |
 | `imagePullSecrets` | `[]` | for the controller pod (jobs set `spec.imagePullSecret`) |
 | `controller.logLevel` | `INFO` | |
 | `controller.resources`, `repository.resources` | requests 250m/384Mi and 50m/64Mi | |
@@ -1709,6 +1711,23 @@ dependency of the CA certificates): the end-to-end tests make their HTTPS
 requests from pods with it. No compiler; runs as `streams`
 (2098:2015). `make runtime-image-push` pushes it. Nothing publishes it yet.
 
+The image has `libmimalloc2.0`, and the PEs run on mimalloc: the bootstrap
+preloads it (`system/impl/bin/streams-allocator`, see
+[BUILDING.md](BUILDING.md#heap-allocator)). It is faster where tuples
+allocate (strings, lists, windows: up to a third more throughput) and takes
+a few percent more memory; see
+[BENCHMARKS.md](BENCHMARKS.md#result-the-jvm-without-rtld_deepbind-and-mimalloc).
+To run the PEs on glibc's `malloc`, install the chart with
+`--set processingElements.allocator=glibc` (every PE pod gets
+`STREAMS_ALLOCATOR=glibc`; running PEs keep their allocator until they are
+launched again). PEs of a job with `runWithValgrind` run under valgrind and
+use glibc's unless the chart says `mimalloc`. A name the image cannot
+honour (`mimalloc` in an image without it, a typo the schema did not catch
+because the controller was configured by hand) stops the PE at its start
+with streams-allocator's message in the pod log, and the launch counts as
+failed ([PEs that fail](#pes-that-fail)). The consistent region operators
+and the controller are Java programs and are not affected.
+
 The `sdk` target of the same Dockerfile is `streams-runtime-modern` (runtime
 plus `sc`, `make runtime-modern-image-build`), as before. `kubectl` is in
 neither: nothing in the controller or the PEs runs it. The legacy CentOS
@@ -1746,7 +1765,9 @@ runtime image is `make -C docker runtime`.
 5. waits for the sink to print 20 tuples (`kubectl logs`), and reads
    `pe_input_n_tuples_processed` from the PEs' metrics through the API
    server's pod proxy: it must be positive, i.e. tuples crossed from one PE
-   pod to the other. Every PE must report full connectivity
+   pod to the other. Each PE pod's bootstrap must have preloaded the
+   expected heap allocator (`PE_ALLOCATOR`, default mimalloc: its log shows
+   `export LD_PRELOAD=...libmimalloc.so.2`). Every PE must report full connectivity
    (`spec.connectivity`), which it does through the REST API, and the
    controller must have refused no request of a PE (it logs each refusal at
    debug level). The PE pods must get `REDISCLI_AUTH` from the repository's
@@ -1770,7 +1791,7 @@ lower its `oom_score_adj` (some sandboxed Docker hosts), containerd gets
 `restrict_oom_score_adj = true`; without it no pod sandbox starts.
 Variables: `RUNTIME_IMAGE`, `SAB` (skip the compilation), `CLUSTER` (an
 existing cluster is reused and kept), `KIND_NODE_IMAGE`, `NAMESPACE`,
-`POD_SECURITY`, `ARTIFACTS`, `TIMEOUT`, `MIN_TUPLES`, `KEEP`. Another
+`POD_SECURITY`, `ARTIFACTS`, `TIMEOUT`, `MIN_TUPLES`, `PE_ALLOCATOR`, `KEEP`. Another
 application is tested by setting `SAB` and `JOB`, `JOB_MANIFEST`,
 `SAB_NAME` and `SINK_PATTERN` (its job, bundle name and sink output):
 `tests/e2e/python.sh` does so for a Python application

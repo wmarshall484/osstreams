@@ -238,6 +238,16 @@ jobs:
         timeout-minutes: 15
         run: make tuples-test 2>&1 | tee "$LOG_DIR/tuples-test.log"
 
+      # The JVM of sc, spl-make-toolkit and the PE (tests/runtime/java): an
+      # annotated Java primitive operator that draws with AWT, Java functions
+      # and JavaOp, typed and facade tuples, each run with glibc's malloc and
+      # with mimalloc (STREAMS_ALLOCATOR; sc too runs under mimalloc once).
+      - name: Test Java operators and the allocators
+        id: java-test
+        if: ${{ !cancelled() && steps.runtime.outcome == 'success' }}
+        timeout-minutes: 20
+        run: make java-test 2>&1 | tee "$LOG_DIR/java-test.log"
+
       # Python applications (contrib/streamsx.topology): build the toolkit
       # into the install tree, compile samples/pipeline.py into a bundle and
       # run it standalone, checking what its sink prints.
@@ -296,6 +306,10 @@ jobs:
             echo
             echo "### Tuple types"
             grep -h -E '^(=== |FAIL|(typed|facade): )' "$LOG_DIR/tuples-test.log" 2> /dev/null \
+              || echo "not run"
+            echo
+            echo "### Java operators and the allocators"
+            grep -h -E '^(=== |FAIL|SKIP|(typed|facade)\.[a-z]+: )' "$LOG_DIR/java-test.log" 2> /dev/null \
               || echo "not run"
             echo
             echo "### Python application (standalone)"

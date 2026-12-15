@@ -55,6 +55,7 @@ declare -A VALUE_SETS=(
          --set controller.registryProxy.httpsProxy=http://proxy.example.com:3128
          --set controller.registryProxy.noProxy=.cluster.local
          --set processingElements.pullBundles=false
+         --set processingElements.allocator=glibc
          --set imagePullSecrets[0]=registry
          --set processingElements.image.tag=7.x86_64.debug"
   [external]="--set serviceAccount.create=false

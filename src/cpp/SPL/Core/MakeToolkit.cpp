@@ -623,9 +623,10 @@ void MakeToolkit::runJavaIndexer(const bf::path& tkdir)
 
 JavaVM* MakeToolkit::createJavaVM(void*& env, JavaVMInitArgs& vm_args)
 {
-    // Load the shared object file (DLL).
+    // Load the shared object file (DLL). Not with RTLD_DEEPBIND, for the
+    // reason given in SPL::JNI::JVMFactory::createJavaVM (JNIUtils.cpp).
     bf::path javaLibPath = getJavaLibPath(*_config.get());
-    void* javaLibHandle = dlopen(javaLibPath.string().c_str(), RTLD_LAZY | RTLD_DEEPBIND);
+    void* javaLibHandle = dlopen(javaLibPath.string().c_str(), RTLD_LAZY);
     if (NULL == javaLibHandle)
         SysOut::die(SPL_CORE_STREAMS_ERROR("dlopen for JVM failed."));
     typedef jint CreateJVMFun(JavaVM**, void**, void*);

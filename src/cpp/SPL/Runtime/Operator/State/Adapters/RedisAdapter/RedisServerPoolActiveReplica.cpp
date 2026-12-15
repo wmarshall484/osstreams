@@ -34,6 +34,7 @@
 #include <boost/lexical_cast.hpp>
 #include <boost/property_tree/json_parser.hpp>
 #include <boost/property_tree/ptree.hpp>
+#include <cstring>
 #include <exception>
 #include <hiredis/hiredis.h>
 #include <map>
@@ -44,6 +45,19 @@
 
 using namespace std;
 using namespace SPL;
+
+namespace {
+// An update batch frees the commands it keeps with delete[] (RedisUpdateBatch::cleanup), as the
+// byte buffers allocate theirs; hiredis formats a command with malloc. Copy such a command into
+// a new[] array for the batch.
+char* toBatchCommand(char* formatted, int length)
+{
+    char* command = new char[length];
+    memcpy(command, formatted, length);
+    free(formatted);
+    return command;
+}
+}
 
 RedisServerSelector::RedisServerSelector(const uint32_t& numReplicas)
   : mutex_()
@@ -111,7 +125,8 @@ void RedisServerPoolActiveReplica::put(const std::string& storeName,
         std::shared_ptr<char> packCmdPtr(packedCmd, free);
         put(packedCmd, uint64_t(cmdLength), NULL, NULL, shardID, server);
     } else {
-        put(packedCmd, uint64_t(cmdLength), batch, packedCmd, shardID, server);
+        char* command = toBatchCommand(packedCmd, cmdLength);
+        put(command, uint64_t(cmdLength), batch, command, shardID, server);
     }
 }
 
@@ -444,9 +459,9 @@ void RedisServerPoolActiveReplica::remove(const std::string& storeName,
     } else {
         try {
             std::vector<enum RedisCmdType> cmdTypes(1, REDIS_CMD_HDEL);
+            char* command = toBatchCommand(packedCmd, cmdLength);
             (static_cast<RedisUpdateBatch*>(batch))
-              ->addCommand(packedCmd, uint64_t(cmdLength), cmdTypes, shardID, numReplicas_,
-                           packedCmd);
+              ->addCommand(command, uint64_t(cmdLength), cmdTypes, shardID, numReplicas_, command);
         } catch (DataStoreException const& e) {
             batch->setState(DataStoreUpdateBatch::ERROR);
             THROW_NESTED(DataStore, "remove() failed", e);

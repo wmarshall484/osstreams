@@ -59,7 +59,9 @@ RUN apt-get update \
 ENV JAVA_HOME=/usr/lib/jvm/java-17
 
 # The shared libraries of the runtime, and redis for the bundle repository
-# and checkpointing.
+# and checkpointing. libmimalloc2.0 is the default heap allocator of the
+# processing elements: their launchers preload it unless STREAMS_ALLOCATOR=glibc
+# (system/impl/bin/streams-allocator).
 RUN apt-get update \
  && apt-get install -y --no-install-recommends \
         libbinutils \
@@ -78,6 +80,7 @@ RUN apt-get update \
         libhiredis1.1.0 \
         libicu74 \
         libldap2 \
+        libmimalloc2.0 \
         libpam0g \
         libprotobuf32t64 \
         librocksdb8.9 \

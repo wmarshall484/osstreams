@@ -32,7 +32,7 @@ import sys
 
 # Environment keys that should match for a like-for-like comparison.
 ENV_WARN_KEYS = ("hostname", "cpu_model", "nproc", "taskset_cpus", "kernel",
-                 "scaling_governor", "reps")
+                 "scaling_governor", "reps", "allocator")
 ENV_FATAL_KEYS = ("profile", "scale")
 
 

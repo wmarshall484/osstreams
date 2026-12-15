@@ -207,6 +207,16 @@ install(
   DESTINATION
   system/impl/bin)
 
+# The heap allocator of processing elements (STREAMS_ALLOCATOR): a sanitizer
+# build allows only glibc's.
+configure_file(
+  script/impl/bin/streams-allocator.in
+  ${CMAKE_CURRENT_BINARY_DIR}/script/impl/bin/streams-allocator
+  @ONLY)
+install(
+  PROGRAMS ${CMAKE_CURRENT_BINARY_DIR}/script/impl/bin/streams-allocator
+  DESTINATION system/impl/bin)
+
 install(DIRECTORY script/SPL DESTINATION bin)
 install(DIRECTORY script/impl/bin/SPL DESTINATION system/impl/bin)
 install(FILES ${CMAKE_CURRENT_BINARY_DIR}/script/impl/bin/SPL/Msg.pm DESTINATION system/impl/bin/SPL)

@@ -229,9 +229,18 @@ JavaVM* JVMFactory::launchJVM()
 
 JavaVM* JVMFactory::createJavaVM(void*& env, JavaVMInitArgs& vm_args, jboolean& startedJVM)
 {
-    // Load the shared object file (DLL).
+    // Load the shared object file (DLL). Not with RTLD_DEEPBIND: the JVM's
+    // libraries must take malloc, free and operator new and delete from where
+    // the rest of the process takes them (a preloaded allocator, see
+    // streams-allocator); with it, they bound them to glibc's, memory crossed
+    // between two allocators and the PE aborted. No library of the runtime
+    // exports a symbol that the JDK's libraries import, and the JVM looks up
+    // the JNI_OnLoad of a library in that library only (the reason the
+    // runtime used to load libawt.so with RTLD_DEEPBIND too):
+    // docs/modernization/BENCHMARKS.md, "Loading the JVM without
+    // RTLD_DEEPBIND".
     bf::path javaLibPath = getJVMLibDirPath() /= "libjvm.so";
-    void* javaLibHandle = dlopen(javaLibPath.string().c_str(), RTLD_LAZY | RTLD_DEEPBIND);
+    void* javaLibHandle = dlopen(javaLibPath.string().c_str(), RTLD_LAZY);
     if (NULL == javaLibHandle) {
         std::stringstream ss;
         ss << "dlopen(" << javaLibPath.string().c_str() << ")";
@@ -239,12 +248,6 @@ JavaVM* JVMFactory::createJavaVM(void*& env, JavaVMInitArgs& vm_args, jboolean& 
         THROW(SPL::SPLRuntimeJNI,
               SPL_RUNTIME_FAILED_LOAD_JVM(ss.str(), ((lastError != NULL) ? lastError : "NULL")));
     }
-    // RTC20738
-    // Load libawt.so and set its symbol scoping to be self-contained
-    // so the the JNI_Onload from librum.so is not selected as
-    // the JNI_OnLoad for libawt.so
-    bf::path javaAWTPath = getJVMLibDirPath().parent_path() /= "libawt.so";
-    dlopen(javaAWTPath.string().c_str(), RTLD_LAZY | RTLD_DEEPBIND);
 
     typedef jint CreateJVMFun(JavaVM**, void**, void*);
     CreateJVMFun* createJVM = (CreateJVMFun*)dlsym(javaLibHandle, "JNI_CreateJavaVM");

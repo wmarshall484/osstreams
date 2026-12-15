@@ -38,6 +38,7 @@ import java.io.FileOutputStream;
 import java.io.IOException;
 import java.io.InputStream;
 import java.io.OutputStream;
+import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.LinkOption;
 import java.nio.file.Path;
@@ -752,6 +753,9 @@ public class BundleLoaderImpl implements BundleLoader {
 
       ProcessBuilder pb = new ProcessBuilder(standaloneCommand);
       pb.inheritIO();
+      if (!selectAllocator(pb, debugger != null)) {
+        return 1;
+      }
       _p = pb.start();
       rc = _p.waitFor();
       _p = null;
@@ -761,5 +765,44 @@ public class BundleLoaderImpl implements BundleLoader {
       throw new IOException(e.getMessage());
     }
     return rc;
+  }
+
+  /**
+   * Puts the heap allocator that STREAMS_ALLOCATOR selects first in the LD_PRELOAD of the
+   * standalone process: system/impl/bin/streams-allocator names the library (mimalloc where it is
+   * installed, unless STREAMS_ALLOCATOR=glibc). Under a debugger glibc's, unless STREAMS_ALLOCATOR
+   * asks for another. Returns false, once streams-allocator has said why, when the allocator asked
+   * for cannot be used.
+   */
+  private static boolean selectAllocator(ProcessBuilder pb, boolean debugger)
+      throws IOException, InterruptedException {
+    String install = System.getenv("STREAMS_INSTALL");
+    File helper = new File(install == null ? "" : install, "system/impl/bin/streams-allocator");
+    if (install == null || !helper.canExecute()) {
+      return true;
+    }
+    List<String> command = new ArrayList<String>();
+    command.add(helper.getPath());
+    if (debugger) {
+      command.add("glibc");
+    }
+    ProcessBuilder hb = new ProcessBuilder(command);
+    hb.redirectError(ProcessBuilder.Redirect.INHERIT);
+    Process h = hb.start();
+    String library;
+    try (InputStream in = h.getInputStream()) {
+      library = new String(in.readAllBytes(), StandardCharsets.UTF_8).trim();
+    }
+    if (h.waitFor() != 0) {
+      return false;
+    }
+    if (!library.isEmpty()) {
+      String preload = pb.environment().get("LD_PRELOAD");
+      pb.environment()
+          .put(
+              "LD_PRELOAD",
+              preload == null || preload.isEmpty() ? library : library + ":" + preload);
+    }
+    return true;
   }
 }
