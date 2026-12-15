@@ -40,8 +40,6 @@ Consumer:
 #ifndef SPL_TOOLKIT_CIRCULAR_QUEUE
 #define SPL_TOOLKIT_CIRCULAR_QUEUE
 
-#include <cstddef>
-
 #define compiler_memory_barrier()     asm volatile("" ::: "memory")
 
 #if defined(__i386__) || defined(__x86_64__)
@@ -65,16 +63,12 @@ private:
         T data;
     };
 public:
-    /// Distance in bytes that keeps two variables on different cache lines (the cache line size
-    /// of x86-64; std::hardware_destructive_interference_size is not used because its value may
-    /// change with compiler options, and with it the layout of the class).
-    static constexpr std::size_t cacheLineSize = 64;
-
     /// Constructor.
     /// @param capacity capacity of the buffer
     CircularQueue(size_t capacity)
-        : buffer_(new QueueEntry[capacity+1]), capacity_(capacity+1), head_(0), tail_(0)
+        : head_(0), tail_(0), capacity_(capacity+1)
     {
+        buffer_ = new QueueEntry[capacity_];
     }
 
     /// Destructor.
@@ -171,16 +165,10 @@ public:
         return buffer_[i].data;
     }
 private:
-    // Written by the constructor only, read by both threads.
-    QueueEntry * const buffer_;
+    volatile size_t head_;
+    volatile size_t tail_;
+    QueueEntry * buffer_ __attribute__ ((aligned (256)));
     const size_t capacity_;
-    // The consumer writes head_ for every item it pops, the producer tail_ for every item it
-    // pushes, and each reads the other's. Each index has a cache line of its own, apart from the
-    // read-only members above: a write to one index does not invalidate the other thread's copy
-    // of the other index or of buffer_ and capacity_. The class is aligned to a cache line and
-    // its size is a multiple of one, so no other object shares these lines either.
-    alignas(cacheLineSize) volatile size_t head_;
-    alignas(cacheLineSize) volatile size_t tail_;
     size_t inc(size_t index) const
     {
         return (index + 1) % capacity_;
