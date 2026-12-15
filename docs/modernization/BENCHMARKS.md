@@ -2316,8 +2316,12 @@ adapter's `create()` result, its byte buffers and the values it returns
 (`new[]` in the adapter, `delete[]` in the runtime) cross the boundary; the
 new ctest `data-store-adapter-test` exercises both adapters (file system
 and Redis, against a `redis-server` of its own) with glibc and with mimalloc.
-The object storage adapter (AWS SDK) has no test: it needs an S3 endpoint,
-and Kubernetes never selects it.
+Under ASan the test found that a Redis update batch frees the `HSET` and
+`HDEL` commands of batched `put` and `remove`, which hiredis allocates with
+`malloc`, with `delete[]`: harmless on one allocator, a crash with the
+adapter on glibc's (`RTLD_DEEPBIND`) and the runtime on mimalloc; fixed
+([SANITIZERS.md](SANITIZERS.md#findings)). The object storage adapter (AWS
+SDK) has no test: it needs an S3 endpoint, and Kubernetes never selects it.
 
 **What changes for applications.** An operator library, or a library it
 links, that exports a name the JDK imports (a C library function, a zlib
