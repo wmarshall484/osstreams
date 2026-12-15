@@ -1105,7 +1105,9 @@ What the controller calls (fabric8 kubernetes-client 7.9, JDK HTTP client):
   whose Role has only that: get, list and watch `streamscrs`, `streamspes`
   and pods, create, update and patch `streamscrs`, get, update and patch
   `streamscros`, update `streamsjobs/finalizers`; no secrets, no pods, no
-  deployments. Without it, the controller's service account, as before.
+  deployments, nothing cluster-wide (unlike the controller, it does not
+  look the CRDs up). Without it, the controller's service account, as
+  before.
   The controller replaces the deployment of a running operator whose
   service account (or TLS setting) is not the one it would give it.
 - PEs never call the Kubernetes API: their pods do not mount a service

@@ -45,14 +45,23 @@ public class ConsistentRegionOperatorFactory {
 
   public ConsistentRegionOperatorFactory(KubernetesClient client) {
     /*
-     * Save the client handle.
+     * Save the client handle, and look for the ConsistentRegionOperator CRD.
      */
-    this.client = client;
+    this(client, CustomResourceContexts.lookup(client, STREAMS_CRO_CRD_NAME));
+  }
 
-    /*
-     * Look for the ConsistentRegionOperator CRD.
-     */
-    this.context = CustomResourceContexts.lookup(client, STREAMS_CRO_CRD_NAME);
+  private ConsistentRegionOperatorFactory(
+      KubernetesClient client, CustomResourceDefinitionContext context) {
+    this.client = client;
+    this.context = context;
+  }
+
+  /*
+   * The consistent region operator's: it does not look the CRD up, which needs the cluster-wide
+   * right to list CRDs that its service account does not have (the controller checked them).
+   */
+  public static ConsistentRegionOperatorFactory forOperator(KubernetesClient client) {
+    return new ConsistentRegionOperatorFactory(client, null);
   }
 
   public CustomResourceDefinitionContext getContext() {
