@@ -12,6 +12,8 @@ import static com.ibm.streams.controller.crds.ICustomResourceCommons.STREAMS_JOB
 import static com.ibm.streams.controller.crds.ICustomResourceCommons.STREAMS_JOB_UID_LABEL_KEY;
 import static com.ibm.streams.controller.crds.ICustomResourceCommons.STREAMS_SVC_LABEL_KEY;
 
+import com.fasterxml.jackson.core.JsonProcessingException;
+import com.fasterxml.jackson.databind.ObjectMapper;
 import com.ibm.streams.controller.crds.ICustomResourceEvents;
 import com.ibm.streams.controller.crds.jobs.Job;
 import com.ibm.streams.controller.crds.jobs.JobList;
@@ -30,12 +32,19 @@ import io.fabric8.kubernetes.api.model.Secret;
 import io.fabric8.kubernetes.api.model.SecretBuilder;
 import io.fabric8.kubernetes.client.KubernetesClient;
 import io.fabric8.kubernetes.client.KubernetesClientException;
+import io.fabric8.kubernetes.client.dsl.base.PatchContext;
+import io.fabric8.kubernetes.client.dsl.base.PatchType;
 import java.net.HttpURLConnection;
 import java.nio.charset.StandardCharsets;
+import java.security.MessageDigest;
+import java.security.NoSuchAlgorithmException;
 import java.security.SecureRandom;
 import java.time.Duration;
+import java.util.ArrayList;
 import java.util.Base64;
 import java.util.HashMap;
+import java.util.HexFormat;
+import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
@@ -49,29 +58,38 @@ import org.slf4j.LoggerFactory;
 /*
  * The tokens of the jobs for the REST APIs. Each job gets a token of its own when it is submitted:
  * 32 random bytes (base64url, a bearer token), in a secret that the job owns, so that it goes with
- * the job (<job>-api-token-<the first 8 characters of its UID>, type SECRET_TYPE, labels app=streams,
+ * the job. The secret's name cannot be guessed (<job>-api-token-<10 random letters and digits>, so
+ * that no one can create it first to keep the job from its token), and is recorded in the job's
+ * annotation TOKEN_SECRET_ANNOTATION, where a controller that starts finds it again (it may get
+ * secrets by name, not list them). The secret has the type SECRET_TYPE, the labels app=streams,
  * svc=api-token, the job's name and UID, and the chart's part-of label; no job may name a secret of
- * that form, ProtectedSecrets). Its PE pods get it in STREAMS_API_TOKEN and its consistent region
- * operator in STREAMS_JOB_API_TOKEN, by secretKeyRef: no pod spec, resource, event or log has the
- * token. The controller keeps its SHA-256 digest only (JobTokenRegistry), and accepts it for the
+ * that form (ProtectedSecrets). Its PE pods get the token in STREAMS_API_TOKEN and its consistent
+ * region operator in STREAMS_JOB_API_TOKEN, by secretKeyRef: no pod spec, resource, event or log has
+ * the token. The controller keeps its SHA-256 digest only (JobTokenRegistry), and accepts it for the
  * job's own resources (JobScope).
  *
- * The secret is the record: a controller that starts reads the secrets of the jobs it finds before
- * it serves its API, and issues a token to a running job that has none (submitted by a controller
- * without job tokens, or whose secret was deleted). The PE pods and operator deployments are stamped
- * (STAMP_ANNOTATION) with the token they get: "job:<UID of the secret>/<its resource version>"
- * (an edit of the secret changes it), or "instance" for the instance's token. At start the
- * controller launches again the PEs, and replaces the operators, whose stamp is not the job's
- * (JobRecovery, DeploymentFactory): an upgrade to job tokens, a job given a new token, an edited
- * secret. Until then the old PEs keep working with the token they have.
+ * The annotation is a pointer, not a proof: the controller uses the secret it names only if it is a
+ * token secret of this job (its type, its svc label, and a controller owner reference with the
+ * job's UID), so a job annotated with the secret of another job (its owner), or the instance's (its
+ * type), gets nothing from it: it gets a token of its own instead, and the annotation is replaced.
  *
- * No job's token keeps the API from serving: when one cannot be read or issued (the API server
- * refuses the secret, a secret of its name that is not its token, one being deleted), the job is
- * reported (a Warning event ApiTokenFailed, a log line) and tried again in the background (after
- * RETRY_FIRST, then less and less often, at least every RETRY_MAX). Meanwhile its PEs keep the token
- * they have, and those it launches get the instance's, as its running PEs have it after an upgrade
- * (UNKNOWN_STAMP: neither launched again nor left without a token); once the job has its token, the
- * listener launches them again with it.
+ * A controller that starts reads the token of every job with an ID before it serves its API, and
+ * issues one to a running job that has none (submitted without job tokens, its secret deleted, or
+ * an annotation that names no secret of its own). The PE pods and operator deployments are stamped
+ * (STAMP_ANNOTATION) with the token they get: "job:<UID of the secret>/<fingerprint of the token>"
+ * (a domain-separated SHA-256 of it, cut to 16 hex digits: it changes with the value, not with a
+ * write that keeps it), or "instance" for the instance's. At start the controller launches again the
+ * PEs, and replaces the operators, whose stamp is not the job's (JobRecovery, DeploymentFactory).
+ * Until then the old PEs keep working with the token they have.
+ *
+ * No job's token keeps the API from serving, and no PE gets the instance's token in place of its
+ * job's (fail closed): when a job's token cannot be had (the API server refuses or fails), the job is
+ * reported (a Warning event ApiTokenFailed: at once when the API server refuses for good, after a
+ * few attempts otherwise) and tried again in the background (after RETRY_FIRST, then twice as late,
+ * at least every RETRY_MAX). Meanwhile the PEs it runs keep the token they have, its new PEs wait for
+ * their pod (PodStateMachine holds them), and its consistent region operator, platform code, runs
+ * with the instance's token only. Once the job has its token, the listener replaces the operator,
+ * creates the pods that waited and launches the other PEs again with it.
  *
  * Job tokens are on unless STREAMS_API_JOB_TOKENS is "false" (the chart's api.auth.jobTokens): the
  * PEs then get the instance's token, as before, and the controller issues no token. It still reads
@@ -81,11 +99,14 @@ public class JobTokens {
 
   private static final Logger LOGGER = LoggerFactory.getLogger(JobTokens.class);
   private static final String COMPONENT_NAME = "streams-job-controller";
+  private static final ObjectMapper MAPPER = new ObjectMapper();
 
   /* The svc label of the secrets. */
   public static final String SVC_LABEL_VALUE = "api-token";
   /* The type of the secrets: no job may name a secret of this type (ProtectedSecrets). */
   public static final String SECRET_TYPE = "streams.ibm.com/api-token";
+  /* On a job: the name of the secret of its token. */
+  public static final String TOKEN_SECRET_ANNOTATION = "streams.ibm.com/api-token-secret";
   /* What token a PE pod or a consistent region operator deployment gets. */
   public static final String STAMP_ANNOTATION = "streams.ibm.com/api-token";
   /* The stamp of the pods that get the instance's token. */
@@ -97,12 +118,19 @@ public class JobTokens {
   public static final String UNKNOWN_STAMP = JOB_STAMP_PREFIX + "unknown";
 
   private static final String NAME_INFIX = "-api-token-";
-  private static final int UID_PREFIX_LENGTH = 8;
+  private static final int SUFFIX_LENGTH = 10;
+  private static final String SUFFIX_ALPHABET = "abcdefghijklmnopqrstuvwxyz0123456789";
   private static final int MAX_NAME_LENGTH = 253;
   private static final int TOKEN_BYTES = 32;
-  /* <anything>-api-token-<8 hex digits>: a name that secretName can make. */
+  private static final int NAME_ATTEMPTS = 3;
+  /* The names no job may give a secret: those of the jobs' tokens, and any like them. */
   private static final java.util.regex.Pattern TOKEN_SECRET_NAME =
-      java.util.regex.Pattern.compile(".*" + NAME_INFIX + "[0-9a-f]{" + UID_PREFIX_LENGTH + "}");
+      java.util.regex.Pattern.compile(".*" + NAME_INFIX + ".*");
+  /* The names the controller gives the secrets of the tokens. */
+  private static final java.util.regex.Pattern OWN_SECRET_NAME =
+      java.util.regex.Pattern.compile(
+          "[a-z0-9.-]*" + NAME_INFIX + "[a-z0-9]{" + SUFFIX_LENGTH + "}");
+  private static final String STAMP_DOMAIN = "streams-api-token-stamp\0";
   /*
    * How long the token of a deleted job stays known: its PEs stop meanwhile (SIGTERM, the pod's
    * grace period) and may still call the API. It reaches no later job of the same name
@@ -112,23 +140,19 @@ public class JobTokens {
   /* When a job whose token cannot be had is tried again: then twice as late, up to RETRY_MAX. */
   private static final Duration RETRY_FIRST = Duration.ofSeconds(5);
   private static final Duration RETRY_MAX = Duration.ofMinutes(5);
-
-  /* A secret of a job that runs, being deleted: it goes, and the job gets a new token then. */
-  private static final class BeingDeleted extends IllegalStateException {
-    BeingDeleted(String name) {
-      super("the secret " + name + " is being deleted");
-    }
-  }
+  /* After how many failed attempts a failure that may pass is reported too. */
+  private static final int REPORT_AFTER = 3;
 
   /* A job whose token cannot be had yet. */
   private static final class Pending {
     final String uid;
     Duration delay;
-    String reason;
+    int attempts;
+    String reported;
 
-    Pending(String uid) {
+    Pending(String uid, Duration delay) {
       this.uid = uid;
-      this.delay = RETRY_FIRST;
+      this.delay = delay;
     }
   }
 
@@ -142,7 +166,10 @@ public class JobTokens {
   private final Map<String, Pending> pending;
   private volatile Duration forgetDelay = FORGET_DELAY;
   private volatile Duration retryFirst = RETRY_FIRST;
-  /* What to do when a job that waited gets its token (StreamsInstance: launch its PEs again). */
+  /*
+   * What to do when a job that waited gets its token (StreamsInstance: replace its operator, create
+   * the pods that waited, launch its PEs again).
+   */
   private volatile BiConsumer<String, String> onToken = (name, uid) -> {};
   private boolean loaded;
 
@@ -191,11 +218,14 @@ public class JobTokens {
   }
 
   /*
-   * The secret of the job's token: <job>-api-token-<the first 8 characters of its UID>, a valid
-   * secret name (a DNS subdomain), one per job (a later job of the same name has another).
+   * A new name for the secret of the job's token: <job>-api-token-<10 random letters and digits>,
+   * a valid secret name (a DNS subdomain) that no one can guess.
    */
-  public static String secretName(String jobName, String jobUid) {
-    var suffix = NAME_INFIX + jobUid.substring(0, UID_PREFIX_LENGTH).toLowerCase();
+  String newSecretName(String jobName) {
+    var suffix = new StringBuilder(NAME_INFIX);
+    for (int i = 0; i < SUFFIX_LENGTH; i++) {
+      suffix.append(SUFFIX_ALPHABET.charAt(random.nextInt(SUFFIX_ALPHABET.length())));
+    }
     var prefix = jobName.toLowerCase().replaceAll("[^a-z0-9.-]", "-");
     if (prefix.length() > MAX_NAME_LENGTH - suffix.length()) {
       prefix = prefix.substring(0, MAX_NAME_LENGTH - suffix.length());
@@ -208,15 +238,34 @@ public class JobTokens {
   }
 
   /*
-   * Whether a secret's name is one of a job's token (ProtectedSecrets): no job may name such a
-   * secret, whether it exists or not.
+   * Whether a secret's name is like those of the jobs' tokens (ProtectedSecrets): no job may name
+   * such a secret, whether it exists or not.
    */
   public static boolean isTokenSecretName(String name) {
     return name != null && TOKEN_SECRET_NAME.matcher(name.trim().toLowerCase()).matches();
   }
 
-  public static String secretName(Job job) {
-    return secretName(job.getMetadata().getName(), job.getMetadata().getUid());
+  /*
+   * The stamp of the pods that get the token of a secret: the secret's UID and a fingerprint of the
+   * token, a SHA-256 of it in a domain of its own, cut to 16 hex digits: no token, and none can be
+   * made from it.
+   */
+  public static String stampFor(String secretUid, String token) {
+    try {
+      var digest =
+          MessageDigest.getInstance("SHA-256")
+              .digest((STAMP_DOMAIN + token).getBytes(StandardCharsets.UTF_8));
+      return JOB_STAMP_PREFIX + secretUid + "/" + HexFormat.of().formatHex(digest).substring(0, 16);
+    } catch (NoSuchAlgorithmException e) {
+      throw new IllegalStateException("SHA-256 is not available", e);
+    }
+  }
+
+  /* The name of the secret of the job's token, as the controller registered it. */
+  public Optional<String> secretName(Job job) {
+    return registry
+        .get(job.getMetadata().getName(), job.getMetadata().getUid())
+        .map(JobTokenRegistry.Entry::getSecretName);
   }
 
   /*
@@ -238,19 +287,17 @@ public class JobTokens {
       if (job.getSpec() == null || job.getSpec().getId() == null) {
         continue;
       }
-      var name = job.getMetadata().getName();
-      var uid = job.getMetadata().getUid();
       var deleted = job.getMetadata().getDeletionTimestamp() != null;
       try {
-        if (read(name, uid, deleted).isPresent()) {
+        if (read(job, deleted).isPresent()) {
           read += 1;
         } else if (enabled() && !deleted) {
-          issue(name, uid);
+          issue(job);
           issued += 1;
         }
       } catch (IllegalStateException | KubernetesClientException e) {
         if (!deleted) {
-          failed(job, e);
+          failed(job.getMetadata().getName(), job.getMetadata().getUid(), job, e);
           failed += 1;
         }
       }
@@ -265,81 +312,112 @@ public class JobTokens {
   }
 
   /*
-   * The job's token, as the registry has it: read from its secret, or issued if it has none.
+   * The job's token, as the registry has it: read from the secret its annotation names, or issued
+   * if it has none of its own.
    *
-   * @throws IllegalStateException if a secret of that name exists that is not the job's token, or
-   *     is being deleted
+   * @throws IllegalStateException if the job is gone or has another UID
    * @throws KubernetesClientException if the API server fails or refuses
    */
-  public synchronized JobTokenRegistry.Entry ensure(String jobName, String jobUid) {
-    var entry = read(jobName, uidOf(jobUid), false);
-    return entry.isPresent() ? entry.get() : issue(jobName, jobUid);
-  }
-
-  public JobTokenRegistry.Entry ensure(Job job) {
-    return ensure(job.getMetadata().getName(), job.getMetadata().getUid());
-  }
-
-  private static String uidOf(String jobUid) {
-    return Objects.requireNonNull(jobUid, "the job has no UID");
+  public synchronized JobTokenRegistry.Entry ensure(Job job) {
+    var entry = read(job, false);
+    return entry.isPresent() ? entry.get() : issue(job);
   }
 
   /*
-   * The token of the job from the registry, or else from its secret (then registered). Empty if it
-   * has no secret. A secret being deleted: for a job being deleted, its token is still the one of
-   * its PEs (deleted true); for a job that runs, it goes, and the job needs another once it is gone
-   * (IllegalStateException: tried again).
+   * The same for the job of that name and UID: the job is read from the API server unless the
+   * registry has its token. Never for another UID (a later job of the same name).
    */
-  private synchronized Optional<JobTokenRegistry.Entry> read(
-      String jobName, String jobUid, boolean deleted) {
+  public synchronized JobTokenRegistry.Entry ensure(String jobName, String jobUid) {
+    Objects.requireNonNull(jobUid, "the job has no UID");
+    var known = registry.get(jobName, jobUid);
+    if (known.isPresent()) {
+      return known.get();
+    }
+    var job = client.resources(Job.class, JobList.class).inNamespace(ns).withName(jobName).get();
+    if (job == null || !jobUid.equals(job.getMetadata().getUid())) {
+      throw new IllegalStateException("job " + jobName + " with UID " + jobUid + " is gone");
+    }
+    return ensure(job);
+  }
+
+  /*
+   * The token of the job from the registry, or else from the secret that its annotation names, if
+   * that is a token secret of this job (then registered). Empty otherwise (it gets a new one). A
+   * secret being deleted is the job's no more, unless the job is being deleted too (deleted): its
+   * PEs have that token until they stop.
+   */
+  private synchronized Optional<JobTokenRegistry.Entry> read(Job job, boolean deleted) {
+    var jobName = job.getMetadata().getName();
+    var jobUid = Objects.requireNonNull(job.getMetadata().getUid(), "the job has no UID");
     var known = registry.get(jobName, jobUid);
     if (known.isPresent()) {
       return known;
     }
-    var name = secretName(jobName, jobUid);
+    var annotations = job.getMetadata().getAnnotations();
+    var name = annotations == null ? null : annotations.get(TOKEN_SECRET_ANNOTATION);
+    if (name == null) {
+      return Optional.empty();
+    }
+    if (!OWN_SECRET_NAME.matcher(name).matches()) {
+      LOGGER.warn(
+          "Job {}: its annotation {} names no secret of a job's token: ignored",
+          jobName,
+          TOKEN_SECRET_ANNOTATION);
+      return Optional.empty();
+    }
     var secret = client.secrets().inNamespace(ns).withName(name).get();
     if (secret == null) {
+      LOGGER.info("Job {}: the secret {} of its token is gone", jobName, name);
       return Optional.empty();
     }
     if (!deleted && secret.getMetadata().getDeletionTimestamp() != null) {
-      throw new BeingDeleted(name);
+      LOGGER.info("Job {}: the secret {} of its token is being deleted", jobName, name);
+      return Optional.empty();
     }
     var why = notTheToken(secret, jobUid);
     if (why.isPresent()) {
-      throw new IllegalStateException(
-          "the secret " + name + " is not the token of the job (" + why.get() + ")");
+      LOGGER.warn(
+          "Job {}: the secret {} that its annotation names is not its token ({}): ignored",
+          jobName,
+          name,
+          why.get());
+      return Optional.empty();
     }
-    var token = decode(secret);
-    registry.register(jobName, jobUid, token, stampOf(secret));
+    String token;
+    try {
+      token = decode(secret);
+    } catch (IllegalStateException e) {
+      LOGGER.warn("Job {}: {}: ignored", jobName, e.getMessage());
+      return Optional.empty();
+    }
+    registry.register(jobName, jobUid, token, stampFor(secret.getMetadata().getUid(), token), name);
     LOGGER.debug("Job {}: read its token from the secret {}", jobName, name);
     return registry.get(jobName, jobUid);
   }
 
-  /* The stamp of the pods that get the token of the secret: its UID and resource version. */
-  private static String stampOf(Secret secret) {
-    return JOB_STAMP_PREFIX
-        + secret.getMetadata().getUid()
-        + "/"
-        + secret.getMetadata().getResourceVersion();
-  }
-
-  /* Why the secret is not the job's token, if it is not. */
+  /*
+   * Why the secret is not a token secret of the job, if it is not: its type, its svc label, and a
+   * controller owner reference to the job (its UID).
+   */
   private static Optional<String> notTheToken(Secret secret, String jobUid) {
+    if (!SECRET_TYPE.equals(secret.getType())) {
+      return Optional.of("type " + secret.getType());
+    }
     var meta = secret.getMetadata();
     var labels = meta.getLabels() == null ? Map.<String, String>of() : meta.getLabels();
-    if (!SVC_LABEL_VALUE.equals(labels.get(STREAMS_SVC_LABEL_KEY))
-        || !jobUid.equals(labels.get(STREAMS_JOB_UID_LABEL_KEY))) {
+    if (!SVC_LABEL_VALUE.equals(labels.get(STREAMS_SVC_LABEL_KEY))) {
       return Optional.of("labels");
     }
     var owned =
         meta.getOwnerReferences() != null
             && meta.getOwnerReferences().stream()
-                .anyMatch(r -> "Job".equals(r.getKind()) && jobUid.equals(r.getUid()));
+                .anyMatch(
+                    r ->
+                        "Job".equals(r.getKind())
+                            && Boolean.TRUE.equals(r.getController())
+                            && jobUid.equals(r.getUid()));
     if (!owned) {
       return Optional.of("owner");
-    }
-    if (!SECRET_TYPE.equals(secret.getType())) {
-      return Optional.of("type");
     }
     if (secret.getData() == null || secret.getData().get(ApiToken.SECRET_KEY) == null) {
       return Optional.of("no " + ApiToken.SECRET_KEY);
@@ -363,82 +441,157 @@ public class JobTokens {
   }
 
   /*
-   * Issue a token to the job: a new secret, owned by the job, then registered.
+   * Issue a token to the job: a new secret, of a name no one could guess (another one if it is
+   * taken), owned by the job, then registered and recorded in the job's annotation.
    */
-  private synchronized JobTokenRegistry.Entry issue(String jobName, String jobUid) {
+  private synchronized JobTokenRegistry.Entry issue(Job job) {
+    var jobName = job.getMetadata().getName();
+    var jobUid = job.getMetadata().getUid();
     var bytes = new byte[TOKEN_BYTES];
     random.nextBytes(bytes);
     var token = Base64.getUrlEncoder().withoutPadding().encodeToString(bytes);
-    var name = secretName(jobName, jobUid);
-    var secret =
-        new SecretBuilder()
-            .withMetadata(
-                new ObjectMetaBuilder()
-                    .withName(name)
-                    .withNamespace(ns)
-                    .addToLabels(STREAMS_APP_LABEL_KEY, STREAMS_APP_LABEL_VALUE)
-                    .addToLabels(STREAMS_SVC_LABEL_KEY, SVC_LABEL_VALUE)
-                    .addToLabels(STREAMS_JOB_LABEL_KEY, jobName)
-                    .addToLabels(STREAMS_JOB_UID_LABEL_KEY, jobUid)
-                    .addToLabels(ProtectedSecrets.PART_OF_LABEL, ProtectedSecrets.PART_OF_VALUE)
-                    .withOwnerReferences(
-                        new OwnerReferenceBuilder()
-                            .withApiVersion(STREAMS_CRD_GROUP + '/' + STREAMS_CRD_VERSION)
-                            .withKind("Job")
-                            .withName(jobName)
-                            .withUid(jobUid)
-                            .withController(true)
-                            .withBlockOwnerDeletion(true)
-                            .build())
-                    .build())
-            .withType(SECRET_TYPE)
-            .addToData(
-                ApiToken.SECRET_KEY,
-                Base64.getEncoder().encodeToString(token.getBytes(StandardCharsets.UTF_8)))
-            .build();
-    Secret created;
-    try {
-      created = client.secrets().inNamespace(ns).resource(secret).create();
-    } catch (KubernetesClientException e) {
-      if (e.getCode() == HttpURLConnection.HTTP_CONFLICT) {
-        /* Created meanwhile: it must be the job's. */
-        return read(jobName, jobUid, false)
-            .orElseThrow(() -> new IllegalStateException("the secret " + name + " went"));
+    Secret created = null;
+    String name = null;
+    for (int attempt = 1; created == null; attempt++) {
+      name = newSecretName(jobName);
+      var secret =
+          new SecretBuilder()
+              .withMetadata(
+                  new ObjectMetaBuilder()
+                      .withName(name)
+                      .withNamespace(ns)
+                      .addToLabels(STREAMS_APP_LABEL_KEY, STREAMS_APP_LABEL_VALUE)
+                      .addToLabels(STREAMS_SVC_LABEL_KEY, SVC_LABEL_VALUE)
+                      .addToLabels(STREAMS_JOB_LABEL_KEY, jobName)
+                      .addToLabels(STREAMS_JOB_UID_LABEL_KEY, jobUid)
+                      .addToLabels(ProtectedSecrets.PART_OF_LABEL, ProtectedSecrets.PART_OF_VALUE)
+                      .withOwnerReferences(
+                          new OwnerReferenceBuilder()
+                              .withApiVersion(STREAMS_CRD_GROUP + '/' + STREAMS_CRD_VERSION)
+                              .withKind("Job")
+                              .withName(jobName)
+                              .withUid(jobUid)
+                              .withController(true)
+                              .withBlockOwnerDeletion(true)
+                              .build())
+                      .build())
+              .withType(SECRET_TYPE)
+              .addToData(
+                  ApiToken.SECRET_KEY,
+                  Base64.getEncoder().encodeToString(token.getBytes(StandardCharsets.UTF_8)))
+              .build();
+      try {
+        created = client.secrets().inNamespace(ns).resource(secret).create();
+      } catch (KubernetesClientException e) {
+        if (e.getCode() != HttpURLConnection.HTTP_CONFLICT || attempt >= NAME_ATTEMPTS) {
+          throw e;
+        }
+        LOGGER.warn("Job {}: the secret {} exists: another name", jobName, name);
       }
-      throw e;
     }
-    registry.register(jobName, jobUid, token, stampOf(created));
+    registry.register(
+        jobName, jobUid, token, stampFor(created.getMetadata().getUid(), token), name);
     LOGGER.info("Job {}: issued its token for the REST APIs, in the secret {}", jobName, name);
+    annotate(job, name);
     return registry.get(jobName, jobUid).orElseThrow();
   }
 
   /*
-   * The job's token cannot be had: report it (a Warning event on the job, unless the API server
-   * only failed for a while: 409, 429, 5xx, no answer), and try again later.
+   * Record the name of the secret in the job's annotation: a JSON patch of that key only, the
+   * job's UID tested. Best effort: without it, a controller that starts gives the job another token
+   * (and launches its PEs again); the job's updates of the launcher write it too (annotation).
    */
-  private void failed(Job job, RuntimeException e) {
-    var name = job.getMetadata().getName();
-    var uid = job.getMetadata().getUid();
+  private void annotate(Job job, String name) {
+    var key = TOKEN_SECRET_ANNOTATION.replace("~", "~0").replace("/", "~1");
+    var resource =
+        client
+            .resources(Job.class, JobList.class)
+            .inNamespace(ns)
+            .withName(job.getMetadata().getName());
+    try {
+      for (int attempt = 1; ; attempt++) {
+        var current = resource.get();
+        if (current == null || !job.getMetadata().getUid().equals(current.getMetadata().getUid())) {
+          return;
+        }
+        List<Map<String, Object>> ops = new ArrayList<>();
+        ops.add(Map.of("op", "test", "path", "/metadata/uid", "value", job.getMetadata().getUid()));
+        if (current.getMetadata().getAnnotations() == null
+            || current.getMetadata().getAnnotations().isEmpty()) {
+          ops.add(
+              Map.of(
+                  "op",
+                  "test",
+                  "path",
+                  "/metadata/resourceVersion",
+                  "value",
+                  current.getMetadata().getResourceVersion()));
+          ops.add(
+              Map.of(
+                  "op",
+                  "add",
+                  "path",
+                  "/metadata/annotations",
+                  "value",
+                  Map.of(TOKEN_SECRET_ANNOTATION, name)));
+        } else {
+          ops.add(Map.of("op", "add", "path", "/metadata/annotations/" + key, "value", name));
+        }
+        try {
+          resource.patch(PatchContext.of(PatchType.JSON), MAPPER.writeValueAsString(ops));
+          return;
+        } catch (KubernetesClientException e) {
+          if (e.getCode() != 422 || attempt >= NAME_ATTEMPTS) {
+            throw e;
+          }
+        }
+      }
+    } catch (KubernetesClientException | JsonProcessingException e) {
+      LOGGER.warn(
+          "Job {}: cannot record the secret of its token in its annotation {}: {}",
+          job.getMetadata().getName(),
+          TOKEN_SECRET_ANNOTATION,
+          e.getMessage());
+    }
+  }
+
+  /*
+   * The annotation of the job's token secret, for the launcher's updates of the job (which replace
+   * its annotations): empty if the job has no token yet.
+   */
+  public Map<String, String> annotations(Job job) {
+    return secretName(job).map(n -> Map.of(TOKEN_SECRET_ANNOTATION, n)).orElse(Map.of());
+  }
+
+  /*
+   * The job's token cannot be had: report it (a Warning event on the job, at once when the API
+   * server refused for good, after REPORT_AFTER attempts otherwise), and try again later. The job
+   * is read again then, if not given.
+   */
+  private void failed(String name, String uid, Job job, RuntimeException e) {
     var reason = reasonOf(e);
     boolean report;
     Duration delay;
     synchronized (this) {
       var p = pending.get(name);
       if (p == null || !p.uid.equals(uid)) {
-        p = new Pending(uid);
-        p.delay = retryFirst;
+        p = new Pending(uid, retryFirst);
         pending.put(name, p);
       }
-      report = lasting(e) && !reason.equals(p.reason);
-      p.reason = reason;
+      p.attempts += 1;
+      report =
+          job != null && (lasting(e) || p.attempts >= REPORT_AFTER) && !reason.equals(p.reported);
+      if (report) {
+        p.reported = reason;
+      }
       delay = p.delay;
       p.delay = min(p.delay.multipliedBy(2), RETRY_MAX);
     }
     var message =
         "Cannot have the token of the job for the REST APIs: "
             + reason
-            + ". Its PEs keep the token they have, and those it launches get the instance's,"
-            + " until it can; trying again in "
+            + ". Its new PEs wait for it (its running PEs keep the token they have, its consistent"
+            + " region operator the instance's); trying again in "
             + delay.toSeconds()
             + " s.";
     if (lasting(e)) {
@@ -471,19 +624,13 @@ public class JobTokens {
     return a.compareTo(b) <= 0 ? a : b;
   }
 
-  /*
-   * Whether the API server refused for good (4xx but 409 and 429), or the secret is not usable
-   * (not a secret being deleted, which goes).
-   */
+  /* Whether the API server refused for good: 4xx but 409 and 429. */
   private static boolean lasting(RuntimeException e) {
-    if (e instanceof BeingDeleted) {
-      return false;
-    }
     if (e instanceof KubernetesClientException) {
       var code = ((KubernetesClientException) e).getCode();
       return code >= 400 && code < 500 && code != 409 && code != 429;
     }
-    return true;
+    return false;
   }
 
   private static String reasonOf(RuntimeException e) {
@@ -497,37 +644,37 @@ public class JobTokens {
     return e.getMessage();
   }
 
-  /* Try a job whose token could not be had again, if it still runs. */
+  /*
+   * Try a job whose token could not be had again, if it still runs and is still the job of that
+   * UID: under the lock, so that a late attempt for a job deleted meanwhile never touches the token
+   * of a later job of the same name (the registry keeps both apart anyway).
+   */
   private void retry(String name, String uid) {
+    Job job;
+    try {
+      job = client.resources(Job.class, JobList.class).inNamespace(ns).withName(name).get();
+    } catch (KubernetesClientException e) {
+      failed(name, uid, null, e);
+      return;
+    }
     synchronized (this) {
       var p = pending.get(name);
       if (p == null || !p.uid.equals(uid)) {
         return;
       }
-    }
-    Job job;
-    try {
-      job = client.resources(Job.class, JobList.class).inNamespace(ns).withName(name).get();
-    } catch (KubernetesClientException e) {
-      executor.schedule(() -> retry(name, uid), RETRY_MAX.toMillis(), TimeUnit.MILLISECONDS);
-      return;
-    }
-    if (job == null
-        || !uid.equals(job.getMetadata().getUid())
-        || job.getMetadata().getDeletionTimestamp() != null
-        || !enabled()) {
-      synchronized (this) {
+      if (job == null
+          || !uid.equals(job.getMetadata().getUid())
+          || job.getMetadata().getDeletionTimestamp() != null
+          || !enabled()) {
         pending.remove(name);
+        return;
       }
-      return;
-    }
-    try {
-      ensure(name, uid);
-    } catch (IllegalStateException | KubernetesClientException e) {
-      failed(job, e);
-      return;
-    }
-    synchronized (this) {
+      try {
+        ensure(job);
+      } catch (IllegalStateException | KubernetesClientException e) {
+        failed(name, uid, job, e);
+        return;
+      }
       pending.remove(name);
     }
     LOGGER.info("Job {}: it has its token for the REST APIs now", name);
@@ -539,8 +686,8 @@ public class JobTokens {
           job,
           ICustomResourceEvents.JOB_API_TOKEN_ISSUED,
           "Normal",
-          "The job has its token for the REST APIs: its PEs and its consistent region operator are"
-              + " launched again with it");
+          "The job has its token for the REST APIs: its consistent region operator gets it, its"
+              + " PEs that waited get their pod, and the others are launched again with it");
     } catch (RuntimeException ex) {
       LOGGER.warn("Job {}: cannot report it: {}", name, ex.getMessage());
     }
@@ -576,41 +723,51 @@ public class JobTokens {
 
   /*
    * Whether the pods with the stamp `have` must be launched again to get the token of the stamp
-   * `wanted`: not when the job's token cannot be had yet (UNKNOWN_STAMP: they would get no better
-   * one; they are once it can).
+   * `wanted`: not when the job's token cannot be had yet (UNKNOWN_STAMP: they would get none; they
+   * are once it can).
    */
   public static boolean mismatch(String have, String wanted) {
     return !have.equals(wanted) && !UNKNOWN_STAMP.equals(wanted);
   }
 
   /*
+   * The job's token, with job tokens on: from the registry, or read or issued now. Empty if it
+   * cannot be had: the job is then reported and tried again (failed), whatever failed, the lookup of
+   * the job included.
+   */
+  public Optional<JobTokenRegistry.Entry> current(String jobName, String jobUid) {
+    if (!enabled() || jobUid == null) {
+      return Optional.empty();
+    }
+    var known = registry.get(jobName, jobUid);
+    if (known.isPresent()) {
+      return known;
+    }
+    if (isPending(jobName, jobUid)) {
+      return Optional.empty();
+    }
+    try {
+      return Optional.of(ensure(jobName, jobUid));
+    } catch (IllegalStateException | KubernetesClientException e) {
+      failed(jobName, jobUid, null, e);
+      return Optional.empty();
+    }
+  }
+
+  public Optional<JobTokenRegistry.Entry> current(Job job) {
+    return current(job.getMetadata().getName(), job.getMetadata().getUid());
+  }
+
+  /*
    * The stamp that the PE pods and the consistent region operator of the job must have: its
-   * token's, or the instance's with job tokens off. UNKNOWN_STAMP if the job's token cannot be had
-   * (it is reported and tried again: failed).
+   * token's, or the instance's with job tokens off; UNKNOWN_STAMP if the job's token cannot be had
+   * yet.
    */
   public String stamp(String jobName, String jobUid) {
     if (!enabled()) {
       return INSTANCE_STAMP;
     }
-    if (isPending(jobName, jobUid)) {
-      return UNKNOWN_STAMP;
-    }
-    try {
-      return ensure(jobName, jobUid).getStamp();
-    } catch (IllegalStateException | KubernetesClientException e) {
-      Job job = null;
-      try {
-        job = client.resources(Job.class, JobList.class).inNamespace(ns).withName(jobName).get();
-      } catch (KubernetesClientException ignored) {
-        /* Reported without the job below. */
-      }
-      if (job != null && jobUid.equals(job.getMetadata().getUid())) {
-        failed(job, e);
-      } else {
-        LOGGER.error("Job {}: no token for the REST APIs: {}", jobName, reasonOf(e));
-      }
-      return UNKNOWN_STAMP;
-    }
+    return current(jobName, jobUid).map(JobTokenRegistry.Entry::getStamp).orElse(UNKNOWN_STAMP);
   }
 
   public String stamp(Job job) {
@@ -618,15 +775,13 @@ public class JobTokens {
   }
 
   /*
-   * The token of a PE container (STREAMS_API_TOKEN): a reference to the job's secret, or with job
-   * tokens off, or while the job's token cannot be had (instance true), to the instance's. Empty
-   * without the instance's secret (tests).
+   * The token of a PE container (STREAMS_API_TOKEN): with job tokens, a reference to the job's
+   * secret, and nothing without one (the PE is refused: fail closed; the pod state machine holds
+   * the PE until the job has its token); without job tokens, a reference to the instance's.
    */
-  public static Optional<EnvVar> peEnv(
-      CommonEnvironment env, String jobName, String jobUid, boolean instance) {
-    if (env.jobApiTokens() && !instance) {
-      return Optional.of(
-          SecretEnvVars.of(ApiToken.ENV, secretName(jobName, uidOf(jobUid)), ApiToken.SECRET_KEY));
+  public static Optional<EnvVar> peEnv(CommonEnvironment env, Optional<String> jobSecret) {
+    if (env.jobApiTokens()) {
+      return jobSecret.map(s -> SecretEnvVars.of(ApiToken.ENV, s, ApiToken.SECRET_KEY));
     }
     return env.getApiSecret().map(s -> SecretEnvVars.of(ApiToken.ENV, s, ApiToken.SECRET_KEY));
   }
@@ -635,14 +790,11 @@ public class JobTokens {
    * The token of the job in its consistent region operator (STREAMS_JOB_API_TOKEN), with job
    * tokens on and the job's token at hand: a reference to the job's secret.
    */
-  public static Optional<EnvVar> operatorEnv(
-      CommonEnvironment env, String jobName, String jobUid, boolean instance) {
-    if (!env.jobApiTokens() || instance) {
+  public static Optional<EnvVar> operatorEnv(CommonEnvironment env, Optional<String> jobSecret) {
+    if (!env.jobApiTokens()) {
       return Optional.empty();
     }
-    return Optional.of(
-        SecretEnvVars.of(
-            ApiToken.JOB_ENV, secretName(jobName, uidOf(jobUid)), ApiToken.SECRET_KEY));
+    return jobSecret.map(s -> SecretEnvVars.of(ApiToken.JOB_ENV, s, ApiToken.SECRET_KEY));
   }
 
   /*

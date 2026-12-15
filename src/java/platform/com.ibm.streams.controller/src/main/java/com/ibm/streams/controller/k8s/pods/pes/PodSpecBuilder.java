@@ -114,8 +114,8 @@ public class PodSpecBuilder {
   private final CommonEnvironment env;
   private final String jobName;
   private final String jobUid;
-  /* The instance's token instead of the job's: the job's cannot be had yet (JobTokens). */
-  private boolean instanceApiToken;
+  /* The secret of the job's token for the REST APIs (JobTokens), with job tokens on. */
+  private Optional<String> apiTokenSecret = Optional.empty();
   private final VolumeMountBinder peConfigVolume;
   private final VolumeMountBinder jobConfigVolume;
   private final String redisConfig;
@@ -307,11 +307,12 @@ public class PodSpecBuilder {
    * refuses jobs that name one; a job of an earlier controller gets no such volume, and an error.
    */
   /*
-   * Give the PE the instance's token instead of its job's, which cannot be had yet (JobTokens): as
-   * the PEs of the job that run have it, until the job has its token and they are launched again.
+   * The secret of the job's token (JobTokens): with job tokens on, the PE gets its token from it,
+   * and none without it (never the instance's: the pod state machine holds a PE whose job has no
+   * token yet).
    */
-  public PodSpecBuilder useInstanceApiToken() {
-    this.instanceApiToken = true;
+  public PodSpecBuilder withApiTokenSecret(Optional<String> secret) {
+    this.apiTokenSecret = secret;
     return this;
   }
 
@@ -438,7 +439,7 @@ public class PodSpecBuilder {
      * reaches its own job only, or with job tokens off the instance's. A reference to the secret,
      * never the value. The bootstrap keeps it, so the application can read it too.
      */
-    JobTokens.peEnv(env, jobName, jobUid, instanceApiToken).ifPresent(result::add);
+    JobTokens.peEnv(env, apiTokenSecret).ifPresent(result::add);
     /*
      * The heap allocator of the PE, when the chart names one (processingElements.allocator); the
      * bootstrap preloads it (streams-allocator). Without, the image's default.

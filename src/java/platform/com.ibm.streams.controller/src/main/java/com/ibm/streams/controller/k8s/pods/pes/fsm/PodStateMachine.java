@@ -49,6 +49,7 @@ import java.io.InterruptedIOException;
 import java.text.MessageFormat;
 import java.util.Map;
 import java.util.Objects;
+import java.util.Optional;
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.LinkedBlockingQueue;
@@ -372,6 +373,21 @@ public class PodStateMachine implements Runnable, IEventConsumerDelegate<HasMeta
   }
 
   /*
+   * Create the pods that the PEs of the job wait for: those held while the job had no token
+   * (JobTokens calls it once the job has one).
+   */
+  public void retryPods(String jobName) {
+    enqueue(
+        (Runnable)
+            () -> {
+              var job = jobStore.getJobWithName(jobName);
+              if (job.isPresent() && states.containsKey(jobName)) {
+                process(jobName, getGenerationId(job.get()));
+              }
+            });
+  }
+
+  /*
    * Learn a job that the controller found when it started, from the stores, which hold the first
    * list of every resource, and create the pods that its PEs miss: those whose pod was not created
    * yet when the previous controller stopped. A PE whose pod exists keeps it. A PE that was never
@@ -571,13 +587,25 @@ public class PodStateMachine implements Runnable, IEventConsumerDelegate<HasMeta
         /*
          * Build the pod.
          */
-        var builder = new PodSpecBuilder(client, job.get(), pe.get(), cm.get(), hp, env);
-        var stamp = jobTokens.stamp(job.get());
-        if (JobTokens.UNKNOWN_STAMP.equals(stamp)) {
-          /* The job's token cannot be had yet: the instance's, as its running PEs have. */
-          builder.useInstanceApiToken();
-          stamp = JobTokens.INSTANCE_STAMP;
+        /*
+         * The job's token: a PE of a job whose token cannot be had yet waits for its pod (never
+         * the instance's token instead: fail closed); JobTokens reports it, tries again, and has
+         * the pods created once it can (retryPods).
+         */
+        Optional<String> tokenSecret = Optional.empty();
+        var stamp = JobTokens.INSTANCE_STAMP;
+        if (jobTokens.enabled()) {
+          var token = jobTokens.current(job.get());
+          if (token.isEmpty()) {
+            LOGGER.info("{} - Waits for the token of job {}", header, jobName);
+            break;
+          }
+          tokenSecret = Optional.ofNullable(token.get().getSecretName());
+          stamp = token.get().getStamp();
         }
+        var builder =
+            new PodSpecBuilder(client, job.get(), pe.get(), cm.get(), hp, env)
+                .withApiTokenSecret(tokenSecret);
         var apiTokenStamp = stamp;
         executor.execute(
             EExecutionCommand.ADD_POD,

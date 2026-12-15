@@ -250,7 +250,14 @@ public class JobControllerTest {
   public void peApiToken() {
     var job = JobUtils.makeJob("peApiToken", JobUtils.parallelSab, 2);
     var containers = submitAndGetPeContainers(job, 2);
-    var uid = mock.getJobClient().withName("peApiToken").get().getMetadata().getUid();
+    var secretName =
+        mock.getJobClient()
+            .withName("peApiToken")
+            .get()
+            .getMetadata()
+            .getAnnotations()
+            .get("streams.ibm.com/api-token-secret");
+    assertTrue(secretName, secretName.matches("peapitoken-api-token-[a-z0-9]{10}"));
     containers.forEach(
         c -> {
           var token =
@@ -260,8 +267,7 @@ public class JobControllerTest {
           assertEquals(1, token.size());
           assertNull(token.get(0).getValue());
           var ref = token.get(0).getValueFrom().getSecretKeyRef();
-          assertEquals(
-              "peApiToken".toLowerCase() + "-api-token-" + uid.substring(0, 8), ref.getName());
+          assertEquals(secretName, ref.getName());
           assertFalse(MockEnvironment.API_SECRET.equals(ref.getName()));
           assertEquals("token", ref.getKey());
         });
@@ -346,9 +352,14 @@ public class JobControllerTest {
     var victim = JobUtils.makeJob("victim", JobUtils.parallelSab, 1);
     mock.getJobClient().resource(victim).createOr(NonDeletingOperation::update);
     mock.assertJobSubmitted("victim", DELAY_IN_SEC);
-    var uid = mock.getJobClient().withName("victim").get().getMetadata().getUid();
-    var existing = "victim-api-token-" + uid.substring(0, 8);
-    var missing = "gone-api-token-0123abcd";
+    var existing =
+        mock.getJobClient()
+            .withName("victim")
+            .get()
+            .getMetadata()
+            .getAnnotations()
+            .get("streams.ibm.com/api-token-secret");
+    var missing = "gone-api-token-x";
     var cases =
         Map.<String, java.util.function.Consumer<Job>>of(
             "token-app",

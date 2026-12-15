@@ -221,14 +221,13 @@ public class DeploymentFactory {
         .ifPresent(
             secret ->
                 containerEnv.add(SecretEnvVars.of(ApiToken.ENV, secret, ApiToken.SECRET_KEY)));
-    var tokenStamp = apiTokenStamp(cro);
-    var instanceToken = JobTokens.UNKNOWN_STAMP.equals(tokenStamp);
-    if (instanceToken) {
-      /* The job's token cannot be had yet: the instance's only, as its PEs then have. */
-      tokenStamp = JobTokens.INSTANCE_STAMP;
-    }
-    JobTokens.operatorEnv(env, jobNameOf(cro), cro.getSpec().getJobId(), instanceToken)
-        .ifPresent(containerEnv::add);
+    /*
+     * The job's token, if it can be had: the operator, platform code, runs with the instance's
+     * only until then, and is replaced once the job has it (stamp "instance" meanwhile).
+     */
+    var token = jobTokens.current(jobNameOf(cro), cro.getSpec().getJobId());
+    var tokenStamp = token.map(t -> t.getStamp()).orElse(JobTokens.INSTANCE_STAMP);
+    JobTokens.operatorEnv(env, token.map(t -> t.getSecretName())).ifPresent(containerEnv::add);
     /*
      * TLS: the operator serves its API with HTTPS, with the certificate and key of the operators'
      * TLS secret (the PEs dial streams-<job>-consistentregion-api.<namespace>.svc, which its
