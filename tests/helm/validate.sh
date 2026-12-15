@@ -39,8 +39,8 @@ mkdir -p "$OUT/rendered" "$OUT/schemas" "$CACHE_DIR"
 
 # Value sets: the defaults, every optional part turned on, existing secrets
 # and service accounts, an existing TLS secret shared with the consistent
-# region operators, TLS from cert-manager, TLS turned off, and job tokens
-# turned off.
+# region operators, TLS from cert-manager, TLS turned off, job tokens
+# turned off, and data-plane TLS turned on.
 declare -A VALUE_SETS=(
   [default]=""
   [all]="--set metrics.serviceMonitor.enabled=true
@@ -76,6 +76,9 @@ declare -A VALUE_SETS=(
                  --set tls.clusterDomain=k8s.example.com"
   [notls]="--set tls.enabled=false"
   [nojobtokens]="--set api.auth.jobTokens=false"
+  [dataplane]="--set tls.dataPlane.enabled=true
+               --set tls.dataPlane.certDuration=48h
+               --set tls.dataPlane.renewBefore=16h"
 )
 
 echo "== helm lint"
@@ -207,9 +210,27 @@ for path in sys.argv[1:]:
             for rule in roles["osstreams"]["rules"]
             if "secrets" in rule["resources"]
         ]
-        wanted = [["get"]] if jobs == "false" else [["create", "get"]]
+        dataplane = "dataplane" in path
+        if dataplane:
+            wanted = [["create", "get", "update"]]
+        else:
+            wanted = [["get"]] if jobs == "false" else [["create", "get"]]
         assert verbs == wanted, path + ": secrets " + str(verbs)
-    print("  %s: secrets %s, %s; job tokens %s" % (path.rsplit("/", 1)[-1], password, token, jobs))
+    # Data-plane TLS: off unless turned on; the CA's secret is the
+    # controller's (the chart renders none), and no job may name it.
+    dataplane = "true" if "dataplane" in path else "false"
+    assert env["STREAMS_DATA_TLS"]["value"] == dataplane, path + ": STREAMS_DATA_TLS"
+    assert env["STREAMS_DATA_TLS_CA_SECRET"]["value"] == "osstreams-data-plane-ca", path
+    assert "osstreams-data-plane-ca" not in secrets, path + ": the chart renders the data-plane CA"
+    if dataplane == "true":
+        assert env["STREAMS_DATA_TLS_CERT_DURATION"]["value"] == "48h", path
+        assert env["STREAMS_DATA_TLS_RENEW_BEFORE"]["value"] == "16h", path
+    else:
+        assert "STREAMS_DATA_TLS_CERT_DURATION" not in env, path
+    print(
+        "  %s: secrets %s, %s; job tokens %s; data-plane TLS %s"
+        % (path.rsplit("/", 1)[-1], password, token, jobs, dataplane)
+    )
 PY
 
 # TLS: the secrets of the certificates (the chart's: the controller's and

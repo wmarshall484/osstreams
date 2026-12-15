@@ -132,6 +132,13 @@ the controller's (shared).
 {{- end -}}
 
 {{/*
+The data-plane CA's Secret: the controller makes it (no pod mounts it).
+*/}}
+{{- define "osstreams.dataPlaneCASecretName" -}}
+{{- printf "%s-data-plane-ca" (include "osstreams.fullname" .) -}}
+{{- end -}}
+
+{{/*
 The DNS names of the controller's certificate (the chart's or
 cert-manager's), one per line: what the PEs and the controller dial
 (streams-api.<namespace>), and the other names of the service.
