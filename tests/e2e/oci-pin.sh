@@ -98,10 +98,14 @@ push_to_tag() {
     "localhost:$AUTH_REGISTRY_PORT/e2e/parallel:1.0" <<< "$REGISTRY_PASSWORD"
 }
 
-# The lines of the registry's log about manifests of the repository: they
-# count the manifest requests it served so far.
+# The manifest requests of the repository that the registry served so far:
+# the lines of its access log ("GET /v2/... HTTP/1.1"), written as each
+# request completes. Its debug log also names the path in trace spans, but
+# exports them in batches seconds later: counting those would charge a
+# request made before a check to the step after it.
 manifest_requests() {
-  docker logs "$AUTH_REGISTRY" 2>&1 | grep -c '/v2/e2e/parallel/manifests/' || true
+  docker logs "$AUTH_REGISTRY" 2>&1 \
+    | grep -cE '"(GET|HEAD) /v2/e2e/parallel/manifests/[^" ]* HTTP/' || true
 }
 
 # apply_job NAME: a job of the bundle by tag, with the secret, pull policy Always.
@@ -258,10 +262,15 @@ main_pin() {
   manifest_b=$(push_to_tag "$SAB_B")
   echo "Manifest of B: $manifest_b"
   [ "$manifest_b" != "$manifest_a" ] || fail "the tag did not move"
+  requests=$(manifest_requests)
   apply_job "$JOB-b"
   wait_for "job $JOB-b to be submitted" "$TIMEOUT" job_generation_submitted "$JOB-b" 0
   wait_for "job $JOB-b to be pinned to B" "$TIMEOUT" second_job_pinned
   check_pinned "$JOB-b" "$manifest_b" "$SAB_B"
+  # The count sees the tag resolved for the second job: the checks below,
+  # that it does not grow, could not fail if it counted nothing.
+  [ "$(manifest_requests)" -gt "$requests" ] \
+    || fail "the registry's access log shows no manifest request for job $JOB-b"
   # What PEs that restarted read before: B.
   [ "$(repository HSTRLEN apps "$SAB_NAME")" = "$(stat -c %s "$SAB_B")" ] \
     || fail "the repository does not hold bundle B under $SAB_NAME"
