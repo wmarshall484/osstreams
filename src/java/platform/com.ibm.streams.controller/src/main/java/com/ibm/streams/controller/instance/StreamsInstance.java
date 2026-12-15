@@ -386,7 +386,7 @@ public class StreamsInstance implements IStreamsInstance {
         new ServiceController(client, serviceStore, serviceFactory, jobStore, ns);
     /*
      * A job whose token could not be had at first (JobTokens) has it now: its operator, then its
-     * PEs, get it (they had the instance's meanwhile).
+     * PEs, get it (they had the instance's meanwhile), and the PEs that waited get their pods.
      */
     this.jobTokens.setOnToken((name, uid) -> tokenIssued(client, ns, name, uid));
     /*
@@ -425,6 +425,12 @@ public class StreamsInstance implements IStreamsInstance {
     this.serviceController.addListener(serviceCoordinator);
   }
 
+  /*
+   * A job that waited for its token has it: replace its consistent region operator's deployment,
+   * then launch its other PEs again with it, and in any case create the pods of its PEs that waited
+   * (even if a step before failed: they would wait until a restart). Throws if a step failed:
+   * JobTokens calls it again later; what is done is not done again (each step compares stamps).
+   */
   private void tokenIssued(KubernetesClient client, String ns, String name, String uid) {
     try {
       var cro =
@@ -445,8 +451,6 @@ public class StreamsInstance implements IStreamsInstance {
           deploymentFactory.replaceDeployment(cro);
         }
       }
-      /* The pods that waited for the token. */
-      podStateMachine.retryPods(name);
       var job = jobStore.getJobWithName(name).filter(j -> uid.equals(j.getMetadata().getUid()));
       /* A job being submitted: once it is (JobController). */
       if (job.isPresent()
@@ -454,8 +458,9 @@ public class StreamsInstance implements IStreamsInstance {
               != com.ibm.streams.controller.crds.jobs.EJobSubmissionStatus.Submitting) {
         jobRecovery.relaunchPesOfOtherSettings(job.get());
       }
-    } catch (RuntimeException e) {
-      LOGGER.error("Job {}: cannot launch its PEs again with its token", name, e);
+    } finally {
+      /* The pods that waited for the token. */
+      podStateMachine.retryPods(name);
     }
   }
 
@@ -520,6 +525,14 @@ public class StreamsInstance implements IStreamsInstance {
     podController.start();
     parallelRegionController.start();
     serviceController.start();
+  }
+
+  /*
+   * The REST API serves (Main): issue in the background the tokens of the running jobs found
+   * without one at start (JobTokens), which no secret creation kept from serving.
+   */
+  public void serving() {
+    jobTokens.issueMissing();
   }
 
   public void close() throws IOException {

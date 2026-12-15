@@ -163,6 +163,20 @@ public class MockEnvironment extends CommonEnvironment {
     return jobApiTokens;
   }
 
+  /* More secrets of the installation (as STREAMS_PROTECTED_SECRETS): none unless set. */
+  private volatile java.util.Set<String> protectedSecrets = java.util.Set.of();
+
+  public void setProtectedSecrets(java.util.Set<String> names) {
+    this.protectedSecrets = names;
+  }
+
+  @Override
+  public java.util.Set<String> getProtectedSecrets() {
+    var names = new java.util.TreeSet<String>(super.getProtectedSecrets());
+    names.addAll(protectedSecrets);
+    return names;
+  }
+
   /* STREAMS_TLS_SECRET: none (TLS off) unless set. */
   private volatile String tlsSecret;
 

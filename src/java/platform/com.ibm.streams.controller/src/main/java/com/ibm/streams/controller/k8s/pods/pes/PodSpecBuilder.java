@@ -116,6 +116,8 @@ public class PodSpecBuilder {
   private final String jobUid;
   /* The secret of the job's token for the REST APIs (JobTokens), with job tokens on. */
   private Optional<String> apiTokenSecret = Optional.empty();
+  /* Why a secret that the job names is not mounted (ProtectedSecrets): the pod is not created. */
+  private final List<String> refusals = new ArrayList<>();
   private final VolumeMountBinder peConfigVolume;
   private final VolumeMountBinder jobConfigVolume;
   private final String redisConfig;
@@ -304,8 +306,13 @@ public class PodSpecBuilder {
 
   /*
    * A secret of the installation (ProtectedSecrets) is never mounted into a PE: the submission
-   * refuses jobs that name one; a job of an earlier controller gets no such volume, and an error.
+   * refuses jobs that name one; for a job accepted earlier, the spec gets no such volume, and
+   * getRefusals() says why (the pod state machine then creates no pod, and says so on the job).
    */
+  public List<String> getRefusals() {
+    return List.copyOf(refusals);
+  }
+
   /*
    * The secret of the job's token (JobTokens): with job tokens on, the PE gets its token from it,
    * and none without it (never the instance's: the pod state machine holds a PE whose job has no
@@ -319,12 +326,8 @@ public class PodSpecBuilder {
   private boolean allowed(String field, String secret) {
     var why = env.secretRefusal(peMeta.getNamespace(), secret);
     if (why.isPresent()) {
-      logger.error(
-          "PE {}: {} names the secret {}, which is not mounted: {}",
-          peMeta.getName(),
-          field,
-          secret,
-          why.get());
+      refusals.add(
+          field + " names the secret " + secret + ", which a job may not use: " + why.get());
       return false;
     }
     return true;

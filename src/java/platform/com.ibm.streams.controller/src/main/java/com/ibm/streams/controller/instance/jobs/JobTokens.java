@@ -63,7 +63,7 @@ import org.slf4j.LoggerFactory;
  * annotation TOKEN_SECRET_ANNOTATION, where a controller that starts finds it again (it may get
  * secrets by name, not list them). The secret has the type SECRET_TYPE, the labels app=streams,
  * svc=api-token, the job's name and UID, and the chart's part-of label; no job may name a secret of
- * that form (ProtectedSecrets). Its PE pods get the token in STREAMS_API_TOKEN and its consistent
+ * that type or with a name of that form, <name>-api-token-<10 letters and digits> (ProtectedSecrets). Its PE pods get the token in STREAMS_API_TOKEN and its consistent
  * region operator in STREAMS_JOB_API_TOKEN, by secretKeyRef: no pod spec, resource, event or log has
  * the token. The controller keeps its SHA-256 digest only (JobTokenRegistry), and accepts it for the
  * job's own resources (JobScope).
@@ -73,9 +73,11 @@ import org.slf4j.LoggerFactory;
  * job's UID), so a job annotated with the secret of another job (its owner), or the instance's (its
  * type), gets nothing from it: it gets a token of its own instead, and the annotation is replaced.
  *
- * A controller that starts reads the token of every job with an ID before it serves its API, and
- * issues one to a running job that has none (submitted without job tokens, its secret deleted, or
- * an annotation that names no secret of its own). The PE pods and operator deployments are stamped
+ * A controller that starts reads the token of every job with an ID before it serves its API (it
+ * creates no secret then: a slow API server or admission webhook never keeps it from serving), and
+ * once it serves (issueMissing) issues one in the background to each running job that has none
+ * (submitted without job tokens, its secret deleted, or an annotation that names no secret of its
+ * own); meanwhile the job is as one whose token cannot be had yet (below), without the event. The PE pods and operator deployments are stamped
  * (STAMP_ANNOTATION) with the token they get: "job:<UID of the secret>/<fingerprint of the token>"
  * (a domain-separated SHA-256 of it, cut to 16 hex digits: it changes with the value, not with a
  * write that keeps it), or "instance" for the instance's. At start the controller launches again the
@@ -89,7 +91,9 @@ import org.slf4j.LoggerFactory;
  * at least every RETRY_MAX). Meanwhile the PEs it runs keep the token they have, its new PEs wait for
  * their pod (PodStateMachine holds them), and its consistent region operator, platform code, runs
  * with the instance's token only. Once the job has its token, the listener replaces the operator,
- * creates the pods that waited and launches the other PEs again with it.
+ * launches the other PEs again with it, and in any case creates the pods that waited; if a step
+ * fails (the API server), the listener is called again in the same way until it succeeds or the job
+ * is gone (each step compares stamps: what is done is not done again).
  *
  * Job tokens are on unless STREAMS_API_JOB_TOKENS is "false" (the chart's api.auth.jobTokens): the
  * PEs then get the instance's token, as before, and the controller issues no token. It still reads
@@ -123,13 +127,17 @@ public class JobTokens {
   private static final int MAX_NAME_LENGTH = 253;
   private static final int TOKEN_BYTES = 32;
   private static final int NAME_ATTEMPTS = 3;
-  /* The names no job may give a secret: those of the jobs' tokens, and any like them. */
+  /*
+   * The names no job may give a secret: those of the form of the jobs' tokens, whether they exist
+   * or not (<name>-api-token-<10 letters and digits>); not other names with "-api-token-" in them
+   * (github-api-token-ro), which the controller never gives.
+   */
   private static final java.util.regex.Pattern TOKEN_SECRET_NAME =
-      java.util.regex.Pattern.compile(".*" + NAME_INFIX + ".*");
+      java.util.regex.Pattern.compile(".+" + NAME_INFIX + "[a-z0-9]{" + SUFFIX_LENGTH + "}");
   /* The names the controller gives the secrets of the tokens. */
   private static final java.util.regex.Pattern OWN_SECRET_NAME =
       java.util.regex.Pattern.compile(
-          "[a-z0-9.-]*" + NAME_INFIX + "[a-z0-9]{" + SUFFIX_LENGTH + "}");
+          "[a-z0-9][a-z0-9.-]*" + NAME_INFIX + "[a-z0-9]{" + SUFFIX_LENGTH + "}");
   private static final String STAMP_DOMAIN = "streams-api-token-stamp\0";
   /*
    * How long the token of a deleted job stays known: its PEs stop meanwhile (SIGTERM, the pod's
@@ -162,13 +170,23 @@ public class JobTokens {
   private final JobTokenRegistry registry;
   private final SecureRandom random;
   private final ScheduledExecutorService executor;
-  /* Job name -> a job whose token cannot be had yet; guarded by this. */
+  /*
+   * Guards pending and followUps, never held while waiting for the API server, nor while taking
+   * this (the order is this, then pendingLock): whether a job waits for its token is answered at
+   * once, even while a slow API server holds an attempt to issue another job's.
+   */
+  private final Object pendingLock = new Object();
+  /* Job name -> a job whose token cannot be had yet. */
   private final Map<String, Pending> pending;
+  /* Job name -> a job that has its token, whose listener failed: called again. */
+  private final Map<String, Pending> followUps;
+  /* Job name -> the UID of a job found without its token at start, issued once the API serves. */
+  private final Map<String, String> missing;
   private volatile Duration forgetDelay = FORGET_DELAY;
   private volatile Duration retryFirst = RETRY_FIRST;
   /*
-   * What to do when a job that waited gets its token (StreamsInstance: replace its operator, create
-   * the pods that waited, launch its PEs again).
+   * What to do when a job that waited gets its token (StreamsInstance: replace its operator, launch
+   * its PEs again, create the pods that waited). It throws if a step failed: it is called again.
    */
   private volatile BiConsumer<String, String> onToken = (name, uid) -> {};
   private boolean loaded;
@@ -181,6 +199,8 @@ public class JobTokens {
     this.registry = registry;
     this.random = new SecureRandom();
     this.pending = new HashMap<>();
+    this.followUps = new HashMap<>();
+    this.missing = new HashMap<>();
     this.executor =
         Executors.newSingleThreadScheduledExecutor(
             r -> {
@@ -199,7 +219,10 @@ public class JobTokens {
     this.retryFirst = delay;
   }
 
-  /* Called with the name and UID of a job that waited, once it has its token. */
+  /*
+   * Called with the name and UID of a job that waited, once it has its token, and again later if it
+   * throws (a step failed), until it returns or the job is gone.
+   */
   public void setOnToken(BiConsumer<String, String> onToken) {
     this.onToken = onToken;
   }
@@ -238,11 +261,11 @@ public class JobTokens {
   }
 
   /*
-   * Whether a secret's name is like those of the jobs' tokens (ProtectedSecrets): no job may name
-   * such a secret, whether it exists or not.
+   * Whether a secret's name has the form of those of the jobs' tokens (ProtectedSecrets): no job
+   * may name such a secret, whether it exists or not.
    */
   public static boolean isTokenSecretName(String name) {
-    return name != null && TOKEN_SECRET_NAME.matcher(name.trim().toLowerCase()).matches();
+    return name != null && TOKEN_SECRET_NAME.matcher(name.trim()).matches();
   }
 
   /*
@@ -269,11 +292,13 @@ public class JobTokens {
   }
 
   /*
-   * Read the tokens of the jobs that an earlier controller launched (they have an ID), and issue
-   * one to each such job that runs without one: called when the controller starts, before it serves
-   * its API and launches any job. A job being deleted gets none. Throws KubernetesClientException if
-   * the API server cannot list the jobs: the controller waits until it can (StreamsInstance). A job
-   * whose token cannot be had is reported and tried again later: it never keeps the API closed.
+   * Read the tokens of the jobs that an earlier controller launched (they have an ID): called when
+   * the controller starts, before it serves its API and launches any job. It creates no secret: a
+   * running job without a token of its own waits for it as a job whose token cannot be had yet (its
+   * new PEs wait for their pod), and gets it in the background once the API serves (issueMissing).
+   * Throws KubernetesClientException if the API server cannot list the jobs: the controller waits
+   * until it can (StreamsInstance). A job whose token cannot be read is reported and tried again
+   * later: it never keeps the API closed.
    */
   public synchronized void load() {
     if (loaded) {
@@ -281,34 +306,59 @@ public class JobTokens {
     }
     var jobs = client.resources(Job.class, JobList.class).inNamespace(ns).list().getItems();
     int read = 0;
-    int issued = 0;
     int failed = 0;
     for (var job : jobs) {
       if (job.getSpec() == null || job.getSpec().getId() == null) {
         continue;
       }
+      var name = job.getMetadata().getName();
+      var uid = job.getMetadata().getUid();
       var deleted = job.getMetadata().getDeletionTimestamp() != null;
       try {
         if (read(job, deleted).isPresent()) {
           read += 1;
         } else if (enabled() && !deleted) {
-          issue(job);
-          issued += 1;
+          synchronized (pendingLock) {
+            pending.put(name, new Pending(uid, retryFirst));
+            missing.put(name, uid);
+          }
         }
       } catch (IllegalStateException | KubernetesClientException e) {
         if (!deleted) {
-          failed(job.getMetadata().getName(), job.getMetadata().getUid(), job, e);
+          failed(name, uid, job, e);
           failed += 1;
         }
       }
     }
     loaded = true;
     LOGGER.info(
-        "Job tokens {}: {} read from their secrets, {} issued, {} to try again",
+        "Job tokens {}: {} read from their secrets, {} to issue once the API serves, {} to try"
+            + " again",
         enabled() ? "on" : "off (the PEs get the instance's token)",
         read,
-        issued,
+        missing.size(),
         failed);
+  }
+
+  /*
+   * Issue, in the background, the tokens of the running jobs that load() found without one: called
+   * once the REST API serves (Main), so that no secret is created before.
+   */
+  public void issueMissing() {
+    Map<String, String> jobs;
+    synchronized (pendingLock) {
+      jobs = new HashMap<>(missing);
+      missing.clear();
+    }
+    jobs.forEach((name, uid) -> schedule(() -> retry(name, uid), Duration.ZERO));
+  }
+
+  private void schedule(Runnable task, Duration delay) {
+    try {
+      executor.schedule(task, delay.toMillis(), TimeUnit.MILLISECONDS);
+    } catch (java.util.concurrent.RejectedExecutionException ignored) {
+      /* The controller stops. */
+    }
   }
 
   /*
@@ -572,7 +622,7 @@ public class JobTokens {
     var reason = reasonOf(e);
     boolean report;
     Duration delay;
-    synchronized (this) {
+    synchronized (pendingLock) {
       var p = pending.get(name);
       if (p == null || !p.uid.equals(uid)) {
         p = new Pending(uid, retryFirst);
@@ -613,11 +663,7 @@ public class JobTokens {
         LOGGER.warn("Job {}: cannot report it: {}", name, ex.getMessage());
       }
     }
-    try {
-      executor.schedule(() -> retry(name, uid), delay.toMillis(), TimeUnit.MILLISECONDS);
-    } catch (java.util.concurrent.RejectedExecutionException ignored) {
-      /* The controller stops. */
-    }
+    schedule(() -> retry(name, uid), delay);
   }
 
   private static Duration min(Duration a, Duration b) {
@@ -650,6 +696,9 @@ public class JobTokens {
    * of a later job of the same name (the registry keeps both apart anyway).
    */
   private void retry(String name, String uid) {
+    if (!isPending(name, uid)) {
+      return;
+    }
     Job job;
     try {
       job = client.resources(Job.class, JobList.class).inNamespace(ns).withName(name).get();
@@ -658,15 +707,14 @@ public class JobTokens {
       return;
     }
     synchronized (this) {
-      var p = pending.get(name);
-      if (p == null || !p.uid.equals(uid)) {
+      if (!isPending(name, uid)) {
         return;
       }
       if (job == null
           || !uid.equals(job.getMetadata().getUid())
           || job.getMetadata().getDeletionTimestamp() != null
           || !enabled()) {
-        pending.remove(name);
+        removePending(name, uid);
         return;
       }
       try {
@@ -675,7 +723,7 @@ public class JobTokens {
         failed(name, uid, job, e);
         return;
       }
-      pending.remove(name);
+      removePending(name, uid);
     }
     LOGGER.info("Job {}: it has its token for the REST APIs now", name);
     try {
@@ -691,13 +739,123 @@ public class JobTokens {
     } catch (RuntimeException ex) {
       LOGGER.warn("Job {}: cannot report it: {}", name, ex.getMessage());
     }
-    onToken.accept(name, uid);
+    deliver(name, uid, job);
+  }
+
+  /*
+   * Call the listener for the job that has its token now. If it fails (the API server failed or
+   * refused a step: the operator's deployment, a PE launched again), call it again later, after
+   * RETRY_FIRST, then twice as late, at least every RETRY_MAX, until it succeeds or the job is gone
+   * or another; reported on the job (ApiTokenFailed) after REPORT_AFTER attempts.
+   */
+  private void deliver(String name, String uid, Job job) {
+    try {
+      onToken.accept(name, uid);
+    } catch (RuntimeException e) {
+      followUpLater(name, uid, job, e);
+      return;
+    }
+    synchronized (pendingLock) {
+      var f = followUps.get(name);
+      if (f != null && f.uid.equals(uid)) {
+        followUps.remove(name);
+      }
+    }
+  }
+
+  /*
+   * The listener failed for the job (or the job could not be read to call it again): call it again
+   * later, and report it after REPORT_AFTER attempts.
+   */
+  private void followUpLater(String name, String uid, Job job, RuntimeException e) {
+    var reason = reasonOf(e);
+    boolean report;
+    Duration delay;
+    synchronized (pendingLock) {
+      var f = followUps.get(name);
+      if (f == null || !f.uid.equals(uid)) {
+        f = new Pending(uid, retryFirst);
+        followUps.put(name, f);
+      }
+      f.attempts += 1;
+      report = f.attempts >= REPORT_AFTER && !reason.equals(f.reported);
+      if (report) {
+        f.reported = reason;
+      }
+      delay = f.delay;
+      f.delay = min(f.delay.multipliedBy(2), RETRY_MAX);
+    }
+    var message =
+        "The job has its token for the REST APIs, but its consistent region operator or its PEs"
+            + " cannot all get it yet: "
+            + reason
+            + "; trying again in "
+            + delay.toSeconds()
+            + " s.";
+    LOGGER.warn("Job {}: {}", name, message);
+    if (report) {
+      try {
+        EventUtils.sendEvent(
+            client,
+            COMPONENT_NAME,
+            ns,
+            job,
+            ICustomResourceEvents.JOB_API_TOKEN_FAILURE,
+            "Warning",
+            message);
+      } catch (RuntimeException ex) {
+        LOGGER.warn("Job {}: cannot report it: {}", name, ex.getMessage());
+      }
+    }
+    schedule(() -> followUp(name, uid, job), delay);
+  }
+
+  /* Call the listener again for the job, if it still runs and has its token. */
+  private void followUp(String name, String uid, Job known) {
+    synchronized (pendingLock) {
+      var f = followUps.get(name);
+      if (f == null || !f.uid.equals(uid)) {
+        return;
+      }
+    }
+    Job job;
+    try {
+      job = client.resources(Job.class, JobList.class).inNamespace(ns).withName(name).get();
+    } catch (KubernetesClientException e) {
+      followUpLater(name, uid, known, e);
+      return;
+    }
+    if (job == null
+        || !uid.equals(job.getMetadata().getUid())
+        || job.getMetadata().getDeletionTimestamp() != null
+        || !enabled()
+        || registry.get(name, uid).isEmpty()) {
+      synchronized (pendingLock) {
+        var f = followUps.get(name);
+        if (f != null && f.uid.equals(uid)) {
+          followUps.remove(name);
+        }
+      }
+      return;
+    }
+    deliver(name, uid, job);
   }
 
   /* Whether the token of the job could not be had yet (it is tried again). */
-  public synchronized boolean isPending(String jobName, String jobUid) {
-    var p = pending.get(jobName);
-    return p != null && p.uid.equals(jobUid);
+  public boolean isPending(String jobName, String jobUid) {
+    synchronized (pendingLock) {
+      var p = pending.get(jobName);
+      return p != null && p.uid.equals(jobUid);
+    }
+  }
+
+  private void removePending(String jobName, String jobUid) {
+    synchronized (pendingLock) {
+      var p = pending.get(jobName);
+      if (p != null && p.uid.equals(jobUid)) {
+        pending.remove(jobName);
+      }
+    }
   }
 
   /*
@@ -707,10 +865,14 @@ public class JobTokens {
   public void forget(Job job) {
     var name = job.getMetadata().getName();
     var uid = job.getMetadata().getUid();
-    synchronized (this) {
-      var p = pending.get(name);
-      if (p != null && p.uid.equals(uid)) {
-        pending.remove(name);
+    removePending(name, uid);
+    synchronized (pendingLock) {
+      var f = followUps.get(name);
+      if (f != null && f.uid.equals(uid)) {
+        followUps.remove(name);
+      }
+      if (uid.equals(missing.get(name))) {
+        missing.remove(name);
       }
     }
     try {

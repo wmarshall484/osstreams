@@ -17,6 +17,7 @@
 package com.ibm.streams.controller.instance;
 
 import static com.ibm.streams.controller.crds.ICustomResourceCommons.STREAMS_JOB_LABEL_KEY;
+import static com.ibm.streams.controller.crds.ICustomResourceCommons.STREAMS_PE_LABEL_KEY;
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertNotNull;
 import static org.junit.Assert.assertNull;
@@ -404,5 +405,111 @@ public class ConsistentRegionsTest {
     } finally {
       mock.setJobApiTokens(true);
     }
+  }
+
+  /*
+   * A job whose token is issued late (the API server refused its secret after an upgrade to job
+   * tokens), when its operator's deployment cannot be replaced at once (refused once here): the PE
+   * that waited for its pod meanwhile gets it all the same, with the job's token, and the operator
+   * is replaced when JobTokens calls the listener again.
+   */
+  @Test
+  public void waitingPesGetPodsWhenTheOperatorCannotBeReplaced() {
+    var jobName = "crwait";
+    var name = jobName + "-consistent-region-operator";
+    mock.setJobApiTokens(false);
+    try {
+      mock.getJobClient().resource(consistentJob(jobName)).createOr(NonDeletingOperation::update);
+      mock.assertJobSubmitted(jobName, 600);
+      assertEquals("instance", apiTokenStamp(mock.getDeployment(name)));
+    } finally {
+      mock.setJobApiTokens(true);
+    }
+    var secretsRefused = new java.util.concurrent.atomic.AtomicBoolean(true);
+    var deploymentWrites = new java.util.concurrent.atomic.AtomicInteger();
+    mock.setApiRefusal(
+        (method, path) -> {
+          if (secretsRefused.get() && "POST".equals(method) && path.contains("/secrets")) {
+            return 400;
+          }
+          if (!secretsRefused.get()
+              && !"GET".equals(method)
+              && path.contains("/deployments/" + name)
+              && deploymentWrites.getAndIncrement() == 0) {
+            return 403;
+          }
+          return null;
+        });
+    try {
+      mock.restartController();
+      /* The listener is called again after 1 s. */
+      mock.getInstance().getJobTokens().setRetryDelay(java.time.Duration.ofSeconds(1));
+      Probe.watchUntil(
+          "ApiTokenFailed",
+          60,
+          () ->
+              mock.getEventClient().list().getItems().stream()
+                  .anyMatch(
+                      e ->
+                          jobName.equals(e.getInvolvedObject().getName())
+                              && "ApiTokenFailed".equals(e.getReason())),
+          true);
+      /* A PE fails: it is launched again, and its pod waits for the job's token. */
+      var pod = pods(jobName).get(0);
+      var peName = jobName + "-" + pod.getMetadata().getLabels().get(STREAMS_PE_LABEL_KEY);
+      var launch = mock.getPeClient().withName(peName).get().getSpec().getLaunchCount() + 1;
+      pod.getStatus().setPhase("Failed");
+      mock.getPodClient().resource(pod).updateStatus();
+      mock.assertPeLaunchCount(peName, launch, 60);
+      try {
+        java.util.concurrent.TimeUnit.SECONDS.sleep(5);
+      } catch (InterruptedException e) {
+        Thread.currentThread().interrupt();
+      }
+      assertTrue(launchPod(jobName, peName, launch).isEmpty());
+      assertEquals("instance", apiTokenStamp(mock.getDeployment(name)));
+      /* The secret can be created: the token is issued, the operator refused once. */
+      secretsRefused.set(false);
+      Probe.watchUntil(
+          "The pod that waited", 60, () -> launchPod(jobName, peName, launch).isPresent(), true);
+      var secret =
+          mock.getJobClient()
+              .withName(jobName)
+              .get()
+              .getMetadata()
+              .getAnnotations()
+              .get("streams.ibm.com/api-token-secret");
+      assertEquals(
+          Optional.of(secret),
+          launchPod(jobName, peName, launch).get().getSpec().getContainers().get(0).getEnv()
+              .stream()
+              .filter(e -> e.getName().equals("STREAMS_API_TOKEN"))
+              .map(e -> e.getValueFrom().getSecretKeyRef().getName())
+              .findFirst());
+      Probe.watchUntil(
+          "The operator replaced on the next attempt",
+          60,
+          () -> apiTokenStamp(mock.getDeployment(name)).startsWith("job:"),
+          true);
+      assertTrue(deploymentWrites.get() >= 2);
+      assertEquals(
+          Optional.of(secret), secretRef(mock.getDeployment(name), "STREAMS_JOB_API_TOKEN"));
+    } finally {
+      mock.setApiRefusal(null);
+    }
+  }
+
+  /* The pod of that launch of the PE. */
+  private Optional<Pod> launchPod(String jobName, String peName, int launch) {
+    return pods(jobName).stream()
+        .filter(
+            p ->
+                peName.equals(
+                    jobName + "-" + p.getMetadata().getLabels().get(STREAMS_PE_LABEL_KEY)))
+        .filter(
+            p ->
+                Integer.toString(launch)
+                    .equals(p.getMetadata().getLabels().get("streams.ibm.com/launch-count")))
+        .findFirst();
   }
 }

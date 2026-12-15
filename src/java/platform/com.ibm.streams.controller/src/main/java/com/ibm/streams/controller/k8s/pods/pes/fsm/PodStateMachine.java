@@ -22,6 +22,7 @@ import static com.ibm.streams.controller.crds.ICustomResourceCommons.STREAMS_LAU
 import static com.ibm.streams.controller.crds.ICustomResourceCommons.STREAMS_PE_LABEL_KEY;
 import static com.ibm.streams.controller.crds.ICustomResourceCommons.STREAMS_SVC_LABEL_KEY;
 
+import com.ibm.streams.controller.crds.ICustomResourceEvents;
 import com.ibm.streams.controller.crds.hostpools.HostPool;
 import com.ibm.streams.controller.crds.hostpools.HostPoolStore;
 import com.ibm.streams.controller.crds.jobs.Job;
@@ -39,6 +40,7 @@ import com.ibm.streams.controller.k8s.pods.PodFactory;
 import com.ibm.streams.controller.k8s.pods.PodStore;
 import com.ibm.streams.controller.k8s.pods.pes.PodSpecBuilder;
 import com.ibm.streams.controller.k8s.pods.pes.ProcessingElementRelauncher;
+import com.ibm.streams.controller.k8s.utils.EventUtils;
 import com.ibm.streams.controller.utils.CommonEnvironment;
 import com.ibm.streams.controller.utils.OperationInProgressException;
 import io.fabric8.kubernetes.api.model.ConfigMap;
@@ -151,6 +153,9 @@ public class PodStateMachine implements Runnable, IEventConsumerDelegate<HasMeta
   private final IExecutor executor;
   private final CommonEnvironment env;
   private final JobTokens jobTokens;
+  /* The secret refusals reported on a job (job UID/reason): once each. */
+  private final Set<String> reportedRefusals = ConcurrentHashMap.newKeySet();
+  private static final String COMPONENT_NAME = "streams-pe-controller";
 
   public PodStateMachine(
       KubernetesClient client,
@@ -606,6 +611,34 @@ public class PodStateMachine implements Runnable, IEventConsumerDelegate<HasMeta
         var builder =
             new PodSpecBuilder(client, job.get(), pe.get(), cm.get(), hp, env)
                 .withApiTokenSecret(tokenSecret);
+        /*
+         * A job accepted earlier that names a secret no job may use (ProtectedSecrets): its PE
+         * waits for its pod rather than run without the secret, and the job says why (a Warning
+         * event, once per job and reason).
+         */
+        if (!builder.getRefusals().isEmpty()) {
+          var why = String.join("; ", builder.getRefusals());
+          LOGGER.error("{} - Gets no pod: {}", header, why);
+          if (reportedRefusals.add(job.get().getMetadata().getUid() + "/" + why)) {
+            try {
+              EventUtils.sendEvent(
+                  client,
+                  COMPONENT_NAME,
+                  job.get().getMetadata().getNamespace(),
+                  job.get(),
+                  ICustomResourceEvents.PE_SECRET_REFUSED,
+                  "Warning",
+                  "PE "
+                      + peId
+                      + " gets no pod: "
+                      + why
+                      + ". Submit the job again with another secret.");
+            } catch (RuntimeException e) {
+              LOGGER.warn("{} - Cannot report it: {}", header, e.getMessage());
+            }
+          }
+          break;
+        }
         var apiTokenStamp = stamp;
         executor.execute(
             EExecutionCommand.ADD_POD,

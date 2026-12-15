@@ -249,6 +249,8 @@ public class MockResource extends MockResourceBase {
     } catch (IOException e) {
       fail("Exception on instance start: " + e);
     }
+    /* As Main once the REST API serves (this one has none: tests start their own). */
+    instance.serving();
     /*
      * We sleep for one second because sometimes the JobController creation time ends up being the same.
      * The jobs that exist are resumed once the controllers have their first list.
@@ -330,6 +332,11 @@ public class MockResource extends MockResourceBase {
     if (env != null) {
       env.setTlsSecret(secret);
     }
+  }
+
+  /* Tests: secrets of the installation by name, for the controller that runs. */
+  public void setProtectedSecrets(java.util.Set<String> names) {
+    env.setProtectedSecrets(names);
   }
 
   private volatile String tlsSecret;

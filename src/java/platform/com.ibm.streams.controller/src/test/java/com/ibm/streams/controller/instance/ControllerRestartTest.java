@@ -1019,4 +1019,84 @@ public class ControllerRestartTest {
     assertTrue(tokenStamps(jobName).values().stream().allMatch(stampOf(after)::equals));
     assertNoErrorLogged();
   }
+
+  /*
+   * An upgrade to job tokens where the API server is slow to create the job's token secret (an
+   * admission webhook): the controller creates none before it serves, so it starts, and its REST
+   * API answers, while the creation hangs; the PEs keep the instance's token meanwhile. Once the
+   * secret is created, they are launched again with the job's token.
+   */
+  @Test
+  public void slowSecretCreationKeepsNoApiClosed() throws Exception {
+    final String jobName = "slow";
+    mock.setJobApiTokens(false);
+    try {
+      submitLegacy(jobName, 1, 1, 1);
+    } finally {
+      mock.setJobApiTokens(true);
+    }
+    var counts = launchCounts(jobName);
+    var jobId = job(jobName).getSpec().getId();
+    var release = new java.util.concurrent.CountDownLatch(1);
+    var held = new java.util.concurrent.atomic.AtomicInteger();
+    mock.setApiRefusal(
+        (method, path) -> {
+          if ("POST".equals(method) && path.contains("/secrets") && held.getAndIncrement() == 0) {
+            try {
+              release.await(TIMEOUT, TimeUnit.SECONDS);
+            } catch (InterruptedException e) {
+              Thread.currentThread().interrupt();
+            }
+          }
+          return null;
+        });
+    com.sun.net.httpserver.HttpServer server = null;
+    try {
+      mock.restartController();
+      server =
+          org.glassfish.jersey.jdkhttp.JdkHttpServerFactory.createHttpServer(
+              java.net.URI.create("http://127.0.0.1:0/"),
+              new com.ibm.streams.controller.instance.rest.StreamsResourceConfig(
+                  mock.getInstance(),
+                  com.ibm.streams.mock.MockResourceBase.KUBE_NAMESPACE,
+                  com.ibm.streams.controller.instance.rest.TestApiToken.TOKEN));
+      Probe.watchUntil("The creation of the secret hangs", TIMEOUT, () -> held.get() > 0, true);
+      var response =
+          java.net.http.HttpClient.newHttpClient()
+              .send(
+                  java.net.http.HttpRequest.newBuilder(
+                          java.net.URI.create(
+                              "http://127.0.0.1:"
+                                  + server.getAddress().getPort()
+                                  + "/api/state/job/by-id/"
+                                  + jobId
+                                  + "/name"))
+                      .header(
+                          "Authorization",
+                          "Bearer " + com.ibm.streams.controller.instance.rest.TestApiToken.VALUE)
+                      .build(),
+                  java.net.http.HttpResponse.BodyHandlers.ofString());
+      assertEquals(200, response.statusCode());
+      assertTrue(response.body(), response.body().contains(jobName));
+      assertEquals(null, tokenSecret(jobName));
+      assertTrue(tokenStamps(jobName).values().stream().allMatch("instance"::equals));
+    } finally {
+      release.countDown();
+      mock.setApiRefusal(null);
+      if (server != null) {
+        server.stop(0);
+      }
+    }
+    Probe.watchUntil("Secret", TIMEOUT, () -> tokenSecret(jobName) != null, true);
+    var stamp = stampOf(tokenSecret(jobName));
+    Probe.watchUntil(
+        "Relaunched with the job's token",
+        TIMEOUT,
+        () ->
+            tokenStamps(jobName).size() == counts.size()
+                && tokenStamps(jobName).values().stream().allMatch(stamp::equals),
+        true);
+    assertJobRuns(jobName, pes(1, 1, 1));
+    logs.assertNoNullPointerException();
+  }
 }
