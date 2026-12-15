@@ -33,6 +33,8 @@
 #include <sys/eventfd.h>
 #include <time.h>
 
+#include <algorithm>
+
 UTILS_NAMESPACE_USE;
 NAM_NAMESPACE_USE;
 using namespace std;
@@ -41,7 +43,15 @@ DEBUG_NAMESPACE_USE
 #define CTOR_INIT                                                                                  \
     _wait_called(false), _secure(TCPInstance::instance()->isSecure()), _epoll_fd(-1),              \
       _shutdown_fd(-1), _shutdown_other_fd(-1), _shutdown_requested(false), _accept_epoll_fd(-1),  \
-      _handoff_fd(-1), _acceptor_stop(false), _refused_busy(0)
+      _handoff_fd(-1), _acceptor_stop(false),                                                      \
+      _max_pending(sizeFromEnv("STREAMS_TCP_ACCEPT_MAX_PENDING", MAX_PENDING)),                    \
+      _max_pending_per_peer(                                                                       \
+        sizeFromEnv("STREAMS_TCP_ACCEPT_MAX_PENDING_PER_ADDRESS", MAX_PENDING_PER_PEER)),          \
+      _tls_accept_timeout_ns(static_cast<int64_t>(sizeFromEnv(                                     \
+                               "STREAMS_DATA_TLS_ACCEPT_TIMEOUT_USEC", TLS_ACCEPT_TIMEOUT_USEC)) * \
+                             1000),                                                                \
+      _unauthenticated(0), _stat_accepted(0), _stat_handed_over(0), _stat_evicted(0),              \
+      _stat_expired(0), _stat_refused(0), _stat_closed_by_peer(0), _stat_peak(0)
 
 #define PREFETCH_SIZE (32 * 1024)
 
@@ -49,9 +59,25 @@ uint16_t TCPReceiver::PORT_BASE = 10000;
 
 const size_t TCPReceiver::MAX_PENDING;
 const size_t TCPReceiver::MAX_PENDING_PER_PEER;
+const long TCPReceiver::TLS_ACCEPT_TIMEOUT_USEC;
+const int TCPReceiver::MAX_ACCEPTS_PER_WAKEUP;
 const uint32_t TCPReceiver::MAX_HANDSHAKE_SIZE;
 
 namespace {
+
+/* A positive number of the environment, or the default. */
+size_t sizeFromEnv(const char* name, size_t value)
+{
+    const char* env = getenv(name);
+    if (env != NULL && *env != '\0') {
+        char* end = NULL;
+        unsigned long long v = strtoull(env, &end, 10);
+        if (end != NULL && *end == '\0' && v > 0) {
+            return static_cast<size_t>(v);
+        }
+    }
+    return value;
+}
 
 int64_t monotonicNanos()
 {
@@ -88,7 +114,9 @@ struct TCPReceiver::pending_connection_t
     InetSocket* socket = nullptr; // owned until it is handed over
     int fd = -1;
     in_addr_t peer = 0;
+    int64_t accepted = 0; // when (CLOCK_MONOTONIC, ns)
     int64_t deadline = 0;
+    bool counted = true; // not past TLS: counts against the limits
     Step step = TLS;
     uint32_t events = EPOLLIN; // what the acceptor's epoll instance waits for
     unsigned char header[sizeof(socket_header_t)];
@@ -277,6 +305,7 @@ TCPReceiver::internal_port_data_t* TCPReceiver::createAcceptSocket(uint16_t tcp_
     pd->sock->listen();
     // The acceptor accepts every connection there is, then waits
     pd->sock->setflag(O_NONBLOCK);
+    _listeners.insert(pd);
 
     if (!pd->epollRegistered) {
         struct epoll_event evt;
@@ -412,6 +441,19 @@ void TCPReceiver::stopAcceptor()
     _acceptor.join();
 }
 
+TCPReceiver::AcceptStats TCPReceiver::acceptStats() const
+{
+    AcceptStats stats;
+    stats.accepted = _stat_accepted.load(std::memory_order_relaxed);
+    stats.handedOver = _stat_handed_over.load(std::memory_order_relaxed);
+    stats.evicted = _stat_evicted.load(std::memory_order_relaxed);
+    stats.expired = _stat_expired.load(std::memory_order_relaxed);
+    stats.refused = _stat_refused.load(std::memory_order_relaxed);
+    stats.closedByPeer = _stat_closed_by_peer.load(std::memory_order_relaxed);
+    stats.peakPending = _stat_peak.load(std::memory_order_relaxed);
+    return stats;
+}
+
 void TCPReceiver::acceptLoop()
 {
     SPCDBG(L_DEBUG, "The acceptor starts", CORE_TRANS_TCP);
@@ -440,16 +482,19 @@ void TCPReceiver::acceptLoop()
             continue;
         }
         for (int i = 0; i < n && !stop; i++) {
+            // The kinds of tags: the shutdown pipe, a connection being accepted, an accept port;
+            // anything else is an event of a connection closed by an earlier event of the batch
             void* ptr = events[i].data.ptr;
             if (ptr == &_shutdown_fd) {
                 stop = true;
                 break;
             }
             pending_connection_t* pc = static_cast<pending_connection_t*>(ptr);
+            internal_port_data_t* listener = static_cast<internal_port_data_t*>(ptr);
             if (_pending.count(pc) != 0) {
                 advance(pc);
-            } else {
-                acceptAll(static_cast<internal_port_data_t*>(ptr));
+            } else if (_listeners.count(listener) != 0) {
+                acceptAll(listener);
             }
         }
         // The connections whose handshake is late
@@ -467,6 +512,7 @@ void TCPReceiver::acceptLoop()
                      << (pc->step == pending_connection_t::TLS ? "TLS" : "connection")
                      << " handshake is not done in time",
                    CORE_TRANS_TCP);
+            _stat_expired.fetch_add(1, std::memory_order_relaxed);
             dropPending(pc, true);
         }
     }
@@ -477,10 +523,63 @@ void TCPReceiver::acceptLoop()
     SPCDBG(L_DEBUG, "The acceptor stops", CORE_TRANS_TCP);
 }
 
+void TCPReceiver::makeRoom(in_addr_t peer)
+{
+    for (int round = 0; round < 2; round++) {
+        // First the address's share, then all
+        bool ofPeer = round == 0;
+        if (ofPeer) {
+            auto it = _pending_per_peer.find(peer);
+            if (it == _pending_per_peer.end() || it->second < _max_pending_per_peer) {
+                continue;
+            }
+        } else if (_unauthenticated < _max_pending) {
+            continue;
+        }
+        pending_connection_t* oldest = NULL;
+        for (pending_connection_t* pc : _pending) {
+            if (pc->counted && (!ofPeer || pc->peer == peer) &&
+                (oldest == NULL || pc->accepted < oldest->accepted)) {
+                oldest = pc;
+            }
+        }
+        if (oldest == NULL) {
+            continue;
+        }
+        uint64_t evicted = _stat_evicted.fetch_add(1, std::memory_order_relaxed) + 1;
+        if (evicted % 100 == 1) {
+            SPCDBG(L_WARN,
+                   "Input port " << QT(oldest->accept_port->ns_label)
+                                 << " closed a connection from " << addressOf(oldest->peer)
+                                 << " still in its handshake, the oldest, for a new one from "
+                                 << addressOf(peer) << ": " << _unauthenticated
+                                 << " connections in their handshake (" << evicted
+                                 << " closed so far)",
+                   CORE_TRANS_TCP);
+        }
+        dropPending(oldest, true);
+    }
+}
+
+void TCPReceiver::uncount(pending_connection_t* pc)
+{
+    if (!pc->counted) {
+        return;
+    }
+    pc->counted = false;
+    _unauthenticated--;
+    auto it = _pending_per_peer.find(pc->peer);
+    if (it != _pending_per_peer.end() && --it->second == 0) {
+        _pending_per_peer.erase(it);
+    }
+}
+
 void TCPReceiver::acceptAll(internal_port_data_t* accept_port)
 {
     const int listen_fd = **accept_port->sock;
-    for (;;) {
+    // A few at a time: the connections being accepted and their deadlines go on meanwhile (epoll
+    // says the port is ready again)
+    for (int accepts = 0; accepts < MAX_ACCEPTS_PER_WAKEUP; accepts++) {
         struct sockaddr_in addr;
         socklen_t len = sizeof(addr);
         memset(&addr, 0, sizeof(addr));
@@ -504,34 +603,18 @@ void TCPReceiver::acceptAll(internal_port_data_t* accept_port)
             return;
         }
         in_addr_t peer = addr.sin_family == AF_INET ? addr.sin_addr.s_addr : 0;
-        size_t& fromPeer = _pending_per_peer[peer];
-        if (_pending.size() >= MAX_PENDING || fromPeer >= MAX_PENDING_PER_PEER) {
-            ::close(fd);
-            if (fromPeer == 0) {
-                _pending_per_peer.erase(peer);
-            }
-            if (_refused_busy++ % 100 == 0) {
-                SPCDBG(L_WARN,
-                       "Input port " << QT(accept_port->ns_label) << " closed a connection from "
-                                     << addressOf(peer) << ": " << _pending.size()
-                                     << " connections being accepted, " << fromPeer
-                                     << " of that address (" << _refused_busy << " closed so far)",
-                       CORE_TRANS_TCP);
-            }
-            continue;
-        }
+        _stat_accepted.fetch_add(1, std::memory_order_relaxed);
         SPCDBG(L_INFO,
                "New connection accepted on " << QT(accept_port->ns_label) << " from "
                                              << addressOf(peer) << ": " << fd,
                CORE_TRANS_TCP);
+        makeRoom(peer);
         InetSocket* socket = NULL;
         try {
             socket = TCPInstance::instance()->newSocket(true, _secure);
         } catch (DistilleryException const& ex) {
             ::close(fd);
-            if (fromPeer == 0) {
-                _pending_per_peer.erase(peer);
-            }
+            _stat_refused.fetch_add(1, std::memory_order_relaxed);
             SPCDBG(L_ERROR,
                    "Cannot take a connection on input port " << QT(accept_port->ns_label) << ": "
                                                              << ex.getExplanation(),
@@ -543,9 +626,7 @@ void TCPReceiver::acceptAll(internal_port_data_t* accept_port)
             socket->attachNonBlocking(fd);
         } catch (DistilleryException const& ex) {
             delete socket;
-            if (fromPeer == 0) {
-                _pending_per_peer.erase(peer);
-            }
+            _stat_refused.fetch_add(1, std::memory_order_relaxed);
             SPCDBG(L_INFO,
                    "Skipping Connection for input port "
                      << QT(accept_port->ns_label) << ", socket exception : " << ex.getExplanation(),
@@ -557,10 +638,12 @@ void TCPReceiver::acceptAll(internal_port_data_t* accept_port)
         pc->socket = socket;
         pc->fd = fd;
         pc->peer = peer;
-        // The TLS handshake, then the connection handshake, each within its time
-        pc->deadline = monotonicNanos() +
-                       (_secure ? SecureInetSocket::getHandshakeTimeoutUsec() * 1000 : 0) +
-                       static_cast<int64_t>(ConnectionHandshake::getTimeoutUsec(_secure)) * 1000;
+        pc->accepted = monotonicNanos();
+        // The TLS handshake within its time; then the connection handshake within its own
+        pc->deadline =
+          pc->accepted +
+          (_secure ? _tls_accept_timeout_ns
+                   : static_cast<int64_t>(ConnectionHandshake::getTimeoutUsec(false)) * 1000);
         pc->step = _secure ? pending_connection_t::TLS : pending_connection_t::HEADER;
         struct epoll_event evt;
         memset(&evt, 0, sizeof(evt));
@@ -572,13 +655,14 @@ void TCPReceiver::acceptAll(internal_port_data_t* accept_port)
                    CORE_TRANS_TCP);
             delete socket;
             delete pc;
-            if (fromPeer == 0) {
-                _pending_per_peer.erase(peer);
-            }
             continue;
         }
         _pending.insert(pc);
-        fromPeer++;
+        _unauthenticated++;
+        _pending_per_peer[peer]++;
+        if (_unauthenticated > _stat_peak.load(std::memory_order_relaxed)) {
+            _stat_peak.store(_unauthenticated, std::memory_order_relaxed);
+        }
         advance(pc);
     }
 }
@@ -622,9 +706,16 @@ void TCPReceiver::advance(pending_connection_t* pc)
                                "Refusing a TLS connection on input port " << QT(label) << ": "
                                                                           << why,
                                CORE_TRANS_TCP);
+                        _stat_refused.fetch_add(1, std::memory_order_relaxed);
                         dropPending(pc, true);
                         return;
                     }
+                    // Past TLS: a PE of the installation, which no longer counts against the
+                    // limits; its connection handshake within its time
+                    uncount(pc);
+                    pc->deadline =
+                      monotonicNanos() +
+                      static_cast<int64_t>(ConnectionHandshake::getTimeoutUsec(true)) * 1000;
                     pc->step = pending_connection_t::HEADER;
                     pc->got = 0;
                     break;
@@ -646,6 +737,7 @@ void TCPReceiver::advance(pending_connection_t* pc)
                                                            << addressOf(pc->peer)
                                                            << " closed before its handshake",
                                CORE_TRANS_TCP);
+                        _stat_closed_by_peer.fetch_add(1, std::memory_order_relaxed);
                         dropPending(pc, true);
                         return;
                     }
@@ -664,6 +756,7 @@ void TCPReceiver::advance(pending_connection_t* pc)
                                        ? "a connection handshake of " + toString(size) + " bytes"
                                        : std::string("no connection handshake")),
                                CORE_TRANS_TCP);
+                        _stat_refused.fetch_add(1, std::memory_order_relaxed);
                         dropPending(pc, true);
                         return;
                     }
@@ -685,6 +778,7 @@ void TCPReceiver::advance(pending_connection_t* pc)
                                                            << addressOf(pc->peer)
                                                            << " closed in its handshake",
                                CORE_TRANS_TCP);
+                        _stat_closed_by_peer.fetch_add(1, std::memory_order_relaxed);
                         dropPending(pc, true);
                         return;
                     }
@@ -702,6 +796,7 @@ void TCPReceiver::advance(pending_connection_t* pc)
                                    "Refusing a TLS connection on input port " << QT(label) << ": "
                                                                               << why,
                                    CORE_TRANS_TCP);
+                            _stat_refused.fetch_add(1, std::memory_order_relaxed);
                             dropPending(pc, true);
                             return;
                         }
@@ -725,6 +820,7 @@ void TCPReceiver::advance(pending_connection_t* pc)
         SPCDBG(L_ERROR, "Skipping Connection for input port " << QT(label) << ": " << ex.what(),
                CORE_TRANS_TCP);
     }
+    _stat_refused.fetch_add(1, std::memory_order_relaxed);
     dropPending(pc, true);
 }
 
@@ -736,6 +832,7 @@ void TCPReceiver::handOver(pending_connection_t* pc, bool required, const DataSe
     internal_port_data_t* new_pd = newDataPort(pc->accept_port, pc->socket, required, senderId);
     pc->socket = NULL;
     dropPending(pc, false);
+    _stat_handed_over.fetch_add(1, std::memory_order_relaxed);
     {
         std::lock_guard<std::mutex> lock(_handoff_mutex);
         _handoff.push_back(new_pd);
@@ -752,10 +849,7 @@ void TCPReceiver::dropPending(pending_connection_t* pc, bool close)
     if (_pending.erase(pc) == 0) {
         return;
     }
-    auto it = _pending_per_peer.find(pc->peer);
-    if (it != _pending_per_peer.end() && --it->second == 0) {
-        _pending_per_peer.erase(it);
-    }
+    uncount(pc);
     if (close && pc->socket != NULL) {
         epoll_ctl(_accept_epoll_fd, EPOLL_CTL_DEL, pc->fd, NULL);
         pc->socket->close();
@@ -948,102 +1042,113 @@ void TCPReceiver::wait()
         it1++;
     }
 
-    // The acceptor accepts the connections, and hands them over
-    startAcceptor();
+    try {
+        // The acceptor accepts the connections, and hands them over
+        startAcceptor();
 
-    // Wait for all expected connections
-    while (total_recipients) {
-        struct epoll_event evt;
-        memset(&evt, 0, sizeof(evt));
-
-        SPCDBG(L_INFO, "Waiting for " << total_recipients << " recipient(s)", CORE_TRANS_TCP);
-
-        int ret = epoll_wait(_epoll_fd, &evt, 1, -1);
-
-        if (ret == -1) {
-            if (errno == EINTR) {
-                continue;
-            } else {
-                ErrnoString s(errno);
-                THROW(AcceptError, "epoll_wait(" << _epoll_fd << "...)", TRANSSystemCallFailed,
-                      "epoll_wait", s.c_str());
-            }
-        }
-
-        if (ret != 1) {
-            THROW(AcceptError, "Expecting 1 from epoll_wait(" << _epoll_fd << "...)",
-                  TRANSSystemCallFailed, "epoll_wait", ret);
-        }
-        if (evt.data.ptr == &_shutdown_fd) {
-            SPCDBG(L_INFO, "Shutdown signal received", CORE_TRANS_TCP);
-            doShutdown();
-            THROW(ShutdownRequested, "");
-        }
-        if (evt.data.ptr != &_handoff_fd) {
-            EPollEventString str(evt.events);
-            THROW(AcceptError, "Invalid event on epoll_wait(" << _epoll_fd << "...)",
-                  TRANSSystemCallFailed, "epoll_wait", str.c_str());
-        }
-
-        // The connections that the acceptor accepted
-        std::deque<internal_port_data_t*> accepted;
-        takeHandedOver(accepted);
-        for (internal_port_data_t* new_pd : accepted) {
-            internal_port_data_t* pd = new_pd->listener;
-            rejectSameSender(&new_pd, new_clients);
-            rejectUnexpectedSender(&new_pd, pd);
-
-            if (new_pd == NULL) {
-                continue;
-            }
-
-            if ((pd->connections > 0) && new_pd->reqConnFlag) {
-                pd->connections--;
-                total_recipients--;
-
-                if (pd->connections > 0) {
-                    SPCDBG(L_INFO,
-                           "Still waiting for " << pd->connections << " recipients on "
-                                                << QT(pd->ns_label),
-                           CORE_TRANS_TCP);
-                }
-            } else {
-                SPCDBG(L_INFO, "Not waiting for additional connection on " << QT(pd->ns_label),
-                       CORE_TRANS_TCP);
-            }
-
-            new_clients.push_back(new_pd);
-        }
-    }
-
-    // For each new connection, register its file descriptor and event EPOLLIN with the current
-    // epoll instance _epoll_fd Add new connection to _port_data
-    list<internal_port_data_t*>::iterator it2 = new_clients.begin();
-    while (it2 != new_clients.end()) {
-        internal_port_data_t* pd = *it2;
-        _port_data.push_back(pd);
-
-        if (!pd->epollRegistered) {
+        // Wait for all expected connections
+        while (total_recipients) {
             struct epoll_event evt;
             memset(&evt, 0, sizeof(evt));
-            evt.events = EPOLLIN;
-            evt.data.ptr = pd;
-            if (epoll_ctl(_epoll_fd, EPOLL_CTL_ADD, **pd->sock, &evt)) {
-                ErrnoString s(errno);
-                THROW(TCPReceiver, "epoll_ctl(" << _epoll_fd << ", EPOLL_CTL_ADD...)",
-                      TRANSSystemCallFailed, "epoll_ctl", s.c_str());
+
+            SPCDBG(L_INFO, "Waiting for " << total_recipients << " recipient(s)", CORE_TRANS_TCP);
+
+            int ret = epoll_wait(_epoll_fd, &evt, 1, -1);
+
+            if (ret == -1) {
+                if (errno == EINTR) {
+                    continue;
+                } else {
+                    ErrnoString s(errno);
+                    THROW(AcceptError, "epoll_wait(" << _epoll_fd << "...)", TRANSSystemCallFailed,
+                          "epoll_wait", s.c_str());
+                }
             }
-            pd->epollRegistered = true;
-            pd->callback->onConnected(pd->ns_label.getPortId(), pd->senderId.toPortLabel(),
-                                      !pd->reqConnFlag);
-        } else {
-            // Socket already registered with epoll
-            std::stringstream ss;
-            ss << "Socket fd=" << **pd->sock << " from " << pd->senderId
-               << " already registered with the epoll instance";
-            THROW_STRING(LogicError, pd->ns_label.str(), TRANSLogicError, ss.str().c_str());
+
+            if (ret != 1) {
+                THROW(AcceptError, "Expecting 1 from epoll_wait(" << _epoll_fd << "...)",
+                      TRANSSystemCallFailed, "epoll_wait", ret);
+            }
+            if (evt.data.ptr == &_shutdown_fd) {
+                SPCDBG(L_INFO, "Shutdown signal received", CORE_TRANS_TCP);
+                doShutdown();
+                THROW(ShutdownRequested, "");
+            }
+            if (evt.data.ptr != &_handoff_fd) {
+                EPollEventString str(evt.events);
+                THROW(AcceptError, "Invalid event on epoll_wait(" << _epoll_fd << "...)",
+                      TRANSSystemCallFailed, "epoll_wait", str.c_str());
+            }
+
+            // The connections that the acceptor accepted
+            std::deque<internal_port_data_t*> accepted;
+            takeHandedOver(accepted);
+            for (internal_port_data_t* new_pd : accepted) {
+                internal_port_data_t* pd = new_pd->listener;
+                rejectSameSender(&new_pd, new_clients);
+                rejectUnexpectedSender(&new_pd, pd);
+
+                if (new_pd == NULL) {
+                    continue;
+                }
+
+                if ((pd->connections > 0) && new_pd->reqConnFlag) {
+                    pd->connections--;
+                    total_recipients--;
+
+                    if (pd->connections > 0) {
+                        SPCDBG(L_INFO,
+                               "Still waiting for " << pd->connections << " recipients on "
+                                                    << QT(pd->ns_label),
+                               CORE_TRANS_TCP);
+                    }
+                } else {
+                    SPCDBG(L_INFO, "Not waiting for additional connection on " << QT(pd->ns_label),
+                           CORE_TRANS_TCP);
+                }
+
+                new_clients.push_back(new_pd);
+            }
         }
-        it2++;
+
+        // For each new connection, register its file descriptor and event EPOLLIN with the current
+        // epoll instance _epoll_fd Add new connection to _port_data
+        list<internal_port_data_t*>::iterator it2 = new_clients.begin();
+        while (it2 != new_clients.end()) {
+            internal_port_data_t* pd = *it2;
+            _port_data.push_back(pd);
+
+            if (!pd->epollRegistered) {
+                struct epoll_event evt;
+                memset(&evt, 0, sizeof(evt));
+                evt.events = EPOLLIN;
+                evt.data.ptr = pd;
+                if (epoll_ctl(_epoll_fd, EPOLL_CTL_ADD, **pd->sock, &evt)) {
+                    ErrnoString s(errno);
+                    THROW(TCPReceiver, "epoll_ctl(" << _epoll_fd << ", EPOLL_CTL_ADD...)",
+                          TRANSSystemCallFailed, "epoll_ctl", s.c_str());
+                }
+                pd->epollRegistered = true;
+                pd->callback->onConnected(pd->ns_label.getPortId(), pd->senderId.toPortLabel(),
+                                          !pd->reqConnFlag);
+            } else {
+                // Socket already registered with epoll
+                std::stringstream ss;
+                ss << "Socket fd=" << **pd->sock << " from " << pd->senderId
+                   << " already registered with the epoll instance";
+                THROW_STRING(LogicError, pd->ns_label.str(), TRANSLogicError, ss.str().c_str());
+            }
+            it2++;
+        }
+    } catch (...) {
+        // The connections accepted and not registered: closed (those registered are the ports')
+        for (internal_port_data_t* pd : new_clients) {
+            if (std::find(_port_data.begin(), _port_data.end(), pd) == _port_data.end()) {
+                pd->sock->close();
+                deletePort(pd);
+            }
+        }
+        throw;
     }
 }
 
@@ -1338,12 +1443,23 @@ void TCPReceiver::runLoop()
         if (evt.data.ptr == &_handoff_fd) {
             std::deque<internal_port_data_t*> accepted;
             takeHandedOver(accepted);
-            for (internal_port_data_t* new_pd : accepted) {
+            while (!accepted.empty()) {
+                internal_port_data_t* new_pd = accepted.front();
+                accepted.pop_front();
                 internal_port_data_t* listener = new_pd->listener;
-                rejectSameSender(&new_pd, _port_data);
-                rejectUnexpectedSender(&new_pd, listener);
-                if (new_pd != NULL) {
-                    registerConnection(new_pd);
+                try {
+                    rejectSameSender(&new_pd, _port_data);
+                    rejectUnexpectedSender(&new_pd, listener);
+                    if (new_pd != NULL) {
+                        registerConnection(new_pd);
+                    }
+                } catch (...) {
+                    // The others are closed (the one that failed is the ports')
+                    for (internal_port_data_t* pd : accepted) {
+                        pd->sock->close();
+                        deletePort(pd);
+                    }
+                    throw;
                 }
             }
             continue;

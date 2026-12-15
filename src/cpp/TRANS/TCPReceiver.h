@@ -49,20 +49,45 @@ UTILS_NAMESPACE_BEGIN
 /// TCPSender.
 ///
 /// The connections are accepted by a thread of their own (the acceptor): it accepts them, makes
-/// their TLS handshake (with TLS) and reads their connection handshake without blocking, each
-/// within a deadline, at most MAX_PENDING at a time (MAX_PENDING_PER_PEER of one address), and
+/// their TLS handshake (with TLS) and reads their connection handshake without blocking, and
 /// hands those it accepts to the thread that receives the tuples (wait(), run()). A client that
 /// connects and sends nothing, or sends slowly, delays no tuple of the connections there are.
+/// Each connection has a deadline: the TLS handshake TLS_ACCEPT_TIMEOUT_USEC after it was
+/// accepted, the connection handshake its own timeout after that. At most MAX_PENDING
+/// connections not past their TLS handshake (in clear: not handed over) at a time, and
+/// MAX_PENDING_PER_PEER of one address: a new one closes the oldest of them (a client that holds
+/// the slots can delay a sender's connection, not keep it out).
 class TCPReceiver : public DataReceiver
 {
   public:
     static uint16_t PORT_BASE;
 
-    /// Connections being accepted at a time, of all addresses and of one.
+    /// Connections not past their TLS handshake at a time, of all addresses and of one
+    /// (STREAMS_TCP_ACCEPT_MAX_PENDING, STREAMS_TCP_ACCEPT_MAX_PENDING_PER_ADDRESS).
     static const size_t MAX_PENDING = 64;
     static const size_t MAX_PENDING_PER_PEER = 8;
+    /// How long a TLS handshake of an accepted connection may take, microseconds
+    /// (STREAMS_DATA_TLS_ACCEPT_TIMEOUT_USEC).
+    static const long TLS_ACCEPT_TIMEOUT_USEC = 2000000;
+    /// Connections accepted at most per wake-up of the acceptor.
+    static const int MAX_ACCEPTS_PER_WAKEUP = 64;
     /// The most bytes a connection handshake may have.
     static const uint32_t MAX_HANDSHAKE_SIZE = 64 * 1024;
+
+    /// What the acceptor did (diagnostics, tests).
+    struct AcceptStats
+    {
+        uint64_t accepted = 0;     ///< connections accepted
+        uint64_t handedOver = 0;   ///< handed to the receive loop
+        uint64_t evicted = 0;      ///< closed to make room for a newer one
+        uint64_t expired = 0;      ///< closed at their deadline
+        uint64_t refused = 0;      ///< closed by a check, or a handshake that failed
+        uint64_t closedByPeer = 0; ///< closed by the client before it was done
+        uint64_t peakPending = 0;  ///< most connections not past TLS at once
+    };
+
+    /// What the acceptor did so far.
+    AcceptStats acceptStats() const;
 
   protected:
     typedef struct _internal_port_data_t
@@ -110,10 +135,27 @@ class TCPReceiver : public DataReceiver
     std::mutex _handoff_mutex;
     std::deque<internal_port_data_t*> _handoff;
     std::atomic<bool> _acceptor_stop;
-    // The acceptor's connections, by their address (only its thread uses them)
+    // The acceptor's limits
+    const size_t _max_pending;
+    const size_t _max_pending_per_peer;
+    const int64_t _tls_accept_timeout_ns;
+    // The accept ports, as the acceptor's epoll instance tags them (set before it starts)
+    std::set<internal_port_data_t*> _listeners;
+    // The acceptor's connections; those not past TLS, in all and by address (only its thread
+    // uses them)
     std::set<pending_connection_t*> _pending;
+    size_t _unauthenticated;
     std::map<in_addr_t, size_t> _pending_per_peer;
-    uint64_t _refused_busy;
+    // What it did (read by other threads)
+    std::atomic<uint64_t> _stat_accepted, _stat_handed_over, _stat_evicted, _stat_expired,
+      _stat_refused, _stat_closed_by_peer, _stat_peak;
+
+    /// Make room for a connection from the address: close the oldest connection not past TLS,
+    /// of the address if it has its share, else of any.
+    void makeRoom(in_addr_t peer);
+
+    /// The connection is past its TLS handshake: it no longer counts against the limits.
+    void uncount(pending_connection_t* pc);
 
     /// Start the acceptor, if it is not running.
     void startAcceptor();
