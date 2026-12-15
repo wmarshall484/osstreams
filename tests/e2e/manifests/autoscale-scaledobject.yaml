@@ -44,3 +44,7 @@ spec:
           sum(rate(op_output_n_tuples_submitted{namespace="streams",
           job="autoscale", logical_name="Load", op_port="0"}[1m]))
         threshold: "60"
+        # An empty result (no series: a lost target, a label that changed, no
+        # scrape yet) is an error, not 0: the autoscaler keeps the width
+        # instead of narrowing the region to minReplicaCount.
+        ignoreNullValues: "false"

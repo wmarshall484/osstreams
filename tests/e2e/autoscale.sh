@@ -16,25 +16,32 @@
 # the ParallelRegion autoscale-0 through its scale subresource: one channel
 # per 60 tuples per second into the region (the rate of
 # op_output_n_tuples_submitted of Load), from 1 to 4, a scale-down
-# stabilization window of 120 seconds.
+# stabilization window of 120 seconds, and ignoreNullValues "false": an
+# empty query is an error, which keeps the width, not 0, which would narrow
+# the region.
 #
-#  1. Low load (40 tuples per second): once KEDA's
-#     HorizontalPodAutoscaler reads the metric (Prometheus has a minute of
-#     it), the width stays 1.
+#  1. Low load (40 tuples per second): the width stays 1 while the
+#     autoscaler has no metric yet (until Prometheus has two scrapes of the
+#     source) and once it reads 30 to 60 (Prometheus has a minute of it) and
+#     wants 1.
 #  2. High load (160): the width must reach 3 (160 / 60, rounded
 #     up), and no more, within SCALE_UP_WITHIN seconds, and stay 3 for
 #     HOLD_HIGH seconds, through the dip of the rate that the restart of the
-#     PEs causes.
+#     PEs causes; the query must then read more than 120.
 #  3. Low load again: the width must come back to 1 within SCALE_DOWN_WITHIN
-#     seconds.
+#     seconds, the query below 60 when it does and then 30 to 60: the load
+#     narrowed the region, not a missing metric.
 #
 # After each phase the job must run the width as parallel.sh checks it (the
 # job resubmitted, status.width and the scale subresource, the selector of
 # the channels' pods, width + 2 PE pods, every channel delivering tuples
 # tagged with the width), and the sink must have printed every tuple of the
 # source's current run once: none twice, none missing but the last SLACK
-# (still in flight), none tagged with another width. The width only goes up
-# in phase 2 and down in phase 3, never above 3. Width changes lose the
+# (still in flight), none tagged with another width. In the timeline (at
+# least 6 samples a phase) the width stays 1 in phase 1, goes from 1 to 3 and
+# only up in phase 2, from 3 to 1 and only down in phase 3, never above 3.
+# Every container of the monitoring stack and KEDA must run an image pinned
+# by digest, and every pinned image must run. Width changes lose the
 # tuples in flight in the PEs that restart (the region has no consistent
 # region); the source starts a new run.
 #
@@ -58,12 +65,15 @@
 # and
 #   DOWNLOADS          where the manifests are downloaded (default
 #                      build/e2e-downloads)
-#   SCALE_UP_WITHIN    seconds the width may take to reach 3 (default 240)
-#   SCALE_DOWN_WITHIN  seconds it may take to come back to 1 (default 300)
+#   SCALE_UP_WITHIN    seconds the width may take to reach 3, and
+#   SCALE_DOWN_WITHIN  to come back to 1 (default from the ScaledObject: the
+#                      query's range, and down the scale-down window, plus 90
+#                      seconds a step: 240 and 360)
 #   HOLD_HIGH          seconds it must then stay 3 (default 90)
 #   SLACK              tuples at the end of a run that may still be in
 #                      flight (default 200)
-#   PRELOAD_IMAGES=1   load the third-party images from this host
+#   PRELOAD_IMAGES=1   load the third-party images from this host, for its
+#                      platform (docker save --platform: Docker 28 or later)
 #
 
 set -euo pipefail
@@ -79,8 +89,6 @@ export SAB_NAME=e2e.autoscale.Main.sab
 export SINK_PATTERN='^ASC received seq=[0-9]+ channel=[0-9]+ width=[0-9]+ run=[0-9]+$'
 export CLUSTER=${CLUSTER:-osstreams-e2e-autoscale}
 export ARTIFACTS=${ARTIFACTS:-$ROOT/build/e2e/autoscale}
-export SUMMARY=$ARTIFACTS/autoscale-summary.txt
-export METRICS=$ARTIFACTS/autoscale-metrics.txt
 # The chart's ServiceMonitor, with the label that the test's Prometheus
 # selects, and a short interval for the test.
 export CHART_SET="${CHART_SET:+$CHART_SET }metrics.serviceMonitor.enabled=true metrics.serviceMonitor.interval=5s metrics.serviceMonitor.labels.release=e2e"
@@ -88,12 +96,16 @@ export CHART_SET="${CHART_SET:+$CHART_SET }metrics.serviceMonitor.enabled=true m
 # shellcheck source=tests/e2e/parallel.sh
 source "$ROOT/tests/e2e/parallel.sh"
 
+# ARTIFACTS is absolute now (kind.sh).
+SUMMARY=$ARTIFACTS/autoscale-summary.txt
+METRICS=$ARTIFACTS/autoscale-metrics.txt
 DOWNLOADS=$(realpath -m "${DOWNLOADS:-$ROOT/build/e2e-downloads}")
 # Tuples per second of the source: 1 channel, then 3 (the threshold is 60).
 LOW_RATE=40
 HIGH_RATE=160
-SCALE_UP_WITHIN=${SCALE_UP_WITHIN:-240}
-SCALE_DOWN_WITHIN=${SCALE_DOWN_WITHIN:-300}
+# Empty: from the ScaledObject (scale_bounds).
+SCALE_UP_WITHIN=${SCALE_UP_WITHIN:-}
+SCALE_DOWN_WITHIN=${SCALE_DOWN_WITHIN:-}
 HOLD_HIGH=${HOLD_HIGH:-90}
 SLACK=${SLACK:-200}
 PRELOAD_IMAGES=${PRELOAD_IMAGES:-0}
@@ -129,6 +141,21 @@ report() {
   echo "$*" | tee -a "$SUMMARY"
 }
 
+# Prints the output of a command (kubectl), tried again after a transient
+# error: up to 5 times, 2 seconds apart; then fails with its error.
+#   value=$(must COMMAND...)
+must() {
+  local out try
+  for try in 1 2 3 4 5; do
+    if out=$("$@" 2>&1); then
+      echo "$out"
+      return 0
+    fi
+    sleep 2
+  done
+  fail "$* failed $try times: $out"
+}
+
 # Downloads URL to $DOWNLOADS/NAME unless it is there with the checksum
 # SHA256; fails if the download has another checksum.
 #   fetch URL SHA256 NAME
@@ -148,25 +175,30 @@ fetch() {
   mv "$file.part" "$file"
 }
 
-# Copies the manifest $1 to $2 with each image reference (after "image: "
-# or "=", at the end of a line) of the pinned images $3... replaced by the
-# pinned one (with its digest), and imagePullPolicy IfNotPresent; fails if
-# a pinned image is not in it, or if an image of ghcr.io or quay.io remains
-# without a digest.
+# Copies the manifest $1 to $2 with each image reference (after "image:" or
+# "=", quoted or not, at the end of a line) of the pinned images $3...
+# replaced by the pinned one (with its digest), and imagePullPolicy
+# IfNotPresent. Fails if a pinned image is not in it, or if an image remains
+# without a digest: the value of any "image:" (quoted or not), or a reference
+# <registry>/<repository> after "=" (a flag that names an image).
 pin_images() {
-  local in=$1 out=$2 ref name script=()
+  local in=$1 out=$2 ref name script=() unpinned
   shift 2
   for ref in "$@"; do
+    # <registry>/<repository>:<tag>, its dots escaped for sed
     name=${ref%@*}
-    script+=(-e "s#\(image: \|=\)${name//./\\.}\$#\1${ref}#")
+    name=${name//./\\.}
+    script+=(-e "s#\\(image:[[:space:]]*[\"']\\?\\|=\\)${name}\\([\"']\\?\\)\$#\\1${ref}\\2#")
   done
   sed "${script[@]}" -e 's#imagePullPolicy: Always$#imagePullPolicy: IfNotPresent#' "$in" > "$out"
   for ref in "$@"; do
     grep -qF "$ref" "$out" || fail "$(basename "$in") has no ${ref%@*}"
   done
-  if grep -nE '(image: |=)(ghcr|quay)\.io/[^@ ]+$' "$out"; then
-    fail "$(basename "$in") has images without a digest"
-  fi
+  unpinned=$({
+    grep -nE "^[[:space:]-]*image:[[:space:]]*[\"']?[^[:space:]\"'#]" "$out"
+    grep -noE "=[\"']?[a-z0-9.-]+\.[a-z]{2,}(:[0-9]+)?/[A-Za-z0-9._/-]+(:[A-Za-z0-9._-]+)?(@sha256:[0-9a-f]{64})?" "$out"
+  } | grep -v '@sha256:[0-9a-f]\{64\}' || true)
+  [ -z "$unpinned" ] || fail "$(basename "$in") has images without a digest: $unpinned"
 }
 
 fetch_manifests() {
@@ -180,19 +212,31 @@ fetch_manifests() {
     "$KEDA_IMAGE" "$KEDA_METRICS_IMAGE"
 }
 
-# PRELOAD_IMAGES=1: the third-party images, pulled by this host and loaded
-# into the node under the name <repository>@<digest>, which the kubelet asks
-# for (docker save writes an index of the one platform, with another digest).
+# The images the test pins, all of which must run.
+pinned_images() {
+  echo "$PROMETHEUS_OPERATOR_IMAGE" "$PROMETHEUS_CONFIG_RELOADER_IMAGE" "$PROMETHEUS_IMAGE" \
+    "$KEDA_IMAGE" "$KEDA_METRICS_IMAGE"
+}
+
+# PRELOAD_IMAGES=1: the third-party images, pulled by this host for its own
+# platform (uname -m, as kind.sh names the runtime image) and loaded into the
+# node under the name <repository>@<digest>, which the kubelet asks for
+# (docker save writes an index of the one platform, with another digest).
+# docker save --platform needs Docker 28 or later (API 1.48).
 preload_images() {
-  local ref repository node=$CLUSTER-control-plane
-  for ref in "$PROMETHEUS_OPERATOR_IMAGE" "$PROMETHEUS_CONFIG_RELOADER_IMAGE" "$PROMETHEUS_IMAGE" \
-    "$KEDA_IMAGE" "$KEDA_METRICS_IMAGE"; do
-    log "Loading $ref into the node"
+  local ref repository platform node=$CLUSTER-control-plane
+  case $(uname -m) in
+    x86_64 | amd64) platform=linux/amd64 ;;
+    aarch64 | arm64) platform=linux/arm64 ;;
+    *) fail "PRELOAD_IMAGES: no platform for $(uname -m)" ;;
+  esac
+  for ref in $(pinned_images); do
+    log "Loading $ref ($platform) into the node"
     repository=${ref%@*}
     repository=${repository%:*}
-    docker pull -q --platform linux/amd64 "$ref" > /dev/null
-    docker save --platform linux/amd64 "$ref" \
-      | docker exec -i "$node" ctr --namespace=k8s.io images import --platform linux/amd64 \
+    docker pull -q --platform "$platform" "$ref" > /dev/null
+    docker save --platform "$platform" "$ref" \
+      | docker exec -i "$node" ctr --namespace=k8s.io images import --platform "$platform" \
         --index-name "$repository@${ref#*@}" - > /dev/null
   done
 }
@@ -205,9 +249,22 @@ install_prometheus_operator() {
     crd/servicemonitors.monitoring.coreos.com crd/prometheuses.monitoring.coreos.com
 }
 
+# KEDA registers the aggregated API external.metrics.k8s.io, which answers
+# once its metrics server runs: until then kubectl and helm, which discover
+# every API, log errors. So it goes last, and until its API is available the
+# test only waits for it with requests that need no discovery (get --raw).
 install_keda() {
   log "Installing KEDA $KEDA_VERSION"
   k apply --server-side -f "$ARTIFACTS/keda.yaml" > "$ARTIFACTS/keda-apply.txt"
+  wait_for "KEDA's metrics API (external.metrics.k8s.io)" "$TIMEOUT" keda_api_available
+}
+
+keda_api_available() {
+  k get --raw /apis/apiregistration.k8s.io/v1/apiservices/v1beta1.external.metrics.k8s.io 2> /dev/null \
+    | python3 -c '
+import json, sys
+conditions = json.load(sys.stdin).get("status", {}).get("conditions", [])
+sys.exit(0 if any(c["type"] == "Available" and c["status"] == "True" for c in conditions) else 1)'
 }
 
 prometheus_statefulset_exists() {
@@ -216,7 +273,8 @@ prometheus_statefulset_exists() {
 
 # A Prometheus that selects the ServiceMonitors labelled release=e2e, in
 # every namespace (the chart's, with CHART_SET above), and may discover their
-# targets.
+# targets in the release's namespace, the only one that the chart's
+# ServiceMonitor names (namespaceSelector): a Role there.
 install_prometheus() {
   log "Creating Prometheus $PROMETHEUS_VERSION in namespace monitoring"
   k apply -f - << YAML
@@ -232,9 +290,10 @@ metadata:
   namespace: monitoring
 ---
 apiVersion: rbac.authorization.k8s.io/v1
-kind: ClusterRole
+kind: Role
 metadata:
   name: e2e-prometheus
+  namespace: $NAMESPACE
 rules:
   - apiGroups: [""]
     resources: [services, endpoints, pods]
@@ -244,12 +303,13 @@ rules:
     verbs: [get, list, watch]
 ---
 apiVersion: rbac.authorization.k8s.io/v1
-kind: ClusterRoleBinding
+kind: RoleBinding
 metadata:
   name: e2e-prometheus
+  namespace: $NAMESPACE
 roleRef:
   apiGroup: rbac.authorization.k8s.io
-  kind: ClusterRole
+  kind: Role
   name: e2e-prometheus
 subjects:
   - kind: ServiceAccount
@@ -289,13 +349,17 @@ wait_for_monitoring() {
   k get pods -n default -l app.kubernetes.io/name=prometheus-operator
   k get pods -n monitoring
   k get pods -n keda
-  # Every container of theirs runs an image pinned by digest.
-  local images unpinned
-  images=$(k get pods -A -o jsonpath='{range .items[*]}{.metadata.namespace}{range .spec.initContainers[*]} {.image}{end}{range .spec.containers[*]} {.image}{end}{"\n"}{end}' \
+  # Every container of theirs runs an image pinned by digest, and every
+  # pinned image runs.
+  local images unpinned ref
+  images=$(must k get pods -A -o jsonpath='{range .items[*]}{.metadata.namespace}{range .spec.initContainers[*]} {.image}{end}{range .spec.containers[*]} {.image}{end}{"\n"}{end}' \
     | awk '$1 == "default" || $1 == "monitoring" || $1 == "keda" { for (i = 2; i <= NF; i++) print $i }' | sort -u)
   echo "$images"
   unpinned=$(grep -v '@sha256:[0-9a-f]\{64\}$' <<< "$images" || true)
   [ -z "$unpinned" ] || fail "images not pinned by digest: $unpinned"
+  for ref in $(pinned_images); do
+    grep -qxF "$ref" <<< "$images" || fail "no container runs $ref"
+  done
 }
 
 # The value of the PromQL expression $1 (empty if none), from Prometheus's
@@ -378,10 +442,45 @@ hold_width() {
   local width=$1 end=$((SECONDS + $2)) spec
   log "Checking that the width stays $width for $2 seconds"
   while [ "$SECONDS" -lt "$end" ]; do
-    spec=$(spec_width)
+    spec=$(must spec_width)
     [ "$spec" = "$width" ] || fail "the width changed to $spec (autoscaler: $(hpa_state))"
     sleep 5
   done
+}
+
+# The query reads at least $1 and less than $2.
+query_between() {
+  local value
+  value=$(prom_query "$QUERY")
+  [ -n "$value" ] && python3 -c '
+import sys
+v, low, high = map(float, sys.argv[1:])
+sys.exit(0 if low <= v < high else 1)' "$value" "$1" "$2"
+}
+
+# The width the autoscaler wants.
+hpa_desired() {
+  kn get hpa "$KEDA_HPA" -o jsonpath='{.status.desiredReplicas}'
+}
+
+# Seconds the width may take to follow the load, unless SCALE_UP_WITHIN and
+# SCALE_DOWN_WITHIN say: the query's range (the rate ramps over it), down the
+# scale-down stabilization window too, and 90 seconds for each of the two
+# steps the width may take (1 to 2 to 3, 3 to 2 to 1): the autoscaler's
+# period (15 seconds), the job's resubmission and the PEs' restart.
+scale_bounds() {
+  local range unit window
+  read -r range unit < <(sed -n 's/.*\[\([0-9][0-9]*\)\([smh]\)\].*/\1 \2/p' <<< "$QUERY") || true
+  [ -n "$range" ] || fail "no range in the query $QUERY"
+  case $unit in
+    m) range=$((range * 60)) ;;
+    h) range=$((range * 3600)) ;;
+  esac
+  window=$(must kn get scaledobject "$SCALED_OBJECT" \
+    -o jsonpath='{.spec.advanced.horizontalPodAutoscalerConfig.behavior.scaleDown.stabilizationWindowSeconds}')
+  SCALE_UP_WITHIN=${SCALE_UP_WITHIN:-$((range + 2 * 90))}
+  SCALE_DOWN_WITHIN=${SCALE_DOWN_WITHIN:-$((range + ${window:-300} + 2 * 90))}
+  echo "query range ${range}s, scale-down window ${window:-300}s: up within ${SCALE_UP_WITHIN}s, down within ${SCALE_DOWN_WITHIN}s"
 }
 
 # Writes the rate $1 to the file that the source reads, from a PE container
@@ -442,7 +541,7 @@ stop_monitor() {
 # missing=<seqs from 0 to m - SLACK not printed> checked=<m - SLACK + 1>",
 # and a last line "other_width=<tuples tagged with another width than $1>".
 tuple_report() {
-  kn logs -l "$PE_SELECTOR" -c pe --tail=-1 2> /dev/null | grep -E "$SINK_PATTERN" \
+  { kn logs -l "$PE_SELECTOR" -c pe --tail=-1 2> /dev/null || true; } | { grep -E "$SINK_PATTERN" || true; } \
     | awk -v slack="$SLACK" -v w="width=$1" '
       {
         split($3, s, "="); split($6, r, "=")
@@ -467,10 +566,16 @@ tuple_report() {
 # The sink printed every tuple of the source's runs in this generation once
 # (none missing but the last SLACK of a run), all tagged with width $1.
 check_tuples() {
-  local width=$1 out line
-  out=$(tuple_report "$width")
+  local width=$1 out line try
+  # Again after a transient error of kubectl logs.
+  for try in 1 2 3 4 5; do
+    out=$(tuple_report "$width")
+    grep -q '^run=' <<< "$out" && break
+    sleep 3
+  done
   echo "$out"
-  [ "$(grep -c '^run=' <<< "$out")" -ge 1 ] || fail "the sink printed no tuple"
+  grep -q '^run=' <<< "$out" \
+    || fail "no tuple of the sink in the PEs' logs: $(kn logs -l "$PE_SELECTOR" -c pe --tail=2 2>&1 | tail -n 4)"
   while read -r line; do
     case $line in
       run=*)
@@ -494,20 +599,45 @@ timeline_widths() {
   awk -v p="phase=$1" '$3 == p { split($7, w, "[=/]"); if (w[2] != "") print w[2] }' "$TIMELINE"
 }
 
-# In the timeline, the width only goes up in phase up, only down in phase
-# down, and never past 3. Prints the widths each phase went through.
+# In the timeline, with at least 6 samples of each phase: the width stays 1
+# in phase low, goes from 1 to 3 and only up in phase up, from 3 to 1 and only
+# down in phase down, and never past 3. Prints the widths each phase went
+# through.
 check_timeline() {
-  local p order widths
-  for p in up down; do
-    widths=$(timeline_widths "$p" | uniq | paste -sd' ' -)
-    case $p in up) order=-n ;; down) order=-rn ;; esac
-    [ "$(timeline_widths "$p" | sort -s $order | paste -sd' ' -)" = "$(timeline_widths "$p" | paste -sd' ' -)" ] \
-      || fail "the width went both ways in phase $p: $widths"
-    echo "phase $p: widths $widths"
+  local p widths n sorted first last expect
+  for p in low up down; do
+    widths=$(timeline_widths "$p" | paste -sd' ' -)
+    n=$(wc -w <<< "$widths")
+    [ "$n" -ge 6 ] || fail "the timeline has $n samples of phase $p, not 6"
+    first=${widths%% *}
+    last=${widths##* }
+    case $p in
+      low)
+        sorted=$widths
+        expect="1 1"
+        ;;
+      up)
+        sorted=$(timeline_widths "$p" | sort -s -n | paste -sd' ' -)
+        expect="1 3"
+        ;;
+      down)
+        sorted=$(timeline_widths "$p" | sort -s -rn | paste -sd' ' -)
+        expect="3 1"
+        ;;
+    esac
+    [ "$first $last" = "$expect" ] && [ "$sorted" = "$widths" ] \
+      || fail "phase $p: widths $(timeline_widths "$p" | uniq | paste -sd' ' -), expected from ${expect% *} to ${expect#* }, one way"
+    echo "phase $p: widths $(timeline_widths "$p" | uniq | paste -sd' ' -) ($n samples)"
   done
   local max
   max=$(awk '{ split($7, w, "[=/]"); if (w[2] > m) m = w[2] } END { print m + 0 }' "$TIMELINE")
   [ "$max" -le 3 ] || fail "the width reached $max"
+}
+
+# The samples of phase low before the autoscaler had a value of the metric
+# (KEDA's query empty: Prometheus had no rate yet).
+samples_without_metric() {
+  awk '$3 == "phase=low" { split($6, h, "[=/]"); if (h[2] == "") n++ } END { print n + 0 }' "$TIMELINE"
 }
 
 run_autoscaled_job() {
@@ -537,21 +667,25 @@ YAML
 
   log "ScaledObject $SCALED_OBJECT"
   sed "s/namespace=\"streams\"/namespace=\"$NAMESPACE\"/" "$SCALED_OBJECT_MANIFEST" | kn apply -f -
-  QUERY=$(scaled_object_query)
+  QUERY=$(must scaled_object_query)
   echo "query: $QUERY"
+  scale_bounds
   wait_for "KEDA's HorizontalPodAutoscaler $KEDA_HPA" "$TIMEOUT" hpa_exists
   start_monitor
 
-  # 1. Low load. A minute of the metric in Prometheus: the query's range.
+  # 1. Low load. Until Prometheus has a rate (two scrapes of the source), the
+  # query is empty: with ignoreNullValues false, KEDA answers the autoscaler
+  # with an error, and the autoscaler keeps the width. Then a minute of the
+  # metric: the query's range.
   wait_for "the query to reach $((LOW_RATE * 3 / 4)) tuples per second" "$TIMEOUT" \
     query_at_least $((LOW_RATE * 3 / 4))
   wait_for "the autoscaler to read the metric" "$TIMEOUT" hpa_reads_metric
   sleep 20
-  [ "$(spec_width)" = 1 ] || fail "the width is $(spec_width) at low load"
-  [ "$(kn get hpa "$KEDA_HPA" -o jsonpath='{.status.desiredReplicas}')" = 1 ] \
-    || fail "the autoscaler wants $(hpa_state) at low load"
+  [ "$(must spec_width)" = 1 ] || fail "the width is $(spec_width) at low load"
+  [ "$(must hpa_desired)" = 1 ] || fail "the autoscaler wants $(hpa_state) at low load"
+  query_between $((LOW_RATE * 3 / 4)) 60 || fail "the query reads $(prom_query "$QUERY") at low load"
   check_tuples 1
-  report "1. load $LOW_RATE/s: query $(prom_query "$QUERY"), autoscaler $(hpa_state) (value per channel/desired width), width 1; tuples: $TUPLES"
+  report "1. load $LOW_RATE/s: query $(prom_query "$QUERY"), autoscaler $(hpa_state) (value per channel/desired width), width 1; $(samples_without_metric) samples of the timeline without a metric, $(kn get events --field-selector "involvedObject.name=$KEDA_HPA,reason=FailedGetExternalMetric" -o name 2> /dev/null | wc -l) FailedGetExternalMetric events, the width held; tuples: $TUPLES"
 
   # 2. High load.
   phase up
@@ -559,20 +693,28 @@ YAML
   start=$SECONDS
   wait_for_width 3 "$SCALE_UP_WITHIN" 3
   secs=$((SECONDS - start))
-  generation=$(job_generation)
+  generation=$(must job_generation)
   check_width 3 "$generation"
   hold_width 3 "$HOLD_HIGH"
+  # The load holds the width: more than 2 channels' worth.
+  wait_for "the query to read more than 120 tuples per second" 30 query_between 120 100000
   check_tuples 3
   report "2. load $HIGH_RATE/s: width 3 after ${secs}s (generation $generation), held ${HOLD_HIGH}s; query $(prom_query "$QUERY"), autoscaler $(hpa_state); tuples: $TUPLES"
 
-  # 3. Low load again.
+  # 3. Low load again: the load narrows the region, which a missing metric
+  # cannot (ignoreNullValues false): the query reads less than 1 channel's
+  # worth, and the load once it has a minute of the new generation.
   phase down
   set_load "$LOW_RATE"
   start=$SECONDS
   wait_for_width 1 "$SCALE_DOWN_WITHIN" 3
   secs=$((SECONDS - start))
-  generation=$(job_generation)
+  query_between 0 60 || fail "width 1, but the query reads '$(prom_query "$QUERY")'"
+  generation=$(must job_generation)
   check_width 1 "$generation"
+  wait_for "the query to read $((LOW_RATE * 3 / 4)) to 60 tuples per second" "$TIMEOUT" \
+    query_between $((LOW_RATE * 3 / 4)) 60
+  [ "$(must hpa_desired)" = 1 ] || fail "the autoscaler wants $(hpa_state) at low load"
   wait_for "the sink to print 800 tuples of the source's run" "$TIMEOUT" run_printed 800
   check_tuples 1
   report "3. load $LOW_RATE/s: width 1 after ${secs}s (generation $generation); query $(prom_query "$QUERY"), autoscaler $(hpa_state); tuples: $TUPLES"
@@ -645,12 +787,13 @@ main() {
   if [ "$PRELOAD_IMAGES" = 1 ]; then
     preload_images
   fi
-  # The chart's ServiceMonitor needs the CRDs of the Prometheus Operator.
+  # The chart's ServiceMonitor needs the CRDs of the Prometheus Operator;
+  # KEDA goes last (install_keda).
   install_prometheus_operator
-  install_keda
   install_chart
   upload_bundle
   install_prometheus
+  install_keda
   wait_for_monitoring
   run_autoscaled_job
   check_controller_log
