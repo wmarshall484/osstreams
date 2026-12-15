@@ -93,7 +93,9 @@ unset REDISCLI_AUTH
 
 # STREAMS_API_TOKEN, the token of the REST API, stays: the PE sends it with
 # every request to the controller and to the consistent region operator for
-# as long as it runs. Never name it in this script: set -x would print it.
+# as long as it runs. It is the job's own token, which reaches this job only
+# (with the chart's api.auth.jobTokens=false, the instance's). Never name it
+# in this script: set -x would print it.
 # So does STREAMS_TLS_CA_FILE, the CA (a certificate, no key) of the REST
 # APIs' certificate: the PE trusts it, and it only, for HTTPS.
 

@@ -96,10 +96,10 @@ controller:
 # processing elements call it (name resolution, connectivity, import/export
 # subscriptions), and so can users, e.g. to change the width of a parallel
 # region. It refuses every request without `Authorization: Bearer <token>`
-# (401). The token is the key `token` of a Secret: by default
-# <fullname>-api, which the chart creates with a random token on install and
-# keeps on upgrade. The controller, the processing elements and the
-# consistent region operators get it from the Secret.
+# (401). The instance's token, which may do anything, is the key `token` of a
+# Secret: by default <fullname>-api, which the chart creates with a random
+# token on install and keeps on upgrade. The controller and the consistent
+# region operators get it from the Secret; users and tools use it.
 api:
   auth:
     # Name of an existing Secret in the release namespace with the token
@@ -108,6 +108,20 @@ api:
     # cluster (helm template, GitOps tools): there the chart cannot read the
     # token back and would make a new one each time.
     existingSecret: ""
+    # Each job gets a token of its own when it is submitted, in a Secret that
+    # the job owns (<job>-api-token-<random>, made by the controller), and
+    # its processing elements get that token instead of the instance's: the
+    # code of an application can act on its own job only (403 for the
+    # others). false: the processing elements get the instance's token, as
+    # before, and can act on every job of the namespace. Changing it at an
+    # upgrade: the controller launches the running PEs again, and replaces
+    # the consistent region operators, with the token of the new setting
+    # (the bundles of the repository must still be there:
+    # repository.persistence). After an upgrade that turns it on, rotate
+    # the instance's token (every PE had it before); to roll back to a chart
+    # without job tokens, upgrade with false first. See KUBERNETES.md, REST
+    # API. The controller's role may create secrets only when this is true.
+    jobTokens: true
 
 # TLS of the REST APIs (the controller's, streams-api:10000, and those of the
 # consistent region operators) and of the bundle repository

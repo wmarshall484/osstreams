@@ -367,9 +367,39 @@ public class KubernetesServer implements HttpHandler {
     this.versions.clear();
   }
 
+  /*
+   * Tests: the requests that the server refuses, as an admission webhook would: (method, path) ->
+   * the HTTP status of the refusal, or null to handle the request.
+   */
+  private volatile java.util.function.BiFunction<String, String, Integer> refusal = (m, p) -> null;
+
+  public void setRefusal(java.util.function.BiFunction<String, String, Integer> refusal) {
+    this.refusal = refusal == null ? (m, p) -> null : refusal;
+  }
+
+  private void refuse(HttpExchange ex, int code) throws IOException {
+    var body =
+        "{\"kind\":\"Status\",\"apiVersion\":\"v1\",\"status\":\"Failure\","
+            + "\"message\":\"refused by the test\",\"reason\":\"BadRequest\",\"code\":"
+            + code
+            + "}";
+    var bytes = body.getBytes(java.nio.charset.StandardCharsets.UTF_8);
+    ex.getResponseHeaders().set("Content-Type", "application/json");
+    ex.sendResponseHeaders(code, bytes.length);
+    try (var os = ex.getResponseBody()) {
+      os.write(bytes);
+    }
+  }
+
   public void handle(HttpExchange ex) throws IOException {
     var path = ex.getRequestURI().toString();
     var method = ex.getRequestMethod().toUpperCase();
+    var refused = refusal.apply(method, path);
+    if (refused != null) {
+      LOGGER.debug("Refusing {} {}: {}", method, path, refused);
+      refuse(ex, refused);
+      return;
+    }
     var fields = method.equals("GET") ? parseQuery(ex) : Map.<String, String>of();
     if (isWatch(fields)) {
       /*

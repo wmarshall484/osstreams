@@ -155,9 +155,15 @@ public class SubscriptionsTest {
             .path("0");
     var invocationBuilder = webTarget.request();
     /*
-     * Get an empty set.
+     * Without the job: a bad request, as for the other paths of a job.
      */
     var response = invocationBuilder.get();
+    assertEquals(Response.Status.BAD_REQUEST.getStatusCode(), response.getStatus());
+    /*
+     * Get an empty set.
+     */
+    mockInstance.getJobStore().put(JobUtils.makeJob("srcjob"));
+    response = invocationBuilder.get();
     assertEquals(Response.Status.NOT_FOUND.getStatusCode(), response.getStatus());
     /*
      * Add a one element in the set.

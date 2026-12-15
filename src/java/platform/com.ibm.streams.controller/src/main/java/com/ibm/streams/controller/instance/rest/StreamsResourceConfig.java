@@ -32,10 +32,14 @@ public class StreamsResourceConfig extends ResourceConfig {
   /**
    * @param instance the Streams instance the API serves
    * @param ns the namespace of the instance
-   * @param token the token that every request must carry ({@code Authorization: Bearer})
+   * @param token the instance's token; every request must carry it or the token of a job of the
+   *     instance ({@code Authorization: Bearer}), and a job's token reaches its own job only
    */
   public StreamsResourceConfig(IStreamsInstance instance, String ns, ApiToken token) {
-    register(new ApiTokenFilter(token));
+    register(new ApiTokenFilter(token, instance.getJobTokenRegistry()::authenticate));
+    var jobs = instance.getJobStore();
+    register(
+        new JobScopeFilter(name -> jobs.getJobWithName(name).map(j -> j.getMetadata().getUid())));
     register(JacksonFeature.class);
     register(EndpointsService.class);
     register(SubscriptionsService.class);

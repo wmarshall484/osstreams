@@ -20,6 +20,7 @@ import static com.ibm.streams.controller.crds.ICustomResourceCommons.STREAMS_LAU
 import static com.ibm.streams.controller.crds.ICustomResourceEvents.BUNDLE_NOT_PINNED;
 import static com.ibm.streams.controller.crds.ICustomResourceEvents.BUNDLE_PIN_FAILURE;
 import static com.ibm.streams.controller.crds.ICustomResourceEvents.JOB_SUBMISSION_FAILURE;
+import static com.ibm.streams.controller.crds.ICustomResourceEvents.PE_API_TOKEN_RELAUNCH;
 import static com.ibm.streams.controller.crds.ICustomResourceEvents.PE_TLS_RELAUNCH;
 import static com.ibm.streams.controller.crds.jobs.EJobSubmissionStatus.Submitting;
 
@@ -77,9 +78,11 @@ import org.slf4j.LoggerFactory;
  *    launched again is launched at the time the previous controller set;
  *  - widths asked for while no controller ran are applied once the job is submitted;
  *  - a PE of a running job whose pod's TLS is not the controller's (an upgrade turned TLS on or
- *    off) is launched again, whatever its restart policy and without counting a failure: its calls
- *    to the REST APIs and the repository would get no answer. (The consistent region operators of
- *    such jobs were replaced before: ConsistentRegionOperatorController.)
+ *    off), or whose pod has another token of the REST APIs than its job's (an upgrade to job
+ *    tokens: it has the instance's; or the job got a new token), is launched again, whatever its
+ *    restart policy and without counting a failure: its calls to the REST APIs and the repository
+ *    would get no answer, or it would keep a token that reaches every job. (The consistent region
+ *    operators of such jobs were replaced before: ConsistentRegionOperatorController.)
  */
 public class JobRecovery {
 
@@ -115,6 +118,7 @@ public class JobRecovery {
   private final PodStore podStore;
   private final ProcessingElementRelauncher relauncher;
   private final CheckpointCleanup checkpointCleanup;
+  private final JobTokens jobTokens;
   private final CommonEnvironment env;
   private final CountDownLatch ready;
   private final ScheduledExecutorService executor;
@@ -133,6 +137,7 @@ public class JobRecovery {
       PodStore podStore,
       ProcessingElementRelauncher relauncher,
       CheckpointCleanup checkpointCleanup,
+      JobTokens jobTokens,
       CommonEnvironment env) {
     this.client = client;
     this.ns = ns;
@@ -147,6 +152,7 @@ public class JobRecovery {
     this.podStore = podStore;
     this.relauncher = relauncher;
     this.checkpointCleanup = checkpointCleanup;
+    this.jobTokens = jobTokens;
     this.env = env;
     this.ready = new CountDownLatch(1);
     this.executor =
@@ -280,7 +286,7 @@ public class JobRecovery {
     LOGGER.info("Job {} runs, generation {}", jobName, generationId);
     podStateMachine.recover(jobName);
     relaunchEndedPes(job);
-    relaunchPesOfOtherTls(job);
+    relaunchPesOfOtherSettings(job);
     jobLauncher.restoreAppliedWidths(job);
     /*
      * The status of the parallel regions: the previous controller may have stopped before it
@@ -411,16 +417,20 @@ public class JobRecovery {
   }
 
   /*
-   * The PEs of the job whose running pod's TLS is not the controller's (PodFactory.tlsStamp):
-   * launch them again, as a change of their spec (a new launch: the pod state machine deletes the
-   * pod and creates one with the controller's settings), whatever their restart policy, and
-   * without a failure (no relaunch backoff). Their bundle must be at hand: a pinned one is pulled
-   * from its registry; one of the repository must still be there (repository.persistence, or
-   * stored again).
+   * The PEs of the job whose running pod's TLS is not the controller's (PodFactory.tlsStamp), or
+   * whose token of the REST APIs is not the job's (JobTokens.stampOf): launch them again, as a
+   * change of their spec (a new launch: the pod state machine deletes the pod and creates one with
+   * the controller's settings), whatever their restart policy, and without a failure (no relaunch
+   * backoff). One launch for both. Their bundle must be at hand: a pinned one is pulled from its
+   * registry; one of the repository must still be there (repository.persistence, or stored
+   * again). Until then, they keep working with the token they have. Also called when a job becomes
+   * Submitted (JobController): a job that was being submitted when the controller started keeps
+   * the PEs an earlier controller launched, which are launched again once its submission is done.
    */
-  private void relaunchPesOfOtherTls(Job job) {
+  public void relaunchPesOfOtherSettings(Job job) {
     var jobName = job.getMetadata().getName();
     var wanted = env.getPeTlsStamp();
+    var wantedToken = jobTokens.stamp(job);
     for (var pe : peStore.getPesWithJob(job).values()) {
       var launchCount = pe.getSpec().getLaunchCount();
       if (launchCount == 0 || ProcessingElementRelauncher.isWaiting(pe)) {
@@ -437,19 +447,53 @@ public class JobRecovery {
           continue;
         }
         var stamp = PodFactory.tlsStamp(pod);
-        if (stamp.equals(wanted)) {
+        var token =
+            JobTokens.stampOf(
+                pod.getMetadata().getAnnotations(), pod.getSpec(), env.getApiSecret());
+        var otherTls = !stamp.equals(wanted);
+        var otherToken = JobTokens.mismatch(token, wantedToken);
+        if (!otherTls && !otherToken) {
           continue;
         }
+        var why = new ArrayList<String>();
+        if (otherTls) {
+          why.add(
+              String.format(
+                  "the TLS of pod %s is %s, the controller's %s", podName(pod), stamp, wanted));
+        }
+        if (otherToken) {
+          why.add(
+              String.format(
+                  "the token of pod %s for the REST APIs is %s, its job's %s",
+                  podName(pod), tokenName(token), tokenName(wantedToken)));
+        }
         var message =
-            String.format(
-                "The TLS of pod %s is %s, the controller's %s (an upgrade): launching the PE"
-                    + " again with the controller's settings",
-                pod.getMetadata().getName(), stamp, wanted);
+            String.join("; ", why) + ": launching the PE again with the controller's settings";
+        message = Character.toUpperCase(message.charAt(0)) + message.substring(1);
         LOGGER.info("PE {}: {}", pe.getMetadata().getName(), message);
-        EventUtils.sendEvent(client, COMPONENT_NAME, ns, pe, PE_TLS_RELAUNCH, "Normal", message);
+        EventUtils.sendEvent(
+            client,
+            COMPONENT_NAME,
+            ns,
+            pe,
+            otherTls ? PE_TLS_RELAUNCH : PE_API_TOKEN_RELAUNCH,
+            "Normal",
+            message);
         peCoordinator.relaunchPe(pe, launchCount);
       }
     }
+  }
+
+  private static String podName(io.fabric8.kubernetes.api.model.Pod pod) {
+    return pod.getMetadata().getName();
+  }
+
+  /* A token stamp as the events say it: "the instance's", "its job's token (job:<secret UID>)". */
+  private static String tokenName(String stamp) {
+    if (JobTokens.INSTANCE_STAMP.equals(stamp)) {
+      return "the instance's";
+    }
+    return stamp.startsWith("job:") ? "a job's (" + stamp + ")" : stamp;
   }
 
   /*

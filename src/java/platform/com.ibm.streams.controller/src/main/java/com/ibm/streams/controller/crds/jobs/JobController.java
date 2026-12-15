@@ -25,6 +25,7 @@ import com.ibm.streams.controller.instance.jobs.CheckpointCleanup;
 import com.ibm.streams.controller.instance.jobs.JobIds;
 import com.ibm.streams.controller.instance.jobs.JobLauncher;
 import com.ibm.streams.controller.instance.jobs.JobRecovery;
+import com.ibm.streams.controller.instance.jobs.JobTokens;
 import com.ibm.streams.controller.k8s.utils.EventUtils;
 import com.ibm.streams.controller.utils.CommonEnvironment;
 import io.fabric8.kubernetes.client.KubernetesClient;
@@ -49,6 +50,7 @@ public class JobController extends GenericEventQueueConsumer<Job> {
   private final JobRecovery jobRecovery;
   private final CheckpointCleanup checkpointCleanup;
   private final JobIds jobIds;
+  private final JobTokens jobTokens;
   private final ParallelRegionReconciler prReconciler;
   private final String ns;
   private final CommonEnvironment env;
@@ -65,6 +67,7 @@ public class JobController extends GenericEventQueueConsumer<Job> {
       JobRecovery jobRecovery,
       CheckpointCleanup checkpointCleanup,
       JobIds jobIds,
+      JobTokens jobTokens,
       ParallelRegionReconciler prReconciler,
       String ns,
       CommonEnvironment env) {
@@ -82,6 +85,7 @@ public class JobController extends GenericEventQueueConsumer<Job> {
     this.jobRecovery = jobRecovery;
     this.checkpointCleanup = checkpointCleanup;
     this.jobIds = jobIds;
+    this.jobTokens = jobTokens;
     this.prReconciler = prReconciler;
     this.ns = ns;
     this.env = env;
@@ -166,6 +170,16 @@ public class JobController extends GenericEventQueueConsumer<Job> {
         LOGGER.error(
             "Cannot update the parallel regions of job {}", cur.getMetadata().getName(), e);
       }
+      /*
+       * The PEs that a submission resumed at start kept from an earlier controller, with another
+       * TLS or token: launched again now that the submission is done.
+       */
+      try {
+        jobRecovery.relaunchPesOfOtherSettings(cur);
+      } catch (RuntimeException e) {
+        LOGGER.error(
+            "Cannot check the settings of the PEs of job {}", cur.getMetadata().getName(), e);
+      }
       if (env.enableNotifications()) {
         var message = MessageFormat.format("Running job {0}", cur.getMetadata().getName());
         EventUtils.sendEvent(
@@ -185,6 +199,10 @@ public class JobController extends GenericEventQueueConsumer<Job> {
     jobLauncher.forget(job.getMetadata().getName());
     prReconciler.forget(job.getMetadata().getName());
     checkpointCleanup.jobDeleted(job);
+    /*
+     * Its token goes with it (its secret is owned by the job): the REST API refuses it from now on.
+     */
+    jobTokens.forget(job);
   }
 
   public void start() throws IOException {

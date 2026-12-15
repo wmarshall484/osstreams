@@ -22,6 +22,7 @@ import static com.ibm.streams.controller.crds.ICustomResourceCommons.STREAMS_LAU
 import static com.ibm.streams.controller.crds.ICustomResourceCommons.STREAMS_PE_LABEL_KEY;
 import static com.ibm.streams.controller.crds.ICustomResourceCommons.STREAMS_SVC_LABEL_KEY;
 
+import com.ibm.streams.controller.crds.ICustomResourceEvents;
 import com.ibm.streams.controller.crds.hostpools.HostPool;
 import com.ibm.streams.controller.crds.hostpools.HostPoolStore;
 import com.ibm.streams.controller.crds.jobs.Job;
@@ -31,6 +32,7 @@ import com.ibm.streams.controller.crds.pes.ProcessingElementStore;
 import com.ibm.streams.controller.events.IEventConsumerDelegate;
 import com.ibm.streams.controller.executor.EExecutionCommand;
 import com.ibm.streams.controller.executor.IExecutor;
+import com.ibm.streams.controller.instance.jobs.JobTokens;
 import com.ibm.streams.controller.instance.jobs.JobUtils;
 import com.ibm.streams.controller.k8s.configmaps.ConfigMapStore;
 import com.ibm.streams.controller.k8s.pods.EPodPhase;
@@ -38,6 +40,7 @@ import com.ibm.streams.controller.k8s.pods.PodFactory;
 import com.ibm.streams.controller.k8s.pods.PodStore;
 import com.ibm.streams.controller.k8s.pods.pes.PodSpecBuilder;
 import com.ibm.streams.controller.k8s.pods.pes.ProcessingElementRelauncher;
+import com.ibm.streams.controller.k8s.utils.EventUtils;
 import com.ibm.streams.controller.utils.CommonEnvironment;
 import com.ibm.streams.controller.utils.OperationInProgressException;
 import io.fabric8.kubernetes.api.model.ConfigMap;
@@ -48,6 +51,7 @@ import java.io.InterruptedIOException;
 import java.text.MessageFormat;
 import java.util.Map;
 import java.util.Objects;
+import java.util.Optional;
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.LinkedBlockingQueue;
@@ -148,6 +152,10 @@ public class PodStateMachine implements Runnable, IEventConsumerDelegate<HasMeta
   private final PodFactory podFactory;
   private final IExecutor executor;
   private final CommonEnvironment env;
+  private final JobTokens jobTokens;
+  /* The secret refusals reported on a job (job UID/reason): once each. */
+  private final Set<String> reportedRefusals = ConcurrentHashMap.newKeySet();
+  private static final String COMPONENT_NAME = "streams-pe-controller";
 
   public PodStateMachine(
       KubernetesClient client,
@@ -158,7 +166,8 @@ public class PodStateMachine implements Runnable, IEventConsumerDelegate<HasMeta
       PodStore podStore,
       PodFactory podFactory,
       IExecutor executor,
-      CommonEnvironment env) {
+      CommonEnvironment env,
+      JobTokens jobTokens) {
     states = new ConcurrentHashMap<>();
     eventQueue = new LinkedBlockingQueue<>();
     keepRunning = new AtomicBoolean(true);
@@ -171,6 +180,7 @@ public class PodStateMachine implements Runnable, IEventConsumerDelegate<HasMeta
     this.podFactory = podFactory;
     this.executor = executor;
     this.env = env;
+    this.jobTokens = jobTokens;
   }
 
   @Override
@@ -365,6 +375,21 @@ public class PodStateMachine implements Runnable, IEventConsumerDelegate<HasMeta
             pe.getSpec().getLaunchCount(),
             pe.getMetadata().getUid())
         .isPresent();
+  }
+
+  /*
+   * Create the pods that the PEs of the job wait for: those held while the job had no token
+   * (JobTokens calls it once the job has one).
+   */
+  public void retryPods(String jobName) {
+    enqueue(
+        (Runnable)
+            () -> {
+              var job = jobStore.getJobWithName(jobName);
+              if (job.isPresent() && states.containsKey(jobName)) {
+                process(jobName, getGenerationId(job.get()));
+              }
+            });
   }
 
   /*
@@ -567,9 +592,57 @@ public class PodStateMachine implements Runnable, IEventConsumerDelegate<HasMeta
         /*
          * Build the pod.
          */
-        var builder = new PodSpecBuilder(client, job.get(), pe.get(), cm.get(), hp, env);
+        /*
+         * The job's token: a PE of a job whose token cannot be had yet waits for its pod (never
+         * the instance's token instead: fail closed); JobTokens reports it, tries again, and has
+         * the pods created once it can (retryPods).
+         */
+        Optional<String> tokenSecret = Optional.empty();
+        var stamp = JobTokens.INSTANCE_STAMP;
+        if (jobTokens.enabled()) {
+          var token = jobTokens.current(job.get());
+          if (token.isEmpty()) {
+            LOGGER.info("{} - Waits for the token of job {}", header, jobName);
+            break;
+          }
+          tokenSecret = Optional.ofNullable(token.get().getSecretName());
+          stamp = token.get().getStamp();
+        }
+        var builder =
+            new PodSpecBuilder(client, job.get(), pe.get(), cm.get(), hp, env)
+                .withApiTokenSecret(tokenSecret);
+        /*
+         * A job accepted earlier that names a secret no job may use (ProtectedSecrets): its PE
+         * waits for its pod rather than run without the secret, and the job says why (a Warning
+         * event, once per job and reason).
+         */
+        if (!builder.getRefusals().isEmpty()) {
+          var why = String.join("; ", builder.getRefusals());
+          LOGGER.error("{} - Gets no pod: {}", header, why);
+          if (reportedRefusals.add(job.get().getMetadata().getUid() + "/" + why)) {
+            try {
+              EventUtils.sendEvent(
+                  client,
+                  COMPONENT_NAME,
+                  job.get().getMetadata().getNamespace(),
+                  job.get(),
+                  ICustomResourceEvents.PE_SECRET_REFUSED,
+                  "Warning",
+                  "PE "
+                      + peId
+                      + " gets no pod: "
+                      + why
+                      + ". Submit the job again with another secret.");
+            } catch (RuntimeException e) {
+              LOGGER.warn("{} - Cannot report it: {}", header, e.getMessage());
+            }
+          }
+          break;
+        }
+        var apiTokenStamp = stamp;
         executor.execute(
-            EExecutionCommand.ADD_POD, () -> podFactory.addPod(pe.get(), builder.build()));
+            EExecutionCommand.ADD_POD,
+            () -> podFactory.addPod(pe.get(), builder.build(), apiTokenStamp));
         jobState.launched.put(peId, launchOf(pe.get()));
         break;
     }
