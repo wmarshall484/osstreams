@@ -73,11 +73,27 @@ struct State
     bool configured = false;
     std::string directory;
     std::string installation;
+    /* The PE's job, if the caller gave it: its certificate must name it. */
+    bool hasOwnJob = false;
+    uint64_t ownJob = 0;
+    /* The job and UID that the certificate names (none if it names no job of the installation). */
+    bool certHasJob = false;
+    uint64_t certJob = 0;
+    std::string certUid;
     SSL_CTX* ctx = nullptr;
     FileStamp stamps[3];
-    time_t lastCheck = 0;
+    /* When the files were last checked (CLOCK_MONOTONIC, seconds). */
+    int64_t lastCheck = 0;
+    bool checked = false;
     std::string lastFailure;
 };
+
+int64_t monotonicSeconds()
+{
+    struct timespec ts;
+    clock_gettime(CLOCK_MONOTONIC, &ts);
+    return static_cast<int64_t>(ts.tv_sec);
+}
 
 State& state()
 {
@@ -126,13 +142,31 @@ void urisOf(X509* cert, std::vector<std::string>& uris)
     GENERAL_NAMES_free(names);
 }
 
+/* The job and UID that a certificate names, for the installation: false if none. */
+bool jobOf(X509* cert, const std::string& installation, uint64_t& job, std::string& uid)
+{
+    std::vector<std::string> uris;
+    urisOf(cert, uris);
+    for (const auto& uri : uris) {
+        if (TlsContext::parseJobUri(uri, installation, job, &uid)) {
+            return true;
+        }
+    }
+    return false;
+}
+
 /*
  * A context of the files: TLS 1.3, both ends present a certificate that the other verifies
  * (chain to a CA of ca.crt, validity), no session resumption (the connections live long), no
- * tickets.
+ * tickets. In a PE (s.hasOwnJob), the certificate must name its job.
  */
-SSL_CTX* build(const std::string& directory, std::string& why)
+SSL_CTX* build(const State& s,
+               std::string& why,
+               bool& certHasJob,
+               uint64_t& certJob,
+               std::string& certUid)
 {
+    const std::string& directory = s.directory;
     ERR_clear_error();
     SSL_CTX* ctx = SSL_CTX_new(TLS_method());
     if (ctx == nullptr) {
@@ -181,6 +215,15 @@ SSL_CTX* build(const std::string& directory, std::string& why)
         SSL_CTX_free(ctx);
         return nullptr;
     }
+    certHasJob = jobOf(SSL_CTX_get0_certificate(ctx), s.installation, certJob, certUid);
+    if (s.hasOwnJob && (!certHasJob || certJob != s.ownJob)) {
+        why = "the certificate " + cert + " is not of this PE's job " + std::to_string(s.ownJob) +
+              " of the installation " + s.installation +
+              (certHasJob ? " but of job " + std::to_string(certJob) : std::string()) +
+              ": the files are another job's";
+        SSL_CTX_free(ctx);
+        return nullptr;
+    }
     return ctx;
 }
 
@@ -207,11 +250,12 @@ void describe(SSL_CTX* ctx, const std::string& directory)
 /* Read the files again if they changed; the caller holds the mutex. */
 void refresh(State& s, bool force)
 {
-    const time_t now = ::time(nullptr);
-    if (!force && s.ctx != nullptr && now - s.lastCheck < TlsContext::RELOAD_SECONDS) {
+    const int64_t now = monotonicSeconds();
+    if (!force && s.ctx != nullptr && s.checked && now - s.lastCheck < TlsContext::RELOAD_SECONDS) {
         return;
     }
     s.lastCheck = now;
+    s.checked = true;
     FileStamp stamps[3] = { stampOf(path(s.directory, CERT_FILE)),
                             stampOf(path(s.directory, KEY_FILE)),
                             stampOf(path(s.directory, CA_FILE)) };
@@ -220,7 +264,10 @@ void refresh(State& s, bool force)
         return;
     }
     std::string why;
-    SSL_CTX* ctx = build(s.directory, why);
+    bool certHasJob = false;
+    uint64_t certJob = 0;
+    std::string certUid;
+    SSL_CTX* ctx = build(s, why, certHasJob, certJob, certUid);
     if (ctx == nullptr) {
         /* Report each failure once; keep the context there is, if any. */
         if (why != s.lastFailure) {
@@ -242,6 +289,9 @@ void refresh(State& s, bool force)
         SSL_CTX_free(s.ctx);
     }
     s.ctx = ctx;
+    s.certHasJob = certHasJob;
+    s.certJob = certJob;
+    s.certUid = certUid;
     for (int i = 0; i < 3; i++) {
         s.stamps[i] = stamps[i];
     }
@@ -250,16 +300,23 @@ void refresh(State& s, bool force)
 
 } // namespace
 
-void TlsContext::configure(const std::string& directory, const std::string& installation)
+namespace {
+
+void configureState(const std::string& directory,
+                    const std::string& installation,
+                    bool hasOwnJob,
+                    uint64_t ownJob)
 {
     State& s = state();
     std::lock_guard<std::mutex> lock(s.mutex);
     if (s.configured && s.directory == directory && s.installation == installation &&
-        s.ctx != nullptr) {
+        s.hasOwnJob == hasOwnJob && s.ownJob == ownJob && s.ctx != nullptr) {
         return;
     }
     s.directory = directory;
     s.installation = installation;
+    s.hasOwnJob = hasOwnJob;
+    s.ownJob = ownJob;
     s.lastFailure.clear();
     if (s.ctx != nullptr) {
         SSL_CTX_free(s.ctx);
@@ -268,9 +325,24 @@ void TlsContext::configure(const std::string& directory, const std::string& inst
     refresh(s, true);
     if (s.ctx == nullptr) {
         std::string why = s.lastFailure;
+        s.configured = false;
         THROW(SecureLocationError, "Data-plane TLS is not available: " << why);
     }
     s.configured = true;
+}
+
+} // namespace
+
+void TlsContext::configure(const std::string& directory, const std::string& installation)
+{
+    configureState(directory, installation, false, 0);
+}
+
+void TlsContext::configure(const std::string& directory,
+                           const std::string& installation,
+                           uint64_t ownJob)
+{
+    configureState(directory, installation, true, ownJob);
 }
 
 bool TlsContext::isConfigured()
@@ -308,7 +380,8 @@ SSL* TlsContext::newConnection()
 
 bool TlsContext::parseJobUri(const std::string& uri,
                              const std::string& installation,
-                             uint64_t& jobId)
+                             uint64_t& jobId,
+                             std::string* uid)
 {
     const std::string prefix = std::string(URI_PREFIX) + installation + ":job:";
     if (installation.empty() || uri.compare(0, prefix.size(), prefix) != 0) {
@@ -328,6 +401,17 @@ bool TlsContext::parseJobUri(const std::string& uri,
         value = value * 10 + static_cast<uint64_t>(c - '0');
     }
     jobId = value;
+    if (uid != nullptr) {
+        uid->clear();
+        /* :<job name>:<job UID> */
+        if (end != std::string::npos) {
+            std::string rest = uri.substr(end + 1);
+            size_t last = rest.rfind(':');
+            if (last != std::string::npos && last > 0) {
+                *uid = rest.substr(last + 1);
+            }
+        }
+    }
     return true;
 }
 
@@ -344,16 +428,33 @@ bool TlsContext::peerJob(SSL* ssl, uint64_t& jobId, std::string& why)
         why = "it presented no certificate";
         return false;
     }
-    const std::string installation = getInstallation();
-    std::vector<std::string> uris;
-    urisOf(cert, uris);
-    for (const auto& uri : uris) {
-        if (parseJobUri(uri, installation, jobId)) {
-            return true;
-        }
+    std::string installation;
+    bool certHasJob = false;
+    uint64_t certJob = 0;
+    std::string certUid;
+    {
+        State& s = state();
+        std::lock_guard<std::mutex> lock(s.mutex);
+        installation = s.installation;
+        certHasJob = s.certHasJob;
+        certJob = s.certJob;
+        certUid = s.certUid;
     }
-    why = "its certificate names no job of the installation " + installation;
-    return false;
+    std::string uid;
+    if (!jobOf(cert, installation, jobId, uid)) {
+        why = "its certificate names no job of the installation " + installation;
+        return false;
+    }
+    /*
+     * A peer of this PE's job ID: of the same job (its UID), not of an earlier job that had the
+     * ID.
+     */
+    if (certHasJob && jobId == certJob && !certUid.empty() && uid != certUid) {
+        why = "its certificate is of an earlier job " + std::to_string(jobId) + " (UID " +
+              (uid.empty() ? std::string("none") : uid) + ", this job's is " + certUid + ")";
+        return false;
+    }
+    return true;
 }
 
 std::string TlsContext::lastError()
@@ -384,8 +485,14 @@ void TlsContext::reset()
     s.configured = false;
     s.directory.clear();
     s.installation.clear();
+    s.hasOwnJob = false;
+    s.ownJob = 0;
+    s.certHasJob = false;
+    s.certJob = 0;
+    s.certUid.clear();
     s.lastFailure.clear();
     s.lastCheck = 0;
+    s.checked = false;
     for (auto& stamp : s.stamps) {
         stamp = FileStamp();
     }

@@ -37,6 +37,7 @@
 
 #include <UTILS/DistilleryException.h>
 #include <UTILS/UTILSTypes.h>
+#include <memory>
 #include <string>
 
 UTILS_NAMESPACE_BEGIN
@@ -109,6 +110,41 @@ class InetSocket : public Socket
      */
     virtual bool hasPendingData() const { return false; }
 
+    /** Whether the socket uses TLS. */
+    virtual bool isSecure() const { return false; }
+
+    /** What the server's handshake of an accepted connection waits for (acceptStep()). */
+    enum AcceptStatus
+    {
+        ACCEPTED,
+        WANTS_READ,
+        WANTS_WRITE
+    };
+
+    /**
+     * Server end, without blocking: take an accepted connection, made non-blocking; then
+     * acceptStep() until it is accepted, readNonBlocking(), and setBlocking().
+     */
+    virtual void attachNonBlocking(int fd);
+
+    /**
+     * Go on with the server's handshake of the connection (TLS), without blocking: call it
+     * again once the socket is ready for what it waits for. Nothing to do for a plain socket.
+     * @return ACCEPTED once the handshake is done (the peer verified), else what it waits for
+     * @throws SocketException if it fails or the peer is refused
+     */
+    virtual AcceptStatus acceptStep() { return ACCEPTED; }
+
+    /**
+     * Read what there is, up to count, without blocking.
+     * @return the bytes read; 0 at the end of the connection (or an error); -1 with errno EAGAIN
+     * when there is nothing yet
+     */
+    virtual ssize_t readNonBlocking(void* buf, size_t count);
+
+    /** Make the socket blocking. */
+    void setBlocking() { setflag(O_NONBLOCK, true); }
+
     /**
      * The job whose certificate the server must present (TLS); call before connect(). Nothing
      * for a plain socket.
@@ -132,12 +168,14 @@ class InetSocket : public Socket
  * handshake: connect() throws SecureHandshakeWantRead until the handshake is done (call it again
  * once the socket is ready, as for ConnectionInProgress), and CertificateValidationFailed if the
  * server's certificate does not name the job expectPeerJob() gave. A server (the receiver) makes
- * the handshake in attach(), within the given time.
+ * the handshake without blocking (attachNonBlocking(), acceptStep()), or in attach(), within the
+ * handshake timeout.
  *
  * The writes are those of a non-blocking socket: they return what was sent, -1 with EWOULDBLOCK
  * when nothing was, and must then be called again with the same bytes. A write of several
  * buffers sends at most one TLS record (16 KiB) at a time, copied into a buffer of the socket,
- * except a single buffer of a record or more, sent as it is: no allocation per write.
+ * except a single buffer of a record or more, sent as it is: no allocation per write. The
+ * socket sends with MSG_NOSIGNAL: a peer gone raises no SIGPIPE.
  */
 class SecureInetSocket : public InetSocket
 {
@@ -145,7 +183,12 @@ class SecureInetSocket : public InetSocket
     /** The most a TLS record carries: a write of several buffers is copied up to that. */
     static const size_t RECORD_LEN = 16384;
 
-    SSL* _ssl;
+    struct SslFree
+    {
+        void operator()(SSL* ssl) const { SSL_free(ssl); }
+    };
+
+    std::unique_ptr<SSL, SslFree> _ssl;
     const bool _server;
     bool _isInetConnected;
     bool _handshakeDone;
@@ -155,9 +198,11 @@ class SecureInetSocket : public InetSocket
     uint64_t _expectedJob;
     bool _hasPeerJob;
     uint64_t _peerJob;
-    char* _record;
+    std::unique_ptr<char[]> _record;
 
     void checkPeer();
+    /** The connection's I/O on fd (-1: none), without SIGPIPE. */
+    void setFd(int fd);
 
   public:
     /** @param server whether the socket is the server end of a connection (attach()) */
@@ -178,9 +223,14 @@ class SecureInetSocket : public InetSocket
 
     virtual void block(const long sec, const long usec, timeval& time);
 
-    /** Attach an accepted connection and make the TLS handshake (server). */
+    /** Attach an accepted connection and make the TLS handshake (server), blocking. */
     virtual void attach(int fd);
 
+    virtual void attachNonBlocking(int fd);
+    virtual AcceptStatus acceptStep();
+    virtual ssize_t readNonBlocking(void* buf, size_t count);
+
+    virtual bool isSecure() const { return true; }
     virtual bool hasPendingData() const;
     virtual void expectPeerJob(uint64_t jobId);
     virtual bool getPeerJob(uint64_t& jobId) const;

@@ -41,13 +41,17 @@ UTILS_NAMESPACE_BEGIN
  *
  * (the installation is the Kubernetes namespace). Which job a peer must be is the caller's
  * check (see peerJob() of the sockets): a sender requires the job of the port it dials, a
- * receiver the job the sender claims in its connection handshake.
+ * receiver the job the sender claims in its connection handshake. A peer of this PE's own job
+ * ID must also have its job's UID: a certificate of an earlier job that had the same ID (a
+ * job deleted, its ID given again) is refused.
  *
  * The files are read again, for new connections, when they change (a renewal of the
- * certificate, a rotation of the CA): the context checks them at most every RELOAD_SECONDS.
- * Connections already established keep their session. Files that cannot be read, or a key
- * that is not the certificate's, keep the previous context (and are reported); without any,
- * no connection is made (fail closed).
+ * certificate, a rotation of the CA): the context checks them at most every RELOAD_SECONDS
+ * (CLOCK_MONOTONIC). Connections already established keep their session: they are not
+ * verified again when a CA leaves ca.crt or a certificate expires, and last until a PE ends
+ * them (it ends, is launched again, or its peer goes away). Files that cannot be read, a key
+ * that is not the certificate's, or a certificate of another job than the PE's own keep the
+ * previous context (and are reported); without any, no connection is made (fail closed).
  */
 class TlsContext
 {
@@ -63,6 +67,15 @@ class TlsContext
      * @throws SecureLocationError if they cannot be read, or the key is not the certificate's
      */
     static void configure(const std::string& directory, const std::string& installation);
+
+    /**
+     * Use the files of the directory, for the installation, in a PE of the job: read them now.
+     * @throws SecureLocationError if they cannot be read, the key is not the certificate's, or
+     * the certificate does not name the job (the secret of another job)
+     */
+    static void configure(const std::string& directory,
+                          const std::string& installation,
+                          uint64_t ownJob);
 
     /** Whether configure() was called. */
     static bool isConfigured();
@@ -88,11 +101,13 @@ class TlsContext
 
     /**
      * Parse an identity URI.
+     * @param uid if not null: the job's UID, if the URI has one (empty otherwise)
      * @return whether it is an identity of a job of the installation
      */
     static bool parseJobUri(const std::string& uri,
                             const std::string& installation,
-                            uint64_t& jobId);
+                            uint64_t& jobId,
+                            std::string* uid = nullptr);
 
     /** The error of the last OpenSSL call of this thread, with its reason, and clear them. */
     static std::string lastError();
