@@ -62,12 +62,12 @@ rules:
   # and with api.auth.jobTokens creates its secret, owned by the job (deleted
   # with it by the garbage collector). With tls.dataPlane.enabled, the
   # data-plane CA's secret and each job's certificate, which the controller
-  # creates and updates in place (renewals, a new CA). No list, watch or
-  # delete.
+  # creates and updates in place (renewals, a new CA), and watches (a change
+  # of them is checked at once). No list or delete.
   - apiGroups: [""]
     resources: ["secrets"]
     {{- if .Values.tls.dataPlane.enabled }}
-    verbs: ["get", "create", "update"]
+    verbs: ["get", "create", "update", "watch"]
     {{- else if .Values.api.auth.jobTokens }}
     verbs: ["get", "create"]
     {{- else }}

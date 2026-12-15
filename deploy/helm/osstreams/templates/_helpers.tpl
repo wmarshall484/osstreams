@@ -149,9 +149,9 @@ A duration of the chart's values (a number and h, m or s), in seconds.
 
 {{/*
 The data plane's durations that would not work: a certificate due for
-renewal as soon as it is issued; a CA that would not outlive a certificate it
-issues, its renewal and the switch delay (the controller would make a new CA
-at every round; it uses twice that sum then).
+renewal as soon as it is issued; a CA valid less than twice a certificate's
+validity, its renewal and the switch delay (the controller would make new CAs
+too often; it uses twice that sum then).
 */}}
 {{- define "osstreams.checkDataPlane" -}}
 {{- $dp := .Values.tls.dataPlane -}}
@@ -162,8 +162,8 @@ at every round; it uses twice that sum then).
 {{- if ge $before $cert -}}
 {{- fail "tls.dataPlane.renewBefore must be less than tls.dataPlane.certDuration" -}}
 {{- end -}}
-{{- if le $ca (add $cert $before $switch) -}}
-{{- fail "tls.dataPlane.caDuration must be more than certDuration + renewBefore + caSwitchDelaySeconds: the CA must outlive the certificates it issues" -}}
+{{- if lt $ca (mul 2 (add $cert $before $switch)) -}}
+{{- fail "tls.dataPlane.caDuration must be at least twice certDuration + renewBefore + caSwitchDelaySeconds: the CA must outlive the certificates it issues" -}}
 {{- end -}}
 {{- end -}}
 
