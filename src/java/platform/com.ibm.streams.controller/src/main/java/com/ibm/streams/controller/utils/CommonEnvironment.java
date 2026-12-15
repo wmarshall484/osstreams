@@ -22,6 +22,7 @@ import com.ibm.streams.controller.bundle.oci.OciBundleLoader;
 import com.ibm.streams.controller.bundle.oci.RegistryHttp;
 import com.ibm.streams.controller.instance.rest.ApiToken;
 import com.ibm.streams.controller.k8s.pods.pes.RelaunchBackoff;
+import com.ibm.streams.controller.tls.ClusterTls;
 import java.util.Optional;
 
 public abstract class CommonEnvironment {
@@ -104,6 +105,98 @@ public abstract class CommonEnvironment {
    */
   public Optional<String> getApiSecret() {
     return getNonEmptyEnv(ApiToken.SECRET_ENV);
+  }
+
+  /*
+   * The TLS secret in the controller's namespace of its REST API and the bundle repository
+   * (STREAMS_TLS_SECRET). Unset: TLS is off, and the pods the controller creates mount nothing.
+   * With TLS, the PE pods mount the CA bundle that the controller publishes (CaBundle), not a
+   * secret.
+   */
+  public Optional<String> getTlsSecret() {
+    return getNonEmptyEnv(ClusterTls.SECRET_ENV);
+  }
+
+  /*
+   * The TLS secret of the consistent region operators' APIs, which their pods mount (tls.crt and
+   * tls.key): STREAMS_TLS_OPERATOR_SECRET, a certificate for *.<namespace>.svc only, or else the
+   * controller's (which then has the operators' names too). Empty when TLS is off.
+   */
+  public Optional<String> getTlsOperatorSecret() {
+    return getTlsSecret().map(s -> getNonEmptyEnv(TLS_OPERATOR_SECRET_ENV).orElse(s));
+  }
+
+  public static final String TLS_OPERATOR_SECRET_ENV = "STREAMS_TLS_OPERATOR_SECRET";
+
+  /*
+   * How long the operators keep their certificate when their secret has one of another CA
+   * (STREAMS_TLS_CA_SWITCH_DELAY, seconds): passed on to their deployments as the controller has
+   * it.
+   */
+  public Optional<String> getTlsCaSwitchDelay() {
+    return getNonEmptyEnv(ClusterTls.CA_SWITCH_DELAY_ENV);
+  }
+
+  /*
+   * What the TLS of the pods the controller creates is, as their annotation TLS_STAMP_ANNOTATION
+   * records it: "off", or "on" for the PE pods (they trust the CA bundle), "on:<secret>" for the
+   * consistent region operators (they serve the certificate of the secret). The controller
+   * launches again the PEs, and replaces the operators, whose stamp is not the one of its
+   * settings (an upgrade that turned TLS on or off, or changed the operators' secret).
+   */
+  public static final String TLS_STAMP_ANNOTATION = "streams.ibm.com/tls";
+
+  public String getPeTlsStamp() {
+    return getTlsSecret().isPresent() ? "on" : "off";
+  }
+
+  public String getOperatorTlsStamp() {
+    return getTlsOperatorSecret().map(s -> "on:" + s).orElse("off");
+  }
+
+  /*
+   * The service account of the consistent region operators (STREAMS_OPERATOR_SERVICE_ACCOUNT):
+   * the chart's has only what they use (no secrets). Without it, the controller's, as before.
+   */
+  public Optional<String> getOperatorServiceAccountName() {
+    return getNonEmptyEnv(OPERATOR_SERVICE_ACCOUNT_ENV).or(this::getServiceAccountName);
+  }
+
+  public static final String OPERATOR_SERVICE_ACCOUNT_ENV = "STREAMS_OPERATOR_SERVICE_ACCOUNT";
+
+  /*
+   * The secrets of the installation, which no job may name (its PEs would mount them, or the
+   * controller would send them to the job's URL): the repository's password, the API's token,
+   * the TLS secrets, and STREAMS_PROTECTED_SECRETS (comma-separated: the CA's secret, those of
+   * cert-manager).
+   */
+  public java.util.Set<String> getProtectedSecrets() {
+    var names = new java.util.TreeSet<String>();
+    getRepositorySecret().ifPresent(names::add);
+    getApiSecret().ifPresent(names::add);
+    getTlsSecret().ifPresent(names::add);
+    getTlsOperatorSecret().ifPresent(names::add);
+    getNonEmptyEnv(PROTECTED_SECRETS_ENV)
+        .ifPresent(
+            v -> {
+              for (var name : v.split(",")) {
+                if (!name.isBlank()) {
+                  names.add(name.trim());
+                }
+              }
+            });
+    return names;
+  }
+
+  public static final String PROTECTED_SECRETS_ENV = "STREAMS_PROTECTED_SECRETS";
+
+  /*
+   * Why a job may not name the secret, if it may not (ProtectedSecrets): here by its name; the
+   * Kubernetes environment also refuses the secrets with the chart's label.
+   */
+  public Optional<String> secretRefusal(String namespace, String secret) {
+    return com.ibm.streams.controller.k8s.utils.ProtectedSecrets.refusal(
+        null, namespace, getProtectedSecrets(), secret);
   }
 
   /*

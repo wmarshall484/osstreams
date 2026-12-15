@@ -43,6 +43,7 @@ import com.ibm.streams.controller.k8s.pods.SecretVolumeBinder;
 import com.ibm.streams.controller.k8s.pods.VolumeMountBinder;
 import com.ibm.streams.controller.k8s.utils.SecretEnvVars;
 import com.ibm.streams.controller.k8s.utils.SecurityContexts;
+import com.ibm.streams.controller.tls.TlsVolumes;
 import com.ibm.streams.controller.utils.CommonEnvironment;
 import io.fabric8.kubernetes.api.model.Affinity;
 import io.fabric8.kubernetes.api.model.Capabilities;
@@ -212,7 +213,8 @@ public class PodSpecBuilder {
     /*
      * App Restricted properties secret volume.
      */
-    if (peSpec.getAppPropertiesSecret() != null) {
+    if (peSpec.getAppPropertiesSecret() != null
+        && allowed("appPropertiesSecret", peSpec.getAppPropertiesSecret())) {
       var v =
           new SecretVolumeBinder("app-properties-secret-volume", peSpec.getAppPropertiesSecret());
       v.addMount("/etc/config/app");
@@ -223,7 +225,8 @@ public class PodSpecBuilder {
     /*
      * Restricted properties secret volume.
      */
-    if (peSpec.getRestrictedPropertiesSecret() != null) {
+    if (peSpec.getRestrictedPropertiesSecret() != null
+        && allowed("restrictedPropertiesSecret", peSpec.getRestrictedPropertiesSecret())) {
       var v =
           new SecretVolumeBinder(
                   "restricted-properties-secret-volume", peSpec.getRestrictedPropertiesSecret())
@@ -294,6 +297,24 @@ public class PodSpecBuilder {
     }
   }
 
+  /*
+   * A secret of the installation (ProtectedSecrets) is never mounted into a PE: the submission
+   * refuses jobs that name one; a job of an earlier controller gets no such volume, and an error.
+   */
+  private boolean allowed(String field, String secret) {
+    var why = env.secretRefusal(peMeta.getNamespace(), secret);
+    if (why.isPresent()) {
+      logger.error(
+          "PE {}: {} names the secret {}, which is not mounted: {}",
+          peMeta.getName(),
+          field,
+          secret,
+          why.get());
+      return false;
+    }
+    return true;
+  }
+
   private List<VolumeMount> buildVolumeMounts() {
     List<VolumeMount> mounts = new ArrayList<>();
     if (bundlePin.isPresent()) {
@@ -303,6 +324,13 @@ public class PodSpecBuilder {
               .withMountPath(BUNDLE_DIRECTORY)
               .withReadOnly(true)
               .build());
+    }
+    /*
+     * The CA bundle of the REST APIs and of the bundle repository, which the PE (libcurl) and its
+     * bootstrap trust: certificates alone, from the controller's config map, no secret.
+     */
+    if (env.getTlsSecret().isPresent()) {
+      mounts.add(TlsVolumes.caMount());
     }
     mounts.addAll(peConfigVolume.getMounts());
     mounts.addAll(jobConfigVolume.getMounts());
@@ -337,6 +365,9 @@ public class PodSpecBuilder {
                       .endSecret()
                       .build()));
       registryCaVolume().ifPresent(volumes::add);
+    }
+    if (env.getTlsSecret().isPresent()) {
+      volumes.add(TlsVolumes.caVolume());
     }
     volumes.add(peConfigVolume.build());
     volumes.add(jobConfigVolume.build());
@@ -401,6 +432,13 @@ public class PodSpecBuilder {
      */
     env.getPeAllocator()
         .ifPresent(allocator -> result.add(new EnvVar(ALLOCATOR_ENV, allocator, null)));
+    /*
+     * TLS: the PE calls the REST APIs with HTTPS, and its bootstrap fetches the bundle with TLS,
+     * trusting this CA only. Without it, plain HTTP and Redis.
+     */
+    if (env.getTlsSecret().isPresent()) {
+      result.add(TlsVolumes.caEnv());
+    }
     /*
      * Check if we need to append the trace level override. By default, the runtime:
      * 1. Uses the trace update in the AADL. If not present,

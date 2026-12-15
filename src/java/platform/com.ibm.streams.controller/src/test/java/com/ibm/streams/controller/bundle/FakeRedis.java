@@ -20,12 +20,14 @@ import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.atomic.AtomicInteger;
+import javax.net.ssl.SSLContext;
 
 /**
  * A Redis server for tests, on 127.0.0.1: the commands the bundle repository sends (AUTH, PING,
- * HGET, HSET) on hashes in memory, a password as Redis's requirepass checks it, and the ways a
- * starting Redis fails: connections closed at once (the service has no endpoint yet), LOADING
- * replies (the append-only file is being loaded).
+ * HGET, HSET, and CONFIG GET and SET of tls-cert-file) on hashes in memory, a password as Redis's
+ * requirepass checks it, TLS only if given a TLS context (as Redis with port 0 and a tls-port), and
+ * the ways a starting Redis fails: connections closed at once (the service has no endpoint yet),
+ * LOADING replies (the append-only file is being loaded).
  */
 public class FakeRedis implements AutoCloseable {
 
@@ -43,10 +45,26 @@ public class FakeRedis implements AutoCloseable {
   public final List<String> commands = new CopyOnWriteArrayList<>();
   public final AtomicInteger refused = new AtomicInteger();
 
+  /* tls-cert-file, as CONFIG GET answers it, and the values that CONFIG SET set. */
+  public volatile String tlsCertFile = "";
+  public final List<String> configSets = new CopyOnWriteArrayList<>();
+
   /** @param password the password the server requires; null: none */
   public FakeRedis(String password) throws IOException {
+    this(password, null);
+  }
+
+  /**
+   * @param password the password the server requires; null: none
+   * @param tls the server's TLS context: TLS only; null: plain
+   */
+  public FakeRedis(String password, SSLContext tls) throws IOException {
     this.password = password;
-    this.server = new ServerSocket(0, 50, InetAddress.getLoopbackAddress());
+    this.server =
+        tls == null
+            ? new ServerSocket(0, 50, InetAddress.getLoopbackAddress())
+            : tls.getServerSocketFactory()
+                .createServerSocket(0, 50, InetAddress.getLoopbackAddress());
     var t = new Thread(this::accept, "fake-redis");
     t.setDaemon(true);
     t.start();
@@ -54,6 +72,10 @@ public class FakeRedis implements AutoCloseable {
 
   public int port() {
     return server.getLocalPort();
+  }
+
+  public void hset(String key, String field, byte[] value) {
+    hashes.computeIfAbsent(key, k -> new ConcurrentHashMap<>()).put(field, value);
   }
 
   public byte[] hget(String key, String field) {
@@ -179,6 +201,20 @@ public class FakeRedis implements AutoCloseable {
                     k -> new ConcurrentHashMap<>());
             var old = hash.put(new String(args.get(2), StandardCharsets.UTF_8), args.get(3));
             reply(out, old == null ? ":1" : ":0");
+            break;
+          case "CONFIG":
+            var sub = new String(args.get(1), StandardCharsets.UTF_8).toUpperCase();
+            var parameter = new String(args.get(2), StandardCharsets.UTF_8);
+            if (!parameter.equals("tls-cert-file")) {
+              reply(out, "*0");
+            } else if (sub.equals("GET")) {
+              reply(out, "*2");
+              bulk(out, parameter.getBytes(StandardCharsets.UTF_8));
+              bulk(out, tlsCertFile.getBytes(StandardCharsets.UTF_8));
+            } else {
+              configSets.add(new String(args.get(3), StandardCharsets.UTF_8));
+              reply(out, "+OK");
+            }
             break;
           default:
             reply(out, "-ERR unknown command '" + name + "'");
