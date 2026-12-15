@@ -205,11 +205,15 @@ tls:
   #
   # Off by default: it costs 40-45% of the throughput of the transport
   # between two PEs for small tuples, about a quarter for large ones, and
-  # 4-7 us of latency per hop (see docs/modernization/BENCHMARKS.md). Turn it on when the pod network is not
-  # encrypted otherwise. Turning it on or off at an upgrade needs no other
-  # step: the controller launches the running PEs again with the new setting
-  # (their regions reset to their last checkpoint; the bundles must still be
-  # there: repository.persistence).
+  # 4-7 us of latency per hop (see docs/modernization/BENCHMARKS.md). Turn
+  # it on when the pod network is not encrypted otherwise. Turning it on or
+  # off at an upgrade needs no other step: the controller launches the
+  # running PEs again with the new setting (their regions reset to their last
+  # checkpoint; the bundles must still be there: repository.persistence).
+  # Except: with it off, the PEs of a job that asks for the transport's
+  # security (transportSecurityType) get no pod rather than run in clear
+  # (a DataTlsRequired event says so): turn it on, or submit the job again
+  # without that field.
   #
   # The controller makes the CA (ECDSA P-256, valid caDuration) and keeps it
   # in the Secret <fullname>-data-plane-ca, which no pod mounts; each job's
@@ -218,7 +222,12 @@ tls:
   # renewBefore (no PE restarts). Deleting the CA's Secret rotates the CA:
   # the new one is trusted at once, issues the jobs' certificates after
   # caSwitchDelaySeconds, and the previous one stays trusted for caOverlap
-  # more. Durations: a number and h, m or s.
+  # more (0s and caSwitchDelaySeconds 0 for an emergency rotation, see
+  # docs/modernization/KUBERNETES.md). The Secret stays when this is turned
+  # off and at helm uninstall: delete it then. Whoever may write the
+  # namespace's Secrets controls the data plane. Durations: a number and h, m
+  # or s; caDuration must be more than certDuration + renewBefore +
+  # caSwitchDelaySeconds, renewBefore less than certDuration.
   dataPlane:
     enabled: false
     certDuration: 720h

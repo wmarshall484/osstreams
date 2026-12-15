@@ -137,6 +137,7 @@ spec:
             - name: STREAMS_DATA_TLS_CA_SECRET
               value: {{ include "osstreams.dataPlaneCASecretName" . | quote }}
             {{- if .Values.tls.dataPlane.enabled }}
+            {{- include "osstreams.checkDataPlane" . }}
             - name: STREAMS_DATA_TLS_CERT_DURATION
               value: {{ .Values.tls.dataPlane.certDuration | quote }}
             - name: STREAMS_DATA_TLS_RENEW_BEFORE

@@ -137,7 +137,7 @@
             "certDuration": { "type": "string", "pattern": "^[1-9][0-9]*(h|m|s)$" },
             "renewBefore": { "type": "string", "pattern": "^[1-9][0-9]*(h|m|s)$" },
             "caDuration": { "type": "string", "pattern": "^[1-9][0-9]*(h|m|s)$" },
-            "caOverlap": { "type": "string", "pattern": "^[1-9][0-9]*(h|m|s)$" },
+            "caOverlap": { "type": "string", "pattern": "^(0|[1-9][0-9]*)(h|m|s)$" },
             "caSwitchDelaySeconds": { "type": "integer", "minimum": 0 }
           }
         },
