@@ -366,13 +366,23 @@ public class ApiAuthorizationTest {
     crClient.close();
   }
 
+  /* A job of the store, with its UID, as the API server gives it. */
+  private static com.ibm.streams.controller.crds.jobs.Job job(String name, String uid) {
+    var job = JobUtils.makeJob(name);
+    job.getMetadata().setUid(uid);
+    return job;
+  }
+
   @Before
   public void tokens() {
     mockInstance.clear();
+    mockInstance.getExportStore().clear();
+    mockInstance.getImportStore().clear();
     var registry = mockInstance.getJobTokenRegistry();
     registry.register(JOB_A, "uid-a", TOKEN_A, "job:secret-a");
     registry.register(JOB_B, "uid-b", TOKEN_B, "job:secret-b");
-    mockInstance.getJobStore().put(JobUtils.makeJob(JOB_A));
+    mockInstance.getJobStore().put(job(JOB_A, "uid-a"));
+    mockInstance.getJobStore().put(job(JOB_B, "uid-b"));
   }
 
   private static HttpResponse<String> send(
@@ -558,6 +568,41 @@ public class ApiAuthorizationTest {
       var status = send(server, "GET", path, null, null, TOKEN_A).statusCode();
       assertTrue(path + ": " + status, status == 403 || status == 404 || status == 400);
     }
+    /*
+     * The ID of a PE is a number: with the token of job joba, ".../job/joba/pe/b-3" does not name
+     * PE 3 of job joba-b (the subscriptions of a PE are kept under "<job>-<PE ID>").
+     */
+    var ab = "joba-b";
+    mockInstance.getJobStore().put(job(ab, "uid-ab"));
+    var exp =
+        com.ibm.streams.controller.instance.utils.ExportUtils.makeNamedExport(
+            "Export", "Stream", ab, java.math.BigInteger.valueOf(3), java.math.BigInteger.ZERO);
+    var imp =
+        com.ibm.streams.controller.instance.utils.ImportUtils.makeNamedImport(
+            JOB_B, "Import", "Stream", JOB_B, java.math.BigInteger.ZERO, java.math.BigInteger.ZERO);
+    mockInstance.getExportStore().put(exp);
+    mockInstance.getImportStore().put(imp);
+    mockInstance.getSubscriptionBoard().add(exp, imp);
+    assertTrue(mockInstance.getSubscriptionBoard().containsKey(ab + "-3"));
+    mockInstance.getJobTokenRegistry().register(ab, "uid-ab", TOKEN_CR, "job:secret-ab");
+    assertEquals(
+        200,
+        send(server, "GET", "/api/subscriptions/job/" + ab + "/pe/3", null, null, TOKEN_CR)
+            .statusCode());
+    for (var path :
+        List.of(
+            "/api/subscriptions/job/joba/pe/b-3",
+            "/api/subscriptions/job/joba/pe/-b-3",
+            "/api/subscriptions/job/joba/pe/b-3/export/0",
+            "/api/subscriptions/job/joba/pe/03-",
+            "/api/subscriptions/job/joba/pe/%62-3")) {
+      var status = send(server, "GET", path, null, null, TOKEN_A).statusCode();
+      assertTrue(path + ": " + status, status == 404 || status == 400);
+    }
+    assertEquals(
+        403,
+        send(server, "GET", "/api/subscriptions/job/" + ab + "/pe/3", null, null, TOKEN_A)
+            .statusCode());
     var own = "/api/state/job/" + JOB_A + "/pe/0/connectivity";
     assertEquals(403, send(server, "OPTIONS", own, null, null, TOKEN_A).statusCode());
     assertAllowed("HEAD", send(server, "HEAD", own, null, null, TOKEN_A).statusCode());
@@ -587,6 +632,25 @@ public class ApiAuthorizationTest {
     assertAllowed("current", send(server, "GET", path, null, null, TOKEN_CR).statusCode());
   }
 
+  /*
+   * When the controller does not know the UID of the job a path names (its store has no such job
+   * yet, as just after a start, or a job without a UID), the job's name decides: the resource then
+   * answers for a job it may not have (400).
+   */
+  @Test
+  public void uidUnknownFallback() throws Exception {
+    var registry = mockInstance.getJobTokenRegistry();
+    registry.register("jobd", "uid-d", TOKEN_CR, "job:d");
+    var path = "/api/state/job/jobd/pe/0/connectivity";
+    assertEquals(400, send(server, "GET", path, null, null, TOKEN_CR).statusCode());
+    mockInstance.getJobStore().put(JobUtils.makeJob("jobd"));
+    assertAllowed("no UID", send(server, "GET", path, null, null, TOKEN_CR).statusCode());
+    assertEquals(
+        403,
+        send(server, "GET", "/api/state/job/" + JOB_A + "/pe/0/connectivity", null, null, TOKEN_CR)
+            .statusCode());
+  }
+
   /* A job's token is forgotten with its job: refused (401) from then on. */
   @Test
   public void forgottenToken() throws Exception {
@@ -597,7 +661,7 @@ public class ApiAuthorizationTest {
     mockInstance.getJobTokenRegistry().forget(JOB_A, "uid-a");
     assertEquals(401, send(server, "GET", path, null, null, TOKEN_A).statusCode());
     /* A new token of the job replaces the old one. */
-    mockInstance.getJobTokenRegistry().register(JOB_A, "uid-a2", TOKEN_B, "job:secret-a2");
+    mockInstance.getJobTokenRegistry().register(JOB_A, "uid-a", TOKEN_B, "job:secret-a2");
     assertAllowed("new token", send(server, "GET", path, null, null, TOKEN_B).statusCode());
     assertEquals(
         403,

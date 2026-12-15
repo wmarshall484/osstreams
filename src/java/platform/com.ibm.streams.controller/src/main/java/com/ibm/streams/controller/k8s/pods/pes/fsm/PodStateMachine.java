@@ -572,7 +572,13 @@ public class PodStateMachine implements Runnable, IEventConsumerDelegate<HasMeta
          * Build the pod.
          */
         var builder = new PodSpecBuilder(client, job.get(), pe.get(), cm.get(), hp, env);
-        var apiTokenStamp = jobTokens.stamp(job.get());
+        var stamp = jobTokens.stamp(job.get());
+        if (JobTokens.UNKNOWN_STAMP.equals(stamp)) {
+          /* The job's token cannot be had yet: the instance's, as its running PEs have. */
+          builder.useInstanceApiToken();
+          stamp = JobTokens.INSTANCE_STAMP;
+        }
+        var apiTokenStamp = stamp;
         executor.execute(
             EExecutionCommand.ADD_POD,
             () -> podFactory.addPod(pe.get(), builder.build(), apiTokenStamp));

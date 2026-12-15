@@ -140,7 +140,8 @@ public class JobTokensTest {
     var registry = mock.getInstance().getJobTokenRegistry();
     assertEquals(Optional.of(ApiPrincipal.job("tokens", uid)), registry.authenticate(token));
     /* The PE pods get it by reference, and are stamped with the secret. */
-    var stamp = "job:" + secret.getMetadata().getUid();
+    var stamp =
+        "job:" + secret.getMetadata().getUid() + "/" + secret.getMetadata().getResourceVersion();
     for (var pod : pods("tokens")) {
       assertEquals(Optional.of(name), tokenRef(pod));
       assertEquals(stamp, pod.getMetadata().getAnnotations().get(JobTokens.STAMP_ANNOTATION));

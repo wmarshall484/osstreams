@@ -16,6 +16,8 @@
 
 package com.ibm.streams.controller.instance.rest.services;
 
+import static com.ibm.streams.controller.crds.ICustomResourceCommons.STREAMS_JOB_LABEL_KEY;
+
 import com.ibm.streams.controller.crds.exports.EExportedStreamType;
 import com.ibm.streams.controller.crds.exports.Export;
 import com.ibm.streams.controller.crds.exports.ExportSpec;
@@ -76,18 +78,33 @@ public class SubscriptionsService {
     return jobStore.getJobWithName(jobName).orElseThrow(IllegalArgumentException::new);
   }
 
+  /*
+   * A PE or port ID of a path: digits only, or 404. Never joined into a key unparsed: with the
+   * token of job a, "/job/a/pe/b-3" must not name PE 3 of job a-b.
+   */
+  private static BigInteger id(String value) {
+    if (value == null || !value.matches("[0-9]{1,20}")) {
+      throw new NotFoundException();
+    }
+    return new BigInteger(value);
+  }
+
   private Export getExport(Job job, String peId, String portId) {
+    var pe = id(peId);
+    var port = id(portId);
     return exportStore.getExportsWithJob(job).stream()
-        .filter(e -> e.getSpec().getPeId().equals(new BigInteger(peId)))
-        .filter(e -> e.getSpec().getPortId().equals(new BigInteger(portId)))
+        .filter(e -> e.getSpec().getPeId().equals(pe))
+        .filter(e -> e.getSpec().getPortId().equals(port))
         .findAny()
         .orElseThrow(NotFoundException::new);
   }
 
   private Import getImport(Job job, String peId, String portId) {
+    var pe = id(peId);
+    var port = id(portId);
     return importStore.getImportsWithJob(job).stream()
-        .filter(e -> e.getSpec().getPeId().equals(new BigInteger(peId)))
-        .filter(e -> e.getSpec().getPortId().equals(new BigInteger(portId)))
+        .filter(e -> e.getSpec().getPeId().equals(pe))
+        .filter(e -> e.getSpec().getPortId().equals(port))
         .findAny()
         .orElseThrow(NotFoundException::new);
   }
@@ -104,7 +121,29 @@ public class SubscriptionsService {
       @Context Request request,
       @PathParam("jobName") String jobName,
       @PathParam("peId") String peId) {
-    return Optional.ofNullable(subscriptionBoard.get(jobName + "-" + peId))
+    /*
+     * The subscriptions of a PE of the job: one that has an export or an import of the job (any
+     * generation: the board may still have those of the previous one), under its name,
+     * <job>-<PE ID>, made from the job and the parsed ID (ImportExportCommons.getPeNameForExport).
+     */
+    var job = getJob(jobName);
+    var name = job.getMetadata().getName();
+    var pe = id(peId);
+    var ofJob =
+        exportStore.values().stream()
+                .anyMatch(
+                    e ->
+                        name.equals(e.getMetadata().getLabels().get(STREAMS_JOB_LABEL_KEY))
+                            && pe.equals(e.getSpec().getPeId()))
+            || importStore.values().stream()
+                .anyMatch(
+                    i ->
+                        name.equals(i.getMetadata().getLabels().get(STREAMS_JOB_LABEL_KEY))
+                            && pe.equals(i.getSpec().getPeId()));
+    if (!ofJob) {
+      throw new NotFoundException();
+    }
+    return Optional.ofNullable(subscriptionBoard.get(name + "-" + pe))
         .orElseThrow(NotFoundException::new);
   }
 

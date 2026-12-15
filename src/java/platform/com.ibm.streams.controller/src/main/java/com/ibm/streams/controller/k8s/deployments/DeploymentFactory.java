@@ -221,7 +221,13 @@ public class DeploymentFactory {
         .ifPresent(
             secret ->
                 containerEnv.add(SecretEnvVars.of(ApiToken.ENV, secret, ApiToken.SECRET_KEY)));
-    JobTokens.operatorEnv(env, jobNameOf(cro), cro.getSpec().getJobId())
+    var tokenStamp = apiTokenStamp(cro);
+    var instanceToken = JobTokens.UNKNOWN_STAMP.equals(tokenStamp);
+    if (instanceToken) {
+      /* The job's token cannot be had yet: the instance's only, as its PEs then have. */
+      tokenStamp = JobTokens.INSTANCE_STAMP;
+    }
+    JobTokens.operatorEnv(env, jobNameOf(cro), cro.getSpec().getJobId(), instanceToken)
         .ifPresent(containerEnv::add);
     /*
      * TLS: the operator serves its API with HTTPS, with the certificate and key of the operators'
@@ -348,7 +354,7 @@ public class DeploymentFactory {
             TLS_STAMP_ANNOTATION,
             env.getOperatorTlsStamp(),
             JobTokens.STAMP_ANNOTATION,
-            apiTokenStamp(cro));
+            tokenStamp);
     meta.setAnnotations(stamps);
     podTemplateMeta.setAnnotations(stamps);
     /*

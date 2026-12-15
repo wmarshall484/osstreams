@@ -203,15 +203,14 @@ public class ConsistentRegionsTest {
       assertEquals(expected.getValue(), ref.getName());
       assertEquals("token", ref.getKey());
     }
+    var secret =
+        mock.getClient()
+            .secrets()
+            .inNamespace(com.ibm.streams.mock.MockResourceBase.KUBE_NAMESPACE)
+            .withName("crtoken-api-token-" + uid.substring(0, 8))
+            .get();
     assertEquals(
-        "job:"
-            + mock.getClient()
-                .secrets()
-                .inNamespace(com.ibm.streams.mock.MockResourceBase.KUBE_NAMESPACE)
-                .withName("crtoken-api-token-" + uid.substring(0, 8))
-                .get()
-                .getMetadata()
-                .getUid(),
+        "job:" + secret.getMetadata().getUid() + "/" + secret.getMetadata().getResourceVersion(),
         deployment.getMetadata().getAnnotations().get("streams.ibm.com/api-token"));
   }
 

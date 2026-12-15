@@ -75,6 +75,14 @@ public final class ProtectedSecrets {
     if (names.contains(secret)) {
       return Optional.of("it is a secret of the installation");
     }
+    /*
+     * By its name alone, whether it exists or not: the names of the jobs' tokens are predictable
+     * (the job's name and UID), and a PE whose volume waits for a missing secret would mount the
+     * token of another job once the controller creates it.
+     */
+    if (com.ibm.streams.controller.instance.jobs.JobTokens.isTokenSecretName(secret)) {
+      return Optional.of("it is named as the token of a job (<job>-api-token-<8 hex digits>)");
+    }
     if (client != null) {
       var found = client.secrets().inNamespace(namespace).withName(secret).get();
       if (found == null) {

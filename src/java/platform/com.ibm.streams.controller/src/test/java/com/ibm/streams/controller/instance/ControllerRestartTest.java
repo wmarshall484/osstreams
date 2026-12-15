@@ -637,7 +637,8 @@ public class ControllerRestartTest {
     submitLegacy(jobName, 2, 1, 1);
     var secret = tokenSecret(jobName);
     var token = tokenOf(secret);
-    var stamp = "job:" + secret.getMetadata().getUid();
+    var stamp =
+        "job:" + secret.getMetadata().getUid() + "/" + secret.getMetadata().getResourceVersion();
     assertTrue(tokenStamps(jobName).values().stream().allMatch(stamp::equals));
     var counts = launchCounts(jobName);
     var pods = podUids(jobName);
@@ -676,7 +677,8 @@ public class ControllerRestartTest {
     mock.restartController();
     Probe.watchUntil("Secret", TIMEOUT, () -> tokenSecret(jobName) != null, true);
     var secret = tokenSecret(jobName);
-    var stamp = "job:" + secret.getMetadata().getUid();
+    var stamp =
+        "job:" + secret.getMetadata().getUid() + "/" + secret.getMetadata().getResourceVersion();
     Probe.watchUntil(
         "Relaunched with the job's token",
         TIMEOUT,
@@ -741,10 +743,18 @@ public class ControllerRestartTest {
         .withName(before.getMetadata().getName())
         .delete();
     mock.startController(new DefaultExecutor());
+    /* At once, or once the secret being deleted is gone (tried again). */
+    Probe.watchUntil(
+        "A new secret",
+        TIMEOUT,
+        () -> {
+          var s = tokenSecret(jobName);
+          return s != null && !before.getMetadata().getUid().equals(s.getMetadata().getUid());
+        },
+        true);
     var after = tokenSecret(jobName);
-    assertNotNull(after);
-    assertTrue(!before.getMetadata().getUid().equals(after.getMetadata().getUid()));
-    var stamp = "job:" + after.getMetadata().getUid();
+    var stamp =
+        "job:" + after.getMetadata().getUid() + "/" + after.getMetadata().getResourceVersion();
     Probe.watchUntil(
         "Relaunched with the new token",
         TIMEOUT,
@@ -783,7 +793,8 @@ public class ControllerRestartTest {
     assertSubmitted(jobName, 0);
     var secret = tokenSecret(jobName);
     assertNotNull(secret);
-    var stamp = "job:" + secret.getMetadata().getUid();
+    var stamp =
+        "job:" + secret.getMetadata().getUid() + "/" + secret.getMetadata().getResourceVersion();
     Probe.watchUntil(
         "Every PE with the job's token",
         TIMEOUT,
@@ -796,6 +807,118 @@ public class ControllerRestartTest {
     var counts = launchCounts(jobName).values();
     assertEquals(2, counts.stream().filter(c -> c == 2).count());
     assertEquals(pes(2, 1, 1) - 2, counts.stream().filter(c -> c == 1).count());
+    assertNoErrorLogged();
+  }
+
+  private long jobEvents(String reason, String jobName) {
+    return mock.getEventClient().list().getItems().stream()
+        .filter(e -> reason.equals(e.getReason()))
+        .filter(e -> jobName.equals(e.getInvolvedObject().getName()))
+        .count();
+  }
+
+  private static String stampOf(io.fabric8.kubernetes.api.model.Secret secret) {
+    return "job:" + secret.getMetadata().getUid() + "/" + secret.getMetadata().getResourceVersion();
+  }
+
+  /*
+   * An upgrade to job tokens where the API server refuses the job's token secret (a webhook, a
+   * role without create on secrets: 400 here): the controller starts all the same (no job's token
+   * keeps it from serving), reports it on the job (ApiTokenFailed), leaves the PEs as they are (they
+   * have the instance's token: launching them again would revoke nothing) and tries again; once the
+   * secret can be created, the PEs are launched again with the job's token (ApiTokenIssued).
+   */
+  @Test
+  public void tokenRefusedByTheApiServer() throws InterruptedException {
+    final String jobName = "refused";
+    mock.setJobApiTokens(false);
+    try {
+      submitLegacy(jobName, 1, 1, 1);
+    } finally {
+      mock.setJobApiTokens(true);
+    }
+    var counts = launchCounts(jobName);
+    var pods = podUids(jobName);
+    mock.setApiRefusal(
+        (method, path) -> "POST".equals(method) && path.contains("/secrets") ? 400 : null);
+    try {
+      mock.restartController();
+      Probe.watchUntil(
+          "ApiTokenFailed", TIMEOUT, () -> jobEvents("ApiTokenFailed", jobName) > 0, true);
+      assertSteady(jobName, counts, pods);
+      assertTrue(tokenStamps(jobName).values().stream().allMatch("instance"::equals));
+      assertEquals(null, tokenSecret(jobName));
+    } finally {
+      mock.setApiRefusal(null);
+    }
+    Probe.watchUntil("Secret", TIMEOUT, () -> tokenSecret(jobName) != null, true);
+    var stamp = stampOf(tokenSecret(jobName));
+    Probe.watchUntil(
+        "Relaunched with the job's token",
+        TIMEOUT,
+        () ->
+            tokenStamps(jobName).size() == counts.size()
+                && tokenStamps(jobName).values().stream().allMatch(stamp::equals),
+        true);
+    assertJobRuns(jobName, pes(1, 1, 1));
+    var after = launchCounts(jobName);
+    counts.forEach((pe, count) -> assertEquals(pe, Integer.valueOf(count + 1), after.get(pe)));
+    Probe.watchUntil(
+        "ApiTokenIssued", TIMEOUT, () -> jobEvents("ApiTokenIssued", jobName) > 0, true);
+    logs.assertNoNullPointerException();
+    logs.assertNoError(
+        LogCapture.thrownBy(PausingExecutor.ControllerStopped.class)
+            .or(e -> e.getLoggerName().endsWith("JobTokens")));
+  }
+
+  /*
+   * A token secret edited by hand while no controller ran (its value changed): the new controller
+   * reads the new value, and launches again the PEs that had the old one (the stamp has the
+   * secret's resource version); the old value is refused.
+   */
+  @Test
+  public void editedTokenSecretRelaunchesPes() throws InterruptedException {
+    final String jobName = "edited";
+    submitLegacy(jobName, 1, 1, 1);
+    var before = tokenSecret(jobName);
+    var oldToken = tokenOf(before);
+    var counts = launchCounts(jobName);
+    var newToken = "edited-by-hand-0123456789abcdefghijklmnopqr";
+    mock.stopController();
+    mock.getClient()
+        .secrets()
+        .inNamespace(com.ibm.streams.mock.MockResourceBase.KUBE_NAMESPACE)
+        .withName(before.getMetadata().getName())
+        .edit(
+            x -> {
+              x.getData()
+                  .put(
+                      "token",
+                      java.util.Base64.getEncoder()
+                          .encodeToString(
+                              newToken.getBytes(java.nio.charset.StandardCharsets.UTF_8)));
+              return x;
+            });
+    mock.startController(new DefaultExecutor());
+    var after = tokenSecret(jobName);
+    assertEquals(before.getMetadata().getUid(), after.getMetadata().getUid());
+    assertTrue(
+        !before
+            .getMetadata()
+            .getResourceVersion()
+            .equals(after.getMetadata().getResourceVersion()));
+    var stamp = stampOf(after);
+    Probe.watchUntil(
+        "Relaunched with the edited token",
+        TIMEOUT,
+        () ->
+            tokenStamps(jobName).size() == counts.size()
+                && tokenStamps(jobName).values().stream().allMatch(stamp::equals),
+        true);
+    assertJobRuns(jobName, pes(1, 1, 1));
+    var registry = mock.getInstance().getJobTokenRegistry();
+    assertTrue(registry.authenticate(newToken).isPresent());
+    assertTrue(registry.authenticate(oldToken).isEmpty());
     assertNoErrorLogged();
   }
 }
