@@ -2248,7 +2248,7 @@ more, within `SCALE_UP_WITHIN` seconds (default 240) and stay 3 for
 while it is low. After each phase the job must run the width as
 `parallel.sh` checks it (it reuses its checks), and in the sink's log of the
 current generation every tuple of each run of the source must be there once:
-none twice, none missing but the last `SLACK` (400, in flight), none of
+none twice, none missing but the last `SLACK` (200, in flight), none of
 another width. The width changes themselves lose the tuples in flight (no
 consistent region). `autoscale-timeline.txt` has, every 5 seconds, the load,
 the query's value, the autoscaler's metric and desired width, the region's
