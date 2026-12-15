@@ -2642,8 +2642,9 @@ the same under glibc's `malloc` and mimalloc (medians 2% apart, where the base's
 apart); its CPU time per tuple halves (1076 and 853 ns to 511 and 503 ns, glibc and
 mimalloc). It is no longer bimodal: under glibc 7 of the base's 44 runs in this boot fell in
 a fast mode 10-24% above the rest, none of the branch's 36. `threaded_port`,
-`threaded_elastic`, `latency_threaded` and the fused benchmarks are within their scatter;
-the hot functions execute the same instructions. In a long `elastic_adapt` run thread elasticity no longer tries the third
+`latency_threaded` and the fused benchmarks are within their scatter; `threaded_elastic` is
+within every gate's limit, 2% lower at the median over the boot and level in round-robin runs
+([below](#thread-elasticitys-limit)); the hot functions execute the same instructions. In a long `elastic_adapt` run thread elasticity no longer tries the third
 thread that cost 38-43% for 50 s (+16-18% over the run); with a source that blocks between
 bursts it still adds the third thread, which pays there.
 
@@ -2872,18 +2873,96 @@ both builds, which kept it (the final build's run tried two threads again for 10
 as the base's adaptation may). The benchmark's own window (13 to 26 s) ends before the first
 thread adaptation, so the gates do not see this.
 
+**Review of the limit.** Review found that the first version also applied the limit to a
+thread count that had been measured, and measured better: with `threads=8` on two CPUs that
+other threads keep busy, the adaptation steps from 8 to 6 threads (to measure fewer) and then
+could not go back to 8, as the base does. It also read the CPU count from cgroup v1's quota
+as a whole number (a quota of half a CPU gave 0: no thread could ever be added) and did not
+read cgroup v2's `cpu.max`. Since `6c4fec7` the limit applies only to counts not measured yet,
+and the budget is the affinity mask, at most the cgroup v1 or v2 quota, fractional, at least 1
+([THREADING.md](THREADING.md#thread-elasticitys-limit)). `elastic-thread-adapter-test`
+replays the scenario: 6 8 8 8 8 8 thread counts with the fix, 6 6 6 6 6 6 with the first
+version's logic. Same-boot runs of the base (A0), the branch before the fix (`107c759`) and
+after it (`6c4fec7`), in turn:
+
+| run | base | branch before the fix | branch |
+|---|---|---|---|
+| `elastic_adapt`, 50 million tuples, 2 runs | 0.309, 0.308 M/s; 3 threads at 60 s | 0.362, 0.364 M/s (+17-18%); stays at 2 | 0.357, 0.365 M/s (+16-18%); stays at 2 |
+| bursty source, 40 million tuples, 1 run | 0.286 M/s; 3 threads at 60 s | 0.291 M/s; 3 threads at 60 s | 0.291 M/s; 3 threads at 60 s, kept |
+
+`threaded_elastic` and `elastic_adapt`, 10 runs per install, A = the branch before the fix,
+B = the branch (raw results
+[A](benchmark-results/20261215-sched-sharing-fix-ab-head.json),
+[B](benchmark-results/20261215-sched-sharing-fix-ab-fixed.json),
+[A2](benchmark-results/20261215-sched-sharing-fix-ab-head-2.json)):
+
+| benchmark | metric | A | B | A2 | B vs A, A2 | A2 drift | CV A / B / A2 | B runs above / below both |
+|---|---|---:|---:|---:|---:|---:|---:|---:|
+| threaded_elastic | throughput | 12.675 M/s | 12.456 M/s | 12.491 M/s | -1.0% | -1.5% | 3.4 / 10.4 / 11.2% | 3 / 6 of 10 |
+| threaded_elastic | CPU/tuple | 78 ns | 80 ns | 80 ns | -0.7% | -1.9% | 3.6 / 12.3 / 15.3% | 2 / 5 of 10 |
+| elastic_adapt | throughput | 0.369 M/s | 0.366 M/s | 0.367 M/s | -0.4% | -0.5% | 1.5 / 0.7 / 1.1% | 1 / 6 of 10 |
+
+and A = base, B = the branch
+([A](benchmark-results/20261215-sched-sharing-fix-ab-base.json),
+[B](benchmark-results/20261215-sched-sharing-fix-ab-branch.json),
+[A2](benchmark-results/20261215-sched-sharing-fix-ab-base-2.json)):
+
+| benchmark | metric | A | B | A2 | B vs A, A2 | A2 drift | CV A / B / A2 | B runs above / below both |
+|---|---|---:|---:|---:|---:|---:|---:|---:|
+| threaded_elastic | throughput | 12.353 M/s | 11.787 M/s | 12.518 M/s | -5.2% | +1.3% | 10.0 / 7.8 / 4.7% | 2 / 8 of 10 |
+| threaded_elastic | CPU/tuple | 80 ns | 84 ns | 80 ns | -5.6% | +1.0% | 10.4 / 9.3 / 4.7% | 2 / 7 of 10 |
+| elastic_adapt | throughput | 0.351 M/s | 0.364 M/s | 0.358 M/s | +2.9% | +1.9% | 2.1 / 1.1 / 0.9% | 9 / 0 of 10 |
+
+`elastic_adapt`'s timed window (13-26 s) ends before thread elasticity's first decision:
+-0.4% against the branch before the fix and +2.9% against the base. Neither benchmark reaches
+a thread decision (`threaded_elastic` ends before 10 s), so the fix cannot move them; the +16-18%
+of the long `elastic_adapt` runs holds.
+
+`threaded_elastic` deserves a note. Over all of this boot's gates its branch runs were 2% slower
+at the median (12.59 against 12.85 M/s, 105 and 110 runs), and the gate above gives -5.2%;
+but the per-gate results range from -8.2% to +3.9%, its push executes the same instructions
+(Cachegrind: 908.2 against 908.5 per tuple, no simulated L1 misses per tuple in either), and
+round-robin runs, which spread the machine's drift over both installs, give 0.0% and +2.0%
+(10 runs each, mimalloc and glibc) and -0.4% (12 runs; trimmed means 12.02 against 12.07
+M/s). With both runtimes built with `ALIGN_FUNCTIONS=64 ALIGN_LOOPS=32` (raw results
+[A](benchmark-results/20261215-sched-sharing-aligned-ab-base.json),
+[B](benchmark-results/20261215-sched-sharing-aligned-ab-branch.json),
+[A2](benchmark-results/20261215-sched-sharing-aligned-ab-base-2.json)):
+
+| benchmark | metric | A | B | A2 | B vs A, A2 | A2 drift | CV A / B / A2 | B runs above / below both |
+|---|---|---:|---:|---:|---:|---:|---:|---:|
+| threaded_elastic | throughput | 12.848 M/s | 12.166 M/s | 12.248 M/s | -3.0% | -4.7% | 7.9 / 8.7 / 9.4% | 1 / 7 of 10 |
+| threaded_elastic | CPU/tuple | 78 ns | 82 ns | 81 ns | -3.1% | -4.6% | 8.8 / 11.0 / 10.2% | 1 / 6 of 10 |
+| fused_pipeline | throughput | 15.958 M/s | 15.488 M/s | 14.569 M/s | +1.5% | -8.7% | 5.5 / 5.3 / 12.2% | 1 / 4 of 10 |
+| threaded_dynamic | throughput | 2.952 M/s | 4.665 M/s | 3.024 M/s | +56.1% | +2.4% | 2.3 / 3.1 / 5.0% | 10 / 0 of 10 |
+
+the branch lies between A and A2 (A2 drifted by -4.7%), and 12 round-robin runs of the aligned
+builds gave -4.4% (trimmed means). The machine was noisy for these late sets (CVs of 7-12%,
+against 1.4-1.8% for `threaded_elastic` on 2026-12-13), with slow runs of 8.5-10 M/s in every
+install. So a loss of up to 2% cannot be ruled out, nor shown; it is within every gate's
+limit. A gate on a quiet machine would settle it.
+
+In a container with `docker run --cpus=3` (and pinned to CPUs 1-3) the PE reads a budget of
+3 CPUs from the container's quota (cgroup v1 on this host: `cpu.cfs_quota_us`; cgroup v2's
+`cpu.max` is covered by `cpu-budget-test`), sees 2.93-2.95 of them busy, and stays at two
+threads: `elastic_adapt` at 0.365 M/s over 50 million tuples.
+
 ### Verdict
 
 - **Merge.** `threaded_dynamic` +64-85%, independent of the allocator, and not bimodal any
   more; its CPU per tuple halves. Nothing else moves beyond its scatter, and the hot functions
-  execute the same instructions.
+  execute the same instructions; `threaded_elastic` is within every gate's limit, but whether
+  its 2% lower median over the boot is real needs a gate on a quiet machine
+  ([above](#thread-elasticitys-limit)).
 - **What was shared:** each queue's lock flags with the queue address that the other side
   reads for every item, and, by the allocator's choice, the scheduler's small objects with
   others (the last queue's lock flags with the array of queue addresses in two of three starts
   under glibc); in threaded ports the mutexes and condition variables with the members read
   for every item. A queue's head and tail stay together: each side reads both.
-- **Thread elasticity** counts what the PE's threads keep busy: no third thread in
-  `elastic_adapt` (+16-18% over a long run), and one where a CPU is idle.
+- **Thread elasticity** counts what the PE's threads keep busy, against the PE's CPU budget
+  (affinity, at most the cgroup v1 or v2 quota, at least 1): no third thread in `elastic_adapt`
+  (+16-18% over a long run), one where a CPU is idle, and a thread count measured better may
+  always be taken again.
 - `threaded_dynamic`'s 17-21% under mimalloc against glibc's `malloc`
   ([above](#why-threaded_dynamic-gains)) is gone: the allocator no longer decides which of
   the scheduler's objects share lines.
