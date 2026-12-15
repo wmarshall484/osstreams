@@ -289,6 +289,13 @@ wait_for_monitoring() {
   k get pods -n default -l app.kubernetes.io/name=prometheus-operator
   k get pods -n monitoring
   k get pods -n keda
+  # Every container of theirs runs an image pinned by digest.
+  local images unpinned
+  images=$(k get pods -A -o jsonpath='{range .items[*]}{.metadata.namespace}{range .spec.initContainers[*]} {.image}{end}{range .spec.containers[*]} {.image}{end}{"\n"}{end}' \
+    | awk '$1 == "default" || $1 == "monitoring" || $1 == "keda" { for (i = 2; i <= NF; i++) print $i }' | sort -u)
+  echo "$images"
+  unpinned=$(grep -v '@sha256:[0-9a-f]\{64\}$' <<< "$images" || true)
+  [ -z "$unpinned" ] || fail "images not pinned by digest: $unpinned"
 }
 
 # The value of the PromQL expression $1 (empty if none), from Prometheus's
