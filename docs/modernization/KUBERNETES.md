@@ -1515,50 +1515,200 @@ any resource by default. Pods metrics are averaged over the pods that
 The PEs serve Prometheus metrics on port 9696 (service port `sys-metrics`),
 labelled with the Streams job (`job`) and the PE ID (`pe`); the operator
 metrics add the operator's name (`name`, e.g. `Tagged[1]`), its name without
-the channel (`logical_name`, `Tagged`) and the port (`op_port`). For a
-region:
+the channel (`logical_name`, `Tagged`) and the port (`op_port`). A PE
+refreshes them every 5 seconds from the counters the runtime keeps anyway:
+no cost per tuple. For a region:
 
-- `op_input_n_tuples_processed` (counter) of the region's operator: its rate
-  is the region's throughput, the policy of the examples below (one channel
-  per so many tuples per second).
+- `op_output_n_tuples_submitted` (counter) of the operator that feeds the
+  region, on the port that does (`logical_name`, `op_port`): its rate is the
+  rate of the tuples into the region, what the region is asked to handle,
+  whether or not its channels keep up. This is the metric of the tested
+  setup below: one channel per so many tuples per second. When the channels
+  fall behind, the tuples pile up in the socket buffers between the PEs
+  (megabytes) before the operator that feeds the region has to wait, so the
+  rate stays the load for that long; once it waits, the rate is what the
+  channels handle, as below.
+- `op_input_n_tuples_processed` (counter) of the region's operator: what the
+  channels handle. It is the rate into the region while they keep up, and
+  what they manage when they do not: a policy on it widens a saturated
+  region only if its threshold is below what one channel can handle, one
+  step at a time (each a restart, see below). The HorizontalPodAutoscaler
+  example averages it over the channels' pods.
 - `pe_output_congestion_factor` (gauge, 0 to 100) of the PE that feeds the
-  region, per connection: the connections to channels that cannot keep up
-  back up (TCP flow control).
+  region, per connection: how long it waited on the connections to channels
+  that cannot keep up (TCP flow control). It only rises once those socket
+  buffers are full, minutes at small tuples and low rates, and tells that
+  channels fall behind, not how many more the region needs.
 - `op_input_n_tuples_queued`, `op_input_queue_size` (gauges): tuples queued
   at the region's input ports, for threaded ports only (`threadedPort`,
-  `@threading(model=dedicated)`); 0 otherwise.
+  `@threading(model=dedicated)`); 0 otherwise. The queue fills as soon as
+  the channels fall behind, but like the congestion factor it tells that
+  they do, not how many more the region needs.
 - CPU of the channels' pods, through metrics-server (an HPA `Resource`
   metric): give the PEs CPU requests (`spec.processingElement.resources`).
 
-Worked manifests, for a job with legacy fusion:
+#### The tested setup: KEDA, the Prometheus Operator and the chart's ServiceMonitor
 
-- `deploy/examples/parallel-region-hpa.yaml`: a HorizontalPodAutoscaler on a
-  Pods metric, the tuples per second of each channel, that prometheus-adapter
-  computes from `op_input_n_tuples_processed` (its rule is in the file).
-- `deploy/examples/parallel-region-keda.yaml`: a KEDA ScaledObject with the
-  Prometheus scaler: the region's tuples per second divided by the tuples
-  per second of one channel.
+`tests/e2e/autoscale.sh` runs this on kind (see
+[End-to-end test](#end-to-end-test)), for a job whose source, `Load`, feeds a
+parallel region of width 1, `Work` (the ParallelRegion `autoscale-0`), whose
+channels handle up to 100 tuples per second each:
 
-Both need Prometheus scraping the PEs: the chart's
-`metrics.serviceMonitor.enabled` (its ServiceMonitor keeps the PEs' `job`
-label: `honorLabels`). Every width change restarts the region's channels and
-their neighbours and loses the tuples in flight there: keep the scale-up and
-scale-down stabilization windows (with KEDA, in
-`advanced.horizontalPodAutoscalerConfig.behavior`) at minutes, and the
-minimum at 1 (KEDA cannot scale a region to zero).
+1. The Prometheus Operator (its release's `bundle.yaml`, v0.95.2) and a
+   Prometheus (v3.16.0) that selects the chart's ServiceMonitor, through the
+   label the chart gives it:
 
-The end-to-end test drives the width with `kubectl scale`, a patch and a
-HorizontalPodAutoscaler (within its bounds, without metrics); Prometheus,
-prometheus-adapter and KEDA are not part of it, and CI only checks the two
-example manifests against their schemas (`tests/helm/validate.sh`). Both
-approaches were run once by hand on kind with the job of the end-to-end test
-(Prometheus 3.5 scraping the PE services as the ServiceMonitor does, KEDA
-2.21.1, prometheus-adapter 0.12.0 with the rule of the HPA example, short
-stabilization windows): KEDA scaled the region from 2 to 3 channels when the
-rate was above its threshold and to 1 when it was below; the
-HorizontalPodAutoscaler, averaging the metric over the channel pods only,
-from 1 to 3 and back to 1. Each time the job was resubmitted and the PE pods
-followed.
+   ```yaml
+   # values of the chart
+   metrics:
+     serviceMonitor:
+       enabled: true
+       interval: 5s      # the test's: 30s by default
+       labels:
+         release: e2e    # what the Prometheus selects
+   ---
+   apiVersion: monitoring.coreos.com/v1
+   kind: Prometheus
+   metadata:
+     name: e2e
+     namespace: monitoring
+   spec:
+     serviceMonitorSelector:
+       matchLabels:
+         release: e2e
+     serviceMonitorNamespaceSelector: {}   # the release's namespace too
+   ```
+
+   With kube-prometheus-stack, set `labels` to what its Prometheus selects
+   (`release: <its release>` by default). The ServiceMonitor scrapes the
+   services of the PEs and of the consistent region operators, port
+   `sys-metrics`, with `honorLabels`: the series keep the PE's `job`, the
+   Streams job, and get `namespace`, `pod` and `service` from Prometheus.
+   Prometheus's service account must list and watch services, endpoints,
+   endpoint slices and pods in the release's namespace, the only one the
+   ServiceMonitor names (`namespaceSelector`): the test gives it a Role and
+   a RoleBinding there, no cluster role. The PE pods need no network policy
+   for it (the chart's restricts the controller pod only).
+2. KEDA 2.21.1 (its release's `keda-2.21.1-core.yaml`) and the ScaledObject
+   `tests/e2e/manifests/autoscale-scaledobject.yaml`:
+
+   ```yaml
+   apiVersion: keda.sh/v1alpha1
+   kind: ScaledObject
+   metadata:
+     name: autoscale-0
+   spec:
+     scaleTargetRef:
+       apiVersion: streams.ibm.com/v1
+       kind: ParallelRegion
+       name: autoscale-0
+     minReplicaCount: 1
+     maxReplicaCount: 4
+     advanced:
+       horizontalPodAutoscalerConfig:
+         behavior:
+           scaleUp:
+             stabilizationWindowSeconds: 0
+           scaleDown:
+             stabilizationWindowSeconds: 120
+     triggers:
+       - type: prometheus
+         metadata:
+           serverAddress: http://prometheus-operated.monitoring.svc:9090
+           query: >-
+             sum(rate(op_output_n_tuples_submitted{namespace="streams",
+             job="autoscale", logical_name="Load", op_port="0"}[1m]))
+           threshold: "60"
+           ignoreNullValues: "false"
+   ```
+
+   KEDA makes the HorizontalPodAutoscaler `keda-hpa-autoscale-0`, whose
+   external metric is the query's value; with the default `metricType`
+   `AverageValue` the width is that value divided by the threshold, rounded
+   up, from 1 to 4: 40 tuples per second, 1 channel; 160, 3.
+
+   `ignoreNullValues: "false"` matters: by default (`true`) KEDA's
+   Prometheus scaler takes an empty result for 0, so a lost target (the
+   source's PE not scraped, a label that changed, Prometheus restarted)
+   would narrow the region to `minReplicaCount` as surely as a load that
+   drops. With `"false"` an empty result is an error: the autoscaler gets
+   no value (`ScalingActive` False, `FailedGetExternalMetric` events) and
+   keeps the width until the metric is back. That is also what happens when
+   a job starts, until Prometheus has two scrapes of its source (the test
+   checks it: the width stays 1). Checked once by hand on kind with the
+   test's job at width 3 and the chart's ServiceMonitor deleted: with
+   `"false"` the width stayed 3 for the 4 minutes watched, the autoscaler
+   without a value once the query's range had emptied; switched to `"true"`,
+   the width went to 1 within 15 seconds. While the range empties, the rate
+   falls before it is gone (here from 150 to 30 in 45 seconds): the
+   scale-down window, longer than the range, is what keeps the width then.
+
+What the test shows (three local kind runs and one in CI): at 40 tuples per
+second the width stays 1, first while the autoscaler has no value (a
+`FailedGetExternalMetric` event before Prometheus has a rate), then with
+the query at 40 and the autoscaler wanting 1. Raised to 160, the width went
+to 2 after about 20 seconds, while the query's range filled with the new
+rate, and to 3 after 66 to 72 (the job's generations 1 and 2),
+and stayed 3 through the dip after the last restart: the query fell to 115
+for a moment, the autoscaler's recommendation to 2, and the scale-down
+window kept 3. Back to 40, the width went to 2 after about 150 seconds and
+to 1 after 160 to 175. Each change resubmitted the job and launched its PEs again;
+in each generation the sink printed every tuple of the source's run once
+(15000 tuples at width 3), none missing.
+
+`deploy/examples/parallel-region-keda.yaml` is the same for the job of the
+examples, with production windows; `deploy/examples/parallel-region-hpa.yaml`
+does it with a HorizontalPodAutoscaler and prometheus-adapter, on the
+channels' `op_input_n_tuples_processed`: that one was run by hand on kind
+when the scale subresource was added (prometheus-adapter 0.12.0, from 1 to 3
+channels and back), and is not part of the end-to-end test. CI checks both
+against their schemas (`tests/helm/validate.sh`).
+
+Caveats:
+
+- **Missing metric.** Set `ignoreNullValues: "false"` (above): KEDA's
+  default narrows the region to its minimum whenever the query is empty.
+  KEDA's `fallback` (a fixed width after so many failures) is the other way
+  to handle it; the test uses neither: the width stays.
+- **KEDA reads every secret.** The operator of KEDA's release manifest has
+  `get`, `list` and `watch` on the secrets of every namespace (for its
+  TriggerAuthentications), the chart's included: the bundle repository's
+  password, the REST API's and the jobs' tokens, the TLS keys. In
+  production install KEDA with its Helm chart and
+  `permissions.operator.restrict.secret=true` (and
+  `permissions.metricServer.restrict.secret=true`): it then reads the
+  secrets of its own namespace only, and this ScaledObject needs none; or
+  limit it to some namespaces (`watchNamespace`). Otherwise whoever
+  controls KEDA's namespace can read the release's secrets.
+- **Cooldowns.** Every width change restarts the region's channels and the
+  PEs next to it, which loses their tuples in flight (see
+  [What a width change does](#what-a-width-change-does)), and the rate
+  dips: no tuple while the PEs restart, and a lower rate for as long as the
+  query's range after. The scale-down stabilization window must be longer
+  than the range, the restart and the autoscaler's period (15 seconds)
+  together, or the dip after a scale-up scales the region down again; the
+  test's is 120 seconds for a 1 minute range. In production keep both
+  windows at minutes (the example: 2 and 10). With KEDA they go in
+  `advanced.horizontalPodAutoscalerConfig.behavior`: its `cooldownPeriod`
+  only applies to scaling to zero, which a region cannot.
+- **Range and interval.** The range of `rate()` should hold at least 4
+  scrapes, and is better long next to the PEs' 5 second refresh: with a
+  30 second range and 5 second scrapes, the value can be a fifth off. The
+  test uses 5 second scrapes and a 1 minute range; with the chart's default
+  30 second interval use `[2m]` or more.
+- **Minimum and maximum.** `minReplicaCount` (`minReplicas`) at least 1:
+  the CRD refuses width 0. Give a maximum: nothing else bounds the width but
+  the cluster.
+- **Threshold.** Below what one channel handles. On the rate into the region
+  the width follows the load in one or two steps (the rate ramps up over the
+  range); on the channels' processed rate, a threshold above it never
+  widens a saturated region.
+- **Consistent regions.** Jobs with consistent regions refuse width changes
+  (`status.message`, a `ParallelRegionWidthChangeFailure` warning): an
+  autoscaler would keep asking. Do not autoscale their regions.
+- **One change at a time.** The controller applies the width asked for
+  last once the job is `Submitted` again: an autoscaler that changes its
+  mind during a resubmission costs one restart, not two.
 
 ## Consistent regions
 
@@ -1840,7 +1990,8 @@ Main values (all in `values.yaml`, checked by `values.schema.json`):
 | `tls.caSwitchDelaySeconds` | `300` | how long a server keeps its certificate when it gets one of another CA |
 | `tls.clusterDomain` | `cluster.local` | the cluster's DNS domain, in the certificate's names |
 | `networkPolicy.enabled` | `false` | |
-| `metrics.serviceMonitor.enabled`, `metrics.grafanaDashboards.enabled` | `false` | |
+| `metrics.serviceMonitor.enabled`, `.interval`, `.scrapeTimeout`, `.labels` | `false`, `30s`, empty, `{}` | a ServiceMonitor of the PE and operator services for the Prometheus Operator; `labels`: those the Prometheus's `serviceMonitorSelector` wants (see [Autoscaling](#autoscaling)) |
+| `metrics.grafanaDashboards.enabled` | `false` | |
 
 The prometheus-operator v0.35.0 deployment, Prometheus and Grafana
 deployments and NodePort services of the 2021 `templates/metrics` are gone:
@@ -2113,6 +2264,46 @@ results of the steps are in `parallel-summary.txt`, the PEs' metrics at each
 width in `parallel-metrics.txt`. It reuses `kind.sh`, with `APP_DIR`,
 `MAIN_COMPOSITE` and `APP_OUT` for the application to compile.
 
+`tests/e2e/autoscale.sh` lets KEDA change the width on the PEs' metrics, the
+[tested setup](#the-tested-setup-keda-the-prometheus-operator-and-the-charts-servicemonitor)
+of Autoscaling. It installs the Prometheus Operator and KEDA from their
+release manifests, downloaded and checked against their sha256 (their
+images replaced by the same images pinned by digest), the chart with its
+ServiceMonitor, and a Prometheus that selects it. Its application,
+`tests/e2e/autoscale` (`e2e.autoscale::Main`), has a source, `Load`, that
+reads its rate from `/data/rate` every second (a persistent volume claim
+that every PE of the job mounts, `spec.processingElement.dataVolumeClaim`;
+the test writes the file from a PE container), a parallel region of width
+1, `Work`, whose channels sleep 10 ms per tuple, and a sink that prints
+every tuple with its channel, its width and the run of the source (the time
+the source started); legacy fusion. At 40 tuples per second the width must
+stay 1, while the autoscaler has no metric yet and once it reads 30 to 60;
+at 160 it must reach 3, and no more, within `SCALE_UP_WITHIN` seconds and
+stay 3 for `HOLD_HIGH` (90), the query then above 120; back at 40 it must
+come back to 1 within `SCALE_DOWN_WITHIN`, the query below 60 when it does
+and then 30 to 60 (the load narrowed the region, not a missing metric). By
+default the bounds come from the ScaledObject: the query's range, the
+scale-down window (down) and 90 seconds for each of the two steps, 240 and
+360 seconds. In the timeline (at least 6 samples a phase) the width stays 1
+at low load, goes from 1 to 3 and only up at high load, from 3 to 1 and only
+down at low load again, never past 3. After each phase the job must run the width as
+`parallel.sh` checks it (it reuses its checks), and in the sink's log of the
+current generation every tuple of each run of the source must be there once:
+none twice, none missing but the last `SLACK` (200, in flight), none of
+another width. The width changes themselves lose the tuples in flight (no
+consistent region). `autoscale-timeline.txt` has, every 5 seconds, the load,
+the query's value, the autoscaler's metric and desired width, the region's
+width and the job's generation; `autoscale-summary.txt` a line per phase.
+Every container of the Prometheus Operator, Prometheus and KEDA must run an
+image pinned by digest, and every pinned image must run. KEDA is installed
+last: once it registers `external.metrics.k8s.io`, kubectl and helm, which
+discover every API, log errors until its metrics server answers, so the
+test waits for that first with requests that need no discovery.
+`PRELOAD_IMAGES=1` pulls the third-party images on the host, for its
+platform (`uname -m`), and loads them into the kind node (for hosts whose
+kind nodes cannot reach `quay.io` and `ghcr.io`; `docker save --platform`
+needs Docker 28). It takes about 9 minutes.
+
 `tests/e2e/restart.sh` deletes the controller pod in every phase of the job
 of `parallel.sh` (width 2, 4 PE pods), with the bundle repository on a
 persistent volume (`repository.persistence.enabled=true`), and upgrades the
@@ -2160,8 +2351,8 @@ of its pod; nor a refused request: each controller reads the instance's
 token from the same secret as the PEs before the upgrade, and the job's
 token from its secret before it serves. The results of the steps are in
 `restart-summary.txt`.
-`oci.sh`, `parallel.sh` and `placement.sh` check the controller's log for
-`Jedis connection exception` too.
+`oci.sh`, `parallel.sh`, `autoscale.sh` and `placement.sh` check the
+controller's log for `Jedis connection exception` too.
 
 `tests/e2e/placement.sh` checks placement in a tagged host pool
 ([Placement](#placement-operators-pes-pods-and-nodes)). In its application,

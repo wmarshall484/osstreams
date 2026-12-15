@@ -44,15 +44,24 @@ set -euo pipefail
 
 ROOT=$(cd "$(dirname "$0")/../.." && pwd)
 
-export APP_DIR=$ROOT/tests/e2e/parallel
-export MAIN_COMPOSITE=e2e.parallel::Main
-export APP_OUT=$ROOT/build/e2e/parallel-app
-export JOB=parallel
-export JOB_MANIFEST=$ROOT/tests/e2e/manifests/parallel-job.yaml
-export SAB_NAME=e2e.parallel.Main.sab
-export SINK_PATTERN='^PRS received seq=[0-9]+ channel=[0-9]+ width=[0-9]+$'
-export CLUSTER=${CLUSTER:-osstreams-e2e-parallel}
-export ARTIFACTS=${ARTIFACTS:-$ROOT/build/e2e/parallel}
+# Run on its own, it tests its own application: the environment only gives
+# what kind.sh reads (RUNTIME_IMAGE, CLUSTER, ARTIFACTS...) and
+# MIN_PER_CHANNEL. tests/e2e/autoscale.sh sources this file for its checks,
+# with an application of its own: it sets the variables below before, and
+# SUMMARY and METRICS after.
+if [ "${BASH_SOURCE[0]}" = "$0" ]; then
+  export APP_DIR=$ROOT/tests/e2e/parallel
+  export MAIN_COMPOSITE=e2e.parallel::Main
+  export APP_OUT=$ROOT/build/e2e/parallel-app
+  export JOB=parallel
+  export JOB_MANIFEST=$ROOT/tests/e2e/manifests/parallel-job.yaml
+  export SAB_NAME=e2e.parallel.Main.sab
+  # The sink prints a line per tuple: its 4th and 5th fields are the channel
+  # and the width (channel_counts).
+  export SINK_PATTERN='^PRS received seq=[0-9]+ channel=[0-9]+ width=[0-9]+$'
+  export CLUSTER=${CLUSTER:-osstreams-e2e-parallel}
+  export ARTIFACTS=${ARTIFACTS:-$ROOT/build/e2e/parallel}
+fi
 MIN_PER_CHANNEL=${MIN_PER_CHANNEL:-20}
 
 # shellcheck source=tests/e2e/kind.sh
@@ -63,7 +72,9 @@ PR=$JOB-0
 # The PEs other than the channels: the Beacon and the sink.
 OTHER_PES=2
 HPA=$JOB-width
+# ARTIFACTS is absolute now (kind.sh).
 SUMMARY=$ARTIFACTS/parallel-summary.txt
+METRICS=$ARTIFACTS/parallel-metrics.txt
 
 job_generation_submitted() {
   [ "$(kn get streamsjob "$JOB" -o jsonpath='{.spec.status}/{.spec.generationId}')" = "Submitted/$1" ]
@@ -112,15 +123,15 @@ channels_deliver() {
 }
 
 # Keep the throughput and congestion metrics of the PEs at width $1 (what an
-# autoscaler would query): $ARTIFACTS/parallel-metrics.txt.
+# autoscaler would query): $METRICS.
 save_metrics() {
   local pod
   for pod in $(kn get pods -l "$PE_SELECTOR" --field-selector=status.phase=Running \
     -o jsonpath='{.items[*].metadata.name}'); do
     echo "## width=$1 pod=$pod"
     k get --raw "/api/v1/namespaces/$NAMESPACE/pods/$pod:9696/proxy/metrics" 2> /dev/null \
-      | grep -E '^(op_input_n_tuples_processed|op_input_n_tuples_queued|pe_output_congestion_factor)\{' || true
-  done >> "$ARTIFACTS/parallel-metrics.txt"
+      | grep -E '^(op_input_n_tuples_processed|op_output_n_tuples_submitted|op_input_n_tuples_queued|pe_output_congestion_factor)\{' || true
+  done >> "$METRICS"
 }
 
 # Check that the job runs the region with width $1, as generation $2.
@@ -154,7 +165,7 @@ check_width() {
 
 run_parallel_job() {
   local generation
-  rm -f "$SUMMARY" "$ARTIFACTS/parallel-metrics.txt"
+  rm -f "$SUMMARY" "$METRICS"
   log "Submitting job $JOB"
   kn apply -f "$JOB_MANIFEST"
   wait_for "parallel region $PR" "$TIMEOUT" pr_exists
@@ -265,4 +276,6 @@ main() {
   fi
 }
 
-main "$@"
+if [ "${BASH_SOURCE[0]}" = "$0" ]; then
+  main "$@"
+fi
