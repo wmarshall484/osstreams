@@ -151,6 +151,18 @@ public class MockEnvironment extends CommonEnvironment {
     return Optional.of(API_SECRET);
   }
 
+  /* Whether jobs get tokens of their own (STREAMS_API_JOB_TOKENS): yes unless set. */
+  private volatile boolean jobApiTokens = true;
+
+  public void setJobApiTokens(boolean value) {
+    this.jobApiTokens = value;
+  }
+
+  @Override
+  public boolean jobApiTokens() {
+    return jobApiTokens;
+  }
+
   /* STREAMS_TLS_SECRET: none (TLS off) unless set. */
   private volatile String tlsSecret;
 

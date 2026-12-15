@@ -62,6 +62,7 @@ public class PodSpecBuilderTlsTest {
         new ObjectMetaBuilder()
             .withName("app")
             .withNamespace("streams")
+            .withUid("6c0f9a8e-1b2d-4e3f-8a9b-0c1d2e3f4a5b")
             .withAnnotations(annotations)
             .build());
     job.setSpec(spec);

@@ -232,6 +232,7 @@ public class MockResource extends MockResourceBase {
     env.setCheckpointPath(checkpointPath);
     env.setRelaunchBackoff(relaunchBackoff);
     env.setTlsSecret(tlsSecret);
+    env.setJobApiTokens(jobApiTokens);
     if (bundleLoader != null) {
       env.setBundleLoader(bundleLoader.apply(controllerClient));
     }
@@ -332,6 +333,19 @@ public class MockResource extends MockResourceBase {
   }
 
   private volatile String tlsSecret;
+
+  /*
+   * STREAMS_API_JOB_TOKENS of the controller that runs and of those that start later: on unless
+   * set.
+   */
+  public void setJobApiTokens(boolean value) {
+    jobApiTokens = value;
+    if (env != null) {
+      env.setJobApiTokens(value);
+    }
+  }
+
+  private volatile boolean jobApiTokens = true;
 
   /* STREAMS_INSECURE_REGISTRIES of the controller that runs. */
   public void setInsecureRegistries(String registries) {
@@ -590,6 +604,12 @@ public class MockResource extends MockResourceBase {
   public ProcessingElementStore getProcessingElementStore() {
     assertNotNull(this.instance.getProcessingElementStore());
     return this.instance.getProcessingElementStore();
+  }
+
+  /* The controller that runs. */
+  public StreamsInstance getInstance() {
+    assertNotNull(this.instance);
+    return this.instance;
   }
 
   public PodStore getPodStore() {

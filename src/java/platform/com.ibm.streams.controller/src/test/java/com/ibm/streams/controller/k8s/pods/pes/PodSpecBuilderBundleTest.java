@@ -62,6 +62,7 @@ public class PodSpecBuilderBundleTest {
         new ObjectMetaBuilder()
             .withName("app")
             .withNamespace("streams")
+            .withUid("6c0f9a8e-1b2d-4e3f-8a9b-0c1d2e3f4a5b")
             .withAnnotations(annotations)
             .build());
     var spec = new JobSpec();
@@ -185,9 +186,9 @@ public class PodSpecBuilderBundleTest {
     assertEquals("app-1.0-12345678.sab", env.get("STREAMS_SAB_NAME").getValue());
     /* Not the bundle repository's password: it does not use the repository. */
     assertFalse(env.containsKey("REDISCLI_AUTH"));
-    /* The REST API's token, as every PE. */
+    /* Its job's token of the REST API, as every PE. */
     assertEquals(
-        MockEnvironment.API_SECRET,
+        "app-api-token-6c0f9a8e",
         env.get("STREAMS_API_TOKEN").getValueFrom().getSecretKeyRef().getName());
     /* The bundle, read-only; not the credentials. */
     var mounts = mounts(pe);

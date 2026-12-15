@@ -138,6 +138,7 @@ public class JobLauncher {
    */
   private final Set<String> resuming;
   private final CommonEnvironment env;
+  private final JobTokens jobTokens;
 
   private KeyPairGenerator keygen;
 
@@ -164,7 +165,8 @@ public class JobLauncher {
       ServiceStore svcStore,
       IServiceCoordinator svcCoordinator,
       IExecutor executor,
-      CommonEnvironment env) {
+      CommonEnvironment env,
+      JobTokens jobTokens) {
     this.cmFactory = cmFactory;
     this.cmStore = cmStore;
     this.expFactory = expFactory;
@@ -194,6 +196,7 @@ public class JobLauncher {
      * Grab settings from our environment. Our environment object knows if we are in test or not.
      */
     this.env = env;
+    this.jobTokens = jobTokens;
     /*
      * The JobBridge knows about both the Kube, CRD kind of "Job" and the SAM, Pipeline model
      * kind of "Job." On this side of the bridge, we only know about the CRD kind of "Job."
@@ -780,6 +783,14 @@ public class JobLauncher {
      */
     NodeAffinityMaker.validateTags(context.getHostPools());
     validateCheckpointStore(job, context);
+    /*
+     * The job's token for the REST APIs, in a secret it owns, before it gets its ID: a controller
+     * that starts reads it back for every job with an ID. Its PEs and its consistent region
+     * operator get it by reference.
+     */
+    if (jobTokens.enabled()) {
+      jobTokens.ensure(job);
+    }
     /*
      * Since this is the first launch of this job, its generation ID is 0. Its status is the one of
      * a new JobSpec: `Submitting`.

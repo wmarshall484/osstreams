@@ -30,6 +30,11 @@ public interface ICustomResourceEvents {
   String BUNDLE_NOT_PINNED = "BundleNotPinned";
   /* A PE launched again because the TLS of its pod is not the controller's (an upgrade). */
   String PE_TLS_RELAUNCH = "TlsRelaunch";
+  /*
+   * A PE launched again because its pod's token of the REST APIs is not its job's (an upgrade to
+   * job tokens, or a job given a new token).
+   */
+  String PE_API_TOKEN_RELAUNCH = "ApiTokenRelaunch";
   String BUNDLE_PIN_IGNORED = "BundlePinIgnored";
 
   /*

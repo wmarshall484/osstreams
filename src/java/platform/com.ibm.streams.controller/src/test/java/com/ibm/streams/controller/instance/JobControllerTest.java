@@ -243,13 +243,14 @@ public class JobControllerTest {
 
   /*
    * PE pods get the token of the REST API (STREAMS_API_TOKEN), which they send with every request
-   * to the controller and the consistent region operator, from the API's secret: a reference to
-   * the secret, never the value.
+   * to the controller and the consistent region operator, from their job's token secret: a
+   * reference to the secret, never the value. Not the instance's.
    */
   @Test
   public void peApiToken() {
     var job = JobUtils.makeJob("peApiToken", JobUtils.parallelSab, 2);
     var containers = submitAndGetPeContainers(job, 2);
+    var uid = mock.getJobClient().withName("peApiToken").get().getMetadata().getUid();
     containers.forEach(
         c -> {
           var token =
@@ -259,7 +260,9 @@ public class JobControllerTest {
           assertEquals(1, token.size());
           assertNull(token.get(0).getValue());
           var ref = token.get(0).getValueFrom().getSecretKeyRef();
-          assertEquals(MockEnvironment.API_SECRET, ref.getName());
+          assertEquals(
+              "peApiToken".toLowerCase() + "-api-token-" + uid.substring(0, 8), ref.getName());
+          assertFalse(MockEnvironment.API_SECRET.equals(ref.getName()));
           assertEquals("token", ref.getKey());
         });
   }
