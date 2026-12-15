@@ -59,11 +59,13 @@ class ScheduledQueue
     };
 
   public:
+    // numCPUs: the CPUs the PE may run on (affinity, or the container's CPU quota)
     ScheduledQueue(uint32_t minThreads,
                    uint32_t maxThreads,
                    uint32_t activeThreads,
                    bool adaptOn,
-                   uint32_t allInputPorts);
+                   uint32_t allInputPorts,
+                   uint32_t numCPUs);
     ~ScheduledQueue();
     void start();
     void registerOperatorPort(ProcessSignal* sig, OperatorMetricsImpl& opm, uint32_t port);
@@ -299,6 +301,8 @@ class ScheduledQueue
 
     void queueElasticity(double& throughput);
     void threadElasticity(double& throughput);
+    void sampleCPUUsage();
+    uint32_t threadLimit();
     void validatePerformance(double& throughput);
     void shouldTriggerQueueElasticity(uint32_t& lastAdjThreadNum, uint32_t& _activeThread);
 
@@ -560,6 +564,13 @@ class ScheduledQueue
     uint32_t _allInputPorts;
     uint64_t _prevNTuples;
     double _prevThroughput;
+
+    // CPU time of the whole PE in the last adaptation period (sampleCPUUsage), for the most threads
+    // that thread elasticity may run (threadLimit)
+    uint32_t _numCPUs;
+    int64_t _prevCPUTime;  // ns, CLOCK_PROCESS_CPUTIME_ID
+    int64_t _prevWallTime; // ns, CLOCK_MONOTONIC
+    double _idleCPUs;      // _numCPUs minus the CPUs that the PE's threads kept busy
 
     static const long ONE_MILLISECOND;
     static const long IDLE_TIMEOUT;

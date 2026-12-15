@@ -1087,8 +1087,8 @@ void PEImpl::resolveThreadingModel()
                                                     << minThreads << ", max " << maxThreads
                                                     << " and elasticity is: " << elastic,
                    SPL_PE_DBG);
-            scheduledQueue_.reset(
-              new ScheduledQueue(minThreads, maxThreads, activeThreads, elastic, numInputPorts));
+            scheduledQueue_.reset(new ScheduledQueue(minThreads, maxThreads, activeThreads, elastic,
+                                                     numInputPorts, numLogicalProcessors));
         } else {
             APPTRC(L_INFO,
                    "Dynamic threading not active because the PE has no operators with input ports "

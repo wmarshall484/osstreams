@@ -18,6 +18,7 @@
 #include <SPL/Runtime/ProcessingElement/ElasticThreadAdapter.h>
 #include <TRC/DistilleryDebug.h>
 
+#include <algorithm>
 #include <cmath>
 #include <fstream>
 
@@ -264,9 +265,10 @@ void ElasticThreadAdapter::decreaseLevel()
     }
 }
 
-void ElasticThreadAdapter::increaseLevel()
+void ElasticThreadAdapter::increaseLevel(uint32_t limit)
 {
-    if (_currLevel < _maxLevel) {
+    uint32_t maxLevel = std::min(_maxLevel, limit);
+    if (_currLevel < maxLevel) {
         APPTRC(L_DEBUG, "increasing level", SPL_PE_DBG);
         _belowLevel = _currLevel;
         uint32_t abovePow2 =
@@ -274,7 +276,7 @@ void ElasticThreadAdapter::increaseLevel()
 
         if (_threadInfos.at(_aboveLevel).trusted) {
             // if we trust the level above, then we must have been allowed to visit it before, which
-            // means it must be under our maxLevel, so we don't need to check maxLevel
+            // means it must be under _maxLevel; it may be above limit (checked below)
             _currLevel = _aboveLevel;
             if (abovePow2 > _threadInfos.size()) {
                 _aboveLevel = abovePow2;
@@ -289,21 +291,26 @@ void ElasticThreadAdapter::increaseLevel()
                 }
             }
         } else if (_currLevel > 2) {
-            if (abovePow2 <= _maxLevel) {
+            if (abovePow2 <= maxLevel) {
                 _currLevel = abovePow2;
                 _aboveLevel = abovePow2 * 2;
             } else {
-                _currLevel = _maxLevel;
-                _aboveLevel = _maxLevel + 1;
+                _currLevel = maxLevel;
+                _aboveLevel = maxLevel + 1;
             }
         } else {
-            if (_currLevel * 2 <= _maxLevel) {
+            if (_currLevel * 2 <= maxLevel) {
                 _currLevel = _currLevel * 2;
                 _aboveLevel = _aboveLevel * 2;
             } else {
-                _currLevel = _maxLevel;
-                _aboveLevel = _maxLevel + 1;
+                _currLevel = maxLevel;
+                _aboveLevel = maxLevel + 1;
             }
+        }
+        if (_currLevel > maxLevel) {
+            // the trusted level above is beyond limit: go to limit, below it
+            _aboveLevel = _currLevel;
+            _currLevel = maxLevel;
         }
 
         if (_aboveLevel >= _threadInfos.size()) {
@@ -352,7 +359,9 @@ bool ElasticThreadAdapter::isCPUUsageAcceptable()
     return diff.usage() <= MAX_USAGE;
 }
 
-uint32_t ElasticThreadAdapter::calculateThreads(double throughput, bool& loadChanged)
+uint32_t ElasticThreadAdapter::calculateThreads(double throughput,
+                                                bool& loadChanged,
+                                                uint32_t limit)
 {
     switch (checkForChangeInLoadBasedOnThroughput(throughput)) {
         case PotentialNoise:
@@ -380,7 +389,7 @@ uint32_t ElasticThreadAdapter::calculateThreads(double throughput, bool& loadCha
     if (((improvementTrendBelow(throughput) && !trustAbove()) ||
          improvementTrendAbove(throughput) || (_currLevel == _minLevel && !trustAbove()))) {
         if (isCPUUsageAcceptable()) {
-            increaseLevel();
+            increaseLevel(limit);
         }
     } else if (!trustBelow() || !improvementTrendBelow(throughput)) {
         decreaseLevel();
