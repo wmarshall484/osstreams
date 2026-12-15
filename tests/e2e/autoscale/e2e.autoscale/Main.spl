@@ -1,0 +1,101 @@
+// SPDX-License-Identifier: Apache-2.0
+namespace e2e.autoscale;
+
+use spl.file::*;
+
+// Application of the autoscaling end-to-end test (tests/e2e/autoscale.sh).
+// Load sends tuples at the rate (tuples per second) that the first token of
+// the file $rateFile gives, read again every second: the test changes the
+// load by rewriting the file, which is on a persistent volume claim that
+// every PE mounts on /data. Work, a parallel region of width 1, takes $cost
+// seconds per tuple (it sleeps: a channel handles at most 1 / $cost tuples
+// per second, without using the CPU) and tags each tuple with its channel
+// and the width it runs with; the sink prints every tuple. Each launch of
+// Load numbers its tuples from 0 and tags them with the time it started
+// (run, in milliseconds): the sink must print each tuple of a run once, and
+// all of them, but those still in flight.
+//
+// Submitted with legacy fusion, every operator, and every channel of the
+// region, runs in its own processing element: width + 2 PE pods.
+
+// The rate in the file path, or current if there is none (no file, or no
+// positive number in it).
+stateful int64 readRate(rstring path, int64 current) {
+  mutable int32 err = 0;
+  uint64 file = fopen(path, "r", err);
+  if (err != 0) {
+    return current;
+  }
+  rstring token = freadToken(file, err);
+  mutable int32 closeErr = 0;
+  fclose(file, closeErr);
+  if (err != 0 || length(token) == 0) {
+    return current;
+  }
+  mutable int32 parsed = 0;
+  int64 rate = strtoll(token, 10, parsed);
+  if (parsed != length(token) || rate <= 0l) {
+    return current;
+  }
+  return rate;
+}
+
+composite Main {
+  param
+    expression<rstring> $rateFile : getSubmissionTimeValue("rateFile", "/data/rate");
+    expression<int64> $initialRate : (int64)getSubmissionTimeValue("rate", "40");
+    expression<float64> $cost : (float64)getSubmissionTimeValue("cost", "0.01");
+
+  graph
+    stream<uint64 seq, uint64 run> Load = Custom() {
+      logic
+        onProcess : {
+          uint64 run = (uint64)(getTimestampInSecs() * 1000.0);
+          mutable uint64 seq = 0ul;
+          mutable int64 rate = readRate($rateFile, $initialRate);
+          mutable float64 next = getTimestampInSecs();
+          mutable float64 nextRead = next + 1.0;
+          printStringLn("ASC load run=" + (rstring)run + " rate=" + (rstring)rate);
+          while (!isShutdown()) {
+            float64 now = getTimestampInSecs();
+            if (now >= nextRead) {
+              int64 read = readRate($rateFile, rate);
+              if (read != rate) {
+                printStringLn("ASC load run=" + (rstring)run + " rate=" + (rstring)read
+                  + " seq=" + (rstring)seq);
+              }
+              rate = read;
+              nextRead = now + 1.0;
+            }
+            if (now < next) {
+              block(min(next - now, 0.1));
+            } else {
+              submit({ seq = seq, run = run }, Load);
+              seq++;
+              next = next + 1.0 / (float64)rate;
+              // After a stall, no burst to catch up: at most rate tuples per
+              // second.
+              if (next < now - 0.5) {
+                next = now;
+              }
+            }
+          }
+        }
+    }
+
+    @parallel(width = 1)
+    stream<uint64 seq, uint64 run, int32 channel, int32 width> Work = Custom(Load) {
+      logic
+        onTuple Load : {
+          block($cost);
+          submit({ seq = seq, run = run, channel = getChannel(), width = getMaxChannels() }, Work);
+        }
+    }
+
+    () as Sink = Custom(Work) {
+      logic
+        onTuple Work :
+          printStringLn("ASC received seq=" + (rstring)seq + " channel=" + (rstring)channel
+            + " width=" + (rstring)width + " run=" + (rstring)run);
+    }
+}

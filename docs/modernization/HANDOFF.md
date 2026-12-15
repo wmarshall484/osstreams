@@ -74,6 +74,7 @@ Test baselines on the modern toolchain:
 - `make runtime-test`: 52/52 ctest in the builder image, which has `redis-server` and `libmimalloc2.0` (51 before `transport-tls-test`, 49 before `mod/sched-sharing`'s tests, 47 before `data-store-adapter-test` and its mimalloc run, 42 before the fuzzing merge added 5 corpus replays); 50 under the sanitizers (no mimalloc run there). An older local builder image without those packages registers 48 and skips the Redis part.
 - `make threading-test`: the threading models end to end (`tests/runtime/threading`, three applications; `LOOP=n` repeats them).
 - `make tuples-test`: tuple types end to end (`tests/runtime/tuples`): typed and facade tuples through the standard operators, output compared with `expected.txt` (1260 lines).
+- `e2e-kind`: every scenario of `tests/e2e` on kind (see `KUBERNETES.md`, End-to-end test); `autoscale.sh` about 10 minutes of it.
 - `make java-test`: the JVM of `sc`, `spl-make-toolkit` and the PE (`tests/runtime/java`: an annotated Java primitive operator that uses AWT, Java functions, `JavaOp`), typed and facade tuples, each run with glibc's `malloc` and with mimalloc; output compared with `expected.txt` (2021 lines).
 
 ## Open branches and the next step for each
@@ -214,7 +215,7 @@ See [BUILDING.md](BUILDING.md). In short:
   - Publish the builder and runtime images (outward-facing: needs the owner).
   - Bundles: the controller pulls them from OCI registries, pins each job to a digest, and the PEs pull that digest in an init container (merged, see `KUBERNETES.md`). Next: identity tokens and credential helpers, proxy credentials, CAs per registry (`controller.registryCA` is one bundle for all), the chart's NOTES.txt.
   - OpenTelemetry.
-  - Autoscaling of parallel regions: merged (scale subresource, e2e). Still open: an end-to-end run with Prometheus and an autoscaler on metrics, width changes of jobs with consistent regions (refused for now), keeping the bundle for width changes when the repository restarts; region-level metrics in the PE exporter.
+  - Autoscaling of parallel regions: merged (scale subresource, e2e), and KEDA on the PEs' metrics in Prometheus end to end (`mod/autoscale-e2e`, `tests/e2e/autoscale.sh`: the Prometheus Operator and the chart's ServiceMonitor, the rate into the region). Still open: every width change restarts the region's channels and neighbours and loses their tuples in flight (a change that keeps the running channels, or drains them first, would make autoscaling cheaper); the PEs refresh their metrics every 5 seconds, so the query's range must be long (a minute in the test) and the scale-down window longer still (collecting at scrape time would allow shorter ones); the HPA and prometheus-adapter example is not in CI; width changes of jobs with consistent regions (refused for now); keeping the bundle for width changes when the repository restarts.
   - The Go controller to replace the Java controller (about 27k lines, 210 files in `com.ibm.streams.controller`).
 - **Phase 2:**
   - Replace the Perl code generator.
