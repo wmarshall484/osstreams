@@ -153,6 +153,19 @@ probe_env() {
         echo "cxx=$(${CXX:-g++} --version 2>/dev/null | head -1)"
         echo "java=$("$JAVA_HOME/bin/java" -version 2>&1 | grep -v '^Picked up' | head -1)"
         echo "glibc=$(ldd --version 2>/dev/null | head -1)"
+        # The heap allocator of the PEs: what streams-allocator preloads for STREAMS_ALLOCATOR and
+        # the install's default, else (installs from before it) glibc's, unless the environment
+        # preloads mimalloc itself.
+        local alloc_helper="$STREAMS_INSTALL/system/impl/bin/streams-allocator" alloc_lib=""
+        if [ -x "$alloc_helper" ]; then
+            alloc_lib="$("$alloc_helper" 2>&1)" || alloc_lib="error: $alloc_lib"
+        fi
+        case "$alloc_lib:${LD_PRELOAD:-}" in
+            error:*) echo "allocator=$alloc_lib" ;;
+            *libmimalloc*) echo "allocator=mimalloc" ;;
+            *) echo "allocator=glibc" ;;
+        esac
+        echo "allocator_env=STREAMS_ALLOCATOR=${STREAMS_ALLOCATOR:-} LD_PRELOAD=${LD_PRELOAD:-}"
         echo "os=$(. /etc/os-release 2>/dev/null && echo "$PRETTY_NAME")"
         echo "kernel=$(uname -r)"
         echo "cpu_model=$(grep -m1 'model name' /proc/cpuinfo | cut -d: -f2- | sed 's/^ *//')"
