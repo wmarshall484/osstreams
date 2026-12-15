@@ -453,15 +453,14 @@ class ScheduledQueue
                         return Refused;
                     }
                 } else {
-                    CircularQueue<ScheduledData>* queue = _producer.queue;
                     size_t queueLength;
-                    if (queue->full(&queueLength)) {
+                    if (_producer.queue->full(&queueLength)) {
                         data.incrementWaitCounter();
                         unLockProducer();
                         return Refused;
                     }
-                    queue->rear().copy(data);
-                    queue->push_back();
+                    _producer.queue->rear().copy(data);
+                    _producer.queue->push_back();
                     data.incrementQueueCounter((int64_t)queueLength + 1);
                     unLockProducer();
                     return idleCount.load(std::memory_order_relaxed) != 0 ? PushedIdle : Pushed;
@@ -473,12 +472,11 @@ class ScheduledQueue
         bool front(ScheduledData& data)
         {
             assert(_consumer.locked == true);
-            CircularQueue<ScheduledData>* queue = _consumer.queue;
-            if (queue->empty()) {
+            if (_consumer.queue->empty()) {
                 return false;
             }
-            data = queue->front();
-            data.setQueue(queue);
+            data = _consumer.queue->front();
+            data.setQueue(_consumer.queue);
             return true;
         }
 
