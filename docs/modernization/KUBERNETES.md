@@ -150,7 +150,8 @@ define the fields; `crds/*.yaml` in the chart):
    ProcessingElement, HostPool, ParallelRegion, service and config map
    resources, owned by the Job. Before the job gets its ID, the controller
    issues its token for the REST APIs, in a secret the job owns
-   (`<job>-api-token-<UID prefix>`, see [REST API](#rest-api)).
+   (`<job>-api-token-<random>`, which the job's annotation
+   `streams.ibm.com/api-token-secret` names, see [REST API](#rest-api)).
 3. For every PE it creates a pod (restart policy `Never`; the controller
    restarts PEs itself to count launches, with a backoff when they keep
    failing: see [PEs that fail](#pes-that-fail)), with the PE's AADL in a config map
@@ -486,60 +487,81 @@ No pod spec, Streams resource, event or log has a token.
 **Job tokens.** Each job gets a token of its own when it is submitted,
 before it gets its ID: 32 random bytes (`SecureRandom`, base64url: 43
 characters), in a secret that the controller creates and the job owns, so
-that the garbage collector deletes it with the job:
-`<job>-api-token-<the first 8 characters of the job's UID>` (a job of the
-same name submitted later has another), type `streams.ibm.com/api-token`,
-labels `app=streams`, `svc=api-token`, `streams.ibm.com/job`,
-`streams.ibm.com/job-uid` and `app.kubernetes.io/part-of=osstreams`, key
-`token`. Its PE pods and its consistent region operator get it by
-reference; it is in no pod spec, the job's spec or annotations, no event and
+that the garbage collector deletes it with the job. The secret's name
+cannot be guessed, `<job>-api-token-<10 random letters and digits>`, so
+that no one can create it first to keep the job from its token (a name that
+is taken only makes the controller take another), and the job's annotation
+`streams.ibm.com/api-token-secret` records it. The secret has the type
+`streams.ibm.com/api-token`, the labels `app=streams`, `svc=api-token`,
+`streams.ibm.com/job`, `streams.ibm.com/job-uid` and
+`app.kubernetes.io/part-of=osstreams`, and the key `token`. Its PE pods and
+its consistent region operator get it by reference; it is in no pod spec,
+the job's spec or annotations (they have the secret's name), no event and
 no log. The controller keeps its SHA-256 digest only, accepts it for the
 job's own resources, and forgets it 90 seconds after the job is deleted
 (from then on: 401): meanwhile the job's PEs stop, and may still call; the
 token reaches nothing of a later job of the same name (the controller
-checks the UID of the job a path names). No job may name, in its spec, a
-secret named as a job's token (`<anything>-api-token-<8 hex digits>`),
-whether it exists or not (see [Permissions](#permissions)): its PEs would
-act for the other job, also by waiting for a secret that the controller
-creates later.
+keeps the tokens by job name and UID, and checks the UID of the job a path
+names). No job may name, in its spec, a secret named like a job's token
+(`*-api-token-*`), whether it exists or not (see [Permissions](#permissions)):
+its PEs would act for the other job.
 
-The secret is the record. A controller that starts reads the token of every
-job with an ID from its secret **before it serves its API**, so that the
-PEs of every job are accepted from its first request (and a request that
-comes in before gets no answer, as when no controller runs); a running job
-without one (an upgrade to job tokens, below, or a secret deleted while no
-controller ran) gets a new token. PE pods and operator deployments carry
-the annotation `streams.ibm.com/api-token`, the token they get:
-`job:<UID of the job's secret>/<its resource version>`, or `instance`. When
-the controller starts, it launches again every PE of a running job whose
-pod has another stamp, and replaces its operator's deployment, as for TLS
-(no failure counted, no backoff; an `ApiTokenRelaunch` event on each PE).
+The annotation is a pointer, not a proof: the controller uses the secret it
+names only if it is a token secret of this job, by its type, its `svc`
+label and a controller owner reference with the job's UID. A job that a
+submitter annotates with another job's token secret (another owner) or the
+instance's secret (another type) gets nothing from it: it gets a token of
+its own, and the annotation is replaced.
+
+A controller that starts reads the token of every job with an ID from the
+secret its annotation names **before it serves its API**, so that the PEs
+of every job are accepted from its first request (and a request that comes
+in before gets no answer, as when no controller runs); a running job
+without one (an upgrade to job tokens, below, a secret deleted, or an
+annotation that names no secret of its own) gets a new token. PE pods and
+operator deployments carry the annotation `streams.ibm.com/api-token`, the
+token they get: `job:<UID of the job's secret>/<fingerprint>`, where the
+fingerprint is the first 16 hex digits of SHA-256(`streams-api-token-stamp`,
+a zero byte, the token) (no token, and none can be made from it), or
+`instance`. When the controller starts, it launches again every PE of a
+running job whose pod has another stamp, and replaces its operator's
+deployment, as for TLS (no failure counted, no backoff; an
+`ApiTokenRelaunch` event on each PE).
 
 The controller does not watch the secrets (it may not list them): a token
 secret edited or deleted by hand takes effect at the controller's next
-start, which reads the secret again (or issues a new token for a deleted
-one) and launches again the PEs whose stamp is not the secret's (an edit
-changes its resource version). Until then the controller accepts the token
-it read; a PE launched meanwhile gets the new value and is refused. So
-restart the controller after you change a job's token secret (`kubectl
-rollout restart deployment/osstreams`).
+start, which reads the secret again (or issues a new token in a new secret
+for a deleted one) and launches again the PEs whose stamp is not the
+secret's: a new value changes the fingerprint; a write that keeps it (a
+label, a re-encryption, a storage migration) launches nothing. Until then
+the controller accepts the token it read; a PE launched meanwhile gets the
+new value and is refused. So restart the controller after you change a
+job's token secret (`kubectl rollout restart deployment/osstreams`).
 
-**No job's token keeps the API closed.** When a job's token cannot be read
-or issued (the API server refuses the secret: a role without `create` on
-secrets, an admission webhook; a secret of that name that is not the job's
-token, by its labels, owner or type, which is neither used nor replaced; a
-secret being deleted), the controller serves its API all the same, reports
-it with a Warning event `ApiTokenFailed` on the job (not for what passes:
-409, 429, 5xx, a secret being deleted) and a log line, and tries again
-after 5 seconds, then twice as late each time, at least every 5 minutes.
-Meanwhile the job's PEs are not launched again (after an upgrade they have
-the instance's token: launching them again would revoke nothing and stop
-the job), and
-the PEs and operator it launches get the instance's token too (rather than
-wait for a secret that does not exist). Once the token is issued (an
-`ApiTokenIssued` event), its operator's deployment is replaced and its PEs
-are launched again with it. A new job whose token cannot be issued fails
-its submission (`SubmissionFailed`).
+**No job's token keeps the API closed, and no PE gets the instance's token
+in its place (fail closed).** When a job's token cannot be read or issued
+(the API server refuses the secret: a role without `create` on secrets, an
+admission webhook; or fails, or cannot be reached), the controller serves
+its API all the same, reports it with a Warning event `ApiTokenFailed` on
+the job (at once when the API server refuses, 4xx but 409 and 429; after
+three attempts otherwise) and a log line, and tries again after 5 seconds,
+then twice as late each time, at least every 5 minutes, whatever failed,
+until the job has its token or is gone: no controller restart is needed.
+Meanwhile:
+
+- the PEs the job runs are not launched again: after an upgrade they have
+  the instance's token, and launching them again would revoke nothing and
+  stop the job;
+- the PEs it launches (a failure, a width change) wait for their pod: the
+  controller creates no pod for them, and the job's `ApiTokenFailed` events
+  say why;
+- its consistent region operator, platform code, runs with the instance's
+  token only (it may be created or replaced meanwhile).
+
+Once the token is issued (an `ApiTokenIssued` event), the operator's
+deployment is replaced, the PEs that waited get their pods, and the others
+are launched again, all with the job's token. A new job whose token cannot
+be issued fails its submission (`SubmissionFailed`).
 
 Why a random token in a secret, rather than a token the controller signs
 (an HMAC of the job's UID with a key of its own) and checks without a
@@ -647,7 +669,8 @@ the PEs it has until its submission is done; then those with the
 instance's token are launched again too. With `rbac.create: false`, give
 the controller's role `create` on secrets first (the chart's role has it
 only with `api.auth.jobTokens`); without it, the running jobs keep the
-instance's token, with `ApiTokenFailed` events, until it has it (above).
+instance's token, and the PEs they launch wait, with `ApiTokenFailed`
+events, until they have it (above).
 There is no transition mode in which a PE holds both tokens: the boundary
 is the point, and a PE that keeps the instance's token keeps every job.
 
@@ -1349,9 +1372,8 @@ What the controller calls (fabric8 kubernetes-client 7.9, JDK HTTP client):
   release secrets (type `helm.sh/release.v1`: they hold the rendered chart,
   its keys included), service account tokens, the jobs' tokens (type
   `streams.ibm.com/api-token`: a job's PEs would act for another job), and
-  any secret named as a job's token (`<anything>-api-token-<8 hex digits>`),
-  whether it exists or not: a PE whose secret volume waits for a missing
-  secret would mount another job's token once the controller creates it.
+  any secret named like a job's token (`*-api-token-*`), whether it exists
+  or not.
   The submission fails (`SubmissionFailed`, with an
   event: `... names the secret <name>, which a job may not use: ...`), and the
   controller neither mounts nor reads such a secret for a job that it
@@ -1844,9 +1866,10 @@ and `restricted` forbid.
   running PE again (their regions reset to their last checkpoint), which
   needs their bundles still available, and the instance's token must be
   rotated after it (every PE had it before); a rollback to a chart without
-  job tokens goes through `api.auth.jobTokens=false` first. A job whose
-  token cannot be issued keeps the instance's token in its PEs until it can
-  (`ApiTokenFailed` events).
+  job tokens goes through `api.auth.jobTokens=false` first. While a job's
+  token cannot be issued (`ApiTokenFailed` events), the PEs it launches
+  wait for their pod, and those that run after an upgrade keep the
+  instance's token.
 - Whoever can read the secrets of the namespace, create pods in it or exec
   into the controller pod can get the bundle repository's password, and with
   it replace a bundle, and so run code in the PEs; the same holds for the
@@ -2074,7 +2097,7 @@ and `after` make it exit instead). The test then deletes the controller pod:
    `api.auth.jobTokens=true`, no other step) replaces it. The PE pods had the
    instance's token (stamp `instance`); the new controller must give the
    running job a token secret owned by the job and launch every PE once
-   more with it (stamp `job:<secret UID>/<resource version>`, an
+   more with it (stamp `job:<secret UID>/<fingerprint>`, an
    `ApiTokenRelaunch` event each,
    no failure counted), the job must keep its UID and be `Submitted` as
    generation 0, every PE must report full connectivity, the tuples keep
