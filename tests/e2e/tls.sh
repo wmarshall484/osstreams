@@ -68,8 +68,10 @@
 #   RELOAD_TIMEOUT   seconds for the servers to serve a renewed certificate
 #                    (default 300: the kubelet updates secret volumes within
 #                    a minute or two)
-#   CA_SWITCH_DELAY  tls.caSwitchDelaySeconds (default 180; the chart's is
-#                    300)
+#   CA_SWITCH_DELAY  tls.caSwitchDelaySeconds (default 300, the chart's: a
+#                    server of the operators may see its new files a minute
+#                    or two before the controller publishes their CA, which
+#                    the PEs read a minute or two later)
 #
 
 set -euo pipefail
@@ -78,7 +80,7 @@ ROOT=$(cd "$(dirname "$0")/../.." && pwd)
 
 export CLUSTER=${CLUSTER:-osstreams-e2e-tls}
 export ARTIFACTS=${ARTIFACTS:-$ROOT/build/e2e/tls}
-CA_SWITCH_DELAY=${CA_SWITCH_DELAY:-180}
+CA_SWITCH_DELAY=${CA_SWITCH_DELAY:-300}
 export CHART_SET="${CHART_SET:+$CHART_SET }tls.caSwitchDelaySeconds=$CA_SWITCH_DELAY"
 
 # shellcheck source=tests/e2e/consistent.sh

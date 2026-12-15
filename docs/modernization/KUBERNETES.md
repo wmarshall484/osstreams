@@ -1933,7 +1933,7 @@ step.
 consistent regions, that of `consistent.sh` (5 PEs, a periodic and an
 operator-driven region, checkpoints on a claim, the repository on a
 volume), which is never submitted again, with `tls.caSwitchDelaySeconds`
-`CA_SWITCH_DELAY` (default 180):
+`CA_SWITCH_DELAY` (default 300, the chart's):
 
 1. installs the chart with `tls.enabled=false`, stores the bundle and runs
    the job (`consistent.sh`'s step 1): the repository and the API answer in
