@@ -532,8 +532,9 @@ main() {
   rm -rf "$SUMMARY" "$ARTIFACTS"/controller-*.log "$ARTIFACTS"/cro*.log "$ARTIFACTS"/sink-*.txt \
     "$ARTIFACTS/pe-logs"
   : > "$SUMMARY"
-  # cleanup reads the exit status first.
-  trap 'rc=$?; stop_log_collector; (exit $rc); cleanup' EXIT
+  # cleanup reads the exit status first (set +e: under errexit, (exit $rc) would
+  # end the trap before it).
+  trap 'rc=$?; set +e; stop_log_collector; (exit $rc); cleanup' EXIT
   for tool in docker "$KIND" "$KUBECTL" "$HELM" openssl; do
     command -v "$tool" > /dev/null || fail "$tool not found"
   done
