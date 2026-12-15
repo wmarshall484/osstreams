@@ -25,6 +25,7 @@ import com.ibm.streams.controller.crds.jobs.Job;
 import com.ibm.streams.controller.instance.utils.JobUtils;
 import com.ibm.streams.mock.MockEnvironment;
 import com.ibm.streams.mock.instance.MockResource;
+import com.ibm.streams.utils.Probe;
 import io.fabric8.kubernetes.api.model.Container;
 import io.fabric8.kubernetes.api.model.Quantity;
 import io.fabric8.kubernetes.api.model.ResourceRequirements;
@@ -283,5 +284,123 @@ public class JobControllerTest {
     job.getSpec().getProcessingElement().setImagePullPolicy("Always");
     var containers = submitAndGetPeContainers(job, 1);
     containers.forEach(c -> assertEquals("Always", c.getImagePullPolicy()));
+  }
+
+  private boolean refused(String job, String text) {
+    return mock.getEventClient().list().getItems().stream()
+        .anyMatch(
+            e ->
+                job.equals(e.getInvolvedObject().getName())
+                    && "SubmissionFailed".equals(e.getReason())
+                    && e.getMessage().contains(text));
+  }
+
+  /*
+   * A job may not name a secret of the installation: its PEs would mount it, or its bundle's
+   * download would send it to the job's URL. The submission fails, says why, and creates nothing.
+   */
+  @Test
+  public void jobNamingASecretOfTheInstallationIsRefused() {
+    var cases =
+        Map.<String, java.util.function.Consumer<Job>>of(
+            "secret-app",
+            j ->
+                j.getSpec()
+                    .getProcessingElement()
+                    .setAppPropertiesSecret(MockEnvironment.API_SECRET),
+            "secret-restricted",
+            j ->
+                j.getSpec()
+                    .getProcessingElement()
+                    .setRestrictedPropertiesSecret(MockEnvironment.REPOSITORY_SECRET),
+            "secret-bundle",
+            j -> j.getSpec().getBundle().setSecret(MockEnvironment.API_SECRET));
+    cases.forEach(
+        (name, edit) -> {
+          var job = JobUtils.makeJob(name, JobUtils.parallelSab, 1);
+          edit.accept(job);
+          mock.getJobClient().resource(job).createOr(NonDeletingOperation::update);
+        });
+    for (var name : cases.keySet()) {
+      Probe.watchUntil(
+          "SubmissionFailed of " + name,
+          DELAY_IN_SEC,
+          () -> refused(name, "which a job may not use: it is a secret of the installation"),
+          true);
+      assertNull(mock.getJobClient().withName(name).get().getSpec().getId());
+    }
+    mock.assertPodSize(0);
+  }
+
+  /* A secret with the chart's label is one of the installation (cert-manager's, the CA's). */
+  @Test
+  public void secretsWithTheChartsLabelAreProtected() {
+    var client = mock.getClient();
+    client
+        .secrets()
+        .resource(
+            new io.fabric8.kubernetes.api.model.SecretBuilder()
+                .withNewMetadata()
+                .withName("osstreams-tls-ca")
+                .withNamespace(client.getNamespace())
+                .withLabels(Map.of("app.kubernetes.io/part-of", "osstreams"))
+                .endMetadata()
+                .build())
+        .create();
+    client
+        .secrets()
+        .resource(
+            new io.fabric8.kubernetes.api.model.SecretBuilder()
+                .withNewMetadata()
+                .withName("app-properties")
+                .withNamespace(client.getNamespace())
+                .endMetadata()
+                .build())
+        .create();
+    var ns = client.getNamespace();
+    assertTrue(
+        com.ibm.streams.controller.k8s.utils.ProtectedSecrets.refusal(
+                client, ns, java.util.Set.of(), "osstreams-tls-ca")
+            .isPresent());
+    assertTrue(
+        com.ibm.streams.controller.k8s.utils.ProtectedSecrets.refusal(
+                client, ns, java.util.Set.of(), "app-properties")
+            .isEmpty());
+    assertTrue(
+        com.ibm.streams.controller.k8s.utils.ProtectedSecrets.refusal(
+                client, ns, java.util.Set.of("app-properties"), "app-properties")
+            .isPresent());
+  }
+
+  @Test
+  public void helmReleasesAndServiceAccountTokensAreProtected() {
+    var client = mock.getClient();
+    var ns = client.getNamespace();
+    for (var type :
+        List.of("helm.sh/release.v1", "kubernetes.io/service-account-token", "Opaque")) {
+      client
+          .secrets()
+          .resource(
+              new io.fabric8.kubernetes.api.model.SecretBuilder()
+                  .withNewMetadata()
+                  .withName("secret-" + type.toLowerCase().replaceAll("[^a-z0-9]", "-"))
+                  .withNamespace(ns)
+                  .endMetadata()
+                  .withType(type)
+                  .build())
+          .create();
+    }
+    assertTrue(
+        com.ibm.streams.controller.k8s.utils.ProtectedSecrets.refusal(
+                client, ns, java.util.Set.of(), "secret-helm-sh-release-v1")
+            .isPresent());
+    assertTrue(
+        com.ibm.streams.controller.k8s.utils.ProtectedSecrets.refusal(
+                client, ns, java.util.Set.of(), "secret-kubernetes-io-service-account-token")
+            .isPresent());
+    assertTrue(
+        com.ibm.streams.controller.k8s.utils.ProtectedSecrets.refusal(
+                client, ns, java.util.Set.of(), "secret-opaque")
+            .isEmpty());
   }
 }

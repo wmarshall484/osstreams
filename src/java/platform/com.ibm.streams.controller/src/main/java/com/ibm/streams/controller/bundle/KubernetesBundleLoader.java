@@ -26,6 +26,7 @@ import io.fabric8.kubernetes.api.model.Secret;
 import io.fabric8.kubernetes.client.KubernetesClient;
 import java.util.Base64;
 import java.util.Optional;
+import java.util.function.BiFunction;
 import java.util.function.Function;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -41,6 +42,11 @@ public class KubernetesBundleLoader implements IBundleLoader {
   private final Function<String, IBundleRepository> repositories;
   /* The PE pods pull the bundles of pinned jobs: the registry must still have them. */
   private final boolean pesPull;
+  /*
+   * Why a job may not name a secret (a secret of the installation: ProtectedSecrets), if it may
+   * not: its credentials would go to the job's URL.
+   */
+  private final BiFunction<String, String, Optional<String>> refusal;
 
   /**
    * @param client to read secrets
@@ -60,10 +66,33 @@ public class KubernetesBundleLoader implements IBundleLoader {
       OciBundleLoader oci,
       Function<String, IBundleRepository> repositories,
       boolean pesPull) {
+    this(client, oci, repositories, pesPull, (ns, secret) -> Optional.empty());
+  }
+
+  /** @param refusal why a job may not name a secret (namespace, secret), if it may not */
+  public KubernetesBundleLoader(
+      KubernetesClient client,
+      OciBundleLoader oci,
+      Function<String, IBundleRepository> repositories,
+      boolean pesPull,
+      BiFunction<String, String, Optional<String>> refusal) {
     this.client = client;
     this.oci = oci;
     this.repositories = repositories;
     this.pesPull = pesPull;
+    this.refusal = refusal;
+  }
+
+  /* Refuses a secret of the installation: its credentials would go to the job's URL. */
+  private void checkSecret(String namespace, String secret) {
+    var why = refusal.apply(namespace, secret);
+    if (why.isPresent()) {
+      throw new BundleLoadException(
+          "spec.bundle.secret names the secret "
+              + secret
+              + ", which a job may not use: "
+              + why.get());
+    }
   }
 
   private static OciReference parseUrl(BundleSpec spec) {
@@ -139,6 +168,7 @@ public class KubernetesBundleLoader implements IBundleLoader {
   /* The credentials for the reference's registry in a kubernetes.io/dockerconfigjson secret. */
   private Optional<RegistryCredentials> registryCredentials(
       String secretName, String namespace, OciReference ref) {
+    checkSecret(namespace, secretName);
     var secret = client.secrets().inNamespace(namespace).withName(secretName).get();
     return registryCredentials(secret, secretName, ref);
   }
@@ -220,6 +250,7 @@ public class KubernetesBundleLoader implements IBundleLoader {
      */
     String token = null;
     if (spec.getSecret() != null) {
+      checkSecret(namespace, spec.getSecret());
       var secret = client.secrets().inNamespace(namespace).withName(spec.getSecret()).get();
       if (secret == null) {
         LOGGER.error("Cannot find secret {}", spec.getSecret());

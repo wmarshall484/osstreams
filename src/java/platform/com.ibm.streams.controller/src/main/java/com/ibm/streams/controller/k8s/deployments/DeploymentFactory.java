@@ -20,15 +20,19 @@ import static com.ibm.streams.controller.crds.ICustomResourceCommons.STREAMS_APP
 import static com.ibm.streams.controller.crds.ICustomResourceCommons.STREAMS_APP_LABEL_VALUE;
 import static com.ibm.streams.controller.crds.ICustomResourceCommons.STREAMS_CRD_GROUP;
 import static com.ibm.streams.controller.crds.ICustomResourceCommons.STREAMS_CRD_VERSION;
+import static com.ibm.streams.controller.crds.ICustomResourceCommons.STREAMS_DOCKER_GID;
 import static com.ibm.streams.controller.crds.ICustomResourceCommons.STREAMS_GENERATION_LABEL_KEY;
 import static com.ibm.streams.controller.crds.ICustomResourceCommons.STREAMS_JOB_LABEL_KEY;
 import static com.ibm.streams.controller.crds.ICustomResourceCommons.STREAMS_SVC_CR_LABEL_VALUE;
 import static com.ibm.streams.controller.crds.ICustomResourceCommons.STREAMS_SVC_LABEL_KEY;
+import static com.ibm.streams.controller.utils.CommonEnvironment.TLS_STAMP_ANNOTATION;
 
 import com.ibm.streams.controller.crds.cros.ConsistentRegionOperator;
 import com.ibm.streams.controller.instance.rest.ApiToken;
 import com.ibm.streams.controller.k8s.utils.SecretEnvVars;
 import com.ibm.streams.controller.k8s.utils.SecurityContexts;
+import com.ibm.streams.controller.tls.ClusterTls;
+import com.ibm.streams.controller.tls.TlsVolumes;
 import com.ibm.streams.controller.utils.CommonEnvironment;
 import io.fabric8.kubernetes.api.model.Container;
 import io.fabric8.kubernetes.api.model.EnvVar;
@@ -40,11 +44,14 @@ import io.fabric8.kubernetes.api.model.PodSpec;
 import io.fabric8.kubernetes.api.model.PodTemplateSpec;
 import io.fabric8.kubernetes.api.model.apps.Deployment;
 import io.fabric8.kubernetes.api.model.apps.DeploymentSpec;
+import io.fabric8.kubernetes.api.model.apps.DeploymentStrategyBuilder;
 import io.fabric8.kubernetes.client.KubernetesClient;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collections;
 import java.util.HashMap;
+import java.util.Map;
+import java.util.Objects;
 import java.util.Optional;
 import java.util.stream.Collectors;
 
@@ -76,6 +83,84 @@ public class DeploymentFactory {
   }
 
   public void addDeployment(ConsistentRegionOperator cro) {
+    client
+        .apps()
+        .deployments()
+        .inNamespace(cro.getMetadata().getNamespace())
+        .resource(build(cro))
+        .create();
+  }
+
+  /*
+   * Why the deployment of the operator is not what the controller's settings make, if it is not:
+   * its TLS (an upgrade turned TLS on or off, or changed the operators' secret) or its service
+   * account. Empty if it is, or if it does not exist.
+   */
+  public Optional<String> mismatch(ConsistentRegionOperator cro) {
+    var dep =
+        client
+            .apps()
+            .deployments()
+            .inNamespace(cro.getMetadata().getNamespace())
+            .withName(getDeploymentName(cro))
+            .get();
+    if (dep == null) {
+      return Optional.empty();
+    }
+    var stamp = tlsStamp(dep);
+    if (!stamp.equals(env.getOperatorTlsStamp())) {
+      return Optional.of("its TLS is " + stamp + ", the controller's " + env.getOperatorTlsStamp());
+    }
+    var account = dep.getSpec().getTemplate().getSpec().getServiceAccountName();
+    var wanted = env.getOperatorServiceAccountName().orElse(null);
+    if (!Objects.equals(account, wanted)) {
+      return Optional.of("it runs as the service account " + account + ", not " + wanted);
+    }
+    return Optional.empty();
+  }
+
+  /*
+   * The TLS of an operator's deployment: its annotation, or else (a deployment of an earlier
+   * controller) "on:<secret>" if it mounts a TLS secret, "off" otherwise.
+   */
+  static String tlsStamp(Deployment dep) {
+    var annotations = dep.getMetadata().getAnnotations();
+    var stamp = annotations == null ? null : annotations.get(TLS_STAMP_ANNOTATION);
+    if (stamp != null) {
+      return stamp;
+    }
+    var volumes = dep.getSpec().getTemplate().getSpec().getVolumes();
+    return volumes == null
+        ? "off"
+        : volumes.stream()
+            .filter(v -> TlsVolumes.SERVER_VOLUME.equals(v.getName()) && v.getSecret() != null)
+            .map(v -> "on:" + v.getSecret().getSecretName())
+            .findFirst()
+            .orElse("off");
+  }
+
+  /*
+   * Replace the deployment of the operator by the one the controller's settings make (Recreate:
+   * the operator stops, then starts again with them, and resets the regions of its job, as at any
+   * restart of the operator).
+   */
+  public void replaceDeployment(ConsistentRegionOperator cro) {
+    var dep = build(cro);
+    client
+        .apps()
+        .deployments()
+        .inNamespace(cro.getMetadata().getNamespace())
+        .withName(getDeploymentName(cro))
+        .edit(
+            d -> {
+              d.getMetadata().setAnnotations(dep.getMetadata().getAnnotations());
+              d.getSpec().setStrategy(dep.getSpec().getStrategy());
+              d.getSpec().setTemplate(dep.getSpec().getTemplate());
+              return d;
+            });
+  }
+
+  private Deployment build(ConsistentRegionOperator cro) {
     /*
      * Grab the namespace;
      */
@@ -113,6 +198,18 @@ public class DeploymentFactory {
             secret ->
                 containerEnv.add(SecretEnvVars.of(ApiToken.ENV, secret, ApiToken.SECRET_KEY)));
     /*
+     * TLS: the operator serves its API with HTTPS, with the certificate and key of the operators'
+     * TLS secret (the PEs dial streams-<job>-consistentregion-api.<namespace>.svc, which its
+     * wildcard name covers), and keeps it for the CA switch delay when the secret gets a
+     * certificate of another CA, as the controller does.
+     */
+    var tlsSecret = env.getTlsOperatorSecret();
+    if (tlsSecret.isPresent()) {
+      containerEnv.addAll(TlsVolumes.serverEnv());
+      env.getTlsCaSwitchDelay()
+          .ifPresent(d -> containerEnv.add(new EnvVar(ClusterTls.CA_SWITCH_DELAY_ENV, d, null)));
+    }
+    /*
      * Build the container definition.
      */
     var c0 = new Container();
@@ -122,6 +219,9 @@ public class DeploymentFactory {
         Optional.ofNullable(cro.getSpec().getImagePullPolicy()).orElseGet(env::getImagePullPolicy));
     c0.setEnv(containerEnv);
     c0.setSecurityContext(SecurityContexts.container());
+    if (tlsSecret.isPresent()) {
+      c0.setVolumeMounts(Collections.singletonList(TlsVolumes.serverMount()));
+    }
     c0.setArgs(
         Arrays.asList(
             "java",
@@ -134,10 +234,17 @@ public class DeploymentFactory {
     var spec = new PodSpec();
     spec.setContainers(Collections.singletonList(c0));
     spec.setSecurityContext(SecurityContexts.pod(false));
+    if (tlsSecret.isPresent()) {
+      spec.setVolumes(Collections.singletonList(TlsVolumes.serverVolume(tlsSecret.get())));
+      /* The key is readable by the pod's group only: the operator's. */
+      spec.getSecurityContext().setFsGroup(STREAMS_DOCKER_GID);
+    }
     /*
-     * The operator watches the job's resources: run it as the controller's service account.
+     * The operator watches the job's resources and writes its consistent regions: it runs as the
+     * operators' service account, which may do that and no more (no secrets), or else as the
+     * controller's.
      */
-    env.getServiceAccountName().ifPresent(spec::setServiceAccountName);
+    env.getOperatorServiceAccountName().ifPresent(spec::setServiceAccountName);
     /*
      * Image pull secret.
      */
@@ -188,6 +295,8 @@ public class DeploymentFactory {
      */
     var depSpec = new DeploymentSpec();
     depSpec.setReplicas(1);
+    /* One operator at a time: a new pod after the old one stopped. */
+    depSpec.setStrategy(new DeploymentStrategyBuilder().withType("Recreate").build());
     depSpec.setSelector(labelSelector);
     depSpec.setTemplate(podTemplateSpec);
     /*
@@ -208,20 +317,14 @@ public class DeploymentFactory {
     meta.setNamespace(cro.getMetadata().getNamespace());
     meta.setOwnerReferences(Collections.singletonList(or));
     meta.setLabels(labels);
+    meta.setAnnotations(Map.of(TLS_STAMP_ANNOTATION, env.getOperatorTlsStamp()));
+    podTemplateMeta.setAnnotations(Map.of(TLS_STAMP_ANNOTATION, env.getOperatorTlsStamp()));
     /*
      * Build the deployment.
      */
     var dep = new Deployment();
     dep.setMetadata(meta);
     dep.setSpec(depSpec);
-    /*
-     * Create the pod.
-     */
-    client
-        .apps()
-        .deployments()
-        .inNamespace(cro.getMetadata().getNamespace())
-        .resource(dep)
-        .create();
+    return dep;
   }
 }

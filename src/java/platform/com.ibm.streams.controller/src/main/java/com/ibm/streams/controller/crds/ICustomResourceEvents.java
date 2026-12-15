@@ -28,6 +28,8 @@ public interface ICustomResourceEvents {
    */
   String BUNDLE_PIN_FAILURE = "BundlePinFailed";
   String BUNDLE_NOT_PINNED = "BundleNotPinned";
+  /* A PE launched again because the TLS of its pod is not the controller's (an upgrade). */
+  String PE_TLS_RELAUNCH = "TlsRelaunch";
   String BUNDLE_PIN_IGNORED = "BundlePinIgnored";
 
   /*

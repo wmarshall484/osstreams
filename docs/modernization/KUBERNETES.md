@@ -11,7 +11,10 @@ Status: an SPL job runs end to end on kind with Kubernetes 1.29.14 and
 uploaded to the bundle repository, which wants a password, or pulled from an
 OCI registry
 (`tests/e2e/oci.sh`); its PEs use the controller's REST API, which wants a
-token (see [REST API](#rest-api)); the width of its parallel regions changes
+token (see [REST API](#rest-api)); both the API and the repository use TLS
+only, and a running job with consistent regions goes on, never submitted
+again, through the upgrade of a release without TLS, a renewal, a rotation
+of the CA and TLS turned off (`tests/e2e/tls.sh`, see [TLS](#tls)); the width of its parallel regions changes
 while it runs, through `kubectl scale`, autoscalers and the REST API
 (`tests/e2e/parallel.sh`, see
 [Parallel regions](#parallel-regions-width-and-autoscaling)), and it survives
@@ -35,11 +38,11 @@ helm install osstreams deploy/helm/osstreams -n streams --create-namespace \
 
 Submit an application bundle (`sc -M my::Main -a` makes `output/my.Main.sab`;
 the bundle repository wants a password, which `redis-cli` in its container
-has, see [Bundle repository](#bundle-repository)):
+has, and TLS, see [Bundle repository](#bundle-repository)):
 
 ```bash
 kubectl -n streams exec -i deployment/osstreams -c repository -- \
-  redis-cli -x HSET apps my.Main.sab < output/my.Main.sab
+  redis-cli --tls --cacert /etc/streams/tls/ca.crt -x HSET apps my.Main.sab < output/my.Main.sab
 kubectl -n streams apply -f - <<'EOF'
 apiVersion: streams.ibm.com/v1
 kind: Job
@@ -80,8 +83,8 @@ processing elements, pods, services and config maps.
 | Component | Runs | Image | Entry point |
 |---|---|---|---|
 | Controller (instance operator) | one pod per namespace (Deployment) | runtime image | `java -cp $STREAMS_INSTALL/system/impl/lib/com.ibm.streams.controller.jar com.ibm.streams.controller.instance.Main` |
-| Bundle repository | `redis-server` with a password, a second container of the controller pod | runtime image (has `redis-server`) | `sh -c`, which execs `redis-server -` with the password on its standard input |
-| Processing element (PE) | one pod per PE, created by the controller | runtime image | `$STREAMS_INSTALL/system/impl/bin/streams-k8s-bootstrap` (shell, `src/cpp/K8S`), which execs `streams-k8s-pe`; for a bundle from an OCI registry, an init container runs `streams-k8s-bundle-pull` first (see [Bundle sources](#bundle-sources)) |
+| Bundle repository | `redis-server` with a password and TLS, a second container of the controller pod | runtime image (has `redis-server`) | `sh -c`, which execs `redis-server -` with the password on its standard input |
+| Processing element (PE) | one pod per PE, created by the controller | runtime image | `$STREAMS_INSTALL/system/impl/bin/streams-k8s-bootstrap` (shell, `src/cpp/K8S`), which fetches the bundle (`streams-k8s-bundle-fetch` with TLS) and execs `streams-k8s-pe`; for a bundle from an OCI registry, an init container runs `streams-k8s-bundle-pull` first (see [Bundle sources](#bundle-sources)) |
 | Consistent region operator | one Deployment per job with consistent regions, created by the controller (see [Consistent regions](#consistent-regions)) | runtime image | `java ... com.ibm.streams.controller.consistent.Main` |
 | Checkpoint cleanup | one Job (batch/v1) per deleted job whose checkpoints are on a persistent volume claim, created by the controller (see [Consistent regions](#consistent-regions)) | runtime image | `/bin/sh -c` (`rm -rf` of the job's directory) |
 
@@ -91,17 +94,23 @@ custom resources, pods, services and config maps of **its own namespace**
 (`MY_POD_NAMESPACE`), a job state machine and a pod state machine, and a REST
 API (Jersey on the JDK HTTP server) on port 10000 that the PEs call for name
 resolution, their connectivity and import/export subscriptions; it wants a
-token with every request (see [REST API](#rest-api)). Each consistent region
-operator serves a REST API of its own, for the consistent region state, with
-the same token.
+token with every request (see [REST API](#rest-api)) and serves HTTPS only
+(see [TLS](#tls)). Each consistent region operator serves a REST API of its
+own, for the consistent region state, with the same token, and TLS with a
+certificate of the operators.
 
 Names that are fixed in the code:
 
 - The service `streams-api` in the controller's namespace. PEs and the
   controller reach the REST API as `streams-api.<namespace>:10000` and the
   bundle repository as `streams-api.<namespace>:6379` (`K8SRestClient`,
-  `K8S_NameService`, `streams-k8s-bootstrap`, `BundleUtils`). Hence **one
-  release per namespace**, and jobs run in the namespace of their controller.
+  `K8S_NameService`, `streams-k8s-bootstrap`, `RedisBundleRepository`). Hence
+  **one release per namespace**, and jobs run in the namespace of their
+  controller.
+- The service of a job's consistent region operator,
+  `streams-<job>-consistentregion-api`, which the PEs reach as
+  `streams-<job>-consistentregion-api.<namespace>.svc:10000` (the name that
+  the wildcard of the operators' TLS certificate covers).
 - The controller's container is named `controller`: at start the controller
   reads its own start time from that container's status, to tell events that
   happened before it started.
@@ -326,6 +335,11 @@ hash `apps`, under their names, and in `apps:sources` where the controller
 pulled them from; in memory, or in an append-only file on a persistent
 volume with `repository.persistence.enabled`.
 
+It speaks TLS only (the chart's default, see [TLS](#tls)): `redis-server`
+runs with `port 0` and `tls-port 6379`, with the `tls.crt` and `tls.key` of
+the TLS secret; a client in clear gets no answer. With `tls.enabled: false`
+it listens in clear on 6379, as before.
+
 It wants a password of every client (Redis `requirepass`). The password is
 the key `password` of a secret: `<fullname>-repository`
 (`osstreams-repository` for a release named `osstreams`), which the chart
@@ -334,36 +348,42 @@ when it is upgraded (it reads the secret back from the cluster), or the
 secret that `repository.auth.existingSecret` names. The clients get it from
 the secret:
 
-| Client | Password |
-|---|---|
-| `redis-server` | `REDISCLI_AUTH` in the `repository` container, which a shell passes to `redis-server -` as configuration on its standard input, hex-escaped: no command line has it |
-| `redis-cli` in the `repository` container (the readiness probe, `kubectl exec`) | `REDISCLI_AUTH`, which `redis-cli` reads |
-| the controller (Jedis) | `STREAMS_REPOSITORY_PASSWORD`; it sends `AUTH` on every connection |
-| the PEs' bootstrap (`redis-cli`) | `REDISCLI_AUTH` in the PE pod: a `secretKeyRef` to the secret that `STREAMS_REPOSITORY_SECRET` names; the bootstrap removes it from the environment before it starts the PE, so the application does not have it. Not in the PE pods of jobs pinned to a bundle of a registry, which do not use the repository |
+| Client | Password | TLS |
+|---|---|---|
+| `redis-server` | `REDISCLI_AUTH` in the `repository` container, which a shell passes to `redis-server -` as configuration on its standard input, hex-escaped: no command line has it | serves the certificate of the files; reads them again when the controller asks (a renewal) |
+| `redis-cli` in the `repository` container (`kubectl exec`) | `REDISCLI_AUTH`, which `redis-cli` reads | `--tls --cacert /etc/streams/tls/ca.crt`: it checks the CA, not the name (it dials 127.0.0.1 of its pod) |
+| `redis-cli` of the readiness probe | `REDISCLI_AUTH` | `--tls --insecure -h 127.0.0.1`: whether Redis answers on loopback, whatever its certificate's CA (a rotation never makes the pod unready) |
+| the controller (Jedis) | `STREAMS_REPOSITORY_PASSWORD`; it sends `AUTH` on every connection | trusts the CA bundle (below) only, and checks that the certificate names `streams-api.<namespace>`; the handshake completes before the password is sent. To have Redis read a renewed certificate it connects to 127.0.0.1 of its pod, trusting any certificate (a loopback connection: no one in between) |
+| the PEs' bootstrap | `REDISCLI_AUTH` in the PE pod: a `secretKeyRef` to the secret that `STREAMS_REPOSITORY_SECRET` names; the bootstrap removes it from the environment before it starts the PE, so the application does not have it. Not in the PE pods of jobs pinned to a bundle of a registry, which do not use the repository | `streams-k8s-bundle-fetch`, the controller's client (Java, in the runtime image): the CAs of `STREAMS_TLS_CA_FILE` (the CA bundle that the controller publishes in the config map `streams-tls-ca-bundle`, which the PE pod mounts) and the name `streams-api.<namespace>`; it streams the bundle to a file. `redis-cli` checks the CA but not the name, so the bootstrap uses it only without TLS |
 
 The password is in no pod's arguments and no pod spec (they refer to the
 secret), no Streams resource, no event and no log. A client without it gets
 `NOAUTH Authentication required.` for every command.
 
-Bundles in the repository, with the `redis-cli` of its container:
+Bundles in the repository, with the `redis-cli` of its container (without
+TLS, leave out `--tls --cacert ...`):
 
 ```bash
+cli="redis-cli --tls --cacert /etc/streams/tls/ca.crt"
 kubectl -n streams exec -i deployment/osstreams -c repository -- \
-  redis-cli -x HSET apps my.Main.sab < output/my.Main.sab     # store
+  $cli -x HSET apps my.Main.sab < output/my.Main.sab     # store
 kubectl -n streams exec deployment/osstreams -c repository -- \
-  redis-cli HKEYS apps                                        # list
+  $cli HKEYS apps                                        # list
 kubectl -n streams exec deployment/osstreams -c repository -- \
-  redis-cli HDEL apps my.Main.sab                             # remove
+  $cli HDEL apps my.Main.sab                             # remove
 ```
 
 From outside the pod, give `redis-cli` the password in its environment
-(`-a` would put it on the command line):
+(`-a` would put it on the command line) and the CA's certificate of the TLS
+secret (a certificate: public):
 
 ```bash
 kubectl -n streams port-forward deployment/osstreams 6379:6379 &
+kubectl -n streams get secret osstreams-tls -o jsonpath='{.data.ca\.crt}' \
+  | base64 -d > streams-ca.crt
 REDISCLI_AUTH=$(kubectl -n streams get secret osstreams-repository \
     -o jsonpath='{.data.password}' | base64 -d) \
-  redis-cli -p 6379 HKEYS apps
+  redis-cli --tls --cacert streams-ca.crt -p 6379 HKEYS apps
 ```
 
 To change the password, change the secret (or name another one in
@@ -382,7 +402,9 @@ first operation on the repository, the controller waits until it answers
 `The bundle repository streams-api.<namespace>:6379 answers (after N ms)`),
 or a warning if the minute passes. A password that the repository refuses,
 or none, is an error that says so, and fails every load at once with a
-`SubmissionFailed` event. Once the controller has started, an operation
+`SubmissionFailed` event; so is, with TLS, a repository whose certificate the
+controller does not trust (`... fails TLS (<why>): its certificate must
+chain to the CA of STREAMS_TLS_CA_FILE and name streams-api.<namespace>`). Once the controller has started, an operation
 retries for 30 seconds while the repository cannot be reached or loads its
 append-only file (each failure logged as an error), then fails the load: a
 new submission fails, a resumed one is tried again later (see
@@ -392,8 +414,10 @@ new submission fails, a resumed one is tried again later (see
 
 The controller serves a REST API on port 10000 of its pod,
 `streams-api.<namespace>:10000`, and each consistent region operator one on
-port 10000 of its own, `streams-<job>-consistentregion-api.<namespace>:10000`
-(Jersey on the JDK HTTP server, plain HTTP). What calls them:
+port 10000 of its own, which the PEs dial as
+`streams-<job>-consistentregion-api.<namespace>.svc:10000` (Jersey on the JDK
+HTTP server; HTTPS only, or plain HTTP with `tls.enabled: false`, see
+[TLS](#tls)). What calls them:
 
 | Endpoint | Called by |
 |---|---|
@@ -407,9 +431,12 @@ port 10000 of its own, `streams-<job>-consistentregion-api.<namespace>:10000`
 | `/api/consistentregion/pe/<pe>`, `.../region/<region>/...` (a consistent region operator) | PEs (`K8SConsistentRegionThread`, `K8SPlatform`): notifications, checkpoint and reset progress, drain and reset requests; the region's settings for tools |
 | `PUT /api/consistentregion/internal/kill` (a consistent region operator) | tests: the operator exits |
 
-The PEs call them with libcurl. Neither the controller nor a consistent
-region operator calls the controller's API; besides the PEs, only the
-end-to-end tests do (see [End-to-end test](#end-to-end-test)).
+The PEs call them with libcurl, over HTTPS: they trust the CA bundle that
+the controller publishes only (`STREAMS_TLS_CA_FILE`, `CURLOPT_CAINFO`, read
+again after a minute) and check the peer and the name (`K8SRestTls.h`). Neither the controller nor a consistent region
+operator calls the controller's API, nor the operators' APIs; besides the
+PEs, only users and the end-to-end tests do (see
+[End-to-end test](#end-to-end-test)).
 
 **Every request wants `Authorization: Bearer <token>`**, whatever the path: a
 `ContainerRequestFilter` (`ApiTokenFilter`) checks it before the path is
@@ -419,8 +446,9 @@ Unauthorized` and `WWW-Authenticate: Bearer realm="streams"` (with
 digests of the tokens in constant time. Refusals are logged at debug level
 (method, path, why: no token, another scheme, a wrong token), and summed up
 in at most one warning a minute; no log has the token. Nothing is open
-without the token: the controller's probes are TCP probes. There is no
-switch to turn the check off.
+without the token: the controller's probes are TCP probes (they open a
+connection and close it: no token, no TLS needed). There is no switch to
+turn the check off.
 
 The token is the key `token` of a secret: `<fullname>-api` (`osstreams-api`
 for a release named `osstreams`), which the chart creates with 32 random
@@ -441,19 +469,28 @@ No pod spec, Streams resource, event or log has the token.
 
 Calls from outside the cluster go through `kubectl port-forward`; give curl
 the header on its standard input (`-H @-`), so that no command line has the
-token. To set the width of the parallel region `<alias>` of the job
-`my-app` to 4, and read it:
+token, the CA's certificate of the TLS secret (`--cacert`), and the
+service's name, which the certificate has, sent to the forwarded port
+(`--resolve`; `127.0.0.1` is not a name of the certificate). To set the
+width of the parallel region `<alias>` of the job `my-app` to 4, and read
+it:
 
 ```bash
 kubectl -n streams port-forward service/streams-api 10000:10000 &
+kubectl -n streams get secret osstreams-tls -o jsonpath='{.data.ca\.crt}' \
+  | base64 -d > streams-ca.crt
+api="https://streams-api.streams:10000"
+tls="--cacert streams-ca.crt --resolve streams-api.streams:10000:127.0.0.1"
 kubectl -n streams get secret osstreams-api -o jsonpath='{.data.token}' | base64 -d \
   | sed 's/^/Authorization: Bearer /' \
-  | curl -sS -H @- -X PUT -H 'Content-Type: application/json' -d 4 \
-      http://127.0.0.1:10000/api/state/job/my-app/pr/<alias>/width
+  | curl -sS $tls -H @- -X PUT -H 'Content-Type: application/json' -d 4 \
+      $api/api/state/job/my-app/pr/<alias>/width
 kubectl -n streams get secret osstreams-api -o jsonpath='{.data.token}' | base64 -d \
   | sed 's/^/Authorization: Bearer /' \
-  | curl -sS -H @- http://127.0.0.1:10000/api/state/job/my-app/pr/<alias>/width
+  | curl -sS $tls -H @- $api/api/state/job/my-app/pr/<alias>/width
 ```
+
+(Without TLS: `http://127.0.0.1:10000`, and no `$tls`.)
 
 `kubectl -n streams get streamsprs` shows the aliases (and `kubectl scale`
 needs no token: the Kubernetes API checks who you are).
@@ -476,9 +513,188 @@ read it, and with it use the API for any job of the namespace (change a
 width, register endpoints, change the properties of exports...). So can
 whoever can read the namespace's secrets, create pods in it, or exec into a
 PE, consistent region operator or controller pod. The namespace is the
-boundary: run applications you do not trust in a release of their own. The
-token crosses the pod network in clear (HTTP); `networkPolicy.enabled` keeps
-pods of other namespaces away.
+boundary: run applications you do not trust in a release of their own. With
+TLS the token crosses the pod network encrypted, to a server whose
+certificate the client checked (without TLS, in clear);
+`networkPolicy.enabled` keeps pods of other namespaces away.
+
+### TLS
+
+Every connection to the REST APIs (the controller's and the consistent
+region operators') and to the bundle repository uses TLS, and every client
+checks the server's certificate: that it chains to a CA the release trusts,
+is valid, and names the host the client dials. Plain HTTP and plain Redis
+get no answer. This is the chart's default (`tls.enabled: true`). The
+connections between PEs (the data plane) are not encrypted (see
+[Limitations](#limitations)).
+
+> **GitOps (Argo CD, Flux) and `helm template`:** give the chart
+> `tls.existingSecret` or `tls.certManager`. Its own certificates need the
+> cluster: rendered without it, the chart cannot read its CA back and makes
+> a new CA and new certificates at every rendering, a rotation each time.
+> The same holds for the token and the password (`api.auth.existingSecret`,
+> `repository.auth.existingSecret`).
+
+**The certificates.** Two `kubernetes.io/tls` secrets (`tls.crt`, `tls.key`,
+and `ca.crt`, the CAs to trust):
+
+- the controller's: its REST API and the bundle repository (both in the
+  controller pod), with the names of the service `streams-api`;
+- the consistent region operators': their REST APIs, with the wildcard
+  names of the namespace's services. An operator's pod cannot pose as the
+  controller or the repository: the PEs send the repository's password and
+  their bundles' names there.
+
+They come from:
+
+| Source | Values | Secrets | Renewal |
+|---|---|---|---|
+| the chart, by default | `tls.generated.caDays` (3650), `certDays` (730), `renewBeforeDays` (365), `caOverlapDays` (30) | `<fullname>-tls`, `<fullname>-tls-operators`; the CA in `<fullname>-tls-ca` | a `helm upgrade` (below) |
+| secrets of yours | `tls.existingSecret`, and `tls.operators.existingSecret` for the operators: `tls.crt`, `tls.key`, `ca.crt`; PEM, RSA or ECDSA, PKCS#1 or PKCS#8 | yours | yours: update the secrets |
+| cert-manager | `tls.certManager.issuerRef` (`name`, `kind`, `group`), `duration` (2160h), `renewBefore` (720h): the chart makes two `Certificate`s | `<fullname>-tls-cm`, `<fullname>-tls-operators-cm` | cert-manager's; the issuer must fill `ca.crt` (CA, self-signed and Vault issuers do) |
+
+With `tls.existingSecret` and no `tls.operators.existingSecret`, the
+operators share the controller's secret, which must then have their names
+too; the controller warns at start (`The consistent region operators serve
+the controller's TLS certificate ...`), and so does `NOTES.txt`.
+
+The chart's own: Helm's `genCA` and `genSignedCert` (RSA 2048). The CA's
+certificate and key are kept in the secret `<fullname>-tls-ca`, which no pod
+mounts: only Helm reads it back (`lookup`), at an upgrade, to sign new
+certificates. But Helm keeps the rendered chart, the keys included, in its
+release secrets (`sh.helm.release.v1.<release>.v<n>`), and `helm install
+--dry-run=server` prints them: whoever may read the namespace's secrets may
+read the keys. In production, prefer cert-manager or secrets of yours.
+
+**Names.** The certificates have the names that clients dial:
+
+| Certificate | Name | Dialed by |
+|---|---|---|
+| controller's | `streams-api.<namespace>` | the PEs (API and repository), the controller (repository) |
+| controller's | `streams-api`, `streams-api.<namespace>.svc`, `streams-api.<namespace>.svc.<clusterDomain>` | the other names of the service, for users and tools |
+| operators' | `*.<namespace>.svc` | the PEs, for the operators' APIs: `streams-<job>-consistentregion-api.<namespace>.svc` |
+| operators' | `*.<namespace>.svc.<clusterDomain>` | the same, fully qualified |
+
+`tls.clusterDomain` is `cluster.local` by default. A wildcard is one label:
+`*.<namespace>.svc` covers `streams-x-consistentregion-api.<namespace>.svc`,
+not `streams-x-consistentregion-api.<namespace>` (hence the `.svc` the PEs
+add) nor `a.b.<namespace>.svc`. The operators share one certificate rather
+than get one each: one each would need a CA's key in the controller. The
+controller logs its certificate when it starts (`TLS certificate: ...`), and
+an operator its own; each warns if it lacks the names its clients dial (a
+certificate of `tls.existingSecret`, say): the PEs would refuse it.
+
+**What the clients trust: the CA bundle.** The controller publishes the CAs
+to trust, the `ca.crt` of both secrets, in the config map
+`streams-tls-ca-bundle` (key `ca.crt`), and keeps it up to date (every
+10 s). The PEs mount it, never a secret: whoever controls a node that runs
+PEs cannot read a TLS key through their pods. A CA that leaves the secrets
+stays in the bundle for 24 hours (annotation `streams.ibm.com/tls-retired`),
+so that a rotation never leaves a client without the CA of the certificate
+it is served. The controller trusts the same bundle (Jedis), and the
+end-to-end tests too.
+
+**Who mounts what:**
+
+| Pod | Mounts | Variables |
+|---|---|---|
+| controller pod: `controller` and `repository` containers | of the controller's secret: `tls.crt`, `tls.key`, `ca.crt` (those items only, mode 0440, the pod's group) at `/etc/streams/tls`; the controller also the `ca.crt` alone of the operators' secret, at `/etc/streams/tls-operators` | the controller: `STREAMS_TLS_SECRET`, `STREAMS_TLS_CERT_FILE`, `STREAMS_TLS_KEY_FILE`, `STREAMS_TLS_CA_FILE`, `STREAMS_TLS_OPERATOR_SECRET`, `STREAMS_TLS_OPERATOR_CA_FILE`, `STREAMS_TLS_CA_SWITCH_DELAY` |
+| consistent region operator | of the operators' secret: `tls.crt`, `tls.key` (mode 0440, `fsGroup` 2015) at `/etc/streams/tls` | `STREAMS_TLS_CERT_FILE`, `STREAMS_TLS_KEY_FILE`, `STREAMS_TLS_CA_SWITCH_DELAY` |
+| PE | the config map `streams-tls-ca-bundle`, at `/etc/streams/tls-ca` | `STREAMS_TLS_CA_FILE` |
+| init container that pulls a registry bundle, checkpoint cleanup | nothing | |
+
+The volumes are directories (no `subPath`), so that the kubelet updates them
+when the secret or config map changes. No private key is in a variable, an
+argument, a Streams resource, an event or a log; the end-to-end tests check
+it. No job may name a secret of the installation (see
+[Permissions](#permissions)).
+
+**Renewal.**
+
+- The chart's certificates are valid `certDays` (2 years). A `helm upgrade`
+  (with the same values: nothing else needs to change) issues new ones, of
+  the same CA, once they expire within `renewBeforeDays` (1 year), or when
+  their names (`tls.clusterDomain`) or the CA changed; otherwise it keeps
+  them. A template cannot read a certificate's dates: the secrets'
+  annotations `streams.ibm.com/tls-renew-after` (seconds since the epoch),
+  `streams.ibm.com/tls-names` (a digest of the names) and
+  `streams.ibm.com/tls-ca` (of the CA) record them. So run a `helm upgrade`
+  at least once a year, or use cert-manager. The controller logs a warning
+  once a day when its certificate expires within 30 days. The render fails
+  if `renewBeforeDays` is not below `certDays`, or `caDays` not above it.
+- The servers read a renewed certificate without restarting: the kubelet
+  updates the files within a minute or two; the APIs read them again at
+  their next handshake (at most every 10 s; each handshake uses one
+  certificate and its key, never a mix of two), and the controller checks
+  every 10 s that the repository serves the certificate of the files, and
+  otherwise has it read them again, over the loopback interface (`CONFIG
+  SET tls-cert-file` of its own file; log: `The bundle repository ... read
+  its TLS certificate again`). Neither the controller pod nor the PEs
+  restart, and the repository keeps its bundles. The same holds for
+  cert-manager's renewals and for updated secrets of yours.
+
+**Rotation of the CA.** A server that gets a certificate of another CA (by
+issuer and authority key identifier) keeps serving its current one for
+`tls.caSwitchDelaySeconds` (300 s), so that every client trusts the new CA
+first: the controller publishes it in the CA bundle within seconds, the
+kubelet updates the PEs' files within a minute or two, and libcurl reads
+its CA file again after a minute. Then the servers serve the new
+certificate; the controller has Redis read its own over loopback, whatever
+the CA (the repository's readiness probe asks Redis over loopback too,
+without checking the CA, so that a rotation never makes the pod unready).
+Running PEs and the repository keep working throughout; `tests/e2e/tls.sh`
+checks it.
+
+- The chart's CA (`caDays`, 10 years): an upgrade replaces it when it would
+  expire before a new certificate (annotation
+  `streams.ibm.com/tls-ca-not-after` of `<fullname>-tls-ca`), or when its
+  secret is gone: to rotate it, delete `<fullname>-tls-ca` and run `helm
+  upgrade`. The new CA issues new certificates at once, and the previous
+  CA stays in their `ca.crt`, trusted, for `caOverlapDays` (in
+  `previous.crt` of `<fullname>-tls-ca`, until its annotation
+  `streams.ibm.com/tls-previous-ca-until`).
+- cert-manager and secrets of yours: put the new CA in `ca.crt` with the
+  old one, and drop the old one once every certificate is of the new CA. A
+  `ca.crt` with the new CA alone works too, as the controller keeps the old
+  one in the bundle for 24 hours.
+
+**Switching where the certificates come from.** The chart's,
+cert-manager's and yours have secrets of different names, so a switch never
+has two owners of one secret: an upgrade that switches creates the new
+secrets (the chart's or cert-manager's), and the controller pod and the
+operators' deployments are replaced, as their secrets' names change. The
+CA usually changes too: the new controller starts with the new certificate
+at once, and the old CA stays in the bundle, but PEs that do not trust the
+new CA yet may fail their calls for a minute or two (they make them again).
+Switching from cert-manager to the chart's leaves cert-manager's secrets
+(`<fullname>-tls-cm`, `<fullname>-tls-operators-cm`): cert-manager keeps
+the secrets of a deleted `Certificate`; delete them. Switching from the
+chart's to cert-manager deletes the chart's secrets, CA included.
+
+**Upgrade from a release without TLS, and turning TLS off.** A `helm
+upgrade` turns TLS on (or, with `tls.enabled: false`, off) with no other
+step. The chart makes (or deletes) the CA and the certificates, and the
+controller pod is replaced. The new controller sees that the consistent
+region operators' deployments and the PE pods of running jobs have
+another TLS setting than its own (their annotation `streams.ibm.com/tls`:
+`on` or `off`, and the operators' secret): it replaces the operators'
+deployments first, then launches every such PE again with its settings,
+whatever its restart policy (a `TlsRelaunch` event each; no failure
+counted, no backoff). The jobs are not submitted again: their regions reset
+to their last checkpoint, as when PEs fail. The PEs launched again fetch
+their bundle again: it must still be there, so keep the repository on a
+volume (`repository.persistence.enabled`), or store the bundles again
+before the upgrade's PEs start, or pull them from a registry. There is no
+transition mode that serves both: each server has one port, and a plain
+port would carry the token and the password in clear again.
+
+Without TLS the servers serve plain HTTP and plain Redis, the controller
+gives the PE pods no CA and deletes the config map `streams-tls-ca-bundle`,
+and they call in clear, as before TLS: the token, the password and the
+bundles cross the pod network in clear, and whoever can read them can run
+code in the PEs. The PEs need a runtime image of this version or later for
+TLS (`processingElements.image`, a job's `spec.processingElement.image`):
+older ones call in clear.
 
 ### Bundle sources
 
@@ -492,8 +708,9 @@ A job names its application bundle (`.sab`) in `spec.bundle`:
 | `pullPolicy` | `IfNotPresent` (default) or `Always` |
 
 The processing elements of bundles from the repository and from GitHub fetch
-the bundle from the in-cluster **bundle repository**, the Redis server of the
-controller pod (`streams-api.<namespace>:6379`, hash `apps`, field = the
+the bundle from the in-cluster **bundle repository** (over TLS, see
+[TLS](#tls)), the Redis server of the controller pod
+(`streams-api.<namespace>:6379`, hash `apps`, field = the
 bundle's name, which is `STREAMS_SAB_NAME` in the PE pod; see
 [Bundle repository](#bundle-repository)). Those of a bundle from an **OCI
 registry** pull it from the registry themselves, by the digest the job was
@@ -503,11 +720,11 @@ parallel width changes. The CRD rejects a `spec.bundle` with neither `name`
 nor `url`.
 
 **1. The repository (no `url`).** Upload the bundle (the `redis-cli` of the
-repository container has its password), then name it:
+repository container has its password and the CA), then name it:
 
 ```bash
 kubectl -n streams exec -i deployment/osstreams -c repository -- \
-  redis-cli -x HSET apps my.Main.sab < output/my.Main.sab
+  redis-cli --tls --cacert /etc/streams/tls/ca.crt -x HSET apps my.Main.sab < output/my.Main.sab
 ```
 
 ```yaml
@@ -785,7 +1002,8 @@ spec:
 YAML
 kubectl -n streams get stj my-app                   # Submitted
 kubectl -n streams exec deployment/osstreams -c repository -- \
-  redis-cli HGETALL apps:sources                    # where it came from
+  redis-cli --tls --cacert /etc/streams/tls/ca.crt \
+  HGETALL apps:sources                              # where it came from
 ```
 
 `deploy/examples/streams-job-oci.yaml` is such a job. On kind,
@@ -837,7 +1055,8 @@ Environment variables (the chart sets them):
 | `MY_POD_NAME`, `MY_POD_NAMESPACE` | required | the controller's pod and namespace (downward API) |
 | `STREAMS_RUNTIME_IMAGE` | `$DOCKER_REGISTRY/$DOCKER_NAMESPACE/streams-runtime:7.<build type>` | image of the PE and consistent region operator pods, unless a job sets `spec.processingElement.image` |
 | `STREAMS_IMAGE_PULL_POLICY` | `IfNotPresent` | their pull policy unless the job sets `spec.processingElement.imagePullPolicy` or `spec.imagePullPolicy` |
-| `STREAMS_SERVICE_ACCOUNT` | unset (namespace default) | service account of the consistent region operator pods |
+| `STREAMS_SERVICE_ACCOUNT` | unset (namespace default) | the controller's service account: that of the consistent region operator pods without `STREAMS_OPERATOR_SERVICE_ACCOUNT` |
+| `STREAMS_OPERATOR_SERVICE_ACCOUNT` | unset | the consistent region operators' own service account (the chart's, `<fullname>-consistent-region-operator`, may not read secrets); the controller replaces the deployments of running operators that run as another (see [Permissions](#permissions)) |
 | `STREAMS_LOG_LEVEL` | `INFO` | log4j level of the controller and the consistent region operators |
 | `STREAMS_BUILD_TYPE` | `release` | build type in the default image name (the multi-architecture tag `streams-runtime:7.<build type>`), used only without `STREAMS_RUNTIME_IMAGE`; PEs with `runWithValgrind` then force `debug` |
 | `DOCKER_REGISTRY`, `DOCKER_NAMESPACE` | `docker.io`, `openstreams` | the default image name |
@@ -852,6 +1071,13 @@ Environment variables (the chart sets them):
 | `STREAMS_REPOSITORY_SECRET` | unset (PE pods get no password) | the secret in the controller's namespace with the repository's password under the key `password`: PE pods get `REDISCLI_AUTH` from it |
 | `STREAMS_API_TOKEN` | required | the token that every request to the REST API must carry (the chart sets it from the API's secret); see [REST API](#rest-api) |
 | `STREAMS_API_SECRET` | required | the secret in the controller's namespace with that token under the key `token`: PE pods and consistent region operators get `STREAMS_API_TOKEN` from it |
+| `STREAMS_TLS_SECRET` | unset (no TLS) | the TLS secret of the controller's REST API and the bundle repository; see [TLS](#tls) |
+| `STREAMS_TLS_OPERATOR_SECRET` | `STREAMS_TLS_SECRET` | the TLS secret of the consistent region operators, which mount its `tls.crt` and `tls.key` |
+| `STREAMS_TLS_CERT_FILE`, `STREAMS_TLS_KEY_FILE` | unset | the certificate and key of the REST API (the operators get the same variables, for the files of their secret); HTTPS only. Read again when they change |
+| `STREAMS_TLS_CA_FILE` | unset | the CAs to trust (`ca.crt` of `STREAMS_TLS_SECRET`): the controller trusts them for the repository and publishes them, with those of `STREAMS_TLS_OPERATOR_CA_FILE`, in the config map `streams-tls-ca-bundle`, which the PE pods mount (their `STREAMS_TLS_CA_FILE`); the controller needs the four variables `STREAMS_TLS_SECRET`, `..._CERT_FILE`, `..._KEY_FILE`, `..._CA_FILE` or none |
+| `STREAMS_TLS_OPERATOR_CA_FILE` | unset | the `ca.crt` of `STREAMS_TLS_OPERATOR_SECRET`, when it is another secret |
+| `STREAMS_TLS_CA_SWITCH_DELAY` | `300` | seconds a server keeps its certificate when its files have one of another CA (a rotation), so that the clients trust the new CA first; the operators get the same value |
+| `STREAMS_PROTECTED_SECRETS` | unset | more secrets (comma-separated) that no job may name, besides those the variables above name (the chart: its CA's); see [Permissions](#permissions) |
 
 ### Permissions
 
@@ -872,20 +1098,46 @@ What the controller calls (fabric8 kubernetes-client 7.9, JDK HTTP client):
   CRDs up at start and fails fast if one is missing) and list `nodes` (number
   of PEs for automatic fusion; hosts given by IP address).
 - The consistent region operator watches ConsistentRegion, PE and pod
-  resources of its job; it runs as the controller's service account.
+  resources of its job, writes its ConsistentRegions and marks its
+  ConsistentRegionOperator started. With the chart it runs as a service
+  account of its own (`STREAMS_OPERATOR_SERVICE_ACCOUNT`,
+  `<fullname>-consistent-region-operator`, `consistentRegionOperators.serviceAccount`)
+  whose Role has only that: get, list and watch `streamscrs`, `streamspes`
+  and pods, create, update and patch `streamscrs`, get, update and patch
+  `streamscros`, update `streamsjobs/finalizers`; no secrets, no pods, no
+  deployments, nothing cluster-wide (unlike the controller, it does not
+  look the CRDs up). Without it, the controller's service account, as
+  before.
+  The controller replaces the deployment of a running operator whose
+  service account (or TLS setting) is not the one it would give it.
 - PEs never call the Kubernetes API: their pods do not mount a service
   account token; nor do the pods of the Jobs that delete the checkpoints of
   deleted jobs. The PE pods of a job pinned to a bundle of a registry mount
   the job's registry secret (into their init container): the kubelet reads
   it, as for the secrets below.
-- The secrets of the bundle repository's password and of the REST API's
-  token need no permission: the controller gets them from its environment,
+- The secrets of the bundle repository's password, of the REST API's token
+  and of the TLS certificate need no permission: the controller gets them
+  from its environment and its volume,
   and the PE pods and consistent region operator deployments it creates refer
-  to the secrets by name (`secretKeyRef`); the kubelet reads the secrets for
-  all of them. Kubernetes does not check the rights of whoever creates a pod
+  to the secrets by name (`secretKeyRef`, secret volumes); the kubelet reads
+  the secrets for all of them. The controller's `get` on secrets (for the
+  jobs' credentials) would let it read the CA's secret of the chart, which
+  it never does. Kubernetes does not check the rights of whoever creates a pod
   on the secrets the pod refers to, so whoever may create pods in the
   namespace may read the password and the token: the namespace is the
   boundary.
+- **No job may name a secret of the installation** in `spec.bundle.secret`,
+  `spec.processingElement.appPropertiesSecret` or `restrictedPropertiesSecret`
+  (its PEs would mount it, or the controller would send it to the job's
+  URL): the secrets that the controller's variables name (password, token,
+  TLS secrets), those of `STREAMS_PROTECTED_SECRETS` (the chart's CA),
+  those with the label `app.kubernetes.io/part-of=osstreams` (the chart's,
+  and cert-manager's for its `Certificate`s), Helm's release secrets (type
+  `helm.sh/release.v1`: they hold the rendered chart, its keys included) and
+  service account tokens. The submission fails (`SubmissionFailed`, with an
+  event: `... names the secret <name>, which a job may not use: ...`), and the
+  controller neither mounts nor reads such a secret for a job that it
+  resumes.
 
 The chart grants exactly this: a Role and RoleBinding in the release
 namespace and a read-only ClusterRole. The 2021 templates bound a
@@ -1251,8 +1503,9 @@ tests of the state machine (`ConsistentRegionStateMachineTest`):
   the release and never upgrades or deletes them. To update them run
   `kubectl apply -f deploy/helm/osstreams/crds/`. The controller's tests read
   them from here too.
-- ServiceAccount, Role/RoleBinding and ClusterRole/ClusterRoleBinding (see
-  above). `helm uninstall` leaves the Streams resources, the next job ID
+- ServiceAccounts (the controller's, the consistent region operators'),
+  Roles/RoleBindings and ClusterRole/ClusterRoleBinding (see
+  [Permissions](#permissions)). `helm uninstall` leaves the Streams resources, the next job ID
   (config map `streams-job-ids`), the records of the jobs' checkpoints
   (config maps with `svc=checkpoint-cleanup`) and the cleanup Jobs (deleted
   an hour after they finish): a controller installed again goes on with
@@ -1261,12 +1514,19 @@ tests of the state machine (`ConsistentRegionStateMachineTest`):
   (random when installed, kept when upgraded), unless
   `repository.auth.existingSecret` names one; secret `<fullname>-api` with
   the REST API's token (the same), unless `api.auth.existingSecret` names
-  one.
+  one; with TLS, secrets `<fullname>-tls` (the controller's certificate, its
+  key, the CAs' certificates), `<fullname>-tls-operators` (the consistent
+  region operators') and `<fullname>-tls-ca` (the CA, which no pod mounts),
+  unless `tls.existingSecret` names secrets of yours or cert-manager issues
+  them (two `Certificate`s), see [TLS](#tls).
 - Deployment with the `controller` and `repository` containers, one replica
   (`Recreate`: two controllers must never run together), non-root (2098:2015),
   read-only root file system, no capabilities, `RuntimeDefault` seccomp;
   `/tmp` and the repository's `/data` are `emptyDir` volumes (or a
-  PersistentVolumeClaim with `repository.persistence.enabled`).
+  PersistentVolumeClaim with `repository.persistence.enabled`); with TLS,
+  both containers mount the controller's TLS secret at `/etc/streams/tls`
+  (the controller also the operators' `ca.crt`), and `redis-server` has no
+  plain port.
 - Service `streams-api` (ports 10000 and 6379).
 - Optional: NetworkPolicy (`networkPolicy.enabled`) that admits only pods of
   the namespace to the controller pod (which still want the token and the
@@ -1292,9 +1552,16 @@ Main values (all in `values.yaml`, checked by `values.schema.json`):
 | `controller.registryCA.configMap`, `.secret`, `.key` | empty, empty, `ca.crt` | PEM certificates of the CAs of registries, for the controller and the PEs' init containers |
 | `controller.registryProxy.httpsProxy`, `.noProxy` | empty | HTTP proxy of the requests to registries, for the controller and the PEs' init containers |
 | `serviceAccount.create`, `serviceAccount.name`, `rbac.create` | `true`, generated, `true` | |
+| `consistentRegionOperators.serviceAccount.create`, `.name`, `.annotations` | `true`, generated, empty | the consistent region operators' own service account |
 | `repository.persistence.*` | disabled | keep bundles across controller restarts |
 | `repository.auth.existingSecret` | empty | secret with the bundle repository's password under the key `password`; empty: the chart's `<fullname>-repository`, see [Bundle repository](#bundle-repository) |
 | `api.auth.existingSecret` | empty | secret with the REST API's token under the key `token`; empty: the chart's `<fullname>-api`, see [REST API](#rest-api) |
+| `tls.enabled` | `true` | TLS for the REST APIs and the bundle repository; see [TLS](#tls) |
+| `tls.existingSecret`, `tls.operators.existingSecret` | empty | `kubernetes.io/tls` secrets with `tls.crt`, `tls.key` and `ca.crt` instead of the chart's own (the operators share the first without the second); the way for GitOps tools |
+| `tls.certManager.issuerRef.name`, `.kind`, `.group`, `tls.certManager.duration`, `.renewBefore` | empty, `Issuer`, `cert-manager.io`, `2160h`, `720h` | cert-manager `Certificate`s instead |
+| `tls.generated.caDays`, `.certDays`, `.renewBeforeDays`, `.caOverlapDays` | `3650`, `730`, `365`, `30` | the chart's own CA and certificates; a `helm upgrade` renews the certificates within `renewBeforeDays` of their expiry, and the CA when it would expire before a new certificate (the previous one trusted `caOverlapDays` more) |
+| `tls.caSwitchDelaySeconds` | `300` | how long a server keeps its certificate when it gets one of another CA |
+| `tls.clusterDomain` | `cluster.local` | the cluster's DNS domain, in the certificate's names |
 | `networkPolicy.enabled` | `false` | |
 | `metrics.serviceMonitor.enabled`, `metrics.grafanaDashboards.enabled` | `false` | |
 
@@ -1304,15 +1571,21 @@ install a monitoring stack of your choice (e.g. kube-prometheus-stack) and
 turn on the ServiceMonitor and dashboards.
 
 Validation: `tests/helm/validate.sh` runs `helm lint --strict` and renders
-three value sets (defaults, every option on, external service account and
-claim) for Kubernetes 1.29.0 and 1.37.0, then validates them with kubeconform
-in strict mode against the Kubernetes JSON schemas, the Prometheus Operator's
-ServiceMonitor schema, and schemas generated from the chart's CRDs (also used
-for `deploy/examples` and the test job). The CRDs themselves are checked for
-structure there and installed on a real API server by the end-to-end test. It
-also checks that the repository's password and the REST API's token are each
-in their secret only, that the controller and repository containers refer to
-the password's secret, and the controller alone to the token's.
+five value sets (defaults, every option on, external service account,
+claim and secrets, TLS from cert-manager, TLS off) for Kubernetes 1.29.0 and
+1.37.0, then validates them with kubeconform in strict mode against the
+Kubernetes JSON schemas, the Prometheus Operator's ServiceMonitor schema,
+cert-manager's Certificate schema, and schemas generated from the chart's
+CRDs (also used for `deploy/examples` and the test job). The CRDs themselves
+are checked for structure there and installed on a real API server by the
+end-to-end test. It also checks that the repository's password and the REST
+API's token are each in their secret only, that the controller and
+repository containers refer to the password's secret, and the controller
+alone to the token's; and, with TLS, the secrets of the certificate (each
+private key in its secret only, the CA's in a secret that no volume refers
+to), the three items the controller pod mounts, Redis without a plain port
+and its probe with TLS, and the names and chain of the chart's certificate
+(openssl).
 
 ### Pod security
 
@@ -1333,14 +1606,29 @@ and `restricted` forbid.
 
 - The REST API's token is one for the namespace, and every PE has it in its
   environment: the code of any application in the namespace can use the API
-  for the other jobs of the namespace (see [REST API](#rest-api)). The token
-  crosses the pod network in clear (plain HTTP). PEs started before the token
-  changed (or before an upgrade to a chart with a token) are refused until
-  they restart.
-- The bundle repository's password crosses the pod network in clear (Redis
-  without TLS). Whoever can read the secrets of the namespace, create pods in
-  it or exec into the controller pod can get it, and with it replace a
-  bundle, and so run code in the PEs.
+  for the other jobs of the namespace (see [REST API](#rest-api)). PEs started
+  before the token changed (or before an upgrade to a chart with a token) are
+  refused until they restart.
+- Whoever can read the secrets of the namespace, create pods in it or exec
+  into the controller pod can get the bundle repository's password, and with
+  it replace a bundle, and so run code in the PEs; the same holds for the
+  TLS keys (the CA's too, in its secret).
+- TLS (see [TLS](#tls)) covers the REST APIs and the bundle repository, not
+  the connections between PEs (the data plane): tuples cross the pod network
+  in clear. The runtime's transport has a TLS option
+  (`transportSecurityType`, from Streams), which the controller supports
+  with a self-signed certificate per job whose key it puts in the job's
+  config map; it is not tested on Kubernetes, and would need the key in a
+  secret, a CA the PEs trust, and the gate of the data plane's cost.
+- The chart renews its own certificates and CA only at a `helm upgrade`: run
+  one at least once a year (`tls.generated`), or use cert-manager. Its keys
+  are in Helm's release secrets; GitOps tools cannot use its own
+  certificates (see [TLS](#tls)). Switching between the chart's
+  certificates, cert-manager's and yours changes the CA at once: PEs may
+  fail calls for a minute or two. An upgrade that turns TLS on or off
+  launches every running PE again (their regions reset to their last
+  checkpoint), which needs their bundles still available. PE images older
+  than TLS call in clear.
 - Bundles uploaded straight to the repository live in its memory unless
   `repository.persistence.enabled`, and the repository runs in the
   controller pod: a new controller pod has none of them, and cannot resume
@@ -1407,8 +1695,11 @@ headless Java runtime (not the JDK: the bootstrap unpacks bundles with
 `unzip`), the runtime's shared libraries and
 those built from source in the builder image, `redis-server` and
 `redis-cli`, and the install tree, which has `streams-k8s-bundle-pull` (the
-init container of PE pods that pull their bundle from a registry) next to
-`streams-k8s-bootstrap`. No compiler; runs as `streams`
+init container of PE pods that pull their bundle from a registry) and
+`streams-k8s-bundle-fetch` (the bootstrap's client of the bundle repository
+with TLS) next to `streams-k8s-bootstrap`. `openssl` is there too (a
+dependency of the CA certificates): the end-to-end tests make their HTTPS
+requests from pods with it. No compiler; runs as `streams`
 (2098:2015). `make runtime-image-push` pushes it. Nothing publishes it yet.
 
 The `sdk` target of the same Dockerfile is `streams-runtime-modern` (runtime
@@ -1426,14 +1717,23 @@ runtime image is `make -C docker runtime`.
 2. creates a kind cluster, loads the runtime image, labels the namespace with the `restricted` Pod
    Security Standard and installs the chart;
 3. stores the bundle in the repository with `redis-cli -x HSET` in the
-   repository container; checks that a pod of the namespace without the
-   password gets `NOAUTH` for `PING`, `HGET` and `HSET` (and stored nothing);
-   that the REST API answers a pod of the namespace (bash on `/dev/tcp`: the
-   runtime image has no HTTP client) with 401 and a `Bearer` challenge
-   without the token, whatever the path (the state, an unknown path, a width
-   change, a PE's subscriptions), with a wrong token (`invalid_token`) and
-   with `Basic`, and with 200 given the token of the secret; and that a `helm
-   upgrade` keeps the password, the token and the controller pod;
+   repository container (with `--tls --cacert`); checks that a pod of the
+   namespace without the password gets `NOAUTH` for `PING`, `HGET` and `HSET`
+   over TLS (and stored nothing); that the REST API answers a pod of the
+   namespace (with `openssl s_client`, trusting the CA that the pod mounts as
+   the PE pods do: the runtime image has no HTTP client) with 401 and a
+   `Bearer` challenge without the token, whatever the path (the state, an
+   unknown path, a width change, a PE's subscriptions), with a wrong token
+   (`invalid_token`) and with `Basic`, and with 200 given the token of the
+   secret; that plain HTTP (bash on `/dev/tcp`) and plain Redis get no
+   answer and store nothing; that `openssl` and `redis-cli` with another CA,
+   `openssl` checking a name outside the certificate or the service's
+   address, and the PEs' client of the repository
+   (`streams-k8s-bundle-fetch`) with another CA or for the service's address
+   are refused before they send anything, while with the CA and the name it
+   gets to `NOAUTH`; that `streams-api.<namespace>.svc` is a name of the
+   certificate; and that a `helm upgrade` keeps the password, the token, the
+   certificate, the CA and the controller pod;
 4. applies `tests/e2e/manifests/job.yaml` (`fusion.manual: 2`), and waits
    for the job to be `Submitted` and its two PE pods to run;
 5. waits for the sink to print 20 tuples (`kubectl logs`), and reads
@@ -1446,7 +1746,13 @@ runtime image is `make -C docker runtime`.
    secret and `STREAMS_API_TOKEN` from the API's, and neither the password
    nor the token, in clear or in base64, may be in a resource of the
    namespace but its secret (deployments, pods, jobs, PEs, config maps,
-   events...) or in a container's log;
+   events...) or in a container's log. With TLS, the PE pods must mount the
+   CA bundle (the config map `streams-tls-ca-bundle`) and no secret, and
+   trust it (`STREAMS_TLS_CA_FILE`), only the controller pod may mount its
+   TLS secret and only the operators theirs (the controller its `ca.crt`
+   alone), no pod may mount the CA's secret, and no private key (lines of its PEM text,
+   its secret's base64, any `PRIVATE KEY` block) may be in a resource but its
+   secret (the pods' environment and arguments included) or in a log;
 6. deletes the job and checks that the controller removes its PEs and pods,
    and that the controller's log has no `Jedis connection exception`; then
    uninstalls the chart and deletes the cluster.
@@ -1565,11 +1871,13 @@ region with a Beacon that makes it consistent every 100 tuples
    regions `PROCESSING` with a completed checkpoint
    (`spec.lastCompletedSeqID` of the ConsistentRegion) and checkpoint files
    on the claim;
-2. checks the operator's REST API from a pod of the namespace: without the
-   token, with a wrong one and with `Basic`, every request is refused (401
-   and the `Bearer` challenge), a PE's checkpoint report and the kill of the
-   operator included, which change nothing; with the token it answers the
-   region's state and trigger;
+2. checks the operator's REST API from a pod of the namespace, at
+   `streams-<job>-consistentregion-api.<namespace>.svc` as the PEs dial it:
+   without the token, with a wrong one and with `Basic`, every request is
+   refused (401 and the `Bearer` challenge), a PE's checkpoint report and the
+   kill of the operator included, which change nothing; with the token it
+   answers the region's state and trigger; plain HTTP gets no answer, and
+   another CA and the name without `.svc` are refused;
 3. deletes the pod of the periodic region's Beacon mid-stream: the PE must
    be launched again, the region must reset (`spec.lastResetTime`), the sink
    go on past where it was, and the region checkpoint again;
@@ -1622,6 +1930,57 @@ deletes them), in `pe-logs/`, and the PE of step 6 with its events in
 about 5 minutes; `MIN_TUPLES`
 (default 100) is how far each sink must go past where it was after each
 step.
+
+`tests/e2e/tls.sh` (needs `openssl` too) tests TLS on a running job with
+consistent regions, that of `consistent.sh` (5 PEs, a periodic and an
+operator-driven region, checkpoints on a claim, the repository on a
+volume), which is never submitted again, with `tls.caSwitchDelaySeconds`
+`CA_SWITCH_DELAY` (default 300, the chart's):
+
+1. installs the chart with `tls.enabled=false`, stores the bundle and runs
+   the job (`consistent.sh`'s step 1): the repository and the API answer in
+   clear; the PE pods and the operator's deployment have the TLS stamp
+   `off`, and the operator runs as its own service account;
+2. upgrades the release to the chart's defaults, TLS on, with no other step:
+   the secrets `osstreams-tls`, `osstreams-tls-operators` and
+   `osstreams-tls-ca` appear, the controller pod is replaced, and the new
+   controller replaces the operator's deployment (stamp
+   `on:osstreams-tls-operators`) and launches every PE again (stamp `on`, a
+   `TlsRelaunch` event each, no failure counted). The job is the same (UID,
+   generation 0); the regions reset and checkpoint; every PE fetched its
+   bundle over TLS (`streams-k8s-bundle-fetch: fetched ... over TLS
+   (certificate verified)`) and reports full connectivity through HTTPS;
+   the sinks' tuples are consistent and without a gap since their launch;
+   the operator's API answers HTTPS only (`consistent.sh`'s step 2);
+3. runs the TLS checks of `kind.sh` (above), the leaks and mounts included,
+   and an upgrade that keeps the certificates;
+4. marks both certificates due (`streams.ibm.com/tls-renew-after=0`) and
+   upgrades: they change, the CA does not; within `RELOAD_TIMEOUT` seconds
+   (default 300) the API, the repository and the operator serve them (read
+   through `kubectl port-forward` with `openssl s_client`, trusting the CA
+   bundle, the name checked), the controller pod stays, no PE is launched
+   again, and the regions keep checkpointing; a PE whose pod is deleted
+   fetches its bundle over TLS;
+5. rotates the CA: deletes `osstreams-tls-ca` and upgrades. The CA and both
+   certificates are new, their `ca.crt` has the new CA then the previous
+   one, which `previous.crt` of the CA's secret keeps; the PEs' CA bundle
+   trusts both before any server switches; when the controller logs that
+   the repository's certificate is of another CA, the API and the
+   repository still serve the previous one, and only after the delay the
+   new ones (the operator's too). Throughout, the controller pod, the
+   repository container (no restart, ready) and every PE pod stay, the PEs
+   stay connected, no request is refused, the controller's Redis client
+   never fails, and the regions checkpoint after the switch; a PE whose pod
+   is deleted then fetches its bundle (the new CA) and runs;
+6. upgrades with `tls.enabled=false`: the controller pod is replaced, the
+   operator's deployment and every PE launched again (stamp `off`), the
+   config map of the CA bundle and the TLS secrets deleted, and the job
+   goes on through plain HTTP.
+
+The logs must not mention `NullPointerException` or
+`IllegalStateException`. The results are in `tls-summary.txt`, the logs of
+the controllers, the operator and the PEs in `controller-*.log`,
+`cro*.log` and `pe-logs/`. It takes 20 to 30 minutes.
 
 `tests/e2e/oci.sh` (needs `oras` too) runs the same application with its
 bundle in OCI registries. It starts two registries (distribution 3.1.4,
@@ -1689,7 +2048,7 @@ Release build, the runtime image and the end-to-end test on kind node images
 1.37.0 and 1.29.14, the Python application, the OCI registries, the
 parallel region widths, the pinned bundles of OCI registries, the
 controller restarts, the placement in tagged host pools, the import and
-export of streams and the consistent regions (with the relaunch backoff) on
-1.37.0
+export of streams, the consistent regions (with the relaunch backoff) and
+TLS (upgrade and renewal) on 1.37.0
 (kind, kubectl, helm, kubeconform and oras pinned and checked by sha256),
 and uploads the logs and diagnostics as the `e2e-kind` artifact.

@@ -8,10 +8,10 @@ namespace. Their processing elements run {{ include "osstreams.image" (dict "roo
 
 2. Put an application bundle in the repository (or give its URL in the job's
    spec.bundle.url). The repository wants the password of the secret
-   {{ include "osstreams.repositorySecretName" . }}; redis-cli in its container has it:
+   {{ include "osstreams.repositorySecretName" . }}{{ if .Values.tls.enabled }}, and TLS{{ end }}; redis-cli in its container has {{ if .Values.tls.enabled }}both{{ else }}it{{ end }}:
 
    kubectl -n {{ .Release.Namespace }} exec -i deployment/{{ include "osstreams.fullname" . }} -c repository -- \
-     redis-cli -x HSET apps MyApp.sab < output/MyApp.sab
+     redis-cli {{ if .Values.tls.enabled }}--tls --cacert /etc/streams/tls/ca.crt {{ end }}-x HSET apps MyApp.sab < output/MyApp.sab
 
 3. Submit it:
 
@@ -29,5 +29,31 @@ namespace. Their processing elements run {{ include "osstreams.image" (dict "roo
 The REST API (service streams-api, port 10000), which the processing elements
 use, wants the token of the secret {{ include "osstreams.apiSecretName" . }} with every request
 (Authorization: Bearer <token>).
+{{- if .Values.tls.enabled }}
+The API and the repository use TLS only: their certificate is in the secret
+{{ include "osstreams.tlsSecretName" . }}, the consistent region operators' in
+{{ include "osstreams.tlsOperatorSecretName" . }}{{ if eq (include "osstreams.tlsOperatorSecretName" .) (include "osstreams.tlsSecretName" .) }} (shared: an operator's pod could pose as the controller; see tls.operators.existingSecret){{ end }}. The CAs to trust are in their ca.crt,
+and in the config map streams-tls-ca-bundle that the controller keeps.
+{{- if .Values.tls.existingSecret }}
+{{- else if .Values.tls.certManager.issuerRef.name }}
+cert-manager issues and renews them.
+{{- else }}
+The chart made them, and its CA ({{ include "osstreams.tlsCASecretName" . }}). A helm upgrade renews a
+certificate when it expires within {{ .Values.tls.generated.renewBeforeDays }} days: run one at least every
+{{ sub .Values.tls.generated.certDays .Values.tls.generated.renewBeforeDays }} days. Deleting {{ include "osstreams.tlsCASecretName" . }} before an upgrade rotates the CA;
+the previous one stays trusted for {{ .Values.tls.generated.caOverlapDays }} days.
+
+  WARNING: the chart's keys are also in Helm's release secrets (and in the
+  output of --dry-run=server): who may read the secrets of this namespace
+  may read them. In production, prefer tls.existingSecret or cert-manager.
+
+  WARNING: GitOps tools and `helm template` render the chart without the
+  cluster: there it makes a new CA and new certificates at every rendering.
+  Give them tls.existingSecret or tls.certManager instead.
+{{- end }}
+{{- else }}
+TLS is off (tls.enabled=false): the token, the repository's password and the
+bundles cross the pod network in clear.
+{{- end }}
 
 See docs/modernization/KUBERNETES.md in the OSStreams sources.

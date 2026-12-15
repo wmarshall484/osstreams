@@ -523,4 +523,60 @@ public class ControllerRestartTest {
     mock.assertJobSize(0);
     assertNoErrorLogged();
   }
+
+  /* PE name -> the TLS stamp of its pod. */
+  private Map<String, String> tlsStamps(String jobName) {
+    var result = new TreeMap<String, String>();
+    for (var pod : podsOf(jobName)) {
+      result.put(
+          pod.getMetadata().getLabels().get(STREAMS_PE_LABEL_KEY),
+          com.ibm.streams.controller.k8s.pods.PodFactory.tlsStamp(pod));
+    }
+    return result;
+  }
+
+  /*
+   * An upgrade that turns TLS on, then one that turns it off: the new controller launches again
+   * every PE whose pod has the other TLS, whatever its restart policy (restartDeletedPod is false
+   * here) and without a failure, and the job runs on, the same job.
+   */
+  @Test
+  public void tlsChangeRelaunchesPes() throws InterruptedException {
+    final String jobName = "tls";
+    submitLegacy(jobName, 2, 1, 1);
+    var uid = job(jobName).getMetadata().getUid();
+    assertTrue(tlsStamps(jobName).values().stream().allMatch("off"::equals));
+    var counts = launchCounts(jobName);
+    mock.setTlsSecret("osstreams-tls");
+    try {
+      mock.restartController();
+      Probe.watchUntil(
+          "Relaunched with TLS",
+          TIMEOUT,
+          () ->
+              tlsStamps(jobName).size() == counts.size()
+                  && tlsStamps(jobName).values().stream().allMatch("on"::equals),
+          true);
+      assertJobRuns(jobName, pes(2, 1, 1));
+      var after = launchCounts(jobName);
+      counts.forEach((pe, count) -> assertEquals(pe, Integer.valueOf(count + 1), after.get(pe)));
+      pesOf(jobName).forEach(pe -> assertEquals(0, (int) pe.getSpec().getConsecutiveFailures()));
+      /* A controller with the same settings leaves them alone. */
+      mock.restartController();
+      assertSteady(jobName, launchCounts(jobName), podUids(jobName));
+    } finally {
+      mock.setTlsSecret(null);
+    }
+    mock.restartController();
+    Probe.watchUntil(
+        "Relaunched without TLS",
+        TIMEOUT,
+        () ->
+            tlsStamps(jobName).size() == counts.size()
+                && tlsStamps(jobName).values().stream().allMatch("off"::equals),
+        true);
+    assertJobRuns(jobName, pes(2, 1, 1));
+    assertEquals(uid, job(jobName).getMetadata().getUid());
+    assertNoErrorLogged();
+  }
 }
