@@ -43,11 +43,13 @@
 #         changes, never submitted again; served without a restart and
 #         trusted throughout when the certificates or the CA change; then
 #         the data plane's TLS turned on, its certificate renewed and its CA
-#         rotated in place, and turned off again). Every scenario but tls.sh
-#         runs with data-plane TLS (tls.dataPlane.enabled): the PEs of each
-#         job have its certificate alone, and a data port refuses plain
-#         clients, TLS clients without a certificate, TLS 1.2 and another
-#         CA's certificate. The
+#         rotated in place, and turned off again). The current Kubernetes
+#         and the controller restarts run with the chart's default (the PEs
+#         talk in clear); every other scenario but tls.sh with data-plane TLS
+#         (tls.dataPlane.enabled): the PEs of each job have its certificate
+#         alone, and a data port refuses plain clients, TLS clients without
+#         a certificate, TLS 1.2, another CA's certificate and (importexport:
+#         a third job whose sink imports nothing) the PE of another job. The
 #         bundle repository and the REST APIs must
 #         refuse clients without their password and token, plain HTTP and
 #         plain Redis, and clients that trust another CA or dial a name
@@ -263,6 +265,10 @@ jobs:
           KIND_NODE_IMAGE: ${{ env.NODE_IMAGE_CURRENT }}
           CLUSTER: e2e-current
           ARTIFACTS: build/e2e/current
+          # The chart's default (tls.dataPlane.enabled false): the PEs talk
+          # in clear. The other scenarios run with data-plane TLS on, but
+          # the controller restarts below.
+          DATA_TLS: "false"
         run: tests/e2e/kind.sh
 
       - name: End-to-end test, oldest supported Kubernetes
@@ -338,6 +344,8 @@ jobs:
           KIND_NODE_IMAGE: ${{ env.NODE_IMAGE_CURRENT }}
           CLUSTER: e2e-restart
           ARTIFACTS: build/e2e/restart
+          # The chart's default, as the current Kubernetes above.
+          DATA_TLS: "false"
           # The bundle the parallel region step compiled.
           SAB: build/e2e/parallel-app/output/e2e.parallel.Main.sab
         run: |

@@ -52,7 +52,7 @@
 #    17 minutes before they expire: the controller makes the data-plane CA
 #    (its secret, which no pod mounts) and the job's certificate (a secret
 #    the job owns), and launches every PE again with it (stamp
-#    "on:<the secret's UID>", a DataTlsRelaunch event each, no failure
+#    "on:<the secret's name>", a DataTlsRelaunch event each, no failure
 #    counted). The job is the same, the regions reset and checkpoint, the
 #    sinks stay consistent: the PEs that ran in clear and those with TLS
 #    refused each other meanwhile, and connected once both ends matched.
@@ -578,7 +578,7 @@ data_tls_cert_of() {
 
 # 6. Data-plane TLS turned on by an upgrade.
 data_tls_on_step() {
-  local uid before max_p max_d events secret_uid
+  local uid before max_p max_d events secret
   uid=$(controller_uid)
   before=$(pe_launch_counts)
   max_p=$(sink_last Sink)
@@ -591,8 +591,8 @@ data_tls_on_step() {
   wait_for "the new controller pod to be ready" "$TIMEOUT" controller_ready
   [ "$(controller_uid)" != "$uid" ] || fail "the upgrade to data-plane TLS kept the controller pod"
   wait_for "job $JOB to have its data-plane TLS secret" "$TIMEOUT" has_data_tls_secret
-  secret_uid=$(kn get secret "$(data_tls_secret)" -o jsonpath='{.metadata.uid}')
-  wait_for "every PE to be launched again with data-plane TLS" "$TIMEOUT" pes_run_with_data_tls "on:$secret_uid"
+  secret=$(data_tls_secret)
+  wait_for "every PE to be launched again with data-plane TLS" "$TIMEOUT" pes_run_with_data_tls "on:$secret"
   pes_launched_since "$before" || fail "not every PE was launched again: before
 $before
 after
@@ -603,7 +603,7 @@ $(pe_launch_counts)"
   check_no_failures
   wait_for_progress "$max_p" "$max_d"
   check_no_pe_refused
-  report "6. upgraded to data-plane TLS with no other step: the CA's secret $RELEASE-data-plane-ca and the job's $(data_tls_secret) made; controller pod replaced; the $PES PEs launched again (stamp on:$secret_uid, $events DataTlsRelaunch events, no failure counted); job $JOB the same (UID, generation 0); $(regions_line)"
+  report "6. upgraded to data-plane TLS with no other step: the CA's secret $RELEASE-data-plane-ca and the job's $(data_tls_secret) made; controller pod replaced; the $PES PEs launched again (stamp on:$secret, $events DataTlsRelaunch events, no failure counted); job $JOB the same (UID, generation 0); $(regions_line)"
   check_sink_since_launch Sink
   report "6. $SINK_RESULT"
   check_sink_since_launch DrivenSink

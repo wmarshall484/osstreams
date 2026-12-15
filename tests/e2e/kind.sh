@@ -829,7 +829,7 @@ check_password_hidden() {
   local data_keys=0 data_secret data_key
   if data_tls_on; then
     for data_secret in "$RELEASE-data-plane-ca" $(data_tls_secrets); do
-      for data_key in ca.key tls.key; do
+      for data_key in ca.key tls.key previous.key; do
         key_encoded=$(kn get secret "$data_secret" -o go-template="{{index .data \"$data_key\"}}" 2> /dev/null || true)
         [ -n "$key_encoded" ] && [ "$key_encoded" != "<no value>" ] || continue
         keys+=(-e "${key_encoded:0:200}")
@@ -866,6 +866,14 @@ check_password_hidden() {
   fi
 }
 
+# "<pod> <secret>" for each secret that a pod of the namespace uses: a volume,
+# a projected volume's source, a variable (env or envFrom) of a container or
+# an init container.
+pod_secrets() {
+  # shellcheck disable=SC2016
+  kn get pods -o go-template='{{range .items}}{{$p := .metadata.name}}{{range .spec.volumes}}{{if .secret}}{{$p}} {{.secret.secretName}}{{"\n"}}{{end}}{{if .projected}}{{range .projected.sources}}{{if .secret}}{{$p}} {{.secret.name}}{{"\n"}}{{end}}{{end}}{{end}}{{end}}{{range $c := .spec.containers}}{{range .env}}{{if .valueFrom}}{{if .valueFrom.secretKeyRef}}{{$p}} {{.valueFrom.secretKeyRef.name}}{{"\n"}}{{end}}{{end}}{{end}}{{range .envFrom}}{{if .secretRef}}{{$p}} {{.secretRef.name}}{{"\n"}}{{end}}{{end}}{{end}}{{range $c := .spec.initContainers}}{{range .env}}{{if .valueFrom}}{{if .valueFrom.secretKeyRef}}{{$p}} {{.valueFrom.secretKeyRef.name}}{{"\n"}}{{end}}{{end}}{{end}}{{range .envFrom}}{{if .secretRef}}{{$p}} {{.secretRef.name}}{{"\n"}}{{end}}{{end}}{{end}}{{end}}'
+}
+
 # Whether the controller runs with data-plane TLS (tls.dataPlane.enabled).
 data_tls_on() {
   [ "$(kn get deployment "$RELEASE" \
@@ -895,14 +903,15 @@ data_port() {
 # - its secret (its annotation): of the type of the jobs' secrets, owned by
 #   the job; its certificate names the job (urn:osstreams:<namespace>:job:
 #   <ID>:<name>:<UID>) and chains to the CA of the CA's secret;
-# - its PE pods: stamped on:<the secret's UID>, the PE container (alone)
-#   mounts the secret at /etc/streams/data-tls, TLSv1.3; no pod mounts the
-#   CA's secret, and no other pod the job's;
+# - its PE pods: stamped on:<the secret's name>, the PE container (alone)
+#   mounts the secret at /etc/streams/data-tls, TLSv1.3; no pod uses the
+#   CA's secret, and no other pod the job's (a volume, a projected volume,
+#   a variable);
 # - a PE's data port: a plain client, a TLS client without a certificate,
 #   with TLS 1.2, and with a certificate of another CA that names the job
 #   are refused, and what they sent never reaches the sink.
 check_data_plane_tls() {
-  local secret uid job_uid job_id pod name stamp vol mounts init env svc port out cert ca
+  local secret job_uid job_id pod name stamp vol mounts init env svc port out cert ca
   log "Checking the data plane's TLS for job $JOB"
   secret=$(data_tls_secret)
   [ -n "$secret" ] || fail "job $JOB has no data-plane TLS secret (annotation streams.ibm.com/data-tls-secret)"
@@ -912,10 +921,9 @@ check_data_plane_tls() {
   job_id=$(kn get streamsjob "$JOB" -o jsonpath='{.spec.id}')
   [ "$(kn get secret "$secret" -o jsonpath='{.metadata.ownerReferences[0].kind}/{.metadata.ownerReferences[0].uid}')" = "Job/$job_uid" ] \
     || fail "the secret $secret is not owned by job $JOB"
-  uid=$(kn get secret "$secret" -o jsonpath='{.metadata.uid}')
   for pod in $(kn get pods -l "$PE_SELECTOR" -o jsonpath='{.items[*].metadata.name}'); do
     stamp=$(kn get pod "$pod" -o jsonpath='{.metadata.annotations.streams\.ibm\.com/data-tls}')
-    [ "$stamp" = "on:$uid" ] || fail "pod $pod has the data-plane TLS stamp '$stamp', not on:$uid"
+    [ "$stamp" = "on:$secret" ] || fail "pod $pod has the data-plane TLS stamp '$stamp', not on:$secret"
     vol=$(kn get pod "$pod" -o jsonpath='{.spec.volumes[?(@.name=="data-tls")].secret.secretName}')
     [ "$vol" = "$secret" ] || fail "pod $pod does not mount the secret $secret of its job: '$vol'"
     mounts=$(kn get pod "$pod" -o jsonpath='{.spec.containers[0].volumeMounts[?(@.name=="data-tls")].mountPath}')
@@ -925,18 +933,19 @@ check_data_plane_tls() {
     env=$(kn get pod "$pod" -o jsonpath='{.spec.containers[0].env[?(@.name=="STREAMS_TRANSPORT_SECURITY_TYPE")].value}')
     [ "$env" = TLSv1.3 ] || fail "pod $pod has STREAMS_TRANSPORT_SECURITY_TYPE '$env'"
   done
-  # No pod mounts the CA's secret, nor a job's secret but its PE pods.
-  # shellcheck disable=SC2016
+  # No pod uses the CA's secret, nor a job's secret but its PE pods.
   while read -r pod name; do
     [ -n "$pod" ] || continue
-    [ "$name" != "$RELEASE-data-plane-ca" ] || fail "pod $pod mounts the data-plane CA's secret"
+    [ "$name" != "$RELEASE-data-plane-ca" ] || fail "pod $pod uses the data-plane CA's secret"
     if [ "$name" = "$secret" ]; then
       [ "$(kn get pod "$pod" -o jsonpath='{.metadata.labels.streams\.ibm\.com/job}')" = "$JOB" ] \
-        || fail "pod $pod, not of job $JOB, mounts its data-plane TLS secret"
+        || fail "pod $pod, not of job $JOB, uses its data-plane TLS secret"
     fi
-  done < <(kn get pods -o go-template='{{range .items}}{{$p := .metadata.name}}{{range .spec.volumes}}{{if .secret}}{{$p}} {{.secret.secretName}}{{"\n"}}{{end}}{{end}}{{end}}')
+  done < <(pod_secrets)
   [ "$(kn get secret "$RELEASE-data-plane-ca" -o jsonpath='{.type}')" = streams.ibm.com/data-tls-ca ] \
     || fail "no data-plane CA secret $RELEASE-data-plane-ca of type streams.ibm.com/data-tls-ca"
+  [ -z "$(kn get secret "$RELEASE-data-plane-ca" -o jsonpath='{.data.previous\.key}')" ] \
+    || fail "the data-plane CA's secret keeps a previous CA's key"
   # The certificate: the job's name, of the CA.
   mkdir -p "$ARTIFACTS"
   cert=$ARTIFACTS/data-tls-$JOB.crt
@@ -951,7 +960,7 @@ check_data_plane_tls() {
   read -r svc port <<< "$(data_port)"
   if [ -z "$svc" ] || [ -z "$port" ]; then
     # A job whose PEs have no input port (an exporter of a source alone).
-    echo "job $JOB: secret $secret (owned by the job, of type streams.ibm.com/data-tls), its certificate names the job (ID $job_id) and chains to the data-plane CA; its PE containers alone mount it (TLSv1.3, stamp on:$uid); no pod mounts the CA's secret; its PEs have no data port to probe"
+    echo "job $JOB: secret $secret (owned by the job, of type streams.ibm.com/data-tls), its certificate names the job (ID $job_id) and chains to the data-plane CA; its PE containers alone mount it (TLSv1.3, stamp on:$secret); no pod uses the CA's secret; its PEs have no data port to probe"
     return 0
   fi
   # shellcheck disable=SC2016
@@ -985,7 +994,7 @@ rm -f /tmp/k.pem /tmp/c.pem
     || fail "a TLS client with a certificate of another CA was not refused by $svc:$port"
   ! grep -q INJECTED <<< "$(kn logs -l "$PE_SELECTOR" -c pe --tail=-1 2> /dev/null)" \
     || fail "what a client without a certificate sent reached a PE"
-  echo "job $JOB: secret $secret (owned by the job, of type streams.ibm.com/data-tls), its certificate names the job (ID $job_id) and chains to the data-plane CA; its PE containers alone mount it (TLSv1.3, stamp on:$uid); no pod mounts the CA's secret; the data port $svc:$port refuses plain clients, TLS clients without a certificate, TLS 1.2 and a certificate of another CA"
+  echo "job $JOB: secret $secret (owned by the job, of type streams.ibm.com/data-tls), its certificate names the job (ID $job_id) and chains to the data-plane CA; its PE containers alone mount it (TLSv1.3, stamp on:$secret); no pod uses the CA's secret; the data port $svc:$port refuses plain clients, TLS clients without a certificate, TLS 1.2 and a certificate of another CA"
 }
 
 # The TLS secret of the consistent region operators, as the controller has
@@ -1020,9 +1029,8 @@ check_tls_mounts() {
     esac
   done < <(kn get pods -o go-template='{{range .items}}{{$p := .metadata.name}}{{range .spec.volumes}}{{if .secret}}{{if or (eq .secret.secretName "'"$tls"'") (eq .secret.secretName "'"$ops"'")}}{{$p}} {{.secret.secretName}} {{range .secret.items}}{{.key}},{{end}}{{"\n"}}{{end}}{{end}}{{end}}{{end}}' \
     | sed 's/,$//; s/,/ /g')
-  grep -qx -- "$RELEASE-tls-ca" \
-    <<< "$(kn get pods -o jsonpath='{range .items[*]}{range .spec.volumes[*]}{.secret.secretName}{"\n"}{end}{end}')" \
-    && fail "a pod mounts the CA's secret $RELEASE-tls-ca"
+  grep -qx -- "$RELEASE-tls-ca" <<< "$(pod_secrets | cut -d' ' -f2)" \
+    && fail "a pod uses the CA's secret $RELEASE-tls-ca"
   local ca bundle
   ca=$(kn get pods -l "$PE_SELECTOR" \
     -o jsonpath='{range .items[*]}{.spec.containers[0].env[?(@.name=="STREAMS_TLS_CA_FILE")].value}{"\n"}{end}' | sort -u)
