@@ -521,8 +521,9 @@ record: the PE pods must get the token by reference to a secret either
 way (a value would be in the pod spec), so the signed token saves no
 secret, and it needs a key that can make the token of every job, in the
 controller's environment; replacing that key replaces every job's token at
-once, and the operators could not check a job's token without it. A random
-token per job is no more than its secret: it rotates with its job (delete
+once, and an operator would need either that key (and could then make any
+job's token) or its job's token in a secret anyway. A random token per job
+is no more than its secret: it rotates with its job (delete
 its secret and restart the controller: its PEs and its operator are
 launched again with a new one, or submit the job again), a controller
 restart reads the secrets back, and each operator gets its own job's token
