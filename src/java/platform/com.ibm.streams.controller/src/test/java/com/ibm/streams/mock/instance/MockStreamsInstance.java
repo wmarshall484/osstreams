@@ -33,6 +33,7 @@ import com.ibm.streams.controller.crds.prs.IParallelRegionCoordinator;
 import com.ibm.streams.controller.crds.prs.MockParallelRegionCoordinator;
 import com.ibm.streams.controller.crds.prs.ParallelRegionStore;
 import com.ibm.streams.controller.instance.IStreamsInstance;
+import com.ibm.streams.controller.instance.rest.JobTokenRegistry;
 import com.ibm.streams.controller.k8s.configmaps.ConfigMapCache;
 import com.ibm.streams.controller.k8s.configmaps.ConfigMapStore;
 import com.ibm.streams.controller.k8s.pods.PodStore;
@@ -66,6 +67,7 @@ public class MockStreamsInstance implements IStreamsInstance {
 
   @Getter private final CaptureConverter captureConverter;
   @Getter private final SubscriptionBoard subscriptionBoard;
+  @Getter private final JobTokenRegistry jobTokenRegistry;
 
   public MockStreamsInstance() {
     /*
@@ -97,11 +99,13 @@ public class MockStreamsInstance implements IStreamsInstance {
     this.captureConverter =
         new CaptureConverter(jobStore, configMapStore, configMapCache, parallelRegionStore);
     this.subscriptionBoard = new SubscriptionBoard();
+    this.jobTokenRegistry = new JobTokenRegistry();
   }
 
   public void clear() {
     jobStore.clear();
     processingElementStore.clear();
     subscriptionBoard.clear();
+    jobTokenRegistry.clear();
   }
 }

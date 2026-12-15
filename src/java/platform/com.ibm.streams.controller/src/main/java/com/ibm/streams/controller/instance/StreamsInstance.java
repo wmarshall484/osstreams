@@ -56,6 +56,8 @@ import com.ibm.streams.controller.instance.jobs.CheckpointCleanup;
 import com.ibm.streams.controller.instance.jobs.JobIds;
 import com.ibm.streams.controller.instance.jobs.JobLauncher;
 import com.ibm.streams.controller.instance.jobs.JobRecovery;
+import com.ibm.streams.controller.instance.jobs.JobTokens;
+import com.ibm.streams.controller.instance.rest.JobTokenRegistry;
 import com.ibm.streams.controller.k8s.configmaps.ConfigMapCache;
 import com.ibm.streams.controller.k8s.configmaps.ConfigMapController;
 import com.ibm.streams.controller.k8s.configmaps.ConfigMapFactory;
@@ -132,6 +134,8 @@ public class StreamsInstance implements IStreamsInstance {
   @Getter private final JobRecovery jobRecovery;
   @Getter private final CheckpointCleanup checkpointCleanup;
   @Getter private final JobIds jobIds;
+  @Getter private final JobTokenRegistry jobTokenRegistry;
+  @Getter private final JobTokens jobTokens;
 
   @Getter private final PodStateMachine podStateMachine;
   @Getter private final ProcessingElementRelauncher processingElementRelauncher;
@@ -172,12 +176,17 @@ public class StreamsInstance implements IStreamsInstance {
     this.parallelRegionStore = new ParallelRegionStore();
     this.serviceStore = new ServiceStore();
     /*
+     * The tokens of the jobs for the REST APIs.
+     */
+    this.jobTokenRegistry = new JobTokenRegistry();
+    this.jobTokens = new JobTokens(client, ns, env, jobTokenRegistry);
+    /*
      * Create the factories.
      */
     this.configMapFactory = new ConfigMapFactory(client, configMapStore);
     this.consistentRegionFactory = new ConsistentRegionFactory(client);
     this.consistentRegionOperatorFactory = new ConsistentRegionOperatorFactory(client);
-    this.deploymentFactory = new DeploymentFactory(client, env);
+    this.deploymentFactory = new DeploymentFactory(client, env, jobTokens);
     this.exportFactory = new ExportFactory(client);
     this.hostPoolFactory = new HostPoolFactory(client);
     this.importFactory = new ImportFactory(client);
@@ -252,7 +261,8 @@ public class StreamsInstance implements IStreamsInstance {
             serviceStore,
             serviceCoordinator,
             executor,
-            env);
+            env,
+            jobTokens);
 
     this.podStateMachine =
         new PodStateMachine(
@@ -264,7 +274,8 @@ public class StreamsInstance implements IStreamsInstance {
             podStore,
             podFactory,
             executor,
-            env);
+            env,
+            jobTokens);
     this.podStateMachineThread = new Thread(podStateMachine, "pod-state-machine");
     this.processingElementRelauncher =
         new ProcessingElementRelauncher(
@@ -327,6 +338,7 @@ public class StreamsInstance implements IStreamsInstance {
             podStore,
             processingElementRelauncher,
             checkpointCleanup,
+            jobTokens,
             env);
     this.jobController =
         new JobController(
@@ -338,6 +350,7 @@ public class StreamsInstance implements IStreamsInstance {
             jobRecovery,
             checkpointCleanup,
             jobIds,
+            jobTokens,
             parallelRegionReconciler,
             ns,
             env);
@@ -371,6 +384,11 @@ public class StreamsInstance implements IStreamsInstance {
             ns);
     this.serviceController =
         new ServiceController(client, serviceStore, serviceFactory, jobStore, ns);
+    /*
+     * A job whose token could not be had at first (JobTokens) has it now: its operator, then its
+     * PEs, get it (they had the instance's meanwhile), and the PEs that waited get their pods.
+     */
+    this.jobTokens.setOnToken((name, uid) -> tokenIssued(client, ns, name, uid));
     /*
      * Register the job state machine listener.
      */
@@ -408,21 +426,62 @@ public class StreamsInstance implements IStreamsInstance {
   }
 
   /*
+   * A job that waited for its token has it: replace its consistent region operator's deployment,
+   * then launch its other PEs again with it, and in any case create the pods of its PEs that waited
+   * (even if a step before failed: they would wait until a restart). Throws if a step failed:
+   * JobTokens calls it again later; what is done is not done again (each step compares stamps).
+   */
+  private void tokenIssued(KubernetesClient client, String ns, String name, String uid) {
+    try {
+      var cro =
+          client
+              .resources(
+                  com.ibm.streams.controller.crds.cros.ConsistentRegionOperator.class,
+                  com.ibm.streams.controller.crds.cros.ConsistentRegionOperatorList.class)
+              .inNamespace(ns)
+              .withName(name + "-consistent-region-operator")
+              .get();
+      if (cro != null
+          && cro.getMetadata().getDeletionTimestamp() == null
+          && deploymentFactory.hasDeployment(cro)) {
+        var mismatch = deploymentFactory.mismatch(cro);
+        if (mismatch.isPresent()) {
+          LOGGER.info(
+              "Replacing the deployment of {}: {}", cro.getMetadata().getName(), mismatch.get());
+          deploymentFactory.replaceDeployment(cro);
+        }
+      }
+      var job = jobStore.getJobWithName(name).filter(j -> uid.equals(j.getMetadata().getUid()));
+      /* A job being submitted: once it is (JobController). */
+      if (job.isPresent()
+          && job.get().getSpec().getStatus()
+              != com.ibm.streams.controller.crds.jobs.EJobSubmissionStatus.Submitting) {
+        jobRecovery.relaunchPesOfOtherSettings(job.get());
+      }
+    } finally {
+      /* The pods that waited for the token. */
+      podStateMachine.retryPods(name);
+    }
+  }
+
+  /*
    * Read the IDs given to jobs and the records of the checkpoints to delete, before the job
-   * controller launches a job: a new job gets none of their IDs. Without the API server the
-   * controller can do nothing: wait for it, trying again after 1 s, then less and less often (at
-   * least every MAX_LOAD_DELAY_SECONDS).
+   * controller launches a job: a new job gets none of their IDs. And the tokens of the jobs, before
+   * the REST API serves (Main starts it after start()): the PEs of every job are accepted from the
+   * first request. Without the API server the controller can do nothing: wait for it, trying again
+   * after 1 s, then less and less often (at least every MAX_LOAD_DELAY_SECONDS).
    */
   private void loadJobIds() throws IOException {
     for (long delay = 1; ; delay = Math.min(delay * 2, MAX_LOAD_DELAY_SECONDS)) {
       try {
         checkpointCleanup.load();
         jobIds.load();
+        jobTokens.load();
         return;
       } catch (KubernetesClientException e) {
         LOGGER.warn(
-            "Cannot read the job IDs and the checkpoint records ({}): no job is launched until"
-                + " they are read; trying again in {} s",
+            "Cannot read the job IDs, the checkpoint records and the job tokens ({}): no job is"
+                + " launched until they are read; trying again in {} s",
             e.getMessage(),
             delay);
       }
@@ -468,6 +527,14 @@ public class StreamsInstance implements IStreamsInstance {
     serviceController.start();
   }
 
+  /*
+   * The REST API serves (Main): issue in the background the tokens of the running jobs found
+   * without one at start (JobTokens), which no secret creation kept from serving.
+   */
+  public void serving() {
+    jobTokens.issueMissing();
+  }
+
   public void close() throws IOException {
     /*
      * Close all controllers and terminate state machines.
@@ -500,6 +567,7 @@ public class StreamsInstance implements IStreamsInstance {
       }
     }
     jobLauncher.close();
+    jobTokens.close();
     /*
      * Clear all stores to help the JVM garbage-collect between test runs.
      */
@@ -515,5 +583,6 @@ public class StreamsInstance implements IStreamsInstance {
     podStore.clear();
     processingElementStore.clear();
     serviceStore.clear();
+    jobTokenRegistry.clear();
   }
 }

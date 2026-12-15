@@ -121,12 +121,15 @@ public class Main {
       var generationId = System.getenv("STREAMS_GENERATION_ID");
       var numRegions = Integer.parseInt(System.getenv("NUM_CONSISTENT_REGIONS"));
       /*
-       * The token of the REST API, which the processing elements send here too (the controller
-       * sets it from its secret): the operator does not serve its API without it.
+       * The instance's token (the controller sets it from its secret): the operator does not serve
+       * its API without it. And its job's token, which the job's processing elements send (job
+       * tokens on): it may do what they do on this operator's API, and no more.
        */
       ApiToken token;
+      Optional<ApiToken> jobToken;
       try {
         token = ApiToken.fromEnvironment();
+        jobToken = ApiToken.fromEnvironment(ApiToken.JOB_ENV);
       } catch (IllegalStateException e) {
         System.err.println("The consistent region operator cannot start: " + e.getMessage());
         System.exit(1);
@@ -217,7 +220,7 @@ public class Main {
       var podMonitor = new PodController(client, crController, podStore, peStore, myNs, jobName);
       var config =
           new ConsistentRegionResourceConfig(
-              crController, crNotificationBoard, jobName, crStore, numRegions, token);
+              crController, crNotificationBoard, jobName, crStore, numRegions, token, jobToken);
       if (tls.isPresent()) {
         var baseUri = UriBuilder.fromUri("https://0.0.0.0/").port(port).build();
         JdkHttpServerFactory.createHttpServer(baseUri, config, tls.get(), true);

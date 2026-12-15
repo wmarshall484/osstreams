@@ -19,7 +19,16 @@
 #     and the launch counts of the PEs must not change, and tuples must keep
 #     crossing between the PEs (the sum of pe_input_n_tuples_processed over
 #     the PEs grows).
-#  3. The controller pod is deleted during a width change from 2 to 3 (asked
+#  3. The release is upgraded to job tokens: steps 1 and 2 ran without them
+#     (api.auth.jobTokens=false: the PEs got the instance's token, as a
+#     controller before job tokens gave it), and the upgrade turns them on
+#     with no other step. The new controller gives the running job a token
+#     of its own (a secret the job owns) and launches every PE again with it
+#     (stamp job:<secret UID>/<fingerprint of the token>, an ApiTokenRelaunch
+#     event each, one launch more, no failure counted);
+#     the job is the same (UID, Submitted/0), every PE reports full
+#     connectivity with its new token, and every channel delivers tuples.
+#  4. The controller pod is deleted during a width change from 2 to 3 (asked
 #     through the REST API of a controller that just started, with the token
 #     of the API's secret), stopped before it creates the first pod of the
 #     new generation. The job
@@ -27,17 +36,17 @@
 #     PE whose AADL did not change keeps its pod and launch count, one whose
 #     AADL changed was launched once more, the new channel once; every channel
 #     delivers tuples of width 3.
-#  4. The job is deleted (foreground cascade) and the controller pod at once:
-#     the job, its PEs, pods, services and config maps must go, and the job
-#     must not come back.
+#  5. The job is deleted (foreground cascade) and the controller pod at once:
+#     the job, its PEs, pods, services, config maps and token secret must go,
+#     and the job must not come back.
 #
 # After each restart the new controller must have resumed the job (its log
 # says so). The logs of all the controllers, saved before each deletion in
 # $ARTIFACTS/controller-<n>.log, must not contain NullPointerException, nor
 # "Jedis connection exception" (a controller that starts waits for the
 # bundle repository of its pod, which starts with it), nor a refused request
-# to the REST API (the PEs' requests carry the token, which every controller
-# reads from the same secret). The
+# to the REST API (the PEs' requests carry the instance's token, then their
+# job's, which every controller reads from its secret before it serves). The
 # job's config maps (the AADLs of its PEs) are saved before each restart and
 # once the PEs run again (configmaps-*.yaml).
 #
@@ -71,7 +80,7 @@ export SAB_NAME=e2e.parallel.Main.sab
 export SINK_PATTERN='^PRS received seq=[0-9]+ channel=[0-9]+ width=[0-9]+$'
 export CLUSTER=${CLUSTER:-osstreams-e2e-restart}
 export ARTIFACTS=${ARTIFACTS:-$ROOT/build/e2e/restart}
-export CHART_SET="${CHART_SET:+$CHART_SET }repository.persistence.enabled=true"
+export CHART_SET="${CHART_SET:+$CHART_SET }repository.persistence.enabled=true api.auth.jobTokens=false"
 MIN_PER_CHANNEL=${MIN_PER_CHANNEL:-20}
 
 # shellcheck source=tests/e2e/kind.sh
@@ -320,7 +329,74 @@ $after"
     "$tuples" "$(tuples_processed)" | tee -a "$SUMMARY"
 }
 
-# 3. Restart during a width change.
+# The running PE pods of the job, not being deleted, are $2 and all have a
+# token stamp (annotation streams.ibm.com/api-token) that matches the
+# extended regular expression $1.
+pods_stamped() {
+  local stamps
+  stamps=$(kn get pods -l "$PE_SELECTOR" --field-selector=status.phase=Running \
+    -o go-template='{{range .items}}{{if not .metadata.deletionTimestamp}}{{index .metadata.annotations "streams.ibm.com/api-token"}}{{"\n"}}{{end}}{{end}}')
+  [ "$(grep -c . <<< "$stamps")" -eq "$2" ] && ! grep -qvxE -- "$1" <<< "$stamps"
+}
+
+job_has_token_secret() {
+  [ -n "$(job_token_secret "$JOB")" ]
+}
+
+# No token secret of the job is left (by its labels).
+no_token_secret() {
+  [ -z "$(kn get secrets -l "app=streams,svc=api-token,streams.ibm.com/job=$JOB" -o name)" ]
+}
+
+# 3. Upgrade to job tokens.
+upgrade_to_job_tokens() {
+  local before after uid pod secret stamp tuples events failures relaunched
+  log "3. Upgrading the release to job tokens (api.auth.jobTokens=true)"
+  ! job_tokens_on || fail "job tokens are on before the upgrade"
+  no_token_secret || fail "job $JOB has a token secret before the upgrade"
+  pods_stamped instance $((2 + OTHER_PES)) || fail "the PE pods do not have the instance's token"
+  check_password_hidden
+  before=$(pe_states)
+  uid=$(job_uid)
+  tuples=$(tuples_processed)
+  pod=$(controller_pod)
+  save_controller_log
+  kn delete configmap "$FAILURE_CONFIGS" --ignore-not-found
+  helm_upgrade --set api.auth.jobTokens=true
+  wait_for "a new controller pod" "$TIMEOUT" controller_replaced "$pod"
+  job_tokens_on || fail "job tokens are off after the upgrade"
+  wait_for "the token secret of job $JOB" "$TIMEOUT" job_has_token_secret
+  secret=$(job_token_secret "$JOB")
+  # job:<UID of the secret>/<16 hex digits of a fingerprint of the token>
+  stamp="job:$(kn get secret "$secret" -o jsonpath='{.metadata.uid}')/[0-9a-f]{16}"
+  [ "$(kn get secret "$secret" -o jsonpath='{.metadata.ownerReferences[0].uid}')" = "$uid" ] \
+    || fail "the token secret $secret is not owned by job $JOB"
+  [ "$(kn get streamsjob "$JOB" -o jsonpath='{.metadata.annotations.streams\.ibm\.com/api-token-secret}')" = "$secret" ] \
+    || fail "job $JOB does not name its token secret $secret in its annotation"
+  wait_for "every PE pod of job $JOB to have its job's token" "$TIMEOUT" pods_stamped "$stamp" $((2 + OTHER_PES))
+  assert_resources $((2 + OTHER_PES))
+  after=$(pe_states)
+  echo "$after"
+  relaunched=$(awk 'NR == FNR { launches[$1] = $3; pod[$1] = $4; next }
+    { if ($3 != launches[$1] + 1 || $4 == pod[$1]) { printf "PE %s: launch count %s -> %s, pod %s -> %s\n", $1, launches[$1], $3, pod[$1], $4; bad = 1 } n++ }
+    END { if (bad) exit 1; print n + 0 }' <(echo "$before") <(echo "$after")) \
+    || fail "the PEs were not each launched once more with the job's token:
+$relaunched"
+  events=$(kn get events --field-selector reason=ApiTokenRelaunch -o name | wc -l)
+  [ "$events" -ge $((2 + OTHER_PES)) ] || fail "$events ApiTokenRelaunch events for $((2 + OTHER_PES)) PEs"
+  failures=$(kn get streamspes -l "$JOB_SELECTOR" -o jsonpath='{range .items[*]}{.spec.consecutiveFailures}{"\n"}{end}' | sort -u)
+  [ "$failures" = 0 ] || fail "the relaunch counted failures: $failures"
+  [ "$(job_uid)" = "$uid" ] || fail "job $JOB was created again (UID $uid -> $(job_uid))"
+  job_generation_submitted 0 || fail "job $JOB is $(job_status), not Submitted/0"
+  wait_for "the PEs to report full connectivity with their job's token" "$TIMEOUT" pes_fully_connected
+  wait_for "tuples to keep flowing (more than $tuples processed)" "$TIMEOUT" tuples_processed_above "$tuples"
+  wait_for "every channel to deliver $MIN_PER_CHANNEL tuples at width 2" "$TIMEOUT" channels_deliver 2
+  check_password_hidden
+  printf '3. upgrade to job tokens: controller pod replaced, token secret %s owned by the job, %s PEs launched once more with it (%s ApiTokenRelaunch events, no failure counted), job uid kept, Submitted/0, full connectivity, tuples %s -> %s\n' \
+    "$secret" "$relaunched" "$events" "$tuples" "$(tuples_processed)" | tee -a "$SUMMARY"
+}
+
+# 4. Restart during a width change.
 restart_while_changing_width() {
   local before after kept
   before=$(pe_states)
@@ -337,7 +413,7 @@ $after"
   # would (kind.sh api_request): it wants the token of the API's secret.
   local path status
   path=/api/state/job/$JOB/pr/$(kn get streamspr "$PR" -o jsonpath='{.spec.alias}')/width
-  log "3. PUT $path 3 through the REST API; the controller pauses before the first pod"
+  log "4. PUT $path 3 through the REST API; the controller pauses before the first pod"
   status=$(api_request token PUT "$path" 3)
   [ "$status" = 204 ] || fail "PUT $path with the token answered $status, not 204"
   wait_for "the controller to pause" "$TIMEOUT" controller_logged 'Failure injection: pausing before addPod'
@@ -357,14 +433,14 @@ $kept"
   # them all a new AADL, so none keeps its pod. check_launches has checked
   # that each was launched exactly once more, across the restart.
   wait_for "every channel to deliver $MIN_PER_CHANNEL tuples at width 3" "$TIMEOUT" channels_deliver 3
-  printf '3. restart during a width change 2 -> 3: Submitted/1, status.width 3, pe_pods=%s, %s PEs kept their pod, channels: %s\n' \
+  printf '4. restart during a width change 2 -> 3: Submitted/1, status.width 3, pe_pods=%s, %s PEs kept their pod, channels: %s\n' \
     "$(count pods)" "$kept" "$(channel_counts 3 | awk '{ printf "%s%s=%s", sep, $1, $2; sep = " " }')" \
     | tee -a "$SUMMARY"
 }
 
-# 4. Restart while the job is being deleted.
+# 5. Restart while the job is being deleted.
 restart_while_deleting() {
-  log "4. Deleting job $JOB (foreground) and restarting the controller"
+  log "5. Deleting job $JOB (foreground) and restarting the controller"
   kn delete configmap "$FAILURE_CONFIGS" --ignore-not-found
   kn delete streamsjob "$JOB" --cascade=foreground --wait=false
   restart_controller
@@ -374,9 +450,10 @@ restart_while_deleting() {
   for kind in streamspes services configmaps streamsprs; do
     wait_for "the $kind of job $JOB to be deleted" "$TIMEOUT" test_count_zero "$kind"
   done
+  wait_for "the token secret of job $JOB to be deleted" "$TIMEOUT" no_token_secret
   sleep 15
   job_gone || fail "job $JOB came back"
-  printf '4. restart while deleting: job, PEs, pods, services, config maps deleted; the job did not come back\n' \
+  printf '5. restart while deleting: job, PEs, pods, services, config maps and token secret deleted; the job did not come back\n' \
     | tee -a "$SUMMARY"
 }
 
@@ -396,8 +473,9 @@ check_controller_logs() {
   jedis=$(cat "$ARTIFACTS"/controller-*.log | grep -c "Jedis connection exception" || true)
   grep -n "Jedis connection exception" "$ARTIFACTS"/controller-*.log | head -n 20 || true
   [ "$jedis" -eq 0 ] || fail "$jedis lines of the controller logs mention a Jedis connection exception"
-  # Every request to the REST API, the PEs' and the width change's, had the
-  # token: each controller found it in the same secret.
+  # Every request to the REST API, the PEs' and the width change's, had a
+  # token the controller knew: the instance's, then the job's, which each
+  # controller read from its secret before it served.
   refused=$(cat "$ARTIFACTS"/controller-*.log | grep -c "Refused " || true)
   grep -n "Refused " "$ARTIFACTS"/controller-*.log | head -n 20 || true
   [ "$refused" -eq 0 ] || fail "$refused lines of the controller logs mention a refused request"
@@ -420,6 +498,7 @@ main() {
   upload_bundle
   restart_while_submitting
   restart_while_running
+  upgrade_to_job_tokens
   restart_while_changing_width
   restart_while_deleting
   check_controller_logs

@@ -34,6 +34,9 @@ import org.junit.rules.ExternalResource;
 public class LogCapture extends ExternalResource {
 
   private final List<LoggingEvent> errors = new CopyOnWriteArrayList<>();
+  /* Every message logged, with its exception, for the checks that a secret is never logged. */
+  private final List<String> messages =
+      java.util.Collections.synchronizedList(new java.util.ArrayList<>());
 
   private final AppenderSkeleton appender =
       new AppenderSkeleton() {
@@ -42,6 +45,7 @@ public class LogCapture extends ExternalResource {
           if (event.getLevel().isGreaterOrEqual(Level.ERROR)) {
             errors.add(event);
           }
+          messages.add(describe(event));
         }
 
         @Override
@@ -65,6 +69,26 @@ public class LogCapture extends ExternalResource {
 
   public void clear() {
     errors.clear();
+    messages.clear();
+  }
+
+  /*
+   * Fail if a message logged so far has the text (a secret: the failure does not quote it).
+   */
+  public void assertNotLogged(String what, String secret) {
+    synchronized (messages) {
+      var n = messages.stream().filter(m -> m.contains(secret)).count();
+      if (n > 0) {
+        fail(n + " message(s) logged have " + what);
+      }
+    }
+  }
+
+  /* How many messages logged so far have the text. */
+  public long countLogged(String text) {
+    synchronized (messages) {
+      return messages.stream().filter(m -> m.contains(text)).count();
+    }
   }
 
   private static String describe(LoggingEvent event) {

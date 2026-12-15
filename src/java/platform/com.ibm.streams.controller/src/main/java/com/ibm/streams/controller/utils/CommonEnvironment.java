@@ -99,13 +99,24 @@ public abstract class CommonEnvironment {
   }
 
   /*
-   * The secret in the controller's namespace that holds the token of the REST API, under the key
-   * ApiToken.SECRET_KEY: STREAMS_API_SECRET. The PE pods and the consistent region operators get
-   * the token from it (STREAMS_API_TOKEN).
+   * The secret in the controller's namespace that holds the instance's token of the REST API (the
+   * admin token), under the key ApiToken.SECRET_KEY: STREAMS_API_SECRET. The consistent region
+   * operators get the token from it (STREAMS_API_TOKEN), and the PE pods too with job tokens off.
    */
   public Optional<String> getApiSecret() {
     return getNonEmptyEnv(ApiToken.SECRET_ENV);
   }
+
+  /*
+   * Whether each job gets a token of its own for the REST APIs, which its PEs get instead of the
+   * instance's (JobTokens): STREAMS_API_JOB_TOKENS, true unless "false" (the chart's
+   * api.auth.jobTokens).
+   */
+  public boolean jobApiTokens() {
+    return !getNonEmptyEnv(JOB_API_TOKENS_ENV).map(v -> v.equalsIgnoreCase("false")).orElse(false);
+  }
+
+  public static final String JOB_API_TOKENS_ENV = "STREAMS_API_JOB_TOKENS";
 
   /*
    * The TLS secret in the controller's namespace of its REST API and the bundle repository
@@ -168,7 +179,8 @@ public abstract class CommonEnvironment {
    * The secrets of the installation, which no job may name (its PEs would mount them, or the
    * controller would send them to the job's URL): the repository's password, the API's token,
    * the TLS secrets, and STREAMS_PROTECTED_SECRETS (comma-separated: the CA's secret, those of
-   * cert-manager).
+   * cert-manager). The secrets of the jobs' tokens are refused by their type and label
+   * (ProtectedSecrets).
    */
   public java.util.Set<String> getProtectedSecrets() {
     var names = new java.util.TreeSet<String>();

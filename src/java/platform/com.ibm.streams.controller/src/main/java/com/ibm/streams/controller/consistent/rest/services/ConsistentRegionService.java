@@ -27,6 +27,7 @@ import com.ibm.streams.controller.crds.crs.ConsistentRegion;
 import com.ibm.streams.controller.crds.crs.ConsistentRegionStore;
 import com.ibm.streams.controller.crds.crs.EConsistentRegionState;
 import com.ibm.streams.controller.crds.crs.consistent.ConsistentRegionController;
+import com.ibm.streams.controller.instance.rest.JobScope;
 import java.math.BigInteger;
 import java.util.Map;
 import java.util.Optional;
@@ -63,6 +64,7 @@ public class ConsistentRegionService {
   /*
    * Get the message for a certain region
    */
+  @JobScope(JobScope.Access.OWN_JOB)
   @GET
   @Path("/pe/{peId}")
   @Produces(MediaType.APPLICATION_JSON)
@@ -72,6 +74,7 @@ public class ConsistentRegionService {
         .orElseThrow(NotFoundException::new);
   }
 
+  @JobScope(JobScope.Access.OWN_JOB)
   @GET
   @Path("/pe/{peId}/region/{regionId}")
   @Produces(MediaType.APPLICATION_JSON)
@@ -89,6 +92,7 @@ public class ConsistentRegionService {
   /*
    * Get the state for a certain region
    */
+  @JobScope(JobScope.Access.OWN_JOB)
   @GET
   @Path("/region/{regionId}/state")
   @Produces(MediaType.APPLICATION_JSON)
@@ -101,6 +105,7 @@ public class ConsistentRegionService {
   /*
    * Get lastCompletedSeqID for a certain region
    */
+  @JobScope(JobScope.Access.OWN_JOB)
   @GET
   @Path("/region/{regionId}/lastcompletedseqid")
   @Produces(MediaType.APPLICATION_JSON)
@@ -113,6 +118,7 @@ public class ConsistentRegionService {
   /*
    * Get trigger for a certain region
    */
+  @JobScope(JobScope.Access.OWN_JOB)
   @GET
   @Path("/region/{regionId}/trigger")
   @Produces(MediaType.APPLICATION_JSON)
@@ -124,6 +130,7 @@ public class ConsistentRegionService {
   /*
    * Get period for a certain region
    */
+  @JobScope(JobScope.Access.OWN_JOB)
   @GET
   @Path("/region/{regionId}/period")
   @Produces(MediaType.APPLICATION_JSON)
@@ -135,6 +142,7 @@ public class ConsistentRegionService {
   /*
    * Get drain timeout for a certain region
    */
+  @JobScope(JobScope.Access.OWN_JOB)
   @GET
   @Path("/region/{regionId}/draintimeout")
   @Produces(MediaType.APPLICATION_JSON)
@@ -146,6 +154,7 @@ public class ConsistentRegionService {
   /*
    * Get reset timeout for a certain region
    */
+  @JobScope(JobScope.Access.OWN_JOB)
   @GET
   @Path("/region/{regionId}/resettimeout")
   @Produces(MediaType.APPLICATION_JSON)
@@ -157,6 +166,7 @@ public class ConsistentRegionService {
   /*
    * Get reset timeout for a certain region
    */
+  @JobScope(JobScope.Access.OWN_JOB)
   @GET
   @Path("/region/{regionId}/maxconsecutiveresetattempts")
   @Produces(MediaType.APPLICATION_JSON)
@@ -169,6 +179,7 @@ public class ConsistentRegionService {
   /*
    * PE checkpoint completion notifiction (checkpoint done)
    */
+  @JobScope(JobScope.Access.OWN_JOB)
   @PUT
   @Path("/region/{regionId}/pe/{peId}/checkpoint")
   public void handlePECheckpointCompletion(
@@ -192,6 +203,7 @@ public class ConsistentRegionService {
   /*
    * PE checkpoint completion notifiction (block checkpoint done)
    */
+  @JobScope(JobScope.Access.OWN_JOB)
   @PUT
   @Path("/region/{regionId}/pe/{peId}/blockingcheckpoint")
   public void handlePEBlockingCheckpointCompletion(
@@ -214,6 +226,7 @@ public class ConsistentRegionService {
   /*
    * PE reset completion notifiction (reset done)
    */
+  @JobScope(JobScope.Access.OWN_JOB)
   @PUT
   @Path("/region/{regionId}/pe/{peId}/reset")
   public void handlePEResetCompletion(
@@ -245,6 +258,7 @@ public class ConsistentRegionService {
   /*
    * Operator action (drain)
    */
+  @JobScope(JobScope.Access.OWN_JOB)
   @PUT
   @Path("/region/{regionId}/drain")
   public void handleOperatorDrainAction(
@@ -272,6 +286,7 @@ public class ConsistentRegionService {
   /*
    * Operator action (reset)
    */
+  @JobScope(JobScope.Access.OWN_JOB)
   @PUT
   @Path("/region/{regionId}/reset")
   public void handleOperatorResetAction(

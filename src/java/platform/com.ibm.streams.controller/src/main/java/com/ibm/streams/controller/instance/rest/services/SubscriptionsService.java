@@ -16,6 +16,8 @@
 
 package com.ibm.streams.controller.instance.rest.services;
 
+import static com.ibm.streams.controller.crds.ICustomResourceCommons.STREAMS_JOB_LABEL_KEY;
+
 import com.ibm.streams.controller.crds.exports.EExportedStreamType;
 import com.ibm.streams.controller.crds.exports.Export;
 import com.ibm.streams.controller.crds.exports.ExportSpec;
@@ -27,6 +29,7 @@ import com.ibm.streams.controller.crds.imports.ImportSpec;
 import com.ibm.streams.controller.crds.imports.ImportStore;
 import com.ibm.streams.controller.crds.jobs.Job;
 import com.ibm.streams.controller.crds.jobs.JobStore;
+import com.ibm.streams.controller.instance.rest.JobScope;
 import com.ibm.streams.controller.state.subscription.SubscriptionBoard;
 import com.ibm.streams.controller.state.subscription.Subscriptions;
 import com.ibm.streams.instance.sam.SamUtilFunctions;
@@ -75,18 +78,33 @@ public class SubscriptionsService {
     return jobStore.getJobWithName(jobName).orElseThrow(IllegalArgumentException::new);
   }
 
+  /*
+   * A PE or port ID of a path: digits only, or 404. Never joined into a key unparsed: with the
+   * token of job a, "/job/a/pe/b-3" must not name PE 3 of job a-b.
+   */
+  private static BigInteger id(String value) {
+    if (value == null || !value.matches("[0-9]{1,20}")) {
+      throw new NotFoundException();
+    }
+    return new BigInteger(value);
+  }
+
   private Export getExport(Job job, String peId, String portId) {
+    var pe = id(peId);
+    var port = id(portId);
     return exportStore.getExportsWithJob(job).stream()
-        .filter(e -> e.getSpec().getPeId().equals(new BigInteger(peId)))
-        .filter(e -> e.getSpec().getPortId().equals(new BigInteger(portId)))
+        .filter(e -> e.getSpec().getPeId().equals(pe))
+        .filter(e -> e.getSpec().getPortId().equals(port))
         .findAny()
         .orElseThrow(NotFoundException::new);
   }
 
   private Import getImport(Job job, String peId, String portId) {
+    var pe = id(peId);
+    var port = id(portId);
     return importStore.getImportsWithJob(job).stream()
-        .filter(e -> e.getSpec().getPeId().equals(new BigInteger(peId)))
-        .filter(e -> e.getSpec().getPortId().equals(new BigInteger(portId)))
+        .filter(e -> e.getSpec().getPeId().equals(pe))
+        .filter(e -> e.getSpec().getPortId().equals(port))
         .findAny()
         .orElseThrow(NotFoundException::new);
   }
@@ -95,6 +113,7 @@ public class SubscriptionsService {
    * Get the subscriptions for a given PE.
    */
 
+  @JobScope(JobScope.Access.OWN_JOB)
   @GET
   @Path("/job/{jobName}/pe/{peId}")
   @Produces(MediaType.APPLICATION_JSON)
@@ -102,7 +121,29 @@ public class SubscriptionsService {
       @Context Request request,
       @PathParam("jobName") String jobName,
       @PathParam("peId") String peId) {
-    return Optional.ofNullable(subscriptionBoard.get(jobName + "-" + peId))
+    /*
+     * The subscriptions of a PE of the job: one that has an export or an import of the job (any
+     * generation: the board may still have those of the previous one), under its name,
+     * <job>-<PE ID>, made from the job and the parsed ID (ImportExportCommons.getPeNameForExport).
+     */
+    var job = getJob(jobName);
+    var name = job.getMetadata().getName();
+    var pe = id(peId);
+    var ofJob =
+        exportStore.values().stream()
+                .anyMatch(
+                    e ->
+                        name.equals(e.getMetadata().getLabels().get(STREAMS_JOB_LABEL_KEY))
+                            && pe.equals(e.getSpec().getPeId()))
+            || importStore.values().stream()
+                .anyMatch(
+                    i ->
+                        name.equals(i.getMetadata().getLabels().get(STREAMS_JOB_LABEL_KEY))
+                            && pe.equals(i.getSpec().getPeId()));
+    if (!ofJob) {
+      throw new NotFoundException();
+    }
+    return Optional.ofNullable(subscriptionBoard.get(name + "-" + pe))
         .orElseThrow(NotFoundException::new);
   }
 
@@ -110,6 +151,7 @@ public class SubscriptionsService {
    * Get the specs for exports and imports.
    */
 
+  @JobScope(JobScope.Access.OWN_JOB)
   @GET
   @Path("/job/{jobName}/pe/{peId}/export/{portId}")
   @Produces(MediaType.APPLICATION_JSON)
@@ -122,6 +164,7 @@ public class SubscriptionsService {
     return getExport(job, peId, portId).getSpec();
   }
 
+  @JobScope(JobScope.Access.OWN_JOB)
   @GET
   @Path("/job/{jobName}/pe/{peId}/import/{portId}")
   @Produces(MediaType.APPLICATION_JSON)
@@ -138,6 +181,7 @@ public class SubscriptionsService {
    * Export properties manipulation.
    */
 
+  @JobScope(JobScope.Access.OWN_JOB)
   @PUT
   @Path("/job/{jobName}/pe/{peId}/export/{portId}/properties")
   @Consumes(MediaType.APPLICATION_XML)
@@ -152,6 +196,7 @@ public class SubscriptionsService {
     exportCoordinator.addExportProperties(exp, properties);
   }
 
+  @JobScope(JobScope.Access.OWN_JOB)
   @PUT
   @Path("/job/{jobName}/pe/{peId}/export/{portId}/property/{pName}")
   @Consumes(MediaType.APPLICATION_XML)
@@ -167,6 +212,7 @@ public class SubscriptionsService {
     exportCoordinator.addExportProperty(exp, property);
   }
 
+  @JobScope(JobScope.Access.OWN_JOB)
   @PATCH
   @Path("/job/{jobName}/pe/{peId}/export/{portId}/properties")
   @Consumes(MediaType.APPLICATION_XML)
@@ -181,6 +227,7 @@ public class SubscriptionsService {
     exportCoordinator.setExportProperties(exp, properties);
   }
 
+  @JobScope(JobScope.Access.OWN_JOB)
   @PATCH
   @Path("/job/{jobName}/pe/{peId}/export/{portId}/property/{pName}")
   @Consumes(MediaType.APPLICATION_XML)
@@ -196,6 +243,7 @@ public class SubscriptionsService {
     exportCoordinator.setExportProperty(exp, property);
   }
 
+  @JobScope(JobScope.Access.OWN_JOB)
   @POST
   @Path("/job/{jobName}/pe/{peId}/export/{portId}/properties")
   @Consumes(MediaType.APPLICATION_XML)
@@ -248,6 +296,7 @@ public class SubscriptionsService {
     return SamUtilFunctions.getStreamPropertiesTypeFromStreamProperty(values);
   }
 
+  @JobScope(JobScope.Access.OWN_JOB)
   @GET
   @Path("/job/{jobName}/pe/{peId}/export/{portId}/property/{pName}")
   @Produces(MediaType.APPLICATION_XML)
@@ -280,6 +329,7 @@ public class SubscriptionsService {
         .toXml();
   }
 
+  @JobScope(JobScope.Access.OWN_JOB)
   @DELETE
   @Path("/job/{jobName}/pe/{peId}/export/{portId}/properties")
   @Consumes(MediaType.APPLICATION_XML)
@@ -294,6 +344,7 @@ public class SubscriptionsService {
     exportCoordinator.removeExportProperties(exp, names);
   }
 
+  @JobScope(JobScope.Access.OWN_JOB)
   @DELETE
   @Path("/job/{jobName}/pe/{peId}/export/{portId}/property/{pName}")
   @Consumes(MediaType.APPLICATION_XML)
@@ -312,6 +363,7 @@ public class SubscriptionsService {
    * Import fields manipulations.
    */
 
+  @JobScope(JobScope.Access.OWN_JOB)
   @PUT
   @Path("/job/{jobName}/pe/{peId}/import/{portId}/filter")
   @Consumes(MediaType.TEXT_PLAIN)
@@ -326,6 +378,7 @@ public class SubscriptionsService {
     importCoordinator.setImportFilter(imp, filter);
   }
 
+  @JobScope(JobScope.Access.OWN_JOB)
   @GET
   @Path("/job/{jobName}/pe/{peId}/import/{portId}/filter")
   @Produces(MediaType.TEXT_PLAIN)
@@ -340,6 +393,7 @@ public class SubscriptionsService {
         .orElseThrow(NotFoundException::new);
   }
 
+  @JobScope(JobScope.Access.OWN_JOB)
   @PUT
   @Path("/job/{jobName}/pe/{peId}/import/{portId}/streams")
   @Consumes(MediaType.APPLICATION_XML)
@@ -354,6 +408,7 @@ public class SubscriptionsService {
     importCoordinator.setImportImportedStreams(imp, streams);
   }
 
+  @JobScope(JobScope.Access.OWN_JOB)
   @GET
   @Path("/job/{jobName}/pe/{peId}/import/{portId}/streams")
   @Produces(MediaType.APPLICATION_XML)
