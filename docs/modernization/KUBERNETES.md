@@ -242,10 +242,11 @@ as a new job, even if it has an ID.
   ConsistentRegionOperator, before them), the new controller creates them.
 - **Job tokens.** Before it serves its REST API, the controller reads the
   token of every job with an ID from the job's secret, so that their PEs
-  are accepted from its first request; a running job that has none (an
-  upgrade to job tokens, a secret deleted while no controller ran) gets a
-  new one, and its PEs are launched again with it, and its consistent region
-  operator replaced (see [REST API](#rest-api)).
+  are accepted from its first request. It creates no secret before it
+  serves: a running job that has none (an upgrade to job tokens, a secret
+  deleted while no controller ran, a lost annotation) gets a new one in the
+  background once the API serves, then its PEs are launched again with it,
+  and its consistent region operator replaced (see [REST API](#rest-api)).
 
 A PE's content ID is the SHA-256 of its AADL, so the controller writes an
 AADL as the same text in every JVM: with fixed namespace prefixes, declared
@@ -502,9 +503,11 @@ job's own resources, and forgets it 90 seconds after the job is deleted
 (from then on: 401): meanwhile the job's PEs stop, and may still call; the
 token reaches nothing of a later job of the same name (the controller
 keeps the tokens by job name and UID, and checks the UID of the job a path
-names). No job may name, in its spec, a secret named like a job's token
-(`*-api-token-*`), whether it exists or not (see [Permissions](#permissions)):
-its PEs would act for the other job.
+names). No job may name, in its spec, a secret with a name of the form of
+the jobs' tokens (`<name>-api-token-<10 letters and digits>`), whether it
+exists or not, nor one of their type (see [Permissions](#permissions)): its
+PEs would act for the other job. Other names with `-api-token-` in them
+(`github-api-token-ro`) are the users' own and allowed.
 
 The annotation is a pointer, not a proof: the controller uses the secret it
 names only if it is a token secret of this job, by its type, its `svc`
@@ -513,12 +516,32 @@ submitter annotates with another job's token secret (another owner) or the
 instance's secret (another type) gets nothing from it: it gets a token of
 its own, and the annotation is replaced.
 
+Keep the annotation. A job that loses it (a `kubectl replace` of the
+StreamsJob, a GitOps apply that drops annotations it does not know) gets,
+at the controller's next start, a new token in a new secret, and its PEs
+are launched again with it (their regions reset to their last checkpoint);
+the new controller does not know the old token (nothing names its secret
+any more), so the running PEs are refused (401) from its start until they
+are launched again. The old secret stays until the job is deleted (its
+owner: the controller may not delete secrets). GitOps tools should leave the annotation alone: never put it
+in the manifests, and have the tool ignore it; in Argo CD,
+`ignoreDifferences` on the JSON pointer
+`/metadata/annotations/streams.ibm.com~1api-token-secret` of the
+StreamsJobs, with the sync option `RespectIgnoreDifferences=true`, and no
+`Replace=true` (a replace drops it). A client-side `kubectl apply` and a
+server-side apply (Flux, `kubectl apply --server-side`) keep an annotation
+that the manifest never had.
+
 A controller that starts reads the token of every job with an ID from the
 secret its annotation names **before it serves its API**, so that the PEs
 of every job are accepted from its first request (and a request that comes
-in before gets no answer, as when no controller runs); a running job
-without one (an upgrade to job tokens, below, a secret deleted, or an
-annotation that names no secret of its own) gets a new token. PE pods and
+in before gets no answer, as when no controller runs). It creates no secret
+before it serves (a slow admission webhook times many jobs could otherwise
+keep it past its startup probe): a running job without a token (an upgrade
+to job tokens, below, a secret deleted, or an annotation that names no
+secret of its own) gets a new one in the background once the API serves,
+and until then is as a job whose token cannot be had yet (below: its new
+PEs wait), without the event. PE pods and
 operator deployments carry the annotation `streams.ibm.com/api-token`, the
 token they get: `job:<UID of the job's secret>/<fingerprint>`, where the
 fingerprint is the first 16 hex digits of SHA-256(`streams-api-token-stamp`,
@@ -559,9 +582,15 @@ Meanwhile:
   token only (it may be created or replaced meanwhile).
 
 Once the token is issued (an `ApiTokenIssued` event), the operator's
-deployment is replaced, the PEs that waited get their pods, and the others
-are launched again, all with the job's token. A new job whose token cannot
-be issued fails its submission (`SubmissionFailed`).
+deployment is replaced, the other PEs are launched again, and the PEs that
+waited get their pods, all with the job's token. The PEs that waited get
+their pods even if a step before fails (the API server refuses or fails the
+operator's deployment or a PE); the steps that failed are tried again in
+the same way (after 5 seconds, then twice as late, at least every 5
+minutes; an `ApiTokenFailed` event after three attempts) until they succeed
+or the job is gone, and what is done is not done again (each step compares
+the stamps). A new job whose token cannot be issued fails its submission
+(`SubmissionFailed`).
 
 Why a random token in a secret, rather than a token the controller signs
 (an HMAC of the job's UID with a key of its own) and checks without a
@@ -1372,12 +1401,17 @@ What the controller calls (fabric8 kubernetes-client 7.9, JDK HTTP client):
   release secrets (type `helm.sh/release.v1`: they hold the rendered chart,
   its keys included), service account tokens, the jobs' tokens (type
   `streams.ibm.com/api-token`: a job's PEs would act for another job), and
-  any secret named like a job's token (`*-api-token-*`), whether it exists
-  or not.
+  any secret with a name of the form of the jobs' tokens
+  (`<name>-api-token-<10 letters and digits>`, what the controller names
+  them), whether it exists or not; other names with `-api-token-` in them
+  are allowed.
   The submission fails (`SubmissionFailed`, with an
-  event: `... names the secret <name>, which a job may not use: ...`), and the
-  controller neither mounts nor reads such a secret for a job that it
-  resumes.
+  event: `... names the secret <name>, which a job may not use: ...`). The
+  controller neither mounts nor reads such a secret for a job accepted
+  earlier (by an earlier controller, or whose secret became one of the
+  installation since): the PE whose pod would mount it waits for its pod
+  rather than run without it, and a Warning event `SecretRefused` on the
+  job says why (submit the job again with another secret).
 
 The chart grants exactly this: a Role and RoleBinding in the release
 namespace and a read-only ClusterRole. The 2021 templates bound a
@@ -1869,7 +1903,11 @@ and `restricted` forbid.
   job tokens goes through `api.auth.jobTokens=false` first. While a job's
   token cannot be issued (`ApiTokenFailed` events), the PEs it launches
   wait for their pod, and those that run after an upgrade keep the
-  instance's token.
+  instance's token. A job that loses its annotation
+  `streams.ibm.com/api-token-secret` (a `kubectl replace`, a GitOps apply)
+  gets a new token at the next controller start, and its PEs are refused
+  until they are launched again with it; the old secret stays until the job
+  is deleted.
 - Whoever can read the secrets of the namespace, create pods in it or exec
   into the controller pod can get the bundle repository's password, and with
   it replace a bundle, and so run code in the PEs; the same holds for the
