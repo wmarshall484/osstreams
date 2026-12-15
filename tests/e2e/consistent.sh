@@ -20,8 +20,8 @@
 # deleted (restartDeletedPod). The controller creates the job's
 # ConsistentRegion resources (one per region) and its consistent region
 # operator (a ConsistentRegionOperator resource, a deployment and the service
-# streams-cr-consistentregion-api, whose REST API the PEs call with the
-# token of the API's secret).
+# streams-cr-consistentregion-api, whose REST API the PEs call with their
+# job's token).
 #
 #  1. The job runs: 5 PE pods, the operator's deployment available, both
 #     regions PROCESSING, a completed checkpoint in each (spec.lastCompletedSeqID
@@ -29,7 +29,10 @@
 #  2. The operator's REST API refuses requests without the token, or with a
 #     wrong one, whatever the path (401, Bearer challenge), the kill of the
 #     operator and a PE's checkpoint report included, which change nothing;
-#     with the token it answers the region's state and trigger.
+#     with the instance's token it answers the region's state and trigger.
+#     From a PE container, with the job's token (as the PEs send it), it
+#     answers the region's state and the PE's notifications, and refuses the
+#     kill (403): the operator keeps running.
 #  3. The pod of the periodic region's Beacon is deleted mid-stream: its PE
 #     is launched again, the region resets (spec.lastResetTime), the Beacon
 #     replays from its checkpoint, the region checkpoints again.
@@ -489,12 +492,27 @@ fi
   grep -qE '^trigger: 200 .*periodic' <<< "$out" \
     || fail "the consistent region operator's API did not answer the trigger of region $index"
   grep -qE '^pe: (200|404) ' <<< "$out" || fail "the consistent region operator's API refused the notifications of PE $pe"
+  # The job's own token, from a PE container, as the PEs send it: what the
+  # PEs do, not the kill.
+  out=$(pe_requests "$(pe_pod "$pe")" "
+A='Bearer '\$STREAMS_API_TOKEN
+req job-state GET /api/consistentregion/region/$index/state \"\$A\"
+req job-pe GET /api/consistentregion/pe/$pe \"\$A\"
+TYPE=text/plain req job-kill PUT /api/consistentregion/internal/kill \"\$A\"
+" "HOST=$CR_API.$NAMESPACE.svc")
+  echo "$out"
+  grep -qE '^job-state: 200 .*"(PROCESSING|DRAINING)"' <<< "$out" \
+    || fail "the consistent region operator's API did not answer the state of region $index to the job's token"
+  grep -qE '^job-pe: (200|404) ' <<< "$out" \
+    || fail "the consistent region operator's API refused the notifications of PE $pe to the job's token"
+  grep -qE '^job-kill: 403 ' <<< "$out" \
+    || fail "the consistent region operator's API did not refuse the kill to the job's token (403)"
   if [ -n "$(tls_secret)" ]; then
     CA_NOTE="; HTTPS only: plain HTTP got no answer, another CA and the name $CR_API.$NAMESPACE (not .svc) were refused"
   fi
   [ "$(cro_restarts)" = 0 ] || fail "the consistent region operator restarted"
   wait_for_checkpoints
-  report "2. operator API: 401 without the token, with a wrong one and with Basic (a kill and a checkpoint report included: the operator kept running and checkpointing); with the token: state PROCESSING, trigger periodic${CA_NOTE:-}"
+  report "2. operator API: 401 without the token, with a wrong one and with Basic (a kill and a checkpoint report included: the operator kept running and checkpointing); with the instance's token: state PROCESSING, trigger periodic; with the job's token from a PE container: the state and the PE's notifications, the kill refused (403)${CA_NOTE:-}"
 }
 
 # Delete the pod of the PE that runs operator $1, of region $2 whose sink is
