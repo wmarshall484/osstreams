@@ -203,8 +203,8 @@ tls:
   # connection to a PE's data port gets nothing, and a process without a
   # certificate of the installation can neither read the tuples nor send any.
   #
-  # Off by default: it costs 40-45% of the throughput of the transport
-  # between two PEs for small tuples, about a quarter for large ones, and
+  # Off by default: it costs about 40% of the throughput of the transport
+  # between two PEs for small tuples, a fifth to a quarter for large ones, and
   # 4-7 us of latency per hop (see docs/modernization/BENCHMARKS.md). Turn
   # it on when the pod network is not encrypted otherwise. Turning it on or
   # off at an upgrade needs no other step: the controller launches the

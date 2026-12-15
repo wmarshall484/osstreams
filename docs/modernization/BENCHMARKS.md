@@ -2977,11 +2977,13 @@ behind `tls.dataPlane.enabled`. Two questions: does the plain transport, the def
 as it was; and what does TLS cost.
 
 **Result:** the plain transport is unchanged: the same throughput and latency within the
-drift between the two runs of the base, and 1.4% fewer instructions per message. TLS costs
-40-45% of the messages per second with 64-byte messages, 27% with 1 KiB and 24-26% of the
-bytes per second with 64 KiB; the CPU time per message of the two processes doubles for
-64 bytes and grows by about 60% for the others; the median latency of a hop grows by 4-7 us
-(17 us plain). That is why data-plane TLS is off by default.
+drift between the runs of the base, and 1-2% fewer instructions per message (also after the
+review, which moved the accepting of connections to a thread of its own: see
+[below](#after-the-review-the-acceptor-thread)). TLS costs 39-45% of the messages per second
+with 64-byte messages, 22-27% with 1 KiB and 19-26% of the bytes per second with 64 KiB
+(three gates); the CPU time per message of the two processes doubles for 64 bytes and grows
+by 50-60% for the others; the median latency of a hop grows by 4-7 us (17 us plain). That
+is why data-plane TLS is off by default.
 
 ### Method
 
@@ -3025,7 +3027,8 @@ Medians of ten runs; msgs/s for throughput, us for latency.
 | latency p50 / p99, gate 2 | 17.6 / 99.3 | 17.55 / 104.5 | 19.0 / 99.5 | 17.4 / 81.8 |
 
 B is within A and A2, or above them, in every case; the p99 latencies scatter by 20-46%
-(CV) on either side. Instructions per message (Callgrind, paced): 64 bytes A 1,210, B 1,192
+(CV) on either side. Instructions per message (Callgrind, paced; both counts include the
+receiver's shutdown exception, see [below](#after-the-review-the-acceptor-thread)): 64 bytes A 1,210, B 1,192
 (-1.5%); 1 KiB A 1,482, B 1,465 (-1.1%); the sender's path is identical, the receiver's loop
 (`run()`, now `runLoop<false>()`: a template on TLS, whose plain instance has the code the
 loop had) a little shorter. In throughput mode the counts per message follow the batching
@@ -3044,6 +3047,45 @@ B without and with TLS (gate 1, the quieter; gate 2 in parentheses):
 | 64 KiB, MB/s | 2,469 | 1,884 | -24% (-26%) |
 | 64 KiB, CPU ns per message | 39,845 | 62,982 | +58% |
 | latency p50 / p99, us | 17.3 / 100.4 | 21.4 / 88.6 | +4.1 us (+6.8) / within the scatter |
+
+### After the review: the acceptor thread
+
+The review moved the accepting of connections off the receive loop (an acceptor thread that
+makes the handshakes and hands the connections over through an eventfd), changed the loop's
+dispatch (the shutdown pipe and the hand-off are tagged by address), its loads of the
+shutdown flag (relaxed) and the TLS write path (a BIO that sends with `MSG_NOSIGNAL`, a
+would-block test before `SSL_get_error`). The same gate again, one boot, A = the same base
+(`5de9293`: `modernization` at `c030425` has no change under `src/cpp`), B = the branch
+after the review, load 0.5 to 1.6 (other agents' work; CVs 2-13%):
+
+| Case | A | B | A2 | B2 | B with TLS |
+|---|---|---|---|---|---|
+| 64 B, msgs/s | 817,872 | 856,447 | 852,928 | 870,573 | 521,532 |
+| 1 KiB, msgs/s | 593,318 | 547,530 (cv 11.7%) | 577,138 | 571,346 | 445,668 |
+| 64 KiB, msgs/s | 38,190 | 33,937 | 40,041 | 36,475 | 30,181 (1,978 MB/s) |
+| latency p50 / p99, us | 19.55 / 73.8 | 17.5 / 78.6 | 17.3 / 53.6 | 17.6 / 75.7 | 21.5 / 98.7 |
+| CPU ns per message, 64 B | 1,960 | 1,890 | 1,885 | 1,852 | 3,667 |
+
+B's 1 KiB and 64 KiB medians fell below A and A2 in this gate, with the sender's CPU time
+per message up as much as the receiver's (the sender's code is the same). An interleaved run
+of those two cases settles it: 20 pairs each, A and B alternating which goes first, 1 KiB A
+547,427 / B 544,720 msgs/s (CVs 17%), 64 KiB A 31,326 / B 31,458, the CPU time per message
+of either process within 2%. And the instructions per message (Callgrind, as above, but
+without the `ShutdownRequestedException` that the receiver throws once when it stops,
+2.8 million instructions: a run that stops through the flag instead throws none, which
+made one of the branch's paced runs look 280 instructions per message cheaper):
+
+| Case | A | B |
+|---|---|---|
+| 64 B, paced | 930-932 | 912-914 (-2.0%) |
+| 1 KiB, paced | 1,204 | 1,188 (-1.3%) |
+| 64 KiB, throughput | 34,427-34,428 | 34,432-34,433 (+0.02%) |
+
+So the plain path is unchanged. With TLS, B costs what it cost before the review: -39% of
+the messages per second at 64 B, -22% at 1 KiB, -19% of the bytes at 64 KiB, the CPU time
+per message +95%, +53%, +50%, the median latency +4 us. Raw lines: `gate3` and
+`interleaved` in
+[`20261215-data-tls-transbench.json`](benchmark-results/20261215-data-tls-transbench.json).
 
 Where it goes: every message is a TLS record (the transport writes each tuple at once; a
 record per tuple keeps the latency), and OpenSSL 3.0's record layer costs far more per
