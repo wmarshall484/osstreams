@@ -176,10 +176,13 @@ public class JobTokensTest {
 
   /*
    * The token goes with its job: its secret is garbage-collected (the job owns it), and the REST
-   * API refuses it at once. A new job of the same name gets another token.
+   * API refuses it once the job's PEs had the time to stop. A new job of the same name gets another
+   * token.
    */
   @Test
   public void tokenGoesWithTheJob() {
+    /* Its PEs had the time to stop: here at once. */
+    mock.getInstance().getJobTokens().setForgetDelay(java.time.Duration.ofSeconds(1));
     submit("gone", 1);
     var name = JobTokens.secretName(job("gone"));
     var token = token(secret(name));

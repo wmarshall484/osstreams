@@ -5,6 +5,7 @@
 package com.ibm.streams.controller.instance.rest;
 
 import java.util.Optional;
+import java.util.function.Function;
 import javax.ws.rs.container.ContainerRequestContext;
 import javax.ws.rs.container.ContainerRequestFilter;
 import javax.ws.rs.core.MediaType;
@@ -31,21 +32,30 @@ public class JobScopeFilter implements ContainerRequestFilter {
   private static final Logger LOGGER = LoggerFactory.getLogger(JobScopeFilter.class);
 
   private final Optional<String> operatorJob;
+  private final Function<String, Optional<String>> jobUids;
   private final Refusals refusals;
 
   /**
    * @param operatorJob the job of a consistent region operator, whose API serves that job only:
    *     {@link JobScope.Access#OWN_JOB} means that job; empty for the controller's API, where it
    *     means the job of the path
+   * @param jobUids the UID of the job of a name, if the controller knows it: the token of a deleted
+   *     job (its PEs still stop) does not reach a later job of the same name
    */
-  public JobScopeFilter(Optional<String> operatorJob) {
+  public JobScopeFilter(Optional<String> operatorJob, Function<String, Optional<String>> jobUids) {
     this.operatorJob = operatorJob;
+    this.jobUids = jobUids;
     this.refusals = new Refusals(LOGGER, "out of the scope of their token");
   }
 
+  /** A consistent region operator's API: its job's. */
+  public JobScopeFilter(String operatorJob) {
+    this(Optional.of(operatorJob), name -> Optional.empty());
+  }
+
   /** The controller's API. */
-  public JobScopeFilter() {
-    this(Optional.empty());
+  public JobScopeFilter(Function<String, Optional<String>> jobUids) {
+    this(Optional.empty(), jobUids);
   }
 
   @Override
@@ -60,6 +70,7 @@ public class JobScopeFilter implements ContainerRequestFilter {
       return;
     }
     var job = ((ApiPrincipal) principal).getJobName().orElseThrow();
+    var jobUid = ((ApiPrincipal) principal).getJobUid();
     var scope = scopeOf(request);
     if (scope.isEmpty()) {
       refuse(request, principal + ", on a path of the instance's token only");
@@ -74,6 +85,11 @@ public class JobScopeFilter implements ContainerRequestFilter {
                 Optional.ofNullable(
                     request.getUriInfo().getPathParameters().getFirst(JobScope.JOB_PARAMETER)));
     if (target.isPresent() && target.get().equals(job)) {
+      var current = jobUids.apply(job);
+      if (current.isEmpty() || jobUid.isEmpty() || current.equals(jobUid)) {
+        return;
+      }
+      refuse(request, principal + " (an earlier job of that name), on a path of job " + job);
       return;
     }
     refuse(request, principal + ", on a path of " + target.map(t -> "job " + t).orElse("no job"));

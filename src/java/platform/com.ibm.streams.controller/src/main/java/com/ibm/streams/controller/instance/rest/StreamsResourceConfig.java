@@ -37,7 +37,9 @@ public class StreamsResourceConfig extends ResourceConfig {
    */
   public StreamsResourceConfig(IStreamsInstance instance, String ns, ApiToken token) {
     register(new ApiTokenFilter(token, instance.getJobTokenRegistry()::authenticate));
-    register(new JobScopeFilter());
+    var jobs = instance.getJobStore();
+    register(
+        new JobScopeFilter(name -> jobs.getJobWithName(name).map(j -> j.getMetadata().getUid())));
     register(JacksonFeature.class);
     register(EndpointsService.class);
     register(SubscriptionsService.class);

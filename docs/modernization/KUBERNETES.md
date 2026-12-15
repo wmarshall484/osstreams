@@ -494,8 +494,10 @@ labels `app=streams`, `svc=api-token`, `streams.ibm.com/job`,
 `token`. Its PE pods and its consistent region operator get it by
 reference; it is in no pod spec, the job's spec or annotations, no event and
 no log. The controller keeps its SHA-256 digest only, accepts it for the
-job's own resources, and forgets it when the job is deleted (from then on:
-401). No job may name a token secret in its spec (see
+job's own resources, and forgets it 90 seconds after the job is deleted
+(from then on: 401): meanwhile the job's PEs stop, and may still call; the
+token reaches nothing of a later job of the same name (the controller
+checks the UID of the job a path names). No job may name a token secret in its spec (see
 [Permissions](#permissions)): its PEs would act for the other job.
 
 The secret is the record. A controller that starts reads the token of every
@@ -532,8 +534,9 @@ job the path names, as the resource gets it, decoded: an encoded name, a
 dot segment or an encoded slash do not change it), and read the name of any
 job; everything else is `403 Forbidden`, including what Jersey adds
 (`OPTIONS`, `application.wadl`). A path that matches no resource is `404`
-for any valid token; no token, a wrong token, or the token of a job that
-was deleted is `401`. The table (checked against the resources' annotations
+for any valid token; no token, a wrong token, or the token of a job
+deleted more than 90 seconds ago is `401`; the token of a deleted job on
+the paths of a later job of the same name is `403`. The table (checked against the resources' annotations
 by `ApiAuthorizationTest`):
 
 | Path | Instance's token | Job A's token, a path of job A | Job A's token, a path of job B |
