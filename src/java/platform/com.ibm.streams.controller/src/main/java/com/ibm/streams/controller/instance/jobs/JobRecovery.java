@@ -435,6 +435,16 @@ public class JobRecovery {
    */
   public void relaunchPesOfOtherSettings(Job job) {
     var jobName = job.getMetadata().getName();
+    /*
+     * A job that asks for the transport's security while data-plane TLS is off (an upgrade with
+     * tls.dataPlane.enabled false): its PEs are not launched again, they would run in clear. The
+     * pods they have keep running as they are; a PE whose pod ends gets no other
+     * (PodStateMachine). The job says why.
+     */
+    if (dataPlaneTls.heldForTransportSecurity(job)) {
+      dataPlaneTls.reportHeld(job);
+      return;
+    }
     var wanted = env.getPeTlsStamp();
     var wantedToken = jobTokens.stamp(job);
     var wantedDataTls = dataPlaneTls.stamp(job);

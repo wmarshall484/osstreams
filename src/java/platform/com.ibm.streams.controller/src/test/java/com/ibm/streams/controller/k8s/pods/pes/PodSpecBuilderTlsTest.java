@@ -222,4 +222,35 @@ public class PodSpecBuilderTlsTest {
                   v -> v.getSecret() != null && secret.equals(v.getSecret().getSecretName())));
     }
   }
+
+  /*
+   * Data-plane TLS: with it on, never a PE pod without its job's secret (it would talk in clear);
+   * the pod's stamp is read from its spec: the secret it mounts.
+   */
+  @Test
+  public void dataPlaneTlsNeedsTheJobsSecret() {
+    var env = env(null);
+    env.setDataPlaneTls(true);
+    try {
+      build(job(null), env);
+      org.junit.Assert.fail("a PE pod without its job's data-plane TLS secret");
+    } catch (IllegalStateException e) {
+      assertTrue(e.getMessage(), e.getMessage().contains("data-plane TLS"));
+    }
+    var pod =
+        builder(job(null), env, spec -> {})
+            .withDataTlsSecret(java.util.Optional.of("app-data-tls-0123456789"))
+            .build();
+    assertEquals(
+        "on:app-data-tls-0123456789", com.ibm.streams.controller.tls.DataPlaneTls.stampOf(pod));
+    env.setDataPlaneTls(false);
+    assertEquals("off", com.ibm.streams.controller.tls.DataPlaneTls.stampOf(build(job(null), env)));
+    /* The transport security of Streams (an earlier controller): no job's secret. */
+    var legacy = build(job(null), env);
+    for (var c : legacy.getContainers()) {
+      c.getEnv().removeIf(e -> e.getName().equals("STREAMS_TRANSPORT_SECURITY_TYPE"));
+      c.getEnv().add(new EnvVar("STREAMS_TRANSPORT_SECURITY_TYPE", "TLSv1.3", null));
+    }
+    assertEquals("legacy", com.ibm.streams.controller.tls.DataPlaneTls.stampOf(legacy));
+  }
 }

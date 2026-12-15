@@ -442,7 +442,7 @@ public class PodSpecBuilder {
      * The security of the connections to other PEs: mutual TLS 1.3 with the job's certificate
      * (DataPlaneTls), or none. The installation's setting, not the job's transportSecurityType
      * (whose key the controller put in the job's config map): a job that asks for it is refused
-     * when data-plane TLS is off.
+     * when data-plane TLS is off, and the PEs of one accepted earlier get no pod.
      */
     result.addAll(DataPlaneTls.env(dataTlsSecret.isPresent()));
     if (bundlePin.isPresent()) {
@@ -753,6 +753,16 @@ public class PodSpecBuilder {
   }
 
   public PodSpec build() {
+    /*
+     * With data-plane TLS on, never a PE pod without its job's secret: it would talk in clear
+     * (the pod state machine holds a PE whose job has none yet).
+     */
+    if (env.dataPlaneTls() && dataTlsSecret.isEmpty()) {
+      throw new IllegalStateException(
+          "PE "
+              + peMeta.getName()
+              + ": data-plane TLS is on and its job has no data-plane TLS secret");
+    }
     /*
      * Define the Pod's security context.
      */

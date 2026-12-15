@@ -189,8 +189,8 @@ public abstract class CommonEnvironment {
    * How long a job's data-plane certificate is valid (STREAMS_DATA_TLS_CERT_DURATION, 720h), and
    * how long before it expires it is issued again (STREAMS_DATA_TLS_RENEW_BEFORE, 240h); how long
    * the CA is valid (STREAMS_DATA_TLS_CA_DURATION, 87600h), and how long the previous CA stays
-   * trusted after a new one is made, beyond the switch delay (STREAMS_DATA_TLS_CA_OVERLAP, 24h).
-   * Durations as 720h, 90m, 3600s, or ISO-8601 (PT720H).
+   * trusted after a new one is made, beyond the switch delay (STREAMS_DATA_TLS_CA_OVERLAP, 24h; 0s
+   * for an emergency rotation). Durations as 720h, 90m, 3600s, or ISO-8601 (PT720H).
    */
   public java.time.Duration getDataTlsCertDuration() {
     return duration("STREAMS_DATA_TLS_CERT_DURATION", java.time.Duration.ofHours(720));
@@ -205,7 +205,7 @@ public abstract class CommonEnvironment {
   }
 
   public java.time.Duration getDataTlsCaOverlap() {
-    return duration("STREAMS_DATA_TLS_CA_OVERLAP", java.time.Duration.ofHours(24));
+    return duration("STREAMS_DATA_TLS_CA_OVERLAP", java.time.Duration.ofHours(24), true);
   }
 
   /*
@@ -254,12 +254,17 @@ public abstract class CommonEnvironment {
   }
 
   private static java.time.Duration duration(String name, java.time.Duration defaultValue) {
+    return duration(name, defaultValue, false);
+  }
+
+  private static java.time.Duration duration(
+      String name, java.time.Duration defaultValue, boolean zero) {
     return getNonEmptyEnv(name)
         .flatMap(
             v -> {
               try {
                 var d = parseDuration(v);
-                return d.isNegative() || d.isZero() ? Optional.empty() : Optional.of(d);
+                return d.isNegative() || (d.isZero() && !zero) ? Optional.empty() : Optional.of(d);
               } catch (RuntimeException e) {
                 return Optional.empty();
               }
