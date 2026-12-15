@@ -37,7 +37,13 @@
 #         certificates, a rotation of the CA and TLS turned off again: its
 #         PEs and operator launched again by the controller when TLS
 #         changes, never submitted again; served without a restart and
-#         trusted throughout when the certificates or the CA change). The
+#         trusted throughout when the certificates or the CA change; then
+#         the data plane's TLS turned on, its certificate renewed and its CA
+#         rotated in place, and turned off again). Every scenario but tls.sh
+#         runs with data-plane TLS (tls.dataPlane.enabled): the PEs of each
+#         job have its certificate alone, and a data port refuses plain
+#         clients, TLS clients without a certificate, TLS 1.2 and another
+#         CA's certificate. The
 #         bundle repository and the REST APIs must
 #         refuse clients without their password and token, plain HTTP and
 #         plain Redis, and clients that trust another CA or dial a name
@@ -45,8 +51,8 @@
 #         refused; each job's PEs get a token of their own, which reaches
 #         that job only (importexport.sh: a PE's requests about the other
 #         job get 403; restart.sh: the upgrade to job tokens launches the
-#         running PEs again with their job's token); no private key and no
-#         token may leak. Diagnostics are uploaded when it fails.
+#         running PEs again with their job's token); no private key (the
+#         data plane's included) and no token may leak. Diagnostics are uploaded when it fails.
 #
 # The builder image is built as in build.yml, with the same GitHub Actions
 # cache scope. Tools are pinned and checked against their sha256.
@@ -352,9 +358,9 @@ jobs:
           ARTIFACTS: build/e2e/consistent
         run: tests/e2e/consistent.sh
 
-      - name: End-to-end test, TLS upgrades, renewal and CA rotation
+      - name: End-to-end test, TLS upgrades, renewal and CA rotation, data plane included
         if: ${{ !cancelled() && steps.e2e-current.conclusion != 'skipped' }}
-        timeout-minutes: 60
+        timeout-minutes: 90
         env:
           KIND_NODE_IMAGE: ${{ env.NODE_IMAGE_CURRENT }}
           CLUSTER: e2e-tls
