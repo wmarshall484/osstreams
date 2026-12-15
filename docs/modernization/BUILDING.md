@@ -195,7 +195,8 @@ glibc's `malloc`.
 
 `sc` and `spl-make-toolkit` are not preloaded. They work with mimalloc
 (`LD_PRELOAD=libmimalloc.so.2 sc ...`, which also preloads it into `make`
-and `g++`; `make java-test` compiles one variant that way).
+and `g++`; `make java-test` compiles one variant that way), 3-4% faster; see
+[BENCHMARKS.md](BENCHMARKS.md#sc).
 
 This needs the JVM loaded without `RTLD_DEEPBIND` (OSStreams before this
 change: every PE that starts a JVM, and `sc`, abort under mimalloc), and the
