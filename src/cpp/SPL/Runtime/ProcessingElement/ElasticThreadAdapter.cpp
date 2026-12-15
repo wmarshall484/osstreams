@@ -18,6 +18,7 @@
 #include <SPL/Runtime/ProcessingElement/ElasticThreadAdapter.h>
 #include <TRC/DistilleryDebug.h>
 
+#include <algorithm>
 #include <cmath>
 #include <fstream>
 
@@ -264,17 +265,18 @@ void ElasticThreadAdapter::decreaseLevel()
     }
 }
 
-void ElasticThreadAdapter::increaseLevel()
+void ElasticThreadAdapter::increaseLevel(uint32_t limit)
 {
     if (_currLevel < _maxLevel) {
-        APPTRC(L_DEBUG, "increasing level", SPL_PE_DBG);
-        _belowLevel = _currLevel;
         uint32_t abovePow2 =
           2 * static_cast<uint32_t>(::exp2(std::floor(::log2(static_cast<double>(_currLevel)))));
 
         if (_threadInfos.at(_aboveLevel).trusted) {
             // if we trust the level above, then we must have been allowed to visit it before, which
-            // means it must be under our maxLevel, so we don't need to check maxLevel
+            // means it must be under our maxLevel, so we don't need to check maxLevel. It was
+            // measured, and the caller increases only if it measured better: limit does not apply.
+            APPTRC(L_DEBUG, "increasing level", SPL_PE_DBG);
+            _belowLevel = _currLevel;
             _currLevel = _aboveLevel;
             if (abovePow2 > _threadInfos.size()) {
                 _aboveLevel = abovePow2;
@@ -288,21 +290,31 @@ void ElasticThreadAdapter::increaseLevel()
                     }
                 }
             }
-        } else if (_currLevel > 2) {
-            if (abovePow2 <= _maxLevel) {
-                _currLevel = abovePow2;
-                _aboveLevel = abovePow2 * 2;
-            } else {
-                _currLevel = _maxLevel;
-                _aboveLevel = _maxLevel + 1;
-            }
         } else {
-            if (_currLevel * 2 <= _maxLevel) {
-                _currLevel = _currLevel * 2;
-                _aboveLevel = _aboveLevel * 2;
+            // a level not measured yet: at most limit
+            uint32_t maxLevel = std::min(_maxLevel, limit);
+            if (_currLevel >= maxLevel) {
+                APPTRC(L_DEBUG, "not increasing level: limit " << limit, SPL_PE_DBG);
+                return;
+            }
+            APPTRC(L_DEBUG, "increasing level", SPL_PE_DBG);
+            _belowLevel = _currLevel;
+            if (_currLevel > 2) {
+                if (abovePow2 <= maxLevel) {
+                    _currLevel = abovePow2;
+                    _aboveLevel = abovePow2 * 2;
+                } else {
+                    _currLevel = maxLevel;
+                    _aboveLevel = maxLevel + 1;
+                }
             } else {
-                _currLevel = _maxLevel;
-                _aboveLevel = _maxLevel + 1;
+                if (_currLevel * 2 <= maxLevel) {
+                    _currLevel = _currLevel * 2;
+                    _aboveLevel = _aboveLevel * 2;
+                } else {
+                    _currLevel = maxLevel;
+                    _aboveLevel = maxLevel + 1;
+                }
             }
         }
 
@@ -312,6 +324,14 @@ void ElasticThreadAdapter::increaseLevel()
             }
         }
     }
+}
+
+uint32_t ElasticThreadAdapter::threadLimit(double idleCPUs,
+                                           uint32_t activeThreads,
+                                           uint32_t maxThreads)
+{
+    uint32_t spare = idleCPUs > 0.25 ? static_cast<uint32_t>(idleCPUs + 0.75) : 0;
+    return std::min(maxThreads, activeThreads + spare);
 }
 
 ElasticThreadAdapter::CPUStat ElasticThreadAdapter::getCPUStat()
@@ -352,7 +372,9 @@ bool ElasticThreadAdapter::isCPUUsageAcceptable()
     return diff.usage() <= MAX_USAGE;
 }
 
-uint32_t ElasticThreadAdapter::calculateThreads(double throughput, bool& loadChanged)
+uint32_t ElasticThreadAdapter::calculateThreads(double throughput,
+                                                bool& loadChanged,
+                                                uint32_t limit)
 {
     switch (checkForChangeInLoadBasedOnThroughput(throughput)) {
         case PotentialNoise:
@@ -380,7 +402,7 @@ uint32_t ElasticThreadAdapter::calculateThreads(double throughput, bool& loadCha
     if (((improvementTrendBelow(throughput) && !trustAbove()) ||
          improvementTrendAbove(throughput) || (_currLevel == _minLevel && !trustAbove()))) {
         if (isCPUUsageAcceptable()) {
-            increaseLevel();
+            increaseLevel(limit);
         }
     } else if (!trustBelow() || !improvementTrendBelow(throughput)) {
         decreaseLevel();

@@ -23,10 +23,13 @@
 #include <SPL/Runtime/Operator/Port/Punctuation.h>
 #include <SPL/Runtime/ProcessingElement/ScheduledQueue.h>
 #include <SPL/Runtime/Type/Tuple.h>
+#include <SPL/Runtime/Utility/CacheLine.h>
 
 namespace SPL {
 class OperatorImpl;
-class ScheduledPort : public PortSignal
+// Read by every push into its queue: on cache lines of its own, apart from objects that other
+// threads write.
+class alignas(cacheLineSize) ScheduledPort : public PortSignal
 {
   public:
     ScheduledPort(OperatorImpl& oper, uint32_t index, ScheduledQueue& q);
