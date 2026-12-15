@@ -126,9 +126,11 @@ cannot be exercised by a standalone benchmark. `tcp_hop` approximates the hop wi
 localhost; the receiver listens with `reconnectionPolicy: NoRetry`, so it emits
 the final punctuation when the sender disconnects. This covers serialization,
 the kernel socket path and deserialization, but not TRANS's own framing, buffer
-management and threading. **Follow-up:** a TRANS-layer microbenchmark (a small C++
-driver linking the transport library directly, or a two-PE run on a local
-Kubernetes cluster).
+management and threading. `transbench` (`src/cpp/MISC/Tools/Transport`, run by
+`benchmarks/trans.sh`) measures TRANS itself: a `TCPSender` and a `TCPReceiver`
+in two processes, plain or with the data plane's TLS (see
+[Result: data-plane TLS](#result-data-plane-tls)). A two-PE run on Kubernetes
+remains a follow-up.
 
 ## Running against a given install or image
 
@@ -2966,6 +2968,92 @@ threads: `elastic_adapt` at 0.365 M/s over 50 million tuples.
 - `threaded_dynamic`'s 17-21% under mimalloc against glibc's `malloc`
   ([above](#why-threaded_dynamic-gains)) is gone: the allocator no longer decides which of
   the scheduler's objects share lines.
+
+## Result: data-plane TLS
+
+`mod/data-tls` gives the connections between PEs mutual TLS 1.3 (OpenSSL 3.0.13 of the
+builder image; see [KUBERNETES.md](KUBERNETES.md#tls-between-pes-the-data-plane)),
+behind `tls.dataPlane.enabled`. Two questions: does the plain transport, the default, stay
+as it was; and what does TLS cost.
+
+**Result:** the plain transport is unchanged: the same throughput and latency within the
+drift between the two runs of the base, and 1.4% fewer instructions per message. TLS costs
+40-45% of the messages per second with 64-byte messages, 27% with 1 KiB and 24-26% of the
+bytes per second with 64 KiB; the CPU time per message of the two processes doubles for
+64 bytes and grows by about 60% for the others; the median latency of a hop grows by 4-7 us
+(17 us plain). That is why data-plane TLS is off by default.
+
+### Method
+
+- `tcp_hop` and `latency_tcp` do not use the PE-to-PE transport (`TCPSink` and
+  `TCPSource`, see [above](#standalone-mode-and-the-network-hop)), so they cannot gate it.
+  `transbench` does: the sender and the receiver of TRANS (`TCPSender`, `TCPReceiver`,
+  `TCPConnection`, the connection handshake, the name service on files), in two processes
+  pinned to CPUs 2 and 3, over the loopback interface, heartbeats on as in a PE. Throughput:
+  2,000,000 messages of 64 bytes, 1,000,000 of 1 KiB, 50,000 of 64 KiB, as fast as the
+  sender writes them (the first tenth not measured), messages per second at the receiver and
+  CPU time per message of both processes (`getrusage`). Latency: 100,000 messages of 64 bytes
+  at 20,000 per second, from the write to the receiver's callback (`CLOCK_MONOTONIC`).
+  `benchmarks/trans.sh -r 10 BINARY` runs the cases ten times and prints medians and CVs; with
+  TLS, `transbench` makes a CA and a certificate at run time, in a temporary directory.
+- A = `modernization` at `5de9293`: its install's libraries, and `transbench` compiled
+  against its headers (the TRANS and UTILS headers this branch changes, taken from
+  `5de9293`; the other headers are the same). B = `mod/data-tls`. Same flags (Release,
+  default options), same builder image. Two gates in one boot, each A, B, A2, B with TLS,
+  B2; load 0.3 to 1.6 (other agents' builds: the CVs of the second gate are 3-12% for
+  throughput). The first gate's B run stopped at its 64 KiB case (a port in TIME_WAIT;
+  `transbench` now tries another port), so its B2 stands in for B there.
+- Instructions per message, Callgrind, of the receiver's loop and the sender's
+  `TCPSender::write` (inclusive): 10,000 messages paced at 1,000 per second, so that each
+  message is one wakeup of the receiver (in throughput mode the number of messages per read
+  depends on the timing, and so does the count per message).
+- Raw lines: [`20261215-data-tls-transbench.json`](benchmark-results/20261215-data-tls-transbench.json).
+
+### The plain transport
+
+Medians of ten runs; msgs/s for throughput, us for latency.
+
+| Case | A | B | A2 | B2 |
+|---|---|---|---|---|
+| 64 B, gate 1 | 854,216 | (B2) | 884,374 | 850,093 |
+| 1 KiB, gate 1 | 603,692 | (B2) | 593,556 | 597,467 |
+| 64 KiB, gate 1 | 37,566 | (B2) | 37,563 | 37,670 |
+| latency p50 / p99, gate 1 | 17.45 / 120.4 | (B2) | 17.4 / 86.5 | 17.3 / 100.4 |
+| 64 B, gate 2 | 798,118 | 846,525 | 825,692 | 857,122 |
+| 1 KiB, gate 2 | 582,366 | 590,026 | 576,816 | 585,740 |
+| 64 KiB, gate 2 | 36,414 | 43,241 | 35,774 | 37,128 |
+| latency p50 / p99, gate 2 | 17.6 / 99.3 | 17.55 / 104.5 | 19.0 / 99.5 | 17.4 / 81.8 |
+
+B is within A and A2, or above them, in every case; the p99 latencies scatter by 20-46%
+(CV) on either side. Instructions per message (Callgrind, paced): 64 bytes A 1,210, B 1,192
+(-1.5%); 1 KiB A 1,482, B 1,465 (-1.1%); the sender's path is identical, the receiver's loop
+(`run()`, now `runLoop<false>()`: a template on TLS, whose plain instance has the code the
+loop had) a little shorter. In throughput mode the counts per message follow the batching
+(64 KiB: 34,313 both).
+
+### The cost of TLS
+
+B without and with TLS (gate 1, the quieter; gate 2 in parentheses):
+
+| Case | plain | TLS | change |
+|---|---|---|---|
+| 64 B, msgs/s | 850,093 | 506,007 | -40% (-45%) |
+| 64 B, CPU ns per message (receiver + sender) | 1,880 (711 + 1,168) | 3,744 (1,785 + 1,958) | +99% |
+| 1 KiB, msgs/s | 597,467 | 433,187 | -27% (-27%) |
+| 1 KiB, CPU ns per message | 2,702 | 4,378 | +62% |
+| 64 KiB, MB/s | 2,469 | 1,884 | -24% (-26%) |
+| 64 KiB, CPU ns per message | 39,845 | 62,982 | +58% |
+| latency p50 / p99, us | 17.3 / 100.4 | 21.4 / 88.6 | +4.1 us (+6.8) / within the scatter |
+
+Where it goes: every message is a TLS record (the transport writes each tuple at once; a
+record per tuple keeps the latency), and OpenSSL 3.0's record layer costs far more per
+record than the cipher: under Callgrind, AES-GCM (`CRYPTO_gcm128_*`) is 2-3% of a 64-byte
+record's instructions, while parameter lookups (`OSSL_PARAM_locate`, `strcmp`), `BIO_ctrl`
+and five heap allocations per record (`CRYPTO_malloc`, on each side) dominate. Large
+messages pay the cipher and a copy into 16 KiB records. What would lower it (follow-ups,
+see [HANDOFF.md](HANDOFF.md)): several small tuples per record (a flush policy, as `TCPSink`
+has), kernel TLS (`SSL_OP_ENABLE_KTLS`, which needs the `tls` module loaded on the nodes:
+a PE cannot load it), a later OpenSSL (3.2 reworked the record layer).
 
 ## Noise and how to get trustworthy numbers
 
