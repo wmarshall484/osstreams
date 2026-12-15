@@ -141,6 +141,17 @@ run_jobs() {
   check_no_pe_refused
   check_password_hidden
   check_job_scope
+  # The exporter's tuples crossed to the importer between the certificates of
+  # two jobs: each job's PEs have their own, and each data port refuses
+  # clients without one.
+  if data_tls_on; then
+    for job in "$EXPORTER" "$IMPORTER"; do
+      JOB=$job PE_SELECTOR=$(job_selector "$job") check_data_plane_tls | tee -a "$SUMMARY"
+    done
+    [ "$(data_tls_secret "$EXPORTER")" != "$(data_tls_secret "$IMPORTER")" ] \
+      || fail "the exporter and the importer have the same data-plane TLS secret"
+    echo "the exporter's tuples reached the importer over TLS, each job with its own certificate" | tee -a "$SUMMARY"
+  fi
 
   mkdir -p "$ARTIFACTS"
   kn logs -l app=streams,svc=pe -c pe --tail=-1 --prefix > "$ARTIFACTS/pe-logs.txt" 2>&1 || true
