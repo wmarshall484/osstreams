@@ -22,6 +22,7 @@
 #include <UTILS/SerializationBuffer.h>
 #include <UTILS/SupportFunctions.h>
 
+#include <atomic>
 #include <string>
 
 UTILS_NAMESPACE_USE
@@ -34,12 +35,15 @@ static const std::string TIMEOUT_USEC_ENV_VAR("STREAMS_CONN_HANDSHAKE_TIMEOUT_US
 // Get the connection handshake timeout value
 long ConnectionHandshake::getTimeoutUsec(const bool secure)
 {
-    static long timeoutUsec = 0;
-    double defv = secure ? TIMEOUT_USEC_SECURED : TIMEOUT_USEC_DEFAULT;
-    if (!timeoutUsec) {
-        timeoutUsec = get_environment_variable(TIMEOUT_USEC_ENV_VAR, defv);
+    // The acceptors of several receivers may ask at once
+    static std::atomic<long> timeoutUsec{ 0 };
+    long timeout = timeoutUsec.load(std::memory_order_relaxed);
+    if (!timeout) {
+        double defv = secure ? TIMEOUT_USEC_SECURED : TIMEOUT_USEC_DEFAULT;
+        timeout = get_environment_variable(TIMEOUT_USEC_ENV_VAR, defv);
+        timeoutUsec.store(timeout, std::memory_order_relaxed);
     }
-    return timeoutUsec;
+    return timeout;
 }
 
 // Constructor
