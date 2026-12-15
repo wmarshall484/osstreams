@@ -949,7 +949,11 @@ check_data_plane_tls() {
   openssl verify -CAfile "$ca" "$cert" > /dev/null || fail "the certificate of job $JOB is not of the data-plane CA"
   # A PE's data port refuses whoever has no certificate of the installation.
   read -r svc port <<< "$(data_port)"
-  [ -n "$svc" ] && [ -n "$port" ] || fail "no data port of job $JOB"
+  if [ -z "$svc" ] || [ -z "$port" ]; then
+    # A job whose PEs have no input port (an exporter of a source alone).
+    echo "job $JOB: secret $secret (owned by the job, of type streams.ibm.com/data-tls), its certificate names the job (ID $job_id) and chains to the data-plane CA; its PE containers alone mount it (TLSv1.3, stamp on:$uid); no pod mounts the CA's secret; its PEs have no data port to probe"
+    return 0
+  fi
   # shellcheck disable=SC2016
   out=$(client_pod "$JOB-data-probe" '
 host=$SVC.$NS
