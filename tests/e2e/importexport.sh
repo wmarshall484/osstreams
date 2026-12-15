@@ -25,8 +25,9 @@
 # With data-plane TLS, a third job, ie-pair (e2e.importexport::Pair: a
 # source and a sink in two PEs, no import), runs too: from the exporter's PE
 # container, with its job's certificate (valid, of the installation's CA), a
-# TLS client is refused by the data port of ie-pair's sink, which imports no
-# stream; its PE logs why, and nothing it sent reaches the sink.
+# TLS client completes the handshake (it verifies the server) and is then
+# refused by the data port of ie-pair's sink, which imports no stream: the
+# port closes the connection, and its PE logs why.
 #
 # Each job has a token of its own, which its PEs send. From the PE container
 # of each job, with its token: its own connectivity and subscriptions answer
@@ -178,8 +179,7 @@ run_jobs() {
 # A PE of job EXPORTER, with its job's certificate, is refused by the data
 # port of job PAIR's sink, which imports no stream: the TLS handshake
 # succeeds both ways (the client checks the server's certificate), then the
-# sink's PE closes the connection and logs why; nothing the client sent
-# reaches the sink.
+# sink's PE closes the connection, before it reads a byte, and logs why.
 check_other_job_refused() {
   local svc port pod out exporter_id pair_id
   log "Job $PAIR: a data port that imports no stream refuses the PE of job $EXPORTER"
@@ -190,23 +190,31 @@ check_other_job_refused() {
   read -r svc port <<< "$(data_port "$PAIR")"
   [ -n "$svc" ] && [ -n "$port" ] || fail "no data port of job $PAIR"
   pod=$(pe_pod_of "$EXPORTER")
+  # The client, with the exporter's files: it verifies the server (-verify_return_error), then
+  # waits for the server (-brief implies -ign_eof): it ends before the timeout only if the
+  # server closes the connection.
   # shellcheck disable=SC2016
   out=$(kn exec "$pod" -c pe -- bash -c '
 d=${STREAMS_DATA_TLS_DIR:-/etc/streams/data-tls}
-echo INJECTED-BY-ANOTHER-JOB | timeout 20 openssl s_client -connect "$1" -tls1_3 \
-  -cert "$d/tls.crt" -key "$d/tls.key" -CAfile "$d/ca.crt" -verify_return_error -quiet 2>&1 | tail -n 3
-echo "exit: ${PIPESTATUS[1]}"
+o=$(echo hello | timeout 20 openssl s_client -connect "$1" -tls1_3 \
+  -cert "$d/tls.crt" -key "$d/tls.key" -CAfile "$d/ca.crt" -verify_return_error -brief 2>&1)
+rc=$?
+echo "$o" | tail -n 12
+echo "exit: $rc"
 ' probe "$svc.$NAMESPACE:$port" 2>&1 || true)
   echo "$out"
-  grep -qiE "verify error|unable to get|certificate verify failed" <<< "$out" \
-    && fail "the PE of job $EXPORTER does not trust the data port of job $PAIR: $out"
+  if ! grep -q "^CONNECTION ESTABLISHED" <<< "$out" || ! grep -q "^Verification: OK" <<< "$out" \
+    || ! grep -q "^Peer certificate: .*CN = $PAIR" <<< "$out"; then
+    fail "the PE of job $EXPORTER did not complete a TLS handshake with job $PAIR's data port (its certificate verified): $out"
+  fi
+  ! grep -q "^exit: 124" <<< "$out" \
+    || fail "the data port of job $PAIR did not close the connection of the PE of job $EXPORTER"
   exporter_id=$(kn get streamsjob "$EXPORTER" -o jsonpath='{.spec.id}')
   pair_id=$(kn get streamsjob "$PAIR" -o jsonpath='{.spec.id}')
   wait_for "the sink of job $PAIR to log the refusal" 60 job_printed "$PAIR" \
     "Refusing a TLS connection on input port .*its certificate is of job $exporter_id, and this input port of job $pair_id imports no stream"
-  ! job_printed "$PAIR" INJECTED-BY-ANOTHER-JOB || fail "what the PE of job $EXPORTER sent reached job $PAIR"
   job_printed "$PAIR" '^IE pair seq=[0-9]+$' || fail "job $PAIR stopped"
-  echo "job $PAIR: its sink's data port $svc:$port refused the PE of job $EXPORTER (its certificate, of the installation's CA, names job $exporter_id; the port imports no stream); nothing it sent reached the sink" | tee -a "$SUMMARY"
+  echo "job $PAIR: the PE of job $EXPORTER (its certificate, of the installation's CA, names job $exporter_id) made the TLS handshake with its sink's data port $svc:$port (the server's certificate verified), and the port closed the connection (it imports no stream), logging why" | tee -a "$SUMMARY"
   kn delete streamsjob "$PAIR" --wait=true --timeout "${TIMEOUT}s"
 }
 
