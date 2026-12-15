@@ -36,8 +36,8 @@ using namespace std;
 DEBUG_NAMESPACE_USE
 
 #define CTOR_INIT                                                                                  \
-    _wait_called(false), _epoll_fd(-1), _shutdown_fd(-1), _shutdown_other_fd(-1),                  \
-      _shutdown_requested(false)
+    _wait_called(false), _secure(TCPInstance::instance()->isSecure()), _epoll_fd(-1),              \
+      _shutdown_fd(-1), _shutdown_other_fd(-1), _shutdown_requested(false)
 
 #define PREFETCH_SIZE (32 * 1024)
 
@@ -165,6 +165,7 @@ TCPReceiver::internal_port_data_t* TCPReceiver::createAcceptSocket(uint16_t tcp_
     DataSender::Id id;
     pd->senderId = id;
     pd->epollRegistered = false;
+    pd->otherJobs = p->otherJobs;
 
     try {
         pd->sock->bind(tcp_port, addr);
@@ -237,6 +238,9 @@ TCPReceiver::internal_port_data_t* TCPReceiver::acceptNewConnection(
     bool required = true;
     DataSender::Id senderId;
     doConnectionHandshake(socket, accept_port->ns_label.str(), required, senderId);
+    if (_secure) {
+        checkPeerJob(socket, accept_port, senderId);
+    }
 
     // TODO make internal_port_data_t data port constructor
     internal_port_data_t* new_pd = new internal_port_data_t;
@@ -257,6 +261,7 @@ TCPReceiver::internal_port_data_t* TCPReceiver::acceptNewConnection(
     new_pd->prefetch_size = 0;
     new_pd->epollRegistered = false;
     new_pd->senderId = senderId;
+    new_pd->otherJobs = accept_port->otherJobs;
     return new_pd;
 }
 
@@ -274,9 +279,11 @@ void TCPReceiver::doConnectionHandshake(InetSocket* socket,
            CORE_TRANS_TCP);
 
     try {
-        // Wait for connection handshake
-        TCPCommon::waitOnSocket(
-          socket, 0, ConnectionHandshake::getTimeoutUsec(TCPInstance::instance()->isSecure()));
+        // Wait for connection handshake, unless the TLS handshake read it already
+        if (!socket->hasPendingData()) {
+            TCPCommon::waitOnSocket(
+              socket, 0, ConnectionHandshake::getTimeoutUsec(TCPInstance::instance()->isSecure()));
+        }
 
         // Read the connection Handshake
         size_t size;
@@ -315,6 +322,36 @@ void TCPReceiver::doConnectionHandshake(InetSocket* socket,
         delete socket;
         THROW_NESTED(HandshakeError, "Bad Connection Handshake", ex);
     }
+}
+
+void TCPReceiver::checkPeerJob(InetSocket* socket,
+                               const internal_port_data_t* accept_port,
+                               const DataSender::Id& senderId)
+{
+    uint64_t peerJob = 0;
+    std::string why;
+    if (!socket->getPeerJob(peerJob)) {
+        why = "it has no verified certificate";
+    } else if (!accept_port->ns_label.empty()) {
+        // A connection of the transport's own tests has no label: any job of the installation.
+        uint64_t ownJob = accept_port->ns_label.getJobId();
+        if (senderId.jobId != peerJob) {
+            why = "it says it is a PE of job " + toString(senderId.jobId) +
+                  ", its certificate is of job " + toString(peerJob);
+        } else if (peerJob != ownJob && !accept_port->otherJobs) {
+            why = "its certificate is of job " + toString(peerJob) +
+                  ", and this input port of job " + toString(ownJob) + " imports no stream";
+        }
+    }
+    if (why.empty()) {
+        return;
+    }
+    SPCDBG(L_ERROR,
+           "Refusing a TLS connection on input port " << QT(accept_port->ns_label) << ": " << why,
+           CORE_TRANS_TCP);
+    socket->close();
+    delete socket;
+    THROW(HandshakeError, "TLS peer refused: " << why);
 }
 
 void TCPReceiver::closeDataPort(internal_port_data_t* pd)
@@ -754,6 +791,16 @@ uint32_t TCPReceiver::prefetchOrRead(internal_port_data_t* pd,
 
 void TCPReceiver::run()
 {
+    if (_secure) {
+        runLoop<true>();
+    } else {
+        runLoop<false>();
+    }
+}
+
+template<bool Secure>
+void TCPReceiver::runLoop()
+{
     unsigned char small_buffer[TCP_SMALL_BUFFER];
 
     while (!_shutdown_requested) {
@@ -766,21 +813,34 @@ void TCPReceiver::run()
         PortList::iterator it = _port_data.begin();
         while (it != _port_data.end() && !_shutdown_requested) {
             internal_port_data_t* pd = *it;
-            while (pd->prefetch_size > 0 && !_shutdown_requested) {
-                unsigned char* data_ptr = NULL;
-                uint32_t size = prefetchOrRead(pd, &data_ptr, small_buffer);
-                if (size == 0) {
-                    // We either: (a) received a zero-length message, or
-                    // (b) got EOF in read(), the socket has already been removed from
-                    // the epoll list, skipping it now
-                    continue;
-                }
+            for (;;) {
+                while (pd->prefetch_size > 0 && !_shutdown_requested) {
+                    unsigned char* data_ptr = NULL;
+                    uint32_t size = prefetchOrRead(pd, &data_ptr, small_buffer);
+                    if (size == 0) {
+                        // We either: (a) received a zero-length message, or
+                        // (b) got EOF in read(), the socket has already been removed from
+                        // the epoll list, skipping it now
+                        continue;
+                    }
 
-                pd->callback->onMessage(data_ptr, size, pd->user_data);
+                    pd->callback->onMessage(data_ptr, size, pd->user_data);
 
-                if (data_ptr != small_buffer) {
-                    delete[] data_ptr;
+                    if (data_ptr != small_buffer) {
+                        delete[] data_ptr;
+                    }
                 }
+                if constexpr (Secure) {
+                    // Records the TLS socket read ahead and decrypted: epoll cannot see them.
+                    if (!_shutdown_requested && !pd->accept && pd->epollRegistered &&
+                        pd->sock->hasPendingData()) {
+                        pd->prefetch_size = readOrDie(pd, pd->prefetch_buffer,
+                                                      sizeof(socket_header_t), PREFETCH_SIZE);
+                        pd->prefetch_offset = 0;
+                        continue;
+                    }
+                }
+                break;
             }
 
             it++;

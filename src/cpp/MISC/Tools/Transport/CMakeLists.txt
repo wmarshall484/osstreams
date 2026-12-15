@@ -30,3 +30,6 @@ foreach(SOURCE ${SOURCES})
   add_executable(${LABEL} ${SOURCE})
   target_link_libraries(${LABEL} -Wl,-z,defs streams-runtime)
 endforeach()
+
+# transbench makes the certificates of its TLS runs with OpenSSL.
+target_link_libraries(transbench ${OPENSSL_LIBRARIES})

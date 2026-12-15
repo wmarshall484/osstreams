@@ -42,25 +42,8 @@ bool TransportUtils::configureBlockingWrites()
 
 std::string TransportUtils::getTransportSecurityDirectory()
 {
-    return std::string("/etc/config/job/");
-}
-
-std::string TransportUtils::getTransportCertificatePath()
-{
-    if (TCPInstance::instance()->hasSecurityDirectory()) {
-        return TCPInstance::instance()->getSecurityDirectory() + "transport.cert";
-    } else {
-        return getTransportSecurityDirectory() + "transport.cert";
-    }
-}
-
-std::string TransportUtils::getTransportKeyPath()
-{
-    if (TCPInstance::instance()->hasSecurityDirectory()) {
-        return TCPInstance::instance()->getSecurityDirectory() + "transport.key";
-    } else {
-        return getTransportSecurityDirectory() + "transport.key";
-    }
+    // The job's data-plane TLS secret, as the controller mounts it into the PE container.
+    return get_environment_variable("STREAMS_DATA_TLS_DIR", "/etc/streams/data-tls/");
 }
 
 IMPL_EXCEPTION(Distillery, Transport, Distillery);
