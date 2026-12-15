@@ -154,10 +154,6 @@ run_jobs() {
   [ -z "$(kn get streamspes -o name)" ] || fail "processing elements left after the jobs were deleted"
 }
 
-# The refusals that check_job_scope asks for: a job's token on the other
-# job's paths. No PE of these jobs makes such a request.
-export REFUSALS_EXPECTED="the token of job ($EXPORTER, on a path of job $IMPORTER|$IMPORTER, on a path of job $EXPORTER)"
-
 pe_pod_of() {
   kn get pods -l "$(job_selector "$1")" --field-selector=status.phase=Running \
     -o jsonpath='{.items[0].metadata.name}'
@@ -188,11 +184,21 @@ req width PUT /api/state/job/$own/pr/none/width \"\$A\" 2
 " "HOST=streams-api.$NAMESPACE"
 }
 
+# The refusals of the PE paths that job_scope_requests asks for, from job $1
+# about job $2: exactly what the controller logs for them.
+expected_refusals() {
+  local own=$1 other=$2 pe
+  pe=$(pe_id_of "$other")
+  printf 'Refused (GET /api/state/job/%s/pe/%s/connectivity|GET /api/subscriptions/job/%s/pe/%s|PUT /api/subscriptions/job/%s/pe/%s/import/0/filter): the token of job %s, on a path of job %s' \
+    "$other" "$pe" "$other" "$pe" "$other" "$pe" "$own" "$other"
+}
+
 check_job_scope() {
-  local out line imports_before imports_after pair own other
+  local out line imports_before imports_after pair own other expected logs n
   log "Each job's token reaches its own job only: requests from the PEs with their job's token"
   job_tokens_on || fail "job tokens are off"
   imports_before=$(kn get streamsimports -o jsonpath='{range .items[*]}{.metadata.name} {.spec.streams}{"\n"}{end}')
+  expected="($(expected_refusals "$EXPORTER" "$IMPORTER"))|($(expected_refusals "$IMPORTER" "$EXPORTER"))"
   for pair in "$EXPORTER $IMPORTER" "$IMPORTER $EXPORTER"; do
     read -r own other <<< "$pair"
     out=$(job_scope_requests "$own" "$other")
@@ -210,6 +216,14 @@ check_job_scope() {
   [ "$imports_before" = "$imports_after" ] || fail "a refused request changed an import:
 $imports_before
 $imports_after"
+  # The controller logged these refusals, and they are its only refusals of
+  # PE paths: from here on, check_no_pe_refused leaves exactly these out (the
+  # check before this one had no exception).
+  logs=$(kn logs "deployment/$RELEASE" -c controller --tail=-1 2>&1) || fail "cannot read the controller log"
+  n=$(grep -cE "$expected" <<< "$logs" || true)
+  [ "$n" -eq 6 ] || fail "the controller logged $n refusals of the requests across jobs, not 6"
+  REFUSALS_EXPECTED=$expected
+  check_no_pe_refused
   # The PEs still connect, and the importer still prints the exporter's tuples.
   local n
   n=$(kn logs -l "$(job_selector "$IMPORTER")" -c pe --tail=-1 | grep -cE "$SINK_PATTERN" || true)

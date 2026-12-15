@@ -24,7 +24,8 @@
 #     controller before job tokens gave it), and the upgrade turns them on
 #     with no other step. The new controller gives the running job a token
 #     of its own (a secret the job owns) and launches every PE again with it
-#     (an ApiTokenRelaunch event each, one launch more, no failure counted);
+#     (stamp job:<secret UID>/<resource version>, an ApiTokenRelaunch event
+#     each, one launch more, no failure counted);
 #     the job is the same (UID, Submitted/0), every PE reports full
 #     connectivity with its new token, and every channel delivers tuples.
 #  4. The controller pod is deleted during a width change from 2 to 3 (asked
@@ -364,7 +365,7 @@ upgrade_to_job_tokens() {
   job_tokens_on || fail "job tokens are off after the upgrade"
   wait_for "the token secret of job $JOB" "$TIMEOUT" job_has_token_secret
   secret=$(job_token_secret "$JOB")
-  stamp="job:$(kn get secret "$secret" -o jsonpath='{.metadata.uid}')"
+  stamp="job:$(kn get secret "$secret" -o jsonpath='{.metadata.uid}/{.metadata.resourceVersion}')"
   [ "$(kn get secret "$secret" -o jsonpath='{.metadata.ownerReferences[0].uid}')" = "$uid" ] \
     || fail "the token secret $secret is not owned by job $JOB"
   wait_for "every PE pod of job $JOB to have its job's token" "$TIMEOUT" pods_stamped "$stamp" $((2 + OTHER_PES))
