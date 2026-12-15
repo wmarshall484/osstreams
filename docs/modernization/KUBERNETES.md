@@ -594,6 +594,13 @@ so that a rotation never leaves a client without the CA of the certificate
 it is served. The controller trusts the same bundle (Jedis), and the
 end-to-end tests too.
 
+Whoever can edit config maps in the namespace can add a CA to the bundle:
+the controller writes the bundle again from its files every 10 s, but a new
+controller takes the CAs it finds there as retired ones (trusted for 24
+hours). That is no more than such a user can do otherwise (create pods with
+the controller's service account, or edit its deployment): give config map
+rights in the namespace only to whom you would give the instance.
+
 **Who mounts what:**
 
 | Pod | Mounts | Variables |
