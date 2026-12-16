@@ -449,9 +449,10 @@ telemetry:
   # without commas.
   resourceAttributes: {}
   # Other variables of the controller and the operators, as in a container's
-  # env (name and value or valueFrom), e.g. OTEL_BSP_SCHEDULE_DELAY: only
-  # OTEL_* and STREAMS_TELEMETRY* names reach the operators. They come last,
-  # and so win over those above.
+  # env (name and value or valueFrom), e.g. OTEL_BSP_SCHEDULE_DELAY or
+  # OTEL_EXPORTER_OTLP_TIMEOUT: only OTEL_* and STREAMS_TELEMETRY* names
+  # reach the operators. Not a variable that the values above set (a
+  # container may not have one twice: the chart refuses it).
   extraEnv: []
 
 metrics:

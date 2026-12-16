@@ -588,7 +588,8 @@ for bad in "" "--set telemetry.otlp.endpoint=grpc://c:4317" \
     "--set telemetry.otlp.ca.configMap=a --set telemetry.otlp.ca.secret=b" \
     "--set telemetry.resourceAttributes.team=a\\,b" \
     "--set telemetry.extraEnv[0].name=OTEL_EXPORTER_OTLP_TRACES_HEADERS --set telemetry.extraEnv[0].value=api-key=x" \
-    "--set controller.extraEnv[0].name=OTEL_EXPORTER_OTLP_HEADERS --set controller.extraEnv[0].value=api-key=x"; do
+    "--set controller.extraEnv[0].name=OTEL_EXPORTER_OTLP_HEADERS --set controller.extraEnv[0].value=api-key=x" \
+    "--set telemetry.extraEnv[0].name=OTEL_TRACES_SAMPLER --set telemetry.extraEnv[0].value=always_off"; do
   args=(--set telemetry.enabled=true)
   case $bad in
     *endpoint=*) ;;

@@ -244,9 +244,15 @@ spec has them: the headers stay a reference to their secret), and the resource o
 {{- if and $t.otlp.ca.configMap $t.otlp.ca.secret -}}
 {{- fail "telemetry.otlp.ca: set configMap or secret, not both" -}}
 {{- end -}}
+{{- $chartVars := list "STREAMS_TELEMETRY" "STREAMS_TELEMETRY_K8S_SPANS" "STREAMS_TELEMETRY_RESOURCE_ATTRIBUTES" "OTEL_EXPORTER_OTLP_ENDPOINT" "OTEL_EXPORTER_OTLP_PROTOCOL" "OTEL_EXPORTER_OTLP_COMPRESSION" "OTEL_EXPORTER_OTLP_HEADERS" "OTEL_EXPORTER_OTLP_CERTIFICATE" "OTEL_EXPORTER_OTLP_CLIENT_CERTIFICATE" "OTEL_EXPORTER_OTLP_CLIENT_KEY" "OTEL_TRACES_EXPORTER" "OTEL_TRACES_SAMPLER" "OTEL_TRACES_SAMPLER_ARG" "OTEL_METRICS_EXPORTER" "OTEL_METRIC_EXPORT_INTERVAL" "OTEL_LOGS_EXPORTER" "OTEL_SERVICE_NAME" "OTEL_RESOURCE_ATTRIBUTES" "MY_POD_UID" "MY_NODE_NAME" -}}
 {{- range concat $t.extraEnv .Values.controller.extraEnv -}}
 {{- if and (regexMatch "^OTEL_EXPORTER_OTLP_([A-Z]+_)?HEADERS$" .name) (hasKey . "value") -}}
 {{- fail (printf "%s may hold credentials: give it from a secret (telemetry.otlp.headers, or valueFrom.secretKeyRef), never as a value" .name) -}}
+{{- end -}}
+{{- end -}}
+{{- range $t.extraEnv -}}
+{{- if has .name $chartVars -}}
+{{- fail (printf "telemetry.extraEnv: the chart sets %s (a variable may not be given twice): use the telemetry values" .name) -}}
 {{- end -}}
 {{- end -}}
 - name: STREAMS_TELEMETRY
