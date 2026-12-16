@@ -254,16 +254,18 @@ jobs:
           make runtime 2>&1 | tee "$LOG_DIR/runtime.log"
           make python-toolkit 2>&1 | tee "$LOG_DIR/python-toolkit.log"
 
-      # Ubuntu mirrors briefly serve inconsistent indexes while they sync
-      # ("File has unexpected size ... Mirror sync in progress?"; run
-      # 49574726762 failed so). Then only, build the image again once, a minute
-      # later; any other failure fails the step at once.
+      # Ubuntu's archives briefly serve indexes that do not match their files
+      # while they sync or publish: apt fails to fetch an index ("File has
+      # unexpected size ... Mirror sync in progress?", run 49574726762) or a
+      # package the index lists ("404 Not Found", run 49851084320). Then only,
+      # build the image again once, a minute later; any other failure fails
+      # the step at once.
       - name: Build runtime image
         timeout-minutes: 30
         run: |
           if ! make runtime-image-build 2>&1 | tee "$LOG_DIR/runtime-image.log"; then
-            grep -q 'Mirror sync in progress' "$LOG_DIR/runtime-image.log" || exit 1
-            echo "::warning::An Ubuntu mirror was syncing; building the runtime image again"
+            grep -qE 'E: Failed to fetch http://[^ /]*ubuntu\.com/' "$LOG_DIR/runtime-image.log" || exit 1
+            echo "::warning::apt could not fetch from an Ubuntu archive; building the runtime image again"
             sleep 60
             make runtime-image-build 2>&1 | tee "$LOG_DIR/runtime-image-retry.log"
           fi
