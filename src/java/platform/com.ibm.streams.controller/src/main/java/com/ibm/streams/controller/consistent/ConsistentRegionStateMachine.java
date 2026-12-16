@@ -540,9 +540,9 @@ public class ConsistentRegionStateMachine implements Runnable {
   }
 
   /*
-   * The region is healthy for the first time, and started clean: the drain that it held goes on as
-   * if it had started now, with the completions the PEs reported meanwhile, and the drain timeout
-   * from now.
+   * The region is healthy for the first time, and started clean: the drain that it held goes on,
+   * with the completions the PEs reported meanwhile, and the drain timeout from now. Its drain time
+   * (avgDrainTime) counts from when the trigger operator asked for it: the trigger waited that long.
    */
   private void resumeHeldDrain() {
     logger.info(

@@ -62,6 +62,7 @@ import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
 import java.util.concurrent.CopyOnWriteArrayList;
+import java.util.concurrent.ExecutionException;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.atomic.AtomicInteger;
@@ -148,15 +149,27 @@ public class ConsistentRegionStateMachineTest {
     }
 
     /*
-     * What a restarted operator writes first: every region STARTED, not healthy.
+     * What a restarted operator writes first: every region STARTED, not healthy. A patch that
+     * changes nothing keeps the resource version, and the watch brings nothing.
      */
+    final AtomicInteger unchangedRestarts = new AtomicInteger();
+    final AtomicInteger restartFailures = new AtomicInteger();
+
     @Override
-    public void updateConsistentRegion(
+    public ConsistentRegion updateConsistentRegion(
         ConsistentRegion cr, EConsistentRegionState state, boolean healthy) {
+      if (restartFailures.getAndUpdate(n -> Math.max(0, n - 1)) > 0) {
+        failedWrites.incrementAndGet();
+        throw new KubernetesClientException("injected failure");
+      }
       var prior = crStore.get(CR_NAME);
       var spec = new ConsistentRegionSpec(prior.getSpec());
       spec.setState(state);
       spec.setRegionHealthy(healthy);
+      if (mapper.valueToTree(spec).equals(mapper.valueToTree(prior.getSpec()))) {
+        unchangedRestarts.incrementAndGet();
+        return prior;
+      }
       var version = Integer.parseInt(prior.getMetadata().getResourceVersion()) + 1;
       var cur = region(spec, version);
       crStore.put(cur);
@@ -164,6 +177,7 @@ public class ConsistentRegionStateMachineTest {
           () ->
               controller.onModification(
                   new Event<>(this, AbstractEvent.Type.MODIFICATION, prior, cur)));
+      return cur;
     }
   }
 
@@ -286,6 +300,7 @@ public class ConsistentRegionStateMachineTest {
 
   /*
    * Start the operator (restarted: a restart of its pod) with the region as its resource has it.
+   * The addition comes from the watch's thread, as the modifications: one after the other.
    */
   private void startWith(ConsistentRegionSpec spec, boolean restarted) {
     var cr = region(spec, 1);
@@ -293,7 +308,14 @@ public class ConsistentRegionStateMachineTest {
     controller =
         new ConsistentRegionController(
             restarted, client, api, crStore, peStore, podStore, board, null, NS, JOB, JOB_UID, 1);
-    controller.onAddition(new Event<>(this, AbstractEvent.Type.ADDITION, null, cr));
+    try {
+      api.watch
+          .submit(
+              () -> controller.onAddition(new Event<>(this, AbstractEvent.Type.ADDITION, null, cr)))
+          .get();
+    } catch (InterruptedException | ExecutionException e) {
+      throw new AssertionError(e);
+    }
   }
 
   private void health(ENotificationType type) {
@@ -584,6 +606,81 @@ public class ConsistentRegionStateMachineTest {
         "triggerReset seqId=4;resetAttempt=0", awaitFirst(PE1, "resumeSubmission", "triggerReset"));
     assertEquals(4, region().getLastCompletedSeqID());
     assertFalse(region().isDrainHeld());
+  }
+
+  /*
+   * The operator restarts before it saw the region healthy: the region is STARTED and not healthy
+   * already, so the restart's write changes nothing, keeps the resource version, and no
+   * modification comes back. The state machine must start all the same, and reset the region once
+   * it is healthy (the operator restarted): before, it waited for that modification for good, and
+   * the region stayed STARTED.
+   */
+  @Test
+  public void operatorRestartedBeforeTheRegionWasHealthy() {
+    pe(PE1, 1, Connectivity.Full, "Running");
+    pe(PE2, 1, Connectivity.Full, "Running");
+    startWith(spec("operator driven", 1000, 1000, 5), true);
+    assertEquals(1, api.unchangedRestarts.get());
+    health(ENotificationType.PodPhase);
+    assertEquals(
+        "triggerReset seqId=0;resetAttempt=0", awaitFirst(PE1, "resumeSubmission", "triggerReset"));
+    progress(EProgressType.ResetDone, PE1, 0, 0);
+    progress(EProgressType.ResetDone, PE2, 0, 0);
+    awaitNotification("resumeSubmission", "seqId=2;retId=0;pendCkpt=0");
+    assertEquals(EConsistentRegionState.PROCESSING, region().getState());
+  }
+
+  /*
+   * The same with a drain held when the operator restarted: the region resets once healthy, the
+   * held drain with it, and the region goes on (the trigger operator is not left in
+   * makeConsistent).
+   */
+  @Test
+  public void operatorRestartedWhileADrainWasHeld() {
+    var spec = spec("operator driven", 1000, 1000, 5);
+    spec.setDrainHeld(true);
+    spec.getPeToCompletion().put(PE1, EPeStatus.CheckpointDone);
+    pe(PE1, 1, Connectivity.Full, null);
+    pe(PE2, 1, Connectivity.Full, null);
+    startWith(spec, true);
+    assertEquals(1, api.unchangedRestarts.get());
+    progress(EProgressType.CheckpointDone, PE2, 1, 0);
+    pe(PE1, 1, Connectivity.Full, "Running");
+    pe(PE2, 1, Connectivity.Full, "Running");
+    health(ENotificationType.PodPhase);
+    assertEquals(
+        "triggerReset seqId=0;resetAttempt=0", awaitFirst(PE1, "resumeSubmission", "triggerReset"));
+    assertFalse(region().isDrainHeld());
+    progress(EProgressType.ResetDone, PE1, 0, 0);
+    progress(EProgressType.ResetDone, PE2, 0, 0);
+    awaitNotification("resumeSubmission", "seqId=2;retId=0;pendCkpt=0");
+    progress(EProgressType.Drain, null, 2, 0);
+    awaitState(EConsistentRegionState.DRAINING);
+    progress(EProgressType.CheckpointDone, PE1, 2, 0);
+    progress(EProgressType.CheckpointDone, PE2, 2, 0);
+    awaitNotification("resumeSubmission", "seqId=3;retId=0;pendCkpt=0");
+    assertEquals(2, region().getLastCompletedSeqID());
+  }
+
+  /*
+   * A restart's write that fails is tried again (the state machine waits for it), and the region
+   * resets once healthy.
+   */
+  @Test
+  public void restartWriteThatFailsIsTriedAgain() {
+    var spec = spec("operator driven", 1000, 1000, 5);
+    spec.setState(EConsistentRegionState.PROCESSING);
+    spec.setRegionHealthy(true);
+    spec.setHealthyFirstTime(true);
+    pe(PE1, 1, Connectivity.Full, "Running");
+    pe(PE2, 1, Connectivity.Full, "Running");
+    api.restartFailures.set(1);
+    startWith(spec, true);
+    assertEquals(1, api.failedWrites.get());
+    awaitState(EConsistentRegionState.STARTED);
+    health(ENotificationType.PodPhase);
+    assertEquals(
+        "triggerReset seqId=0;resetAttempt=0", awaitFirst(PE1, "resumeSubmission", "triggerReset"));
   }
 
   /*

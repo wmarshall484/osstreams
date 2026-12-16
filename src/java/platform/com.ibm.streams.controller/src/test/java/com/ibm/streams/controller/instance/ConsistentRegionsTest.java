@@ -19,13 +19,20 @@ package com.ibm.streams.controller.instance;
 import static com.ibm.streams.controller.crds.ICustomResourceCommons.STREAMS_JOB_LABEL_KEY;
 import static com.ibm.streams.controller.crds.ICustomResourceCommons.STREAMS_PE_LABEL_KEY;
 import static org.junit.Assert.assertEquals;
+import static org.junit.Assert.assertFalse;
+import static org.junit.Assert.assertNotEquals;
 import static org.junit.Assert.assertNotNull;
 import static org.junit.Assert.assertNull;
 import static org.junit.Assert.assertTrue;
 
+import com.ibm.streams.controller.crds.crs.ConsistentRegion;
+import com.ibm.streams.controller.crds.crs.ConsistentRegionFactory;
+import com.ibm.streams.controller.crds.crs.ConsistentRegionList;
+import com.ibm.streams.controller.crds.crs.EConsistentRegionState;
 import com.ibm.streams.controller.crds.jobs.Job;
 import com.ibm.streams.controller.instance.utils.JobUtils;
 import com.ibm.streams.mock.MockEnvironment;
+import com.ibm.streams.mock.MockResourceBase;
 import com.ibm.streams.mock.instance.MockResource;
 import com.ibm.streams.utils.Probe;
 import io.fabric8.kubernetes.api.model.EnvVar;
@@ -92,6 +99,47 @@ public class ConsistentRegionsTest {
           Optional.of("{ \"Dir\" : \"/checkpoint\" }"),
           env(pod, "STREAMS_CHECKPOINT_REPOSITORY_CONFIGURATION"));
     }
+  }
+
+  /*
+   * What a restarted consistent region operator writes to each region: STARTED and not healthy,
+   * and nothing else, from a copy of the region that may be stale (it was listed before another
+   * write): no conflict, and the other fields are not written back. Written again, it changes
+   * nothing.
+   */
+  @Test
+  public void restartOfARegionWritesItsStateOnly() {
+    mock.getJobClient().resource(consistentJob("restart")).createOr(NonDeletingOperation::update);
+    mock.assertJobSubmitted("restart", 600);
+    var regions = mock.getClient().resources(ConsistentRegion.class, ConsistentRegionList.class);
+    Probe.watchUntil(
+        "Consistent regions",
+        60,
+        () -> !regions.inNamespace(MockResourceBase.KUBE_NAMESPACE).list().getItems().isEmpty(),
+        true);
+    var stale = regions.inNamespace(MockResourceBase.KUBE_NAMESPACE).list().getItems().get(0);
+    var name = stale.getMetadata().getName();
+    var running =
+        regions
+            .inNamespace(MockResourceBase.KUBE_NAMESPACE)
+            .withName(name)
+            .edit(
+                cr -> {
+                  cr.getSpec().setState(EConsistentRegionState.PROCESSING);
+                  cr.getSpec().setRegionHealthy(true);
+                  cr.getSpec().setLastCompletedSeqID(7);
+                  return cr;
+                });
+    var factory = ConsistentRegionFactory.forOperator(mock.getClient());
+    var written = factory.updateConsistentRegion(stale, EConsistentRegionState.STARTED, false);
+    assertEquals(EConsistentRegionState.STARTED, written.getSpec().getState());
+    assertFalse(written.getSpec().isRegionHealthy());
+    assertEquals(7, written.getSpec().getLastCompletedSeqID());
+    assertNotEquals(
+        running.getMetadata().getResourceVersion(), written.getMetadata().getResourceVersion());
+    var again = factory.updateConsistentRegion(running, EConsistentRegionState.STARTED, false);
+    assertEquals(EConsistentRegionState.STARTED, again.getSpec().getState());
+    assertEquals(7, again.getSpec().getLastCompletedSeqID());
   }
 
   /*
