@@ -135,11 +135,14 @@ import org.slf4j.LoggerFactory;
  * publishes it in the config map {@link CommonEnvironment#getDataTlsCrlConfigMap}, which every PE
  * container mounts ({@link #CRL_DIRECTORY}): the runtime refuses a peer whose certificate it lists,
  * makes no connection without a valid CRL, and closes the connections whose peer a new CRL lists.
- * It lists a deleted job's certificate at once, and a certificate the controller replaced once the
- * switch delay has passed, until they expire (DataPlaneRevocations, kept in the CA's secret: a job
- * deleted while no controller ran is revoked by the next). A previous CA's key is not kept: at a
- * rotation, the CA replaced signs its last CRL (valid while it stays trusted), published with the
- * new CA's; a previous CA without one is no longer trusted.
+ * It lists a deleted job's certificates at once (also a job being deleted, whose secret goes
+ * first), and every certificate a job held that the controller replaced (a renewal, a repair, a
+ * secret deleted) once the switch delay has passed, until they expire (DataPlaneRevocations, kept
+ * in the CA's secret: a job deleted while no controller ran is revoked by the next). A CRL is
+ * published only once the CA's secret has what it lists and its number (a controller that starts
+ * never goes back on it; it also takes what the CRLs published list). A previous CA's key is not
+ * kept: at a rotation, the CA replaced signs its last CRL (valid while it stays trusted), published
+ * with the new CA's; a previous CA without one is no longer trusted.
  *
  * <p><b>Rotations.</b> A new CA (its secret deleted, a new value of the chart's caRotation, the CA
  * expiring) is vouched for by the CA it replaces (DataPlaneCertificates.vouch, kept in the CA's
@@ -206,10 +209,11 @@ public class DataPlaneTls {
 
   /**
    * In the CA's secret: the certificates of the current CA that the jobs hold, and those revoked
-   * that have not expired (DataPlaneRevocations); the last CRL of each previous CA, whose key is
-   * not kept; the statement by which the previous CA vouched for this one (a rotation).
+   * that have not expired (DataPlaneRevocations, gzipped JSON); the last CRL of each previous CA,
+   * whose key is not kept; the statement by which the previous CA vouched for this one (a
+   * rotation).
    */
-  public static final String LEDGER_KEY = "ledger.json";
+  public static final String LEDGER_KEY = "ledger.json.gz";
 
   public static final String PREVIOUS_CRL_KEY = "previous.crl";
   public static final String ROTATION_KEY = "rotation.json";
@@ -264,6 +268,8 @@ public class DataPlaneTls {
   private static final Duration MAINTAIN_PERIOD = Duration.ofSeconds(30);
   /* A certificate of the previous CA stays during the switch delay while it is valid this long. */
   private static final Duration MIN_REMAINING = Duration.ofMinutes(1);
+  /* The most a secret or a config map holds (etcd); warned of from half of it on. */
+  static final int OBJECT_LIMIT = 1024 * 1024;
 
   /** What the controller knows of a job's secret. */
   public static final class Entry {
@@ -462,6 +468,17 @@ public class DataPlaneTls {
   private final DataPlaneRevocations revocations = new DataPlaneRevocations();
   private volatile X509CRL crl;
   private volatile List<BigInteger> crlSerials = List.of();
+  /*
+   * The latest CRL whose revocations and number the CA's secret has (the ledger): the one
+   * published. A CRL signed since is published once the ledger has it, never before (a controller
+   * that starts must not go back on what the PEs read).
+   */
+  private volatile X509CRL durableCrl;
+  /* Why the ledger could not be kept, as reported (a Warning, once per reason). */
+  private volatile String ledgerFailure;
+  /* The share of the size limit of the CA's secret and the CRLs' config map reported (quarters). */
+  private volatile int reportedSize;
+  private volatile String reportedSizeOf;
   private volatile String publishedCrls;
   /* Job names whose secret's check is queued (the watch): one at a time per job. */
   private final Set<String> checksQueued = ConcurrentHashMap.newKeySet();
@@ -469,7 +486,7 @@ public class DataPlaneTls {
   private volatile Watch caWatch;
   /* The CA's secret held in deletion (by a finalizer) that the controller reported: its UID. */
   private volatile String reportedHeld;
-  /* Whether the CA's secret is held in its deletion: not written meanwhile. */
+  /* Whether the CA's secret is held in its deletion: only its ledger is written meanwhile. */
   private volatile boolean caTerminating;
   private final AtomicBoolean revocationsQueued = new AtomicBoolean();
 
@@ -967,7 +984,7 @@ public class DataPlaneTls {
     entry.secretUid = updated.getMetadata().getUid();
     parse(entry, updated);
     entry.verified = true;
-    superseded(current, entry, before, now);
+    superseded(current, entry, serialOf(entry), before, now);
     hold(current, entry);
     if (foreign.isPresent()) {
       var message =
@@ -1013,27 +1030,61 @@ public class DataPlaneTls {
   }
 
   /*
-   * A certificate of the job that the controller replaced in its secret: revoked once the switch
-   * delay has passed (the PEs present it until the kubelet gives them the new one), if it is of
-   * the current CA (a previous CA's key is not kept: its certificates stay valid as long as it is
-   * trusted).
+   * The job has a new certificate (of serial `keep`; none yet: null): the one its secret had
+   * before, and every other one the job holds (the one the controller issued, if someone
+   * overwrote it since; one of a secret deleted), revoked once the switch delay has passed (the
+   * PEs present them until the kubelet gives them the new one), if they are of the current CA (a
+   * previous CA's key is not kept: its certificates stay valid as long as it is trusted).
    */
-  private void superseded(Ca current, Entry e, X509Certificate before, Instant now) {
-    if (before == null
-        || (e.certificate != null
-            && e.certificate.getSerialNumber().equals(before.getSerialNumber()))
-        || !namesJob(before, e)
-        || !DataPlaneCertificates.issuedBy(before, current.certificate())) {
-      return;
-    }
+  private void superseded(
+      Ca current, Entry e, BigInteger keep, X509Certificate before, Instant now) {
     var since = now.plus(env.getDataTlsSwitchDelay());
-    if (revocations.revoke(before, since, DataPlaneRevocations.SUPERSEDED)) {
+    var serials = new ArrayList<BigInteger>(revocations.supersede(e.jobUid, keep, since));
+    if (before != null
+        && !before.getSerialNumber().equals(keep)
+        && namesJob(before, e)
+        && DataPlaneCertificates.issuedBy(before, current.certificate())
+        && revocations.revoke(before, since, DataPlaneRevocations.SUPERSEDED, e.jobUid)) {
+      serials.add(before.getSerialNumber());
+    }
+    if (!serials.isEmpty()) {
       LOGGER.info(
-          "Job {}: its replaced data-plane TLS certificate (serial {}) is revoked from {}",
+          "Job {}: its replaced data-plane TLS certificate(s) (serial {}) revoked from {}",
           e.jobName,
-          before.getSerialNumber().toString(16),
+          serials.stream().map(b -> b.toString(16)).collect(Collectors.joining(", ")),
           since);
       queueRevocations();
+    }
+  }
+
+  private static BigInteger serialOf(Entry e) {
+    return e.certificate == null ? null : e.certificate.getSerialNumber();
+  }
+
+  /*
+   * The certificates of a job that is gone or being deleted: those it holds, the one of its entry,
+   * and those whose revocation is still to come, revoked now. Under caLock: a rotation signs the
+   * last CRL of its CA with what is revoked then, and starts anew (the revocations of that CA are
+   * lost after that).
+   *
+   * @return the serials revoked
+   */
+  private List<BigInteger> revokeJobNow(String uid, Entry e, Instant now) {
+    synchronized (caLock) {
+      var current = ca;
+      var serials =
+          new ArrayList<BigInteger>(
+              revocations.revokeJob(uid, now, DataPlaneRevocations.CESSATION_OF_OPERATION));
+      var cert = e == null || !e.getJobUid().equals(uid) ? null : e.certificate;
+      if (cert != null
+          && current != null
+          && !serials.contains(cert.getSerialNumber())
+          && namesJob(cert, e)
+          && DataPlaneCertificates.issuedBy(cert, current.certificate())
+          && revocations.revoke(cert, now, DataPlaneRevocations.CESSATION_OF_OPERATION, uid)) {
+        serials.add(cert.getSerialNumber());
+      }
+      return serials;
     }
   }
 
@@ -1173,6 +1224,8 @@ public class DataPlaneTls {
     parse(entry, created);
     entry.verified = true;
     entries.put(jobName, entry);
+    /* What the job held before (a secret deleted, or lost while no controller ran): replaced. */
+    superseded(current, entry, serialOf(entry), null, now());
     hold(current, entry);
     LOGGER.info(
         "Job {}: issued its data-plane TLS certificate ({}, valid until {}), in the secret {}",
@@ -1457,7 +1510,7 @@ public class DataPlaneTls {
             "The data-plane CA ({}) is valid until {}, and every job's secret trusts it",
             parsed.certificate().getSubjectX500Principal().getName(),
             parsed.certificate().getNotAfter().toInstant());
-        loadLedger(secret);
+        loadLedger(secret, parsed.certificate(), candidates);
         return kept(name, parsed, secret, commonFingerprints, now);
       }
       var signer = vouchedBy(parsed, jobs);
@@ -1471,7 +1524,7 @@ public class DataPlaneTls {
                 + " controller did not finish): the rotation goes on";
         LOGGER.info(message);
         event(secret, ICustomResourceEvents.DATA_TLS_CA_RESUMED, "Normal", message);
-        loadLedger(secret);
+        loadLedger(secret, parsed.certificate(), candidates);
         return kept(name, parsed, secret, commonFingerprints, now);
       }
       long trusting = jobs.stream().filter(e -> e.trusted.contains(fingerprint)).count();
@@ -1541,6 +1594,11 @@ public class DataPlaneTls {
             || data.containsKey(PREVIOUS_PRIVATE_KEY)
             || (!previous.isEmpty() && !data.containsKey(PREVIOUS_CRL_KEY));
     var ca = parsed.withPrevious(previous);
+    if (secret.getMetadata().getDeletionTimestamp() != null) {
+      /* Held in its deletion: its finalizers are not the controller's to remove (maintainCa). */
+      caTerminating = true;
+      return ca.withResourceVersion(parsed.resourceVersion);
+    }
     if (!stale) {
       return ca.withResourceVersion(parsed.resourceVersion);
     }
@@ -1549,7 +1607,7 @@ public class DataPlaneTls {
           client
               .secrets()
               .inNamespace(ns)
-              .resource(caSecret(name, ca, revocations.toJson(), parsed.resourceVersion))
+              .resource(caSecret(name, ca, revocations.toBytes(), parsed.resourceVersion))
               .update();
       LOGGER.info(
           "The data-plane CA's secret {} keeps {} previous CA(s) of {} (those every job trusts,"
@@ -1564,21 +1622,48 @@ public class DataPlaneTls {
     }
   }
 
-  /* The ledger of the revocations of the CA kept: what its secret has (none: an earlier version). */
-  private void loadLedger(Secret secret) {
+  /*
+   * The ledger of the revocations of the CA kept: what its secret has (none: an earlier version),
+   * and what the CA's CRLs published already list that it has not (an earlier controller could not
+   * keep its ledger, or the secret was restored from an older copy), with their CRL number: a
+   * controller that starts never goes back on what the PEs read.
+   */
+  private void loadLedger(Secret secret, X509Certificate caCert, List<X509CRL> candidates) {
+    var name = secret.getMetadata().getName();
     var data = data(secret, LEDGER_KEY);
     if (data == null) {
       revocations.clear();
-      return;
+    } else {
+      try {
+        if (revocations.load(data)) {
+          LOGGER.warn(
+              "The ledger of revocations of the data-plane CA's secret {} has a CRL number out of"
+                  + " range: the CRLs published give it",
+              name);
+        }
+      } catch (IllegalArgumentException e) {
+        LOGGER.warn(
+            "The data-plane CA's secret {} has no valid ledger of revocations ({}): it starts with"
+                + " what the CRLs published list",
+            name,
+            e.getMessage());
+        revocations.clear();
+      }
     }
-    try {
-      revocations.load(new String(data, StandardCharsets.UTF_8));
-    } catch (IllegalArgumentException e) {
-      LOGGER.warn(
-          "The data-plane CA's secret {} has no valid ledger of revocations ({}): it starts empty",
-          secret.getMetadata().getName(),
-          e.getMessage());
-      revocations.clear();
+    var notAfter = caCert.getNotAfter().toInstant();
+    for (var c : candidates) {
+      if (!DataPlaneCertificates.crlOf(c, caCert)) {
+        continue;
+      }
+      var added = revocations.absorb(c, notAfter);
+      if (added > 0) {
+        LOGGER.warn(
+            "The CRL {} of the data-plane CA published lists {} certificate(s) that the ledger of"
+                + " its secret {} has not: they stay revoked",
+            DataPlaneCertificates.crlNumber(c),
+            added,
+            name);
+      }
     }
   }
 
@@ -1710,7 +1795,7 @@ public class DataPlaneTls {
    * The CA's secret for a CA: its certificate and key, its previous CAs and their last CRLs (not
    * their keys), the statement of the rotation that made it, and the ledger of its revocations.
    */
-  private Secret caSecret(String name, Ca ca, String ledger, String resourceVersion) {
+  private Secret caSecret(String name, Ca ca, byte[] ledger, String resourceVersion) {
     var data = new LinkedHashMap<String, String>();
     data.put(CA_KEY, encode(DataPlaneCertificates.pem(List.of(ca.certificate()))));
     data.put(CA_PRIVATE_KEY, encode(DataPlaneCertificates.pem(ca.issued.getKey())));
@@ -1731,7 +1816,7 @@ public class DataPlaneTls {
       node.put("statement", Base64.getEncoder().encodeToString(ca.rotation.statement));
       data.put(ROTATION_KEY, encode(node.toString()));
     }
-    data.put(LEDGER_KEY, encode(ledger));
+    data.put(LEDGER_KEY, Base64.getEncoder().encodeToString(ledger));
     var meta =
         new ObjectMetaBuilder()
             .withName(name)
@@ -1838,7 +1923,7 @@ public class DataPlaneTls {
         caSecret(
             name,
             created,
-            new DataPlaneRevocations().toJson(),
+            new DataPlaneRevocations().toBytes(),
             replacing == null ? null : replacing.getMetadata().getResourceVersion());
     Secret written;
     try {
@@ -1860,6 +1945,7 @@ public class DataPlaneTls {
     /* The revocations of the CA replaced are in its last CRL: they start anew. */
     revocations.clear();
     crl = null;
+    durableCrl = null;
     crlSerials = List.of();
     LOGGER.info(
         "Made a new data-plane CA ({}), valid until {}, in the secret {}{}",
@@ -1959,6 +2045,12 @@ public class DataPlaneTls {
       } else {
         reportedHeld = null;
       }
+      if (caTerminating
+          && !Objects.equals(ca.resourceVersion, secret.getMetadata().getResourceVersion())
+          && sameCa(secret)) {
+        /* Its deletion (and finalizers) changed it: the ledger is written into it still. */
+        ca = ca.withResourceVersion(secret.getMetadata().getResourceVersion());
+      }
       if (!caTerminating
           && !Objects.equals(ca.resourceVersion, secret.getMetadata().getResourceVersion())) {
         if (!sameCa(secret)) {
@@ -1967,7 +2059,7 @@ public class DataPlaneTls {
         }
         ca = ca.withResourceVersion(secret.getMetadata().getResourceVersion());
         /* The same CA, but other contents (its ledger, the previous CRLs): the controller's back. */
-        var mine = caSecret(name, ca, revocations.toJson(), ca.resourceVersion);
+        var mine = caSecret(name, ca, revocations.toBytes(), ca.resourceVersion);
         if (!sameContents(mine, secret)) {
           LOGGER.warn(
               "The data-plane CA's secret {} was changed by someone else: the controller writes"
@@ -1996,7 +2088,7 @@ public class DataPlaneTls {
               client
                   .secrets()
                   .inNamespace(ns)
-                  .resource(caSecret(name, pruned, revocations.toJson(), ca.resourceVersion))
+                  .resource(caSecret(name, pruned, revocations.toBytes(), ca.resourceVersion))
                   .update();
           ca = pruned.withResourceVersion(updated.getMetadata().getResourceVersion());
         }
@@ -2068,7 +2160,7 @@ public class DataPlaneTls {
     }
     var mine = ca;
     try {
-      var restored = caSecret(name, mine, revocations.toJson(), version);
+      var restored = caSecret(name, mine, revocations.toBytes(), version);
       if (!CA_SECRET_TYPE.equals(secret.getType())) {
         /*
          * The type of a secret cannot change, and the controller may not delete secrets: it
@@ -2142,32 +2234,105 @@ public class DataPlaneTls {
   }
 
   /*
-   * Keep the ledger of the revocations in the CA's secret, if it changed (not while the secret is
-   * held in its deletion: the controller keeps it in memory, and its CRL lists it). The caller
-   * holds caLock.
+   * Keep the ledger of the revocations in the CA's secret, if it changed: the secret as it is
+   * (also while it is held in its deletion: its finalizers stay), its ledger replaced, if no one
+   * else wrote it since the controller did (a round checks it first). The caller holds caLock.
+   *
+   * @return whether the CA's secret has the ledger as it is now
    */
-  private void persistLedger() {
+  private boolean persistLedger() {
     var current = ca;
-    if (current == null || caTerminating || !revocations.takeChanged()) {
-      return;
+    if (current == null) {
+      return false;
+    }
+    if (!revocations.takeChanged()) {
+      return true;
     }
     var name = env.getDataTlsCaSecret();
+    Secret secret = null;
     try {
-      var updated =
-          client
-              .secrets()
-              .inNamespace(ns)
-              .resource(caSecret(name, current, revocations.toJson(), current.resourceVersion))
-              .update();
+      secret = client.secrets().inNamespace(ns).withName(name).get();
+      if (secret == null) {
+        throw new IllegalStateException("the secret is gone");
+      }
+      if (!Objects.equals(secret.getMetadata().getResourceVersion(), current.resourceVersion)) {
+        throw new IllegalStateException(
+            "someone else wrote the secret since the controller did; it checks it first");
+      }
+      var data =
+          new LinkedHashMap<String, String>(secret.getData() == null ? Map.of() : secret.getData());
+      data.put(LEDGER_KEY, Base64.getEncoder().encodeToString(revocations.toBytes()));
+      secret.setData(data);
+      var updated = client.secrets().inNamespace(ns).resource(secret).update();
       ca = current.withResourceVersion(updated.getMetadata().getResourceVersion());
-    } catch (KubernetesClientException e) {
-      /* Written at a later round (a conflict: once the round has checked the secret). */
+      if (ledgerFailure != null) {
+        LOGGER.info("Data-plane TLS: the revocations are kept in the CA's secret {} again", name);
+        ledgerFailure = null;
+      }
+      checkSize(updated, sizeOf(updated), "the data-plane CA's secret " + name);
+      return true;
+    } catch (KubernetesClientException | IllegalStateException e) {
       revocations.markChanged();
-      LOGGER.warn(
-          "Data-plane TLS: cannot keep the revocations in the CA's secret {} ({}): tried again",
-          name,
-          e.getMessage());
+      var why = e.getMessage();
+      if (!why.equals(ledgerFailure)) {
+        ledgerFailure = why;
+        var message =
+            "Cannot keep the data plane's revocations in the CA's secret "
+                + name
+                + " ("
+                + why
+                + "): the CRLs published stay as they were until it can (tried again each"
+                + " round); the PEs make no new connection once the CRL published expires";
+        LOGGER.error(message);
+        if (secret != null) {
+          event(secret, ICustomResourceEvents.DATA_TLS_REVOCATIONS_NOT_KEPT, "Warning", message);
+        }
+      }
+      return false;
     }
+  }
+
+  /* The bytes of a secret's data. */
+  private static long sizeOf(Secret secret) {
+    long size = 0;
+    if (secret.getData() != null) {
+      for (var v : secret.getData().values()) {
+        size += v == null ? 0 : v.length() / 4 * 3;
+      }
+    }
+    return size;
+  }
+
+  /*
+   * The CA's secret or the CRLs' config map past half of what an object can hold: a Warning
+   * (once per quarter more), before the controller can no longer keep the revocations.
+   */
+  private void checkSize(HasMetadata resource, long bytes, String what) {
+    var quarter = (int) Math.min(4, bytes * 4 / OBJECT_LIMIT);
+    synchronized (this) {
+      if (quarter < 2 || quarter <= reportedSize) {
+        if (quarter < 2 && what.equals(reportedSizeOf)) {
+          reportedSize = 0;
+        }
+        return;
+      }
+      reportedSize = quarter;
+      reportedSizeOf = what;
+    }
+    var message =
+        "The data plane's revocations make "
+            + what
+            + " "
+            + bytes / 1024
+            + " KiB of the "
+            + OBJECT_LIMIT / 1024
+            + " KiB an object can hold ("
+            + revocations.revokedCount()
+            + " certificates revoked, until they expire): at the limit the controller can no"
+            + " longer keep them, and publishes no newer CRL. Fewer jobs deleted or certificates"
+            + " replaced within a certificate's validity (certDuration) keep it smaller";
+    LOGGER.warn(message);
+    event(resource, ICustomResourceEvents.DATA_TLS_REVOCATIONS_LARGE, "Warning", message);
   }
 
   /*
@@ -2183,7 +2348,7 @@ public class DataPlaneTls {
       pending.values().forEach(p -> known.add(p.uid));
       ready.values().forEach(p -> known.add(p.uid));
     }
-    var candidates = new java.util.HashSet<>(revocations.jobUids());
+    var candidates = new java.util.HashSet<>(revocations.jobUids(now));
     candidates.removeAll(known);
     if (candidates.isEmpty()) {
       return;
@@ -2211,9 +2376,8 @@ public class DataPlaneTls {
    * Publish the CRLs in their config map, which the PE pods mount: the current CA's, and the last
    * one of each previous CA trusted still. Written again if someone else changed it.
    */
-  private void publishCrls(Instant now) {
+  private void publishCrls(Instant now, X509CRL latest) {
     var current = ca;
-    var latest = crl;
     if (current == null || latest == null) {
       return;
     }
@@ -2225,6 +2389,9 @@ public class DataPlaneTls {
     var pem = DataPlaneCertificates.crlPem(crls);
     var name = env.getDataTlsCrlConfigMap();
     var cm = client.configMaps().inNamespace(ns).withName(name).get();
+    if (cm != null) {
+      checkSize(cm, pem.length(), "the config map " + name + " of the CRLs");
+    }
     var there = cm == null || cm.getData() == null ? null : cm.getData().get(CRL_KEY);
     if (pem.equals(there)) {
       publishedCrls = pem;
@@ -2263,16 +2430,18 @@ public class DataPlaneTls {
             + " revoked)",
         crls.size(),
         name,
-        crlSerials.size());
+        latest.getRevokedCertificates() == null ? 0 : latest.getRevokedCertificates().size());
   }
 
   /*
    * Revocation, each round and after a job is deleted: the certificates of jobs that are gone
    * revoked, the CRL signed again if needed, the ledger kept in the CA's secret, then the CRLs
-   * published (in that order: what a published CRL lists is kept).
+   * published: only a CRL that the ledger has (what a published CRL lists, and its number, a
+   * controller that starts has).
    */
   private void maintainRevocations() {
     try {
+      X509CRL latest;
       synchronized (caLock) {
         if (ca == null) {
           return;
@@ -2280,9 +2449,12 @@ public class DataPlaneTls {
         var now = now();
         revokeOrphans(now);
         refreshCrl(now);
-        persistLedger();
+        if (persistLedger()) {
+          durableCrl = crl;
+        }
+        latest = durableCrl;
       }
-      publishCrls(now());
+      publishCrls(now(), latest);
     } catch (KubernetesClientException | GeneralSecurityException | IllegalStateException e) {
       LOGGER.warn("Data-plane TLS: cannot update the CRLs: {}", e.getMessage());
     }
@@ -2325,6 +2497,11 @@ public class DataPlaneTls {
   /** The current CA's CRL, as last signed (tests). */
   public Optional<X509CRL> currentCrl() {
     return Optional.ofNullable(crl);
+  }
+
+  /** The current CA's CRL that the CA's secret has, the one published (tests). */
+  public Optional<X509CRL> durableCrl() {
+    return Optional.ofNullable(durableCrl);
   }
 
   /*
@@ -2584,8 +2761,6 @@ public class DataPlaneTls {
    */
   private void replaced(Ca current, Entry e, Secret secret) {
     entries.remove(e.jobName, e);
-    /* The certificate it had: revoked once the switch delay has passed, as any replaced one. */
-    superseded(current, e, e.certificate, now());
     LOGGER.warn(
         "Job {}: its data-plane TLS secret {} was {}: it gets a good one at once",
         e.jobName,
@@ -2597,14 +2772,30 @@ public class DataPlaneTls {
     try {
       job = client.resources(Job.class, JobList.class).inNamespace(ns).withName(e.jobName).get();
     } catch (KubernetesClientException ex) {
+      /* The job may be alive: its certificates revoked after the switch delay, as replaced. */
+      superseded(current, e, null, e.certificate, now());
       failed(e.jobName, e.jobUid, null, ex);
       return;
     }
     if (job == null
         || !e.jobUid.equals(job.getMetadata().getUid())
         || job.getMetadata().getDeletionTimestamp() != null) {
+      /*
+       * The job is gone or being deleted (the garbage collector deletes its secret first in a
+       * foreground deletion): its certificates revoked at once.
+       */
+      var serials = revokeJobNow(e.jobUid, e, now());
+      if (!serials.isEmpty()) {
+        LOGGER.info(
+            "Job {} deleted: its data-plane TLS certificate(s) revoked ({})",
+            e.jobName,
+            serials.stream().map(b -> b.toString(16)).collect(Collectors.joining(", ")));
+      }
+      queueRevocations();
       return;
     }
+    /* The certificates the job had: revoked once the switch delay has passed, as replaced ones. */
+    superseded(current, e, null, e.certificate, now());
     try {
       ensure(job, e.jobId);
     } catch (IllegalStateException | KubernetesClientException | GeneralSecurityException ex) {
@@ -2987,20 +3178,7 @@ public class DataPlaneTls {
       entries.remove(name, e);
     }
     if (enabled() && uid != null) {
-      var now = now();
-      var current = ca;
-      var serials =
-          new ArrayList<BigInteger>(
-              revocations.revokeJob(uid, now, DataPlaneRevocations.CESSATION_OF_OPERATION));
-      var cert = e == null || !e.getJobUid().equals(uid) ? null : e.certificate;
-      if (cert != null
-          && current != null
-          && !serials.contains(cert.getSerialNumber())
-          && namesJob(cert, e)
-          && DataPlaneCertificates.issuedBy(cert, current.certificate())
-          && revocations.revoke(cert, now, DataPlaneRevocations.CESSATION_OF_OPERATION)) {
-        serials.add(cert.getSerialNumber());
-      }
+      var serials = revokeJobNow(uid, e, now());
       if (!serials.isEmpty()) {
         LOGGER.info(
             "Job {} deleted: its data-plane TLS certificate(s) revoked ({})",
@@ -3026,6 +3204,7 @@ public class DataPlaneTls {
     entries.clear();
     revocations.clear();
     crl = null;
+    durableCrl = null;
     crlSerials = List.of();
     publishedCrls = null;
     synchronized (pendingLock) {
