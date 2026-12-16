@@ -415,6 +415,8 @@ public class ConsistentRegionStateMachine implements Runnable {
     logger.info("Job " + jobName + " Resetting a consistent region " + regionIndex.toString());
     // Cancel all timers
     clearTimerNotifications(regionIndex);
+    // A drain held before the region was healthy is reset with it
+    spec.setDrainHeld(false);
 
     long currentResetAttempt = spec.getCurrentResetAttempt();
     long currentMaxResetAttempts = spec.getCurrentMaxResetAttempts();
@@ -456,10 +458,12 @@ public class ConsistentRegionStateMachine implements Runnable {
     String trigger = spec.getTrigger();
     if (healthyFirstTime) {
       if (mustReset) {
-        // Honoring request for a reset or recovering from a drain request when the region
-        // was not setup yet.
+        // Honoring a request for a reset, or recovering from a start that was not clean, from a
+        // restart of this operator or from a drain that could not be held. A held drain goes.
         spec.setMustReset(false);
         resetConsistentRegion();
+      } else if (spec.isDrainHeld()) {
+        resumeHeldDrain();
       } else {
         spec.setState(EConsistentRegionState.PROCESSING);
         if (trigger.equals("periodic")) {
@@ -496,7 +500,7 @@ public class ConsistentRegionStateMachine implements Runnable {
       if (sequenceId != pendingSeqID) {
         throw new IllegalStateException("Unexpected seqId processed: " + sequenceId);
       }
-    } else {
+    } else if (!isHeldDrain(state, sequenceId)) {
       logger.debug("checkpointCompleted ignored in state " + state);
       spec = null;
       return;
@@ -510,6 +514,11 @@ public class ConsistentRegionStateMachine implements Runnable {
     // only blocking checkpoint
     peToCompletion.put(peId, EPeStatus.CheckpointDone);
 
+    // A held drain completes once the region is healthy for the first time
+    if (state == EConsistentRegionState.STARTED) {
+      return;
+    }
+
     if (!isCheckpointComplete()) {
       if (isBlockingCheckpointComplete() && state == EConsistentRegionState.DRAINING) {
         finishBlockingCheckpoint(sequenceId);
@@ -519,6 +528,46 @@ public class ConsistentRegionStateMachine implements Runnable {
 
     spec.resetPeToCompletion();
     finishCheckpoint();
+  }
+
+  /*
+   * A completion of the drain that the region holds until it is healthy for the first time.
+   */
+  private boolean isHeldDrain(EConsistentRegionState state, long sequenceId) {
+    return state == EConsistentRegionState.STARTED
+        && spec.isDrainHeld()
+        && sequenceId == spec.getCurrentSeqID();
+  }
+
+  /*
+   * The region is healthy for the first time, and started clean: the drain that it held goes on as
+   * if it had started now, with the completions the PEs reported meanwhile, and the drain timeout
+   * from now.
+   */
+  private void resumeHeldDrain() {
+    logger.info(
+        "Job "
+            + jobName
+            + " Region "
+            + spec.getRegionIndex()
+            + ": healthy, the drain "
+            + spec.getCurrentSeqID()
+            + " held until now goes on");
+    spec.setDrainHeld(false);
+    spec.setState(EConsistentRegionState.DRAINING);
+    if (isCheckpointComplete()) {
+      spec.resetPeToCompletion();
+      finishCheckpoint();
+      return;
+    }
+    createTimerNotification(
+        ETimerEvent.DrainTimeout,
+        spec.getDrainTimeout(),
+        spec.getRegionIndex(),
+        spec.getCurrentTimerSeqId());
+    if (isBlockingCheckpointComplete()) {
+      finishBlockingCheckpoint(spec.getCurrentSeqID());
+    }
   }
 
   private boolean isCheckpointComplete() {
@@ -692,7 +741,7 @@ public class ConsistentRegionStateMachine implements Runnable {
       if (sequenceId != pendingSeqID) {
         throw new IllegalStateException("Unexpected seqId processed: " + sequenceId);
       }
-    } else {
+    } else if (!isHeldDrain(state, sequenceId)) {
       logger.debug("blockingCheckpointCompleted ignored in state " + state);
       spec = null;
       return;
@@ -704,7 +753,7 @@ public class ConsistentRegionStateMachine implements Runnable {
 
     spec.getPeToCompletion().put(peId, EPeStatus.BlockingCheckpointDone);
 
-    if (!isBlockingCheckpointComplete()) {
+    if (state == EConsistentRegionState.STARTED || !isBlockingCheckpointComplete()) {
       return;
     }
 
@@ -745,10 +794,44 @@ public class ConsistentRegionStateMachine implements Runnable {
     }
 
     if (curCR.getSpec().getState() == EConsistentRegionState.STARTED) {
-      // If the region is not yet ready to start processing DrainMarkers, mark the
-      // region for a reset once it is stabilized
+      /*
+       * The region is not healthy yet for this operator, which may have started after the PEs, or
+       * not have seen their pods yet: the trigger operator drains already. Hold the drain, and the
+       * completions the PEs report for it, until the region is healthy for the first time; then
+       * complete it, or reset if the region did not start clean (a PE launched again cannot
+       * complete a drain before a reset). A trigger operator drains as soon as it asks
+       * (ConsistentRegionContext::makeConsistent), and a region resets after a failure only: a
+       * reset here would send the region back to its initial state, and the sources would replay
+       * what the region processed. A drain of another sequence ID cannot be held: the region
+       * resets once healthy, as it did for any drain before.
+       */
       spec = new ConsistentRegionSpec(curCR.getSpec());
-      spec.setMustReset(true);
+      if (sequenceID == spec.getCurrentSeqID()) {
+        logger.info(
+            "Job "
+                + jobName
+                + " Region "
+                + spec.getRegionIndex()
+                + ": drain "
+                + sequenceID
+                + " held until the region is healthy for the first time");
+        if (!spec.isDrainHeld()) {
+          spec.setDrainHeld(true);
+          spec.setDrainStartTimestamp(System.currentTimeMillis());
+        }
+      } else {
+        logger.info(
+            "Job "
+                + jobName
+                + " Region "
+                + spec.getRegionIndex()
+                + ": unexpected drain "
+                + sequenceID
+                + " before the region is healthy (expected "
+                + spec.getCurrentSeqID()
+                + "): the region resets once healthy");
+        spec.setMustReset(true);
+      }
       return;
     }
     if (curCR.getSpec().getState() != EConsistentRegionState.PROCESSING) {
