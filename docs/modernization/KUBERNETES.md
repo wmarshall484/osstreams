@@ -2864,7 +2864,12 @@ is accepted only for a region that had a failure by its first checkpoint (a
 PE of the region launched more than once, or a restart of the operator, of
 its container or its pod, when step 1 sees the region checkpointed), and only before any replay from a
 checkpoint; the summary then says so. Output that breaks these rules fails
-the test at once, with the line that breaks them. The logs of the controllers and of the
+the test at once, with the line that breaks them. A sink's record is taken
+wherever it starts on its line of the PE's log, up to the line's end: a line
+of the PE's trace is written in two parts (its text, then its newline), and
+a record may come between them (a run on kind lost one so, and saw a gap).
+`tests/e2e/sink-check-test.sh` checks these rules without a cluster (in the
+chart job of the `e2e-kind` workflow). The logs of the controllers and of the
 operator must not mention `NullPointerException` or
 `IllegalStateException`, and neither API may have refused a request of a
 PE. The results of the steps are in `consistent-summary.txt`, the sinks'
