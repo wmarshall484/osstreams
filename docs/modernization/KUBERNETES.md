@@ -23,8 +23,12 @@ restarts of the controller in every phase (`tests/e2e/restart.sh`, see
 [Controller restarts](#controller-restarts)); its consistent regions
 checkpoint to a persistent volume and reset when a PE fails, without losing
 a tuple (`tests/e2e/consistent.sh`, see
-[Consistent regions](#consistent-regions)). Before this work no Kubernetes
-deployment had been tested since 2021.
+[Consistent regions](#consistent-regions)); with the chart's telemetry on,
+an OpenTelemetry Collector receives the trace of its submission, of its PEs'
+launches and of their requests to the controller, the controller's and the
+PEs' metrics and the pods' logs, none of which holds a secret
+(`tests/e2e/otel.sh`, see [Telemetry](#telemetry-opentelemetry)). Before this
+work no Kubernetes deployment had been tested since 2021.
 
 ## Quick start
 
@@ -1768,6 +1772,7 @@ Environment variables (the chart sets them):
 | `STREAMS_TLS_OPERATOR_CA_FILE` | unset | the `ca.crt` of `STREAMS_TLS_OPERATOR_SECRET`, when it is another secret |
 | `STREAMS_TLS_CA_SWITCH_DELAY` | `300` | seconds a server keeps its certificate when its files have one of another CA (a rotation), so that the clients trust the new CA first; the operators get the same value |
 | `STREAMS_PROTECTED_SECRETS` | unset | more secrets (comma-separated) that no job may name, besides those the variables above name (the chart: its CA's); see [Permissions](#permissions) |
+| `STREAMS_TELEMETRY`, `STREAMS_TELEMETRY_K8S_SPANS`, `STREAMS_TELEMETRY_RESOURCE_ATTRIBUTES`, `OTEL_*` | unset (off) | OpenTelemetry of the controller and the consistent region operators; see [Telemetry](#telemetry-opentelemetry) |
 
 ### Permissions
 
@@ -2452,6 +2457,313 @@ tests of the state machine (`ConsistentRegionStateMachineTest`):
 | width changes of parallel regions in jobs with consistent regions | refused (see [Parallel regions](#parallel-regions-width-and-autoscaling)) |
 | checkpoints deleted with their job | yes, on a claim (e2e, unit: `CheckpointCleanupTest`, `CheckpointRecordTest`); not in a host path or Redis store |
 
+## Telemetry (OpenTelemetry)
+
+The controller and the consistent region operators send traces and metrics
+to an [OpenTelemetry Collector](https://opentelemetry.io/docs/collector/)
+over OTLP/HTTP when the chart's `telemetry.enabled` is true. It is off by
+default, and then nothing is instrumented: the controller runs as before
+([Cost](#cost)). The PEs export nothing themselves: they send the trace
+context of their launch with their requests to the controller, their metrics
+stay the Prometheus metrics of port 9696, which the collector scrapes, and
+their logs, as the controller's, are the pods' logs, which the collector
+reads on the nodes. `tests/e2e/otel.sh` tests all of it
+([End-to-end test](#end-to-end-test)).
+
+### Setup
+
+```yaml
+telemetry:
+  enabled: true
+  otlp:
+    # The collector's OTLP/HTTP endpoint; https:// for TLS.
+    endpoint: https://otel-collector.observability.svc:4318
+    # The headers of every export (an API key), from a secret.
+    headers:
+      secret: otel-auth        # key "headers"
+    # The CA of the collector's certificate, if the image does not trust it.
+    ca:
+      configMap: otel-ca       # key "ca.crt"
+  metrics:
+    exportInterval: 30s
+  resourceAttributes:
+    deployment.environment.name: prod
+```
+
+```sh
+kubectl -n streams create secret generic otel-auth \
+  --from-literal=headers='Authorization=Bearer%20<token>'   # key=value,key=value, values percent-encoded
+kubectl -n streams create configmap otel-ca --from-file=ca.crt=collector-ca.crt
+```
+
+| Value | Default | |
+|---|---|---|
+| `telemetry.enabled` | `false` | the controller's and the operators' telemetry |
+| `telemetry.otlp.endpoint` | empty (required) | `OTEL_EXPORTER_OTLP_ENDPOINT`: `/v1/traces` and `/v1/metrics` are appended |
+| `telemetry.otlp.protocol` | `http/protobuf` | the only one: OTLP over gRPC needs OkHttp and Kotlin in the controller, which left OkHttp with fabric8 4.x ([JAVA-DEPS.md](JAVA-DEPS.md)); the specification makes HTTP the default |
+| `telemetry.otlp.headers.secret`, `.key` | empty, `headers` | `OTEL_EXPORTER_OTLP_HEADERS` from the key of a secret (`secretKeyRef`): no pod spec, deployment or config map has the value. The chart refuses a literal `OTEL_EXPORTER_OTLP_*HEADERS` in `telemetry.extraEnv` or `controller.extraEnv` |
+| `telemetry.otlp.ca.configMap`, `.secret`, `.key` | empty, empty, `ca.crt` | the collector's CA, mounted at `/etc/streams/telemetry/ca` (`OTEL_EXPORTER_OTLP_CERTIFICATE`) |
+| `telemetry.otlp.clientCertificate.secret` | empty | a `kubernetes.io/tls` secret for a collector that wants mutual TLS (`OTEL_EXPORTER_OTLP_CLIENT_CERTIFICATE`, `_CLIENT_KEY`) |
+| `telemetry.otlp.compression` | empty (none) | `gzip` or `none` |
+| `telemetry.traces.enabled`, `.sampler`, `.samplerArg` | `true`, `parentbased_always_on`, empty | `OTEL_TRACES_EXPORTER` (`otlp` or `none`), `OTEL_TRACES_SAMPLER`, `_ARG` |
+| `telemetry.traces.kubernetesApiSpans` | `parented` | which Kubernetes API calls get a span: those made within a span of the controller (`parented`), `all` (the informers' lists and watches and the periodic work too) or `none`; their durations are measured whatever it says |
+| `telemetry.metrics.enabled`, `.exportInterval` | `true`, `60s` | `OTEL_METRICS_EXPORTER`, `OTEL_METRIC_EXPORT_INTERVAL` |
+| `telemetry.resourceAttributes` | `{}` | more resource attributes (values without commas) |
+| `telemetry.extraEnv` | `[]` | any other `OTEL_*` variable of the SDK's [autoconfiguration](https://opentelemetry.io/docs/languages/java/configuration/) (`OTEL_EXPORTER_OTLP_TIMEOUT`, `OTEL_BSP_*`, `OTEL_PROPAGATORS`, `OTEL_EXPORTER_OTLP_TRACES_ENDPOINT`...), not one the values above set (a container may not have a variable twice: the chart refuses it) |
+
+The chart gives the controller `STREAMS_TELEMETRY=true`, the standard
+`OTEL_*` variables (`OTEL_LOGS_EXPORTER=none`: it exports no logs), its
+service (`OTEL_SERVICE_NAME=osstreams-controller`) and resource
+(`OTEL_RESOURCE_ATTRIBUTES`: `k8s.namespace.name`, `k8s.pod.name`,
+`k8s.pod.uid`, `k8s.node.name` from the downward API, `k8s.container.name`,
+`k8s.deployment.name`, and `telemetry.resourceAttributes`; `service.version`
+is the controller's). The controller reads its own pod spec when it starts
+and gives each consistent region operator it creates the same variables (a
+variable from a secret stays a reference to the secret, one from a field of
+the pod refers to the operator's pod) and volumes (`telemetry-*`), with its
+own service (`osstreams-consistent-region-operator`) and resource (its pod,
+`streams.job.name`, `streams.job.uid`: the Job's UID, the operator knows no
+job ID). A configuration that the SDK refuses
+turns telemetry off with an error in the log (it names no value): the
+controller still runs the jobs.
+
+Variables of the controller:
+
+| Variable | Default | Meaning |
+|---|---|---|
+| `STREAMS_TELEMETRY` | unset (off) | `true`: the OpenTelemetry SDK, configured by the `OTEL_*` variables (`OTEL_SDK_DISABLED=true` still turns it off) |
+| `STREAMS_TELEMETRY_K8S_SPANS` | `parented` | `telemetry.traces.kubernetesApiSpans` |
+| `STREAMS_TELEMETRY_RESOURCE_ATTRIBUTES` | unset | `telemetry.resourceAttributes`, which the operators' resource gets too |
+
+#### The collector
+
+What the collector needs besides its OTLP receiver: the PEs' Prometheus
+metrics, scraped from the PE pods (labels `app=streams`, `svc=pe`, port
+9696; the consistent region operators' pods, `svc=consistent-region-operator`,
+serve theirs on 9696 too), and the pods' logs, read on each node. As
+`tests/e2e/otel.sh` configures it:
+
+```yaml
+receivers:
+  otlp:
+    protocols:
+      http:
+        endpoint: 0.0.0.0:4318
+        # tls: {cert_file: ..., key_file: ...}
+        # auth: {authenticator: bearertokenauth}
+  prometheus:
+    config:
+      scrape_configs:
+        - job_name: osstreams-pe
+          scrape_interval: 30s
+          kubernetes_sd_configs:
+            - role: pod
+              namespaces: {names: [streams]}
+              selectors: [{role: pod, label: "app=streams,svc=pe"}]
+          relabel_configs:
+            - {source_labels: [__meta_kubernetes_pod_container_name], regex: pe, action: keep}
+            - {source_labels: [__meta_kubernetes_pod_container_init], regex: "true", action: drop}
+            - {source_labels: [__meta_kubernetes_pod_ip], regex: (.+), replacement: "$$1:9696", target_label: __address__}
+            - {source_labels: [__meta_kubernetes_namespace], target_label: k8s_namespace_name}
+            - {source_labels: [__meta_kubernetes_pod_name], target_label: k8s_pod_name}
+            - {source_labels: [__meta_kubernetes_pod_node_name], target_label: k8s_node_name}
+          metric_relabel_configs:
+            # The PEs label their metrics with the Streams job (job), which the
+            # scrape's job label renames to exported_job.
+            - {source_labels: [exported_job], target_label: streams_job}
+            - {regex: exported_job, action: labeldrop}
+  filelog:
+    include: [/var/log/pods/streams_*/*/*.log]
+    include_file_path: true
+    operators: [{type: container}]
+processors:
+  batch: {}
+exporters:
+  otlphttp:
+    endpoint: https://backend.example.com
+service:
+  pipelines:
+    traces: {receivers: [otlp], processors: [batch], exporters: [otlphttp]}
+    metrics: {receivers: [otlp, prometheus], processors: [batch], exporters: [otlphttp]}
+    logs: {receivers: [filelog], processors: [batch], exporters: [otlphttp]}
+```
+
+The Prometheus receiver needs `get`, `list` and `watch` on the pods of the
+namespace (a Role and RoleBinding for the collector's service account), and
+one collector to scrape (a Deployment, or the target allocator of the
+OpenTelemetry Operator, which also reads the chart's ServiceMonitor,
+`metrics.serviceMonitor.enabled`). The filelog receiver must run on every
+node that runs PEs, with `/var/log/pods` mounted (a DaemonSet: the
+collector's Helm chart has it as its `logsCollection` preset), as root or a
+user that may read the files. The `container` operator gives each record the
+pod, namespace and container as resource attributes; the `k8sattributes`
+processor can add the pods' labels (`streams.ibm.com/job`,
+`streams.ibm.com/pe` on a PE's pod).
+
+### What is exported
+
+Traces (the scope `com.ibm.streams.controller`):
+
+| Span | Kind | From, to | Parent | Attributes |
+|---|---|---|---|---|
+| `streams.job.submit` | internal | the job's creation (the controller gives it an ID, loads its bundle, makes its models) to its status `Submitted` (its resources and the pods of its PEs exist) | none | `streams.job.name`, `.id`, `.generation`, `k8s.namespace.name`, `streams.job.submission.outcome` (`submitted`, `failed`, `deleted`, `superseded`), `error.type`; the steps of the job state machine as events (`WAIT_FOR_PODS`...) |
+| `streams.job.width_change` | internal | a width change, to the job `Submitted` again | none | the same, `generation` the new one; the change as an event |
+| `streams.pe.launch` | internal | the creation of the pod of a launch of a PE | the submission (first launches, width changes), the relaunch, or none (a PE restored after its deletion, launched by a new controller) | `streams.job.name`, `.id`, `streams.pe.id`, `.launch_count`, `.launch.kind` (`initial`, `relaunch`, `other`), `k8s.pod.name` |
+| `streams.pe.relaunch` | internal | the end of a launch's pod to the next launch: the relaunch backoff | none | `streams.pe.relaunch.reason` (`deleted`, `Failed`, `Succeeded`, `backoff` when a new controller relaunches), `.delay` (s), `streams.pe.consecutive_failures`, `.run_time` (s) |
+| `<method> <route>` | server | a request to the controller's REST API (and to an operator's) | the trace context of the request: a PE's launch | `http.request.method`, `http.route` (`/api/state/job/{jobName}/pe/{peId}/connectivity`), `url.path`, `url.scheme`, `http.response.status_code`, `streams.job.name`, `streams.pe.id`, `streams.consistent_region.index` (from the path), `streams.api.caller` (`instance` or `job`: whose token, never the token), `error.type` for 5xx |
+| `<verb> <resource>` | client | a Kubernetes API call, to the response's headers | the span it is made in | `http.request.method`, `url.full` (without the query), `server.address`, `server.port`, `http.response.status_code`, `streams.k8s.verb` (`create`, `get`, `list`, `watch`, `update`, `patch`, `delete`), `.resource`, `.subresource`, `.name`, `k8s.namespace.name` |
+| `streams.consistent_region.checkpoint` | internal | a drain (`DRAINING`) to processing again, through `CHECKPOINT_PENDING` (an operator) | none | `streams.job.name`, `.uid`, `streams.consistent_region.index`, `.sequence_id`, `.trigger`; an error if it ends otherwise |
+| `streams.consistent_region.reset` | internal | an attempt to reset (`RESETTING`) to processing | none | the same, `.reset_attempt` |
+| `streams.consistent_region.transition` | internal | the operator moves a region (a notification handled, the region written: the write is its child) | the checkpoint or reset | `.state.from`, `.state.to`, `.notification` (`Progress/Drain`, `Timeout/ResetTimeout`, `PeConnectivity`...), `.sequence_id`, `.reset_attempt` |
+
+A request to a REST API, and the work it causes, joins the trace of the
+context it carries (W3C `traceparent`, whatever `OTEL_PROPAGATORS` says, then
+those it names). The controller gives each PE pod the context of its launch
+in `TRACEPARENT` (and `TRACESTATE`): OpenTelemetry's environment carrier. The
+PE sends it with its requests to the controller (`K8SRestClient`: its
+connectivity, import and export calls; the name service), so that a trace
+shows a job's submission, the launch of each PE, the creation of its pod,
+and when the PE started and connected (`PUT .../connectivity`). It exports no
+span of its own: its requests are children of the launch. Not with its polls
+(`GET /api/subscriptions/job/{jobName}/pe/{peId}` every minute, the operator's
+notifications every 5 seconds) nor with its requests to the consistent
+region operator (one per checkpoint): these would grow a launch's trace for
+as long as the PE runs. The polls get a span only when they carry a trace
+context (`@Polled`); their duration is measured all the same. The PE's
+requests follow the launch's sampling decision.
+
+Metrics (the scope `com.ibm.streams.controller`):
+
+| Metric | Type | Attributes |
+|---|---|---|
+| `http.server.request.duration` (s) | histogram | `http.request.method`, `http.route`, `http.response.status_code`, `url.scheme`, `error.type` |
+| `http.client.request.duration` (s): the Kubernetes API | histogram | `http.request.method`, `http.response.status_code`, `server.address`, `streams.k8s.verb`, `.resource`, `error.type` |
+| `streams.job.submission.duration` (s) | histogram | `streams.job.submission.outcome`, `.kind` (`streams.job.submit`, `streams.job.width_change`) |
+| `streams.pe.launches` | counter | `streams.job.name`, `streams.pe.launch.kind` |
+| `streams.pe.relaunch.delay` (s) | histogram | `streams.pe.relaunch.reason` |
+| `streams.consistent_region.transitions` | counter | `.state.from`, `.state.to`, `streams.job.name` |
+| `streams.consistent_region.checkpoint.duration`, `.reset.duration` (s) | histogram | |
+
+and the SDK's own (`otlp.exporter.exported`, `otlp.exporter.seen`,
+`processedSpans`, `queueSize`). The PEs' metrics are those of
+[Autoscaling](#autoscaling) (`pe_*`, `op_*`), as the collector scrapes them.
+
+### What is never exported
+
+No span, attribute, metric label or log record that the installation
+exports carries an API token or an `Authorization` header, the bundle
+repository's password, a TLS key, a job's submission-time value or its
+restricted properties:
+
+- The instrumentation records identifiers (job, PE, region, route, resource
+  and object names, statuses), never a header, a query string, a request or
+  response body, a failure's message (only its class) or an environment.
+- The controller logs the names of a job's submission-time values, no longer
+  their values (`Submission parameters: [names]`), since the collector
+  collects the logs.
+- The headers of the exports come from a secret by reference; the operators
+  get the reference. `tests/helm/validate.sh` checks that no rendering has a
+  literal `OTEL_EXPORTER_OTLP_*HEADERS` or OTLP settings in a config map.
+- The unit tests check that nothing recorded holds the service account's or
+  the REST API's token, the word `Bearer`, a secret's data, a failure's
+  message or a submission-time value. `tests/e2e/otel.sh` searches all the
+  collector received (traces, metrics, the pods' logs) for the repository's
+  password, the instance's and the job's tokens, the collector's own token
+  and the words `Bearer` and `Authorization` (in traces and metrics), a line
+  of every private key of the namespace's secrets, the job's submission-time
+  value and its restricted properties, and checks that the collector's token
+  is in no resource of the namespace but its secret, and in no log; the
+  leak checks of `kind.sh` run on that job too.
+
+### Cost
+
+Off (the default): the controller makes the API's no-op telemetry, the
+Kubernetes client keeps fabric8's own HTTP client, the REST APIs get no
+listener for their requests, and the PE pods no `TRACEPARENT`: nothing
+instrumented, nothing per request. The runtime image has 1.54 MB more of
+jars (the SDK, autoconfigure, the OTLP exporter on the JDK's HTTP client).
+
+On: the SDK's start-up is lost in the controller's: from the JVM's start to
+the REST API serving, the median of 5 starts was 5.5 s against 6.0 s off
+(within the noise of a shared host), CPU time in the first minute 11.9 s
+against 11.1 s, memory (RSS) 239 MiB against 230 MiB ([the
+measurements](#why-the-sdk-and-not-the-java-agent)). Each request to the
+REST API or the Kubernetes API records a histogram point, and a span within
+a traced operation; the spans and points leave in batches (every 5 s for
+spans, `exportInterval` for metrics) on a thread of the SDK.
+
+The PEs: no per-tuple code changed. A PE reads `TRACEPARENT` once, and its
+requests to the controller (a few at its start and at reconnections) carry
+one more header; their transport, operators and metrics are as before, so
+the benchmark gate (BENCHMARKS.md) does not apply.
+
+### Why the SDK and not the Java agent
+
+The two ways for Java: the OpenTelemetry Java agent (`-javaagent`, which
+instruments the libraries it knows at load time), or the SDK with
+autoconfiguration and spans made by the controller's code. Measured on kind
+(the controller of the e2e test's release, telemetry on, no job, the same
+collector; the variants switched in turn, 5 starts each, the medians and
+ranges; from the JVM's start, `/proc/1/stat`, to the log line "The REST API
+serves"; CPU time and RSS of the JVM 60 s after its start; a host shared
+with other work, so the ranges are wide):
+
+| | off | SDK (this branch) | Java agent 2.34.0 |
+|---|---|---|---|
+| Image | | +1.5 MB (15 jars) | +26.6 MB (one jar), and the SDK's jars for the spans of the controller's own code |
+| Start-up to serving | 6.0 s (5.4-6.4) | 5.5 s (5.0-11.0) | 12.9 s (11.6-17.8) |
+| CPU time, first minute | 11.1 s (10.7-13.6) | 11.9 s (10.6-13.8) | 28.9 s (27.4-30.2) |
+| RSS at one minute | 230 MiB (224-249) | 239 MiB (228-248) | 347 MiB (345-365) |
+| Spans of a job's submission, launches, relaunches, transitions | | yes | no |
+| Spans of HTTP | | the REST APIs (by route), the Kubernetes API calls within the controller's spans | every Kubernetes API call (305 in 5 minutes of an idle controller: lists, watches, the periodic work), the Redis commands to the repository (`PING`, with `db.statement`) |
+
+The SDK, because:
+
+- **Cost:** the agent more than doubles the controller's start-up and its CPU in
+  the first minute, and takes 110 MiB more memory (the controller asks for
+  250m of CPU and 384 MiB), for each start; its jar is 17 times the SDK's
+  jars. The SDK costs nothing measurable here.
+- **What a person debugging a job needs** is the controller's own work:
+  submissions, launches, relaunches with their backoff, region transitions.
+  The agent knows none of it (it would need the API and spans in the code
+  anyway). What it does know is the HTTP of the REST API and of the
+  Kubernetes client, which the SDK gets with two small classes (a Jersey
+  event listener, a wrapper of the JDK HTTP client of fabric8), with route
+  names and Kubernetes verbs, resources and objects the agent does not give.
+- **Control of what is exported:** the agent instruments every library it
+  knows (here every Kubernetes API request with its URL, the Redis commands
+  with their statements; more with each version), which a leak check would
+  have to keep up with; the SDK records only what the controller chooses.
+- **Configuration:** both read the same `OTEL_*` variables.
+
+### Limitations of telemetry
+
+- OTLP over HTTP only (above). `OTEL_EXPORTER_OTLP_PROTOCOL=grpc` turns
+  telemetry off with an error.
+- Spans are kept in memory while they last: a controller that restarts ends
+  none of its predecessor's (they are lost), gives no span to the
+  submissions it resumes, and relaunches after a backoff its predecessor
+  decided with a relaunch span of their own (`backoff`). A submission that
+  never completes keeps its span open until the job is deleted (its steps
+  say where it waits; the job state machine adds `timing out`).
+- The PEs propagate their launch's context to the controller, not to the
+  consistent region operator, and export no span: the checkpoint and reset
+  spans of a region have no child per PE. Passing the operator's cycle
+  context with its notifications, and the PEs sending it back with their
+  completions, would join them.
+- The consistent region operators of running jobs keep the telemetry
+  settings they were created with until their deployment is replaced (a
+  resubmission, an upgrade that changes TLS or the job tokens); a change of
+  `telemetry.*` alone does not replace them.
+- A Kubernetes API span ends when the response's headers arrive, before the
+  body is read; watches have no span unless `kubernetesApiSpans: all`.
+- Logs: the controller exports none (`OTEL_LOGS_EXPORTER=none`); its log
+  lines and the PEs' carry no trace ID, so the backend correlates them with
+  the traces by time, pod and job, not by trace.
+- The PEs' metrics refresh every 5 seconds ([Autoscaling](#autoscaling));
+  scraped, they keep their Prometheus names and labels (`job` renamed,
+  above).
+
 ## Helm chart
 
 `deploy/helm/osstreams` (chart 0.1.0, Kubernetes 1.29 or later, Helm 3 or 4):
@@ -2492,7 +2804,10 @@ tests of the state machine (`ConsistentRegionStateMachineTest`):
   password); ServiceMonitor
   (`metrics.serviceMonitor.enabled`) for the Prometheus Operator, scraping the
   PE and consistent region operator services; ConfigMap with two Grafana
-  dashboards (`metrics.grafanaDashboards.enabled`) for the Grafana sidecar.
+  dashboards (`metrics.grafanaDashboards.enabled`) for the Grafana sidecar;
+  OpenTelemetry (`telemetry.enabled`): the controller's `OTEL_*` variables,
+  the headers' secret by reference, the collector's CA (see
+  [Telemetry](#telemetry-opentelemetry)).
 
 Main values (all in `values.yaml`, checked by `values.schema.json`):
 
@@ -2527,6 +2842,7 @@ Main values (all in `values.yaml`, checked by `values.schema.json`):
 | `networkPolicy.enabled` | `false` | |
 | `metrics.serviceMonitor.enabled`, `.interval`, `.scrapeTimeout`, `.labels` | `false`, `30s`, empty, `{}` | a ServiceMonitor of the PE and operator services for the Prometheus Operator; `labels`: those the Prometheus's `serviceMonitorSelector` wants (see [Autoscaling](#autoscaling)) |
 | `metrics.grafanaDashboards.enabled` | `false` | |
+| `telemetry.enabled`, `telemetry.otlp.*`, `.traces.*`, `.metrics.*`, `.resourceAttributes`, `.extraEnv` | `false` | OpenTelemetry of the controller and the consistent region operators; see [Telemetry](#telemetry-opentelemetry) |
 
 The prometheus-operator v0.35.0 deployment, Prometheus and Grafana
 deployments and NodePort services of the 2021 `templates/metrics` are gone:
@@ -2534,8 +2850,10 @@ install a monitoring stack of your choice (e.g. kube-prometheus-stack) and
 turn on the ServiceMonitor and dashboards.
 
 Validation: `tests/helm/validate.sh` runs `helm lint --strict` and renders
-five value sets (defaults, every option on, external service account,
-claim and secrets, TLS from cert-manager, TLS off) for Kubernetes 1.29.0 and
+its value sets (defaults, every option on, external service account,
+claim and secrets, TLS from cert-manager, TLS off, job tokens off, the data
+plane's TLS and its admission policy, telemetry with every option and with
+metrics only) for Kubernetes 1.29.0 and
 1.37.0, then validates them with kubeconform in strict mode against the
 Kubernetes JSON schemas, the Prometheus Operator's ServiceMonitor schema,
 cert-manager's Certificate schema, and schemas generated from the chart's
@@ -3163,6 +3481,56 @@ The credential and password checks of `oci.sh` run after the submission and
 after step 3. The results of the steps are in `oci-pin-summary.txt`, the
 init containers' logs in `bundle-logs.txt`.
 
+`tests/e2e/otel.sh` (needs `openssl` too) tests
+[telemetry](#telemetry-opentelemetry). It installs an OpenTelemetry
+Collector (opentelemetry-collector-contrib 0.167.0, pinned by digest, in the
+namespace `otel`) with an OTLP/HTTP receiver behind TLS (a CA and a
+certificate the test makes) that wants a bearer token (`bearertokenauth`),
+the Prometheus receiver of the PE pods and the filelog receiver of the pods'
+logs of [The collector](#the-collector), and file exporters that a busybox
+sidecar reads; then the chart with telemetry on, the collector's CA in a
+config map and `OTEL_EXPORTER_OTLP_HEADERS` (`Authorization=Bearer%20<token>`)
+in a secret. It runs the job `tests/e2e/manifests/otel-job.yaml` (the
+application of `kind.sh`, with a submission-time value and a secret of
+restricted properties) as `kind.sh` does, its leak checks included, and the
+collector must have received:
+
+1. the span of its submission (`streams.job.submit`) with the job's name
+   and ID (as the Job has it), ended `submitted`, from
+   `osstreams-controller` with the `k8s.*` attributes of the controller's
+   pod and `deployment.environment.name` (`telemetry.resourceAttributes`);
+2. the launch of each of its two PEs, a child of the submission, and the
+   creation of each pod (`create pods`, a CLIENT span), a child of its
+   launch;
+3. a request of a PE to the controller's REST API (`PUT
+   /api/state/job/{jobName}/pe/{peId}/connectivity`) whose span is a child of
+   the PE's launch: the PE sent the launch's trace context;
+4. the controller's metrics (`http.server.request.duration`,
+   `http.client.request.duration`, `streams.job.submission.duration`,
+   `streams.pe.launches`), and `pe_input_n_tuples_processed` of the job's
+   PEs above 0, scraped;
+5. the logs of the controller and of the sink;
+6. then, from the job of `consistent.sh` (`tests/e2e/manifests/consistent-job.yaml`,
+   checkpoints on a claim), the spans of its consistent region operator
+   (`osstreams-consistent-region-operator`, with its pod, its job's name and
+   UID and `deployment.environment.name` as resource attributes): a
+   checkpoint (`streams.consistent_region.checkpoint`) with its transitions
+   as children, and `streams.consistent_region.transitions`; the operator's
+   deployment must get the headers from the secret, by reference, and mount
+   the collector's CA.
+
+Then nothing it received (traces, metrics, logs) may hold the bundle
+repository's password, the instance's or the job's API token, the
+collector's token, a line of any private key of the namespace's secrets, the
+job's submission-time value or its restricted properties, nor (traces and
+metrics) the words `Bearer` or `Authorization`; the collector's token must be
+in no resource of the namespace but its secret, and in no log, and the
+controller must get the headers from the secret. The results are in
+`otel-summary.txt`, what the collector received in `otel/`. It takes about 3
+minutes; with `PRELOAD_IMAGES=1` this host loads the collector's images into
+the node; `CR_SAB` gives the bundle of `tests/e2e/consistent` (compiled
+otherwise).
+
 On failure it saves `kubectl get/describe`, events, the logs of every
 container and `kind export logs` in `build/e2e/diagnostics` and prints their
 tails. `KEEP=1` keeps the cluster.
@@ -3173,7 +3541,7 @@ Release build, the runtime image and the end-to-end test on kind node images
 1.37.0 and 1.29.14, the Python application, the OCI registries, the
 parallel region widths, the pinned bundles of OCI registries, the
 controller restarts, the placement in tagged host pools, the import and
-export of streams, the consistent regions (with the relaunch backoff) and
-TLS (upgrade and renewal) on 1.37.0
+export of streams, the consistent regions (with the relaunch backoff),
+TLS (upgrade and renewal) and telemetry on 1.37.0
 (kind, kubectl, helm, kubeconform and oras pinned and checked by sha256),
 and uploads the logs and diagnostics as the `e2e-kind` artifact.
