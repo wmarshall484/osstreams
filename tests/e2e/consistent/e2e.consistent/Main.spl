@@ -16,6 +16,11 @@ namespace e2e.consistent;
 //  - Driven -> DrivenSink, an operator-driven region: the Beacon makes the
 //    region consistent every 100 tuples (triggerCount); the sink counts as
 //    above, count = seq + 1.
+//  - Plain -> PlainSink, in no region. Plain runs in the processing element of
+//    Numbers (partitionColocation), which so has two output ports: one inside
+//    the periodic region (to Summed), whose sender drops what it sends after a
+//    reconnection until a reset, and one outside any region (to PlainSink),
+//    which sends again.
 composite Main {
   graph
     @consistent(trigger = periodic, period = 2.0)
@@ -24,6 +29,22 @@ composite Main {
         period : 0.02;
       output
         Numbers : seq = IterationCount();
+      config
+        placement : partitionExlocation("cr"), partitionColocation("numbers");
+    }
+
+    stream<uint64 seq> Plain = Beacon() {
+      param
+        period : 0.02;
+      output
+        Plain : seq = IterationCount();
+      config
+        placement : partitionColocation("numbers");
+    }
+
+    () as PlainSink = Custom(Plain) {
+      logic
+        onTuple Plain : printStringLn("PLAIN received seq=" + (rstring)seq);
       config
         placement : partitionExlocation("cr");
     }

@@ -24,13 +24,14 @@ import static com.ibm.streams.controller.crds.ICustomResourceCommons.STREAMS_JOB
 
 import com.ibm.streams.controller.crds.CustomResourceContexts;
 import com.ibm.streams.controller.crds.jobs.Job;
-import com.ibm.streams.controller.utils.ObjectUtils;
 import io.fabric8.kubernetes.api.model.DeletionPropagation;
 import io.fabric8.kubernetes.api.model.ObjectMeta;
 import io.fabric8.kubernetes.api.model.OwnerReference;
 import io.fabric8.kubernetes.client.KubernetesClient;
 import io.fabric8.kubernetes.client.dsl.NonDeletingOperation;
 import io.fabric8.kubernetes.client.dsl.base.CustomResourceDefinitionContext;
+import io.fabric8.kubernetes.client.dsl.base.PatchContext;
+import io.fabric8.kubernetes.client.dsl.base.PatchType;
 import java.util.Collections;
 import java.util.HashMap;
 import java.util.Map;
@@ -221,27 +222,25 @@ public class ConsistentRegionFactory {
     return addConsistentRegion(meta, spec);
   }
 
-  public void updateConsistentRegion(
+  /*
+   * Set the state of region cr and whether it is healthy (a restarted operator: STARTED, not
+   * healthy), and nothing else, whatever the version of cr: a JSON patch of these two fields,
+   * without the resource version, so no conflict, and no other field of a stale cr written back.
+   * Returns the region as the API server has it then: a patch that changes nothing leaves its
+   * resource version as it was, and no modification comes back from the watch.
+   */
+  public ConsistentRegion updateConsistentRegion(
       ConsistentRegion cr, EConsistentRegionState state, boolean healthy) {
-    /*
-     * Duplicate the ConsistentRegion.
-     */
-    ObjectUtils.deepCopy(cr, ConsistentRegion.class)
-        .ifPresent(
-            target -> {
-              /*
-               * Update the width.
-               */
-              target.getSpec().setState(state);
-              target.getSpec().setRegionHealthy(healthy);
-              /*
-               * Update the consistent region.
-               */
-              client
-                  .resources(ConsistentRegion.class, ConsistentRegionList.class)
-                  .inNamespace(cr.getMetadata().getNamespace())
-                  .withName(cr.getMetadata().getName())
-                  .patch(target);
-            });
+    var patch =
+        "[{\"op\":\"add\",\"path\":\"/spec/state\",\"value\":\""
+            + state.name()
+            + "\"},{\"op\":\"add\",\"path\":\"/spec/regionHealthy\",\"value\":"
+            + healthy
+            + "}]";
+    return client
+        .resources(ConsistentRegion.class, ConsistentRegionList.class)
+        .inNamespace(cr.getMetadata().getNamespace())
+        .withName(cr.getMetadata().getName())
+        .patch(PatchContext.of(PatchType.JSON), patch);
   }
 }

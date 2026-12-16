@@ -2187,6 +2187,97 @@ PEs report through the same API (`K8SConsistentRegionThread`,
 `K8SPlatform`), with the token. The operators checkpoint to the job's
 checkpoint store.
 
+**Start-up.** The controller creates the job's operator before the pods of
+its PEs, but they start together, and the PEs usually run first: the
+operator is a JVM, which lists its regions, the job's PEs and their pods
+before it knows the health of a region. Meanwhile:
+
+- A region is `STARTED` until every PE of the region runs (the pod of its
+  current launch) and reports full connectivity; then it is healthy for the
+  first time, and `PROCESSING`. A periodic region drains at its first
+  period after that.
+- The operator serves its API at once; the requests of the PEs wait in its
+  queue until it has listed its regions. A start operator waits for the
+  operator's API before it drains or resets (`connectToJCP`, 180 seconds at
+  most, then its PE fails), not before it submits: the sources run from the
+  start.
+- The trigger operator of an operator-driven region drains when it asks
+  (`makeConsistent`: at once, as Streams documents it), whether the operator
+  knows the region healthy or not; the e2e application's Beacon asks after
+  100 tuples, 2 seconds after its start. A drain asked for while the region
+  is `STARTED` is held (`spec.drainHeld` of the ConsistentRegion, there only
+  while it is held, and a line in the operator's log), with the checkpoint
+  completions that the PEs report
+  for it, until the region is healthy for the first time: then it completes,
+  and is the region's first consistent state, or, if completions are
+  missing, goes on as a drain, with the drain timeout from then. The trigger
+  operator waits in `makeConsistent` meanwhile: the region's source pauses
+  until the operator sees the region healthy, a few seconds.
+
+So the start of a job resets no region: the first reset of a region is from
+a checkpoint, and its sources replay from there. A region resets to its
+initial state (sequence ID 0: the operators' `resetToInitialState`, and the
+sources replay from their start, what the sinks may have had already) only
+after a failure before its first checkpoint, as Streams resets a region
+after a failure only: a PE of the region launched again before the region
+was healthy (not a clean start, the held drain goes), a restart of the
+operator (it resets every region once healthy), a reset that an operator
+asks for (`ConsistentRegionContext::reset`), a drain or reset that times
+out, or a drain asked for before the region is healthy that the operator
+cannot hold (of another sequence ID than the region's). Before, every drain
+asked for while the region was `STARTED` made the region reset once healthy:
+in a CI run the operator listed the PEs' pods 2.5 seconds after the PEs
+started, under a second after the Beacon's first drain, and the region reset
+to 0 (1 start of about 60 on CI; in 12 more the region was healthy less than
+a second before the first drain).
+
+What keeps a held drain consistent is the transport, not the operator's
+view of the region's health (launch counts, pods, the connectivity that the
+PEs report, which the operator may not have seen yet). A PE reports a drain
+complete once its DrainMarker came through each of its connections of the
+region, after the tuples sent before it (a connection keeps their order). A
+static connection that breaks and connects again, without either PE launched
+again (a network fault), may lose what was in flight; then its sender, an
+operator inside a region, drops every tuple and DrainMarker that it sends
+until a ResetMarker passes (`PEImpl::configureAutoRetryAfterReconnect`,
+`TCPConnection::doWriteAfterReconnect`; ctest `transport-reconnect-test`).
+This holds per PE output port, after the operator of each: until
+`mod/cr-startup`, every output port of a PE had the setting of its port 0
+(`PETransportOPortCollection::open` indexed the settings with a counter
+that never moved), so in a PE with ports of operators inside and outside a
+region, a port inside the region could send again after a reconnection,
+past tuples lost in flight, and a drain then complete without them; or a
+port that leaves the region dropped everything after a reconnection, for
+good (no ResetMarker passes the end of a region). Each PE logs the setting
+of each port at its start (`PE output port <n> to '<label>': drops until a
+reset` or `sends again after a reconnection`), and `consistent.sh` checks
+it on a PE with one port of each kind.
+So a drain whose DrainMarker did not cross the connection before it broke
+never completes: once the region is healthy, the held drain goes on and
+times out (`drainTimeout`, 180 seconds unless the application says
+otherwise), and the region resets. A drain whose DrainMarker crossed before
+is consistent, and the next one times out the same way. The same holds for
+every drain; when the operator sees the connectivity drop (in `PROCESSING`),
+it resets the region sooner.
+
+An operator that restarts writes every region `STARTED` and not healthy,
+and resets it once healthy. One that restarts before it saw a region healthy
+finds it so already: its write changes nothing, the API server keeps the
+resource version and the watch brings no modification, and the operator
+goes on at once (before, it waited for that modification for good: the
+region stayed `STARTED`, a held drain neither completed nor reset, and the
+trigger operator waited in `makeConsistent`). The write sets these two
+fields only (a JSON patch), and is tried again until the API server takes
+it.
+
+A controller or operator of an earlier version refuses fields that it does
+not know, so it cannot read a ConsistentRegion while a drain is held
+(`spec.drainHeld`, the seconds between a job's start and its region's first
+health): do not roll the image back while jobs with consistent regions
+start, or remove the field (`kubectl -n <ns> patch streamscr <region>
+--type=json -p '[{"op":"remove","path":"/spec/drainHeld"}]'`). This version
+ignores the fields of a later one.
+
 `kubectl get streamscrs` shows each region's trigger, state, the sequence ID
 of its last completed checkpoint (its last consistent state) and the reset
 attempts since; `spec.lastConsistentStateTime` and `spec.lastResetTime` (ms
@@ -2356,6 +2447,7 @@ tests of the state machine (`ConsistentRegionStateMachineTest`):
 | reset asked by an operator (`ConsistentRegionContext::reset`) | yes (unit, the operator's side) |
 | `resetTimeout`, `drainTimeout` | yes: a reset or drain that times out resets the region again (unit for `resetTimeout`) |
 | `maxConsecutiveResetAttempts` | yes (unit): the region stops in `MAXIMUM_RESET_ATTEMPTS_REACHED`; the PEs get a `resetFailed` notification, on which the runtime does nothing (`ConsistentRegionEventHandler`), and a forced reset (`PUT /api/consistentregion/region/<index>/reset` with `{"request": {"force": "true"}}`) allows as many attempts again |
+| a drain that the trigger operator asks for before the operator sees the region healthy (start-up) | held until the region is healthy, then completed: no reset (unit; e2e: no reset at the start) |
 | non-blocking checkpoints (`CHECKPOINT_PENDING`) | implemented, not tested |
 | width changes of parallel regions in jobs with consistent regions | refused (see [Parallel regions](#parallel-regions-width-and-autoscaling)) |
 | checkpoints deleted with their job | yes, on a claim (e2e, unit: `CheckpointCleanupTest`, `CheckpointRecordTest`); not in a host path or Redis store |
@@ -2877,12 +2969,18 @@ seconds) with a Beacon, a stateful Custom (the running sum of the sequence
 numbers) and a sink that counts the tuples it receives and prints each one
 (`CR received seq=<n> sum=<sum> count=<count>`), and an operator-driven
 region with a Beacon that makes it consistent every 100 tuples
-(`triggerCount`) and a sink that counts the same way. The test:
+(`triggerCount`) and a sink that counts the same way; and, in no region, a
+Beacon in the PE of the periodic region's Beacon, and its sink, so that
+this PE has one output port inside a region and one in none. The test:
 
-1. waits for the job, its 5 PE pods, the operator's deployment, both
+1. waits for the job, its 6 PE pods, the operator's deployment, both
    regions `PROCESSING` with a completed checkpoint
    (`spec.lastCompletedSeqID` of the ConsistentRegion) and checkpoint files
-   on the claim;
+   on the claim; checks that each output port of the two-port PE does what
+   its own operator needs after a reconnection (its sender says it at its
+   start): the port inside the region drops what it sends until a reset,
+   the other sends again; deletes the pod of the sink in no region, whose
+   PE must print tuples again once launched again;
 2. checks the operator's REST API from a pod of the namespace, at
    `streams-<job>-consistentregion-api.<namespace>.svc` as the PEs dial it:
    without the token, with a wrong one and with `Basic`, every request is
@@ -2933,7 +3031,20 @@ region. The state of the regions is exactly once: the sources replay from
 the checkpoint, and the stateful operator and the sinks go back to it. The
 output is at least once: a replay prints again the tuples since the
 checkpoint, and must start after 0 (from a checkpoint) and at most one past
-the highest number printed before. The logs of the controllers and of the
+the highest number printed before. The start of the job must reset no region
+(see Start-up, in [Consistent regions](#consistent-regions)): a replay from 0
+is accepted only for a region that had a failure by its first checkpoint (a
+PE of the region launched more than once, or a restart of the operator, of
+its container or its pod, when step 1 sees the region checkpointed), and only before any replay from a
+checkpoint; the summary then says so. Output that breaks these rules fails
+the test at once, with the line that breaks them. The sink and the PE's
+trace share the PE's output, and each writes a line in two parts (its text,
+then its newline): a record and a trace line may share a line of the log,
+in either order (two runs on kind read a gap so). The test cuts the log
+before every record and every trace line (`<day> <Mon> <year> <time>+0000
+[`) and takes a record at the start of a piece. `tests/e2e/sink-check-test.sh`
+checks these rules without a cluster (in the chart job of the `e2e-kind`
+workflow). The logs of the controllers and of the
 operator must not mention `NullPointerException` or
 `IllegalStateException`, and neither API may have refused a request of a
 PE. The results of the steps are in `consistent-summary.txt`, the sinks'
@@ -2946,7 +3057,7 @@ about 5 minutes; `MIN_TUPLES`
 step.
 
 `tests/e2e/tls.sh` (needs `openssl` too) tests TLS on a running job with
-consistent regions, that of `consistent.sh` (5 PEs, a periodic and an
+consistent regions, that of `consistent.sh` (6 PEs, a periodic and an
 operator-driven region, checkpoints on a claim, the repository on a
 volume), which is never submitted again, with `tls.caSwitchDelaySeconds`
 `CA_SWITCH_DELAY` (default 300, the chart's):
