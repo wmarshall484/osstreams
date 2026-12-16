@@ -621,6 +621,15 @@ telemetry_arrived() {
   python3 "$CHECK" "$EXPORTED" "$JOB" "$(job_id)" ready
 }
 
+# The token of job $1, base64-encoded as in its secret (the secret its
+# annotation names): empty without one.
+job_token_base64() {
+  local secret
+  secret=$(job_token_secret "$1")
+  [ -n "$secret" ] || return 0
+  kn get secret "$secret" -o jsonpath='{.data.token}'
+}
+
 # The values that must not leave the installation: "<what>\t<value>" lines.
 secret_values() {
   local encoded secret key
@@ -628,12 +637,23 @@ secret_values() {
   printf 'the repository password\t%s\n' "$(base64 -d <<< "$encoded")"
   encoded=$(api_token_base64)
   printf "the instance's API token\t%s\n" "$(base64 -d <<< "$encoded")"
-  # The tokens of the jobs that run now (the consistent region job), and of
-  # the first job, kept before run_job deleted it (check_running_job).
+  # The token of each job by name: the first job's, kept before run_job
+  # deleted it (check_running_job), and the consistent region job's, which
+  # runs; then any other token secret of the namespace, once each.
+  local job seen=""
+  for job in "$JOB" "$CR_JOB"; do
+    encoded=$(cat "$SECRETS_DIR/token-$job" 2> /dev/null || true)
+    [ -n "$encoded" ] || encoded=$(job_token_base64 "$job")
+    [ -n "$encoded" ] || continue
+    printf "job %s's API token\t%s\n" "$job" "$(base64 -d <<< "$encoded")"
+    seen="$seen $encoded"
+  done
   while IFS= read -r encoded; do
     [ -n "$encoded" ] || continue
+    case " $seen " in *" $encoded "*) continue ;; esac
     printf "a job's API token\t%s\n" "$(base64 -d <<< "$encoded")"
-  done < <(job_tokens_base64; cat "$SECRETS_DIR/job-tokens" 2> /dev/null || true)
+    seen="$seen $encoded"
+  done < <(job_tokens_base64 | sort -u)
   printf "the collector's bearer token\t%s\n" "$BEARER_TOKEN"
   printf 'word:Bearer\tBearer\n'
   printf 'word:authorization\tauthorization\n'
@@ -673,8 +693,13 @@ check_leaks() {
   secret_values > "$SECRETS_DIR/needles"
   [ "$(grep -c "private key\|tls.key\|ca.key" "$SECRETS_DIR/needles")" -ge 3 ] \
     || fail "no private key found in the namespace's secrets"
-  [ "$(grep -c "^a job's API token" "$SECRETS_DIR/needles")" -ge 2 ] \
-    || fail "the API tokens of the two jobs are not both among the values searched"
+  local job
+  for job in "$JOB" "$CR_JOB"; do
+    grep -q "^job $job's API token" "$SECRETS_DIR/needles" \
+      || fail "the API token of job $job is not among the values searched"
+  done
+  [ "$(grep "API token" "$SECRETS_DIR/needles" | cut -f2 | sort | uniq -d | wc -l)" -eq 0 ] \
+    || fail "two jobs have the same API token"
   python3 "$CHECK" "$EXPORTED" "$JOB" "$(job_id)" leaks < "$SECRETS_DIR/needles" | tee -a "$SUMMARY" \
     || fail "what the installation exports holds a secret (see $SUMMARY)"
   # The bearer token: only in its secret; the pods refer to the secret.
@@ -769,8 +794,8 @@ check_running_job() {
   check_telemetry
   # The job's API token, for check_leaks: run_job deletes the job, and its
   # token's secret with it.
-  job_tokens_base64 > "$SECRETS_DIR/job-tokens"
-  [ -s "$SECRETS_DIR/job-tokens" ] || fail "job $JOB has no API token"
+  job_token_base64 "$JOB" > "$SECRETS_DIR/token-$JOB"
+  [ -s "$SECRETS_DIR/token-$JOB" ] || fail "job $JOB has no API token"
 }
 
 otel_diagnostics() {
