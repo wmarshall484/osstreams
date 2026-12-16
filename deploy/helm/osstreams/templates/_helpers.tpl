@@ -213,3 +213,160 @@ covers (a wildcard is one label).
 *.{{ $ns }}.svc
 *.{{ $ns }}.svc.{{ $domain }}
 {{- end -}}
+
+{{/*
+A duration of the values (a number and ms, s or m) in milliseconds, as the OTEL_*
+variables want them.
+*/}}
+{{- define "osstreams.durationMillis" -}}
+{{- $d := toString . -}}
+{{- if regexMatch "^[0-9]+ms$" $d -}}
+{{- trimSuffix "ms" $d -}}
+{{- else if regexMatch "^[0-9]+s$" $d -}}
+{{- mul (trimSuffix "s" $d | atoi) 1000 -}}
+{{- else if regexMatch "^[0-9]+m$" $d -}}
+{{- mul (trimSuffix "m" $d | atoi) 60000 -}}
+{{- else -}}
+{{- fail (printf "%s: a duration is a number and ms, s or m" $d) -}}
+{{- end -}}
+{{- end -}}
+
+{{/*
+The telemetry of the controller (telemetry.enabled): the standard OTEL_* variables, which the
+controller gives its consistent region operators too (OTEL_* and STREAMS_TELEMETRY*, as the pod
+spec has them: the headers stay a reference to their secret), and the resource of its own.
+*/}}
+{{- define "osstreams.telemetryEnv" -}}
+{{- $t := .Values.telemetry -}}
+{{- if not $t.otlp.endpoint -}}
+{{- fail "telemetry.enabled: set telemetry.otlp.endpoint, the collector's OTLP/HTTP endpoint" -}}
+{{- end -}}
+{{- if and $t.otlp.ca.configMap $t.otlp.ca.secret -}}
+{{- fail "telemetry.otlp.ca: set configMap or secret, not both" -}}
+{{- end -}}
+{{- range concat $t.extraEnv .Values.controller.extraEnv -}}
+{{- if and (regexMatch "^OTEL_EXPORTER_OTLP_([A-Z]+_)?HEADERS$" .name) (hasKey . "value") -}}
+{{- fail (printf "%s may hold credentials: give it from a secret (telemetry.otlp.headers, or valueFrom.secretKeyRef), never as a value" .name) -}}
+{{- end -}}
+{{- end -}}
+- name: STREAMS_TELEMETRY
+  value: "true"
+- name: STREAMS_TELEMETRY_K8S_SPANS
+  value: {{ $t.traces.kubernetesApiSpans | quote }}
+- name: OTEL_EXPORTER_OTLP_ENDPOINT
+  value: {{ $t.otlp.endpoint | quote }}
+- name: OTEL_EXPORTER_OTLP_PROTOCOL
+  value: {{ $t.otlp.protocol | quote }}
+{{- with $t.otlp.compression }}
+- name: OTEL_EXPORTER_OTLP_COMPRESSION
+  value: {{ . | quote }}
+{{- end }}
+{{- with $t.otlp.headers.secret }}
+# The headers (an API key, say): a reference to their secret, never the value.
+- name: OTEL_EXPORTER_OTLP_HEADERS
+  valueFrom:
+    secretKeyRef:
+      name: {{ . }}
+      key: {{ $t.otlp.headers.key }}
+{{- end }}
+{{- if or $t.otlp.ca.configMap $t.otlp.ca.secret }}
+- name: OTEL_EXPORTER_OTLP_CERTIFICATE
+  value: /etc/streams/telemetry/ca/ca.crt
+{{- end }}
+{{- if $t.otlp.clientCertificate.secret }}
+- name: OTEL_EXPORTER_OTLP_CLIENT_CERTIFICATE
+  value: /etc/streams/telemetry/client/tls.crt
+- name: OTEL_EXPORTER_OTLP_CLIENT_KEY
+  value: /etc/streams/telemetry/client/tls.key
+{{- end }}
+- name: OTEL_TRACES_EXPORTER
+  value: {{ ternary "otlp" "none" $t.traces.enabled | quote }}
+- name: OTEL_TRACES_SAMPLER
+  value: {{ $t.traces.sampler | quote }}
+{{- with $t.traces.samplerArg }}
+- name: OTEL_TRACES_SAMPLER_ARG
+  value: {{ . | quote }}
+{{- end }}
+- name: OTEL_METRICS_EXPORTER
+  value: {{ ternary "otlp" "none" $t.metrics.enabled | quote }}
+- name: OTEL_METRIC_EXPORT_INTERVAL
+  value: {{ include "osstreams.durationMillis" $t.metrics.exportInterval | quote }}
+# The controller exports no logs: the collector reads the pods' logs.
+- name: OTEL_LOGS_EXPORTER
+  value: "none"
+{{- if $t.resourceAttributes }}
+- name: STREAMS_TELEMETRY_RESOURCE_ATTRIBUTES
+  value: {{ include "osstreams.resourceAttributes" $t.resourceAttributes | quote }}
+{{- end }}
+# The controller's resource: its service, its pod (downward API).
+- name: MY_POD_UID
+  valueFrom:
+    fieldRef:
+      fieldPath: metadata.uid
+- name: MY_NODE_NAME
+  valueFrom:
+    fieldRef:
+      fieldPath: spec.nodeName
+- name: OTEL_SERVICE_NAME
+  value: osstreams-controller
+- name: OTEL_RESOURCE_ATTRIBUTES
+  value: {{ printf "%sk8s.namespace.name=$(MY_POD_NAMESPACE),k8s.pod.name=$(MY_POD_NAME),k8s.pod.uid=$(MY_POD_UID),k8s.node.name=$(MY_NODE_NAME),k8s.container.name=controller,k8s.deployment.name=%s" (ternary "$(STREAMS_TELEMETRY_RESOURCE_ATTRIBUTES)," "" (not (empty $t.resourceAttributes))) (include "osstreams.fullname" .) | quote }}
+{{- with $t.extraEnv }}
+{{ toYaml . }}
+{{- end }}
+{{- end -}}
+
+{{/* key=value,key=value of a map of resource attributes, sorted. */}}
+{{- define "osstreams.resourceAttributes" -}}
+{{- $pairs := list -}}
+{{- range $k, $v := . -}}
+{{- $pairs = append $pairs (printf "%s=%s" $k (toString $v)) -}}
+{{- end -}}
+{{- join "," $pairs -}}
+{{- end -}}
+
+{{/* The volumes of the controller's telemetry: the collector's CA, a client certificate. */}}
+{{- define "osstreams.telemetryVolumes" -}}
+{{- $t := .Values.telemetry -}}
+{{- with $t.otlp.ca }}
+{{- if .configMap }}
+- name: telemetry-ca
+  configMap:
+    name: {{ .configMap }}
+    items:
+      - key: {{ .key }}
+        path: ca.crt
+{{- else if .secret }}
+- name: telemetry-ca
+  secret:
+    secretName: {{ .secret }}
+    items:
+      - key: {{ .key }}
+        path: ca.crt
+{{- end }}
+{{- end }}
+{{- with $t.otlp.clientCertificate.secret }}
+- name: telemetry-client
+  secret:
+    secretName: {{ . }}
+    items:
+      - key: tls.crt
+        path: tls.crt
+      - key: tls.key
+        path: tls.key
+{{- end }}
+{{- end -}}
+
+{{- define "osstreams.telemetryMounts" -}}
+{{- $t := .Values.telemetry -}}
+{{- if or $t.otlp.ca.configMap $t.otlp.ca.secret }}
+- name: telemetry-ca
+  mountPath: /etc/streams/telemetry/ca
+  readOnly: true
+{{- end }}
+{{- if $t.otlp.clientCertificate.secret }}
+- name: telemetry-client
+  mountPath: /etc/streams/telemetry/client
+  readOnly: true
+{{- end }}
+{{- end -}}

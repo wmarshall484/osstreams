@@ -211,6 +211,11 @@ spec:
             - name: STREAMS_REGISTRY_NO_PROXY
               value: {{ . | quote }}
             {{- end }}
+            {{- if .Values.telemetry.enabled }}
+            # OpenTelemetry: the controller's, and its consistent region
+            # operators' (see telemetry in values.yaml).
+            {{- include "osstreams.telemetryEnv" . | nindent 12 }}
+            {{- end }}
             {{- with .Values.controller.javaOptions }}
             - name: JDK_JAVA_OPTIONS
               value: {{ . | quote }}
@@ -264,6 +269,11 @@ spec:
             - name: tls-operators-ca
               mountPath: /etc/streams/tls-operators
               readOnly: true
+            {{- end }}
+            {{- end }}
+            {{- if .Values.telemetry.enabled }}
+            {{- with (include "osstreams.telemetryMounts" . | trim) }}
+            {{- . | nindent 12 }}
             {{- end }}
             {{- end }}
         # The bundle repository; see `repository` in values.yaml.
@@ -419,6 +429,14 @@ spec:
                 path: tls.key
               - key: ca.crt
                 path: ca.crt
+        {{- end }}
+        {{- if .Values.telemetry.enabled }}
+        {{- with (include "osstreams.telemetryVolumes" . | trim) }}
+        # The collector's CA and a client certificate (telemetry.otlp), which
+        # the controller's container mounts, and so do the consistent region
+        # operators.
+        {{- . | nindent 8 }}
+        {{- end }}
         {{- end }}
         - name: repository
           {{- if .Values.repository.persistence.enabled }}

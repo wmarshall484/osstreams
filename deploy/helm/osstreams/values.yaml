@@ -372,6 +372,88 @@ rbac:
 networkPolicy:
   enabled: false
 
+# OpenTelemetry (see docs/modernization/KUBERNETES.md, Telemetry): the
+# controller and the consistent region operators send traces and metrics to
+# an OpenTelemetry Collector over OTLP (HTTP): the spans of the submissions of
+# jobs, of the launches and relaunches of PEs, of the requests to the REST
+# APIs, of the transitions of consistent regions and of the Kubernetes API
+# calls made for them, with the jobs' names and IDs, the PEs' IDs and the
+# regions; the durations of these. The PEs send the trace context of their
+# launch with their requests to the controller, which joins it; their own
+# metrics stay Prometheus metrics (port 9696) that the collector scrapes, and
+# the logs are the pods' logs, which the collector reads on the nodes. Never
+# exported: a token, an Authorization header, a password, a key, a
+# submission-time value, a job's secrets.
+#
+# Off by default: nothing is instrumented then, nothing costs. The settings
+# are the standard OTEL_* variables of the controller's container (the SDK's
+# autoconfiguration), which the consistent region operators get too (a
+# variable from a secret stays a reference to the secret): extraEnv sets any
+# other. The PEs export nothing themselves, and per-tuple code is unchanged.
+telemetry:
+  enabled: false
+  otlp:
+    # The collector's OTLP/HTTP endpoint (OTEL_EXPORTER_OTLP_ENDPOINT), to
+    # which /v1/traces and /v1/metrics are appended, e.g.
+    # http://otel-collector.observability:4318; https:// for TLS. Required.
+    endpoint: ""
+    # OTEL_EXPORTER_OTLP_PROTOCOL. Only http/protobuf: OTLP over gRPC needs
+    # OkHttp (and Kotlin) in the controller, which it does without.
+    protocol: http/protobuf
+    # The headers of every export (OTEL_EXPORTER_OTLP_HEADERS, e.g. an API key
+    # of a vendor: "api-key=abc,x-tenant=t1", values percent-encoded:
+    # "Authorization=Bearer%20abc"), from the key `key` of a Secret of the
+    # release namespace: the pods refer to the Secret, never to the value.
+    headers:
+      secret: ""
+      key: headers
+    # The CA certificate (PEM) of the collector's TLS certificate, if it does
+    # not chain to the runtime image's trust store: the key `key` of a config
+    # map, or of a secret (set one of the two)
+    # (OTEL_EXPORTER_OTLP_CERTIFICATE).
+    ca:
+      configMap: ""
+      secret: ""
+      key: ca.crt
+    # A client certificate for a collector that wants mutual TLS: a
+    # kubernetes.io/tls Secret with tls.crt and tls.key
+    # (OTEL_EXPORTER_OTLP_CLIENT_CERTIFICATE, _CLIENT_KEY).
+    clientCertificate:
+      secret: ""
+    # gzip or none (OTEL_EXPORTER_OTLP_COMPRESSION); empty: the SDK's default,
+    # none.
+    compression: ""
+  traces:
+    # false: metrics only (OTEL_TRACES_EXPORTER none).
+    enabled: true
+    # OTEL_TRACES_SAMPLER and OTEL_TRACES_SAMPLER_ARG, e.g.
+    # parentbased_traceidratio and "0.1". The PEs' requests follow their
+    # launch's decision.
+    sampler: parentbased_always_on
+    samplerArg: ""
+    # Which Kubernetes API calls get a span (their durations are measured
+    # whatever this says): parented, those made within a span of the
+    # controller (a submission, a launch, a transition, a REST request);
+    # all, the informers' lists and watches and the periodic work too; none.
+    kubernetesApiSpans: parented
+  metrics:
+    # false: traces only (OTEL_METRICS_EXPORTER none).
+    enabled: true
+    # How often the metrics are exported (OTEL_METRIC_EXPORT_INTERVAL): a
+    # number and ms, s or m.
+    exportInterval: 60s
+  # Resource attributes of the controller's and the operators' telemetry,
+  # besides service.name (osstreams-controller,
+  # osstreams-consistent-region-operator), service.version and the k8s.*
+  # ones of their pods, e.g. {deployment.environment.name: prod}. Values
+  # without commas.
+  resourceAttributes: {}
+  # Other variables of the controller and the operators, as in a container's
+  # env (name and value or valueFrom), e.g. OTEL_BSP_SCHEDULE_DELAY: only
+  # OTEL_* and STREAMS_TELEMETRY* names reach the operators. They come last,
+  # and so win over those above.
+  extraEnv: []
+
 metrics:
   # Processing elements and consistent region operators serve Prometheus
   # metrics on port 9696 (service port sys-metrics). A ServiceMonitor for
