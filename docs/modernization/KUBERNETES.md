@@ -2075,6 +2075,42 @@ started, under a second after the Beacon's first drain, and the region reset
 to 0 (1 start of about 60 on CI; in 12 more the region was healthy less than
 a second before the first drain).
 
+What keeps a held drain consistent is the transport, not the operator's
+view of the region's health (launch counts, pods, the connectivity that the
+PEs report, which the operator may not have seen yet). A PE reports a drain
+complete once its DrainMarker came through each of its connections of the
+region, after the tuples sent before it (a connection keeps their order). A
+static connection that breaks and connects again, without either PE launched
+again (a network fault), may lose what was in flight; then its sender, an
+operator inside a region, drops every tuple and DrainMarker that it sends
+until a ResetMarker passes (`PEImpl::configureAutoRetryAfterReconnect`,
+`TCPConnection::doWriteAfterReconnect`; ctest `transport-reconnect-test`).
+So a drain whose DrainMarker did not cross the connection before it broke
+never completes: once the region is healthy, the held drain goes on and
+times out (`drainTimeout`, 180 seconds unless the application says
+otherwise), and the region resets. A drain whose DrainMarker crossed before
+is consistent, and the next one times out the same way. The same holds for
+every drain; when the operator sees the connectivity drop (in `PROCESSING`),
+it resets the region sooner.
+
+An operator that restarts writes every region `STARTED` and not healthy,
+and resets it once healthy. One that restarts before it saw a region healthy
+finds it so already: its write changes nothing, the API server keeps the
+resource version and the watch brings no modification, and the operator
+goes on at once (before, it waited for that modification for good: the
+region stayed `STARTED`, a held drain neither completed nor reset, and the
+trigger operator waited in `makeConsistent`). The write sets these two
+fields only (a JSON patch), and is tried again until the API server takes
+it.
+
+A controller or operator of an earlier version refuses fields that it does
+not know, so it cannot read a ConsistentRegion while a drain is held
+(`spec.drainHeld`, the seconds between a job's start and its region's first
+health): do not roll the image back while jobs with consistent regions
+start, or remove the field (`kubectl -n <ns> patch streamscr <region>
+--type=json -p '[{"op":"remove","path":"/spec/drainHeld"}]'`). This version
+ignores the fields of a later one.
+
 `kubectl get streamscrs` shows each region's trigger, state, the sequence ID
 of its last completed checkpoint (its last consistent state) and the reset
 attempts since; `spec.lastConsistentStateTime` and `spec.lastResetTime` (ms
@@ -2825,8 +2861,8 @@ checkpoint, and must start after 0 (from a checkpoint) and at most one past
 the highest number printed before. The start of the job must reset no region
 (see Start-up, in [Consistent regions](#consistent-regions)): a replay from 0
 is accepted only for a region that had a failure by its first checkpoint (a
-PE of the region launched more than once, or a restart of the operator, when
-step 1 sees the region checkpointed), and only before any replay from a
+PE of the region launched more than once, or a restart of the operator, of
+its container or its pod, when step 1 sees the region checkpointed), and only before any replay from a
 checkpoint; the summary then says so. Output that breaks these rules fails
 the test at once, with the line that breaks them. The logs of the controllers and of the
 operator must not mention `NullPointerException` or
