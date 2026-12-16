@@ -16,6 +16,8 @@
 
 package com.ibm.streams.controller.crds.crs;
 
+import com.fasterxml.jackson.annotation.JsonIgnoreProperties;
+import com.fasterxml.jackson.annotation.JsonInclude;
 import com.fasterxml.jackson.databind.annotation.JsonDeserialize;
 import io.fabric8.kubernetes.api.model.KubernetesResource;
 import java.math.BigInteger;
@@ -26,7 +28,12 @@ import java.util.Set;
 import lombok.Getter;
 import lombok.Setter;
 
+/*
+ * Fields that a later version adds are ignored: an operator or a controller rolled back to this
+ * version can still read the regions that the later one wrote.
+ */
 @JsonDeserialize
+@JsonIgnoreProperties(ignoreUnknown = true)
 public class ConsistentRegionSpec implements KubernetesResource {
   @Getter @Setter private Integer regionIndex;
   @Getter @Setter private Integer logicalIndex;
@@ -53,9 +60,10 @@ public class ConsistentRegionSpec implements KubernetesResource {
   /*
    * The trigger operator asked for a drain of currentSeqID before the region was healthy for the
    * first time (STARTED): the drain is held, with the completions that the PEs report for it, until
-   * then.
+   * then. Written only while true: an operator or controller of an earlier version, which does not
+   * know the field, can read the region otherwise (they refuse unknown fields).
    */
-  @Getter @Setter private boolean isDrainHeld;
+  @Setter private boolean isDrainHeld;
   @Getter @Setter private Map<BigInteger, EPeStatus> peToCompletion;
   @Getter @Setter private Integer currentTimerSeqId;
 
@@ -132,6 +140,11 @@ public class ConsistentRegionSpec implements KubernetesResource {
     this.lastResetTime = spec.lastResetTime;
     this.lastCompletedDrain = spec.lastCompletedDrain;
     this.lastCompletedReset = spec.lastCompletedReset;
+  }
+
+  @JsonInclude(JsonInclude.Include.NON_DEFAULT)
+  public boolean isDrainHeld() {
+    return isDrainHeld;
   }
 
   public void resetPeToCompletion() {

@@ -2049,8 +2049,9 @@ before it knows the health of a region. Meanwhile:
   (`makeConsistent`: at once, as Streams documents it), whether the operator
   knows the region healthy or not; the e2e application's Beacon asks after
   100 tuples, 2 seconds after its start. A drain asked for while the region
-  is `STARTED` is held (`spec.drainHeld` of the ConsistentRegion, and a line
-  in the operator's log), with the checkpoint completions that the PEs report
+  is `STARTED` is held (`spec.drainHeld` of the ConsistentRegion, there only
+  while it is held, and a line in the operator's log), with the checkpoint
+  completions that the PEs report
   for it, until the region is healthy for the first time: then it completes,
   and is the region's first consistent state, or, if completions are
   missing, goes on as a drain, with the drain timeout from then. The trigger
