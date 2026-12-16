@@ -131,6 +131,16 @@ public class TelemetryTest {
     assertEquals("mine", r.getAttribute(name));
   }
 
+  /* The log names the endpoint without credentials. */
+  @Test
+  public void endpointInTheLog() {
+    assertEquals(
+        "https://c.example.com:4318/otlp",
+        Telemetry.endpoint("https://user:secret@c.example.com:4318/otlp?key=secret#x"));
+    assertEquals("the default", Telemetry.endpoint(null));
+    assertEquals("(not a URL)", Telemetry.endpoint("http://a b"));
+  }
+
   @Test
   public void properties() {
     var p =

@@ -4,8 +4,8 @@
 
 package com.ibm.streams.controller.telemetry;
 
-import static com.ibm.streams.controller.telemetry.TelemetryAttributes.JOB_ID;
 import static com.ibm.streams.controller.telemetry.TelemetryAttributes.JOB_NAME;
+import static com.ibm.streams.controller.telemetry.TelemetryAttributes.JOB_UID;
 import static com.ibm.streams.controller.telemetry.TelemetryAttributes.REGION_INDEX;
 import static com.ibm.streams.controller.telemetry.TelemetryAttributes.REGION_NOTIFICATION;
 import static com.ibm.streams.controller.telemetry.TelemetryAttributes.REGION_RESET_ATTEMPT;
@@ -70,12 +70,13 @@ public final class ConsistentRegionTraces {
   /* A region of a job, as the operator knows it. */
   public static final class Region {
     final String jobName;
-    final String jobId;
+    final String jobUid;
     final long index;
 
-    public Region(String jobName, String jobId, long index) {
+    /** @param jobUid the UID of the Job resource (the operator's STREAMS_JOB_ID) */
+    public Region(String jobName, String jobUid, long index) {
       this.jobName = jobName;
-      this.jobId = jobId;
+      this.jobUid = jobUid;
       this.index = index;
     }
 
@@ -85,8 +86,8 @@ public final class ConsistentRegionTraces {
 
     Attributes attributes() {
       var b = Attributes.builder().put(JOB_NAME, jobName).put(REGION_INDEX, index);
-      if (jobId != null) {
-        b.put(JOB_ID, jobId);
+      if (jobUid != null) {
+        b.put(JOB_UID, jobUid);
       }
       return b.build();
     }

@@ -154,10 +154,11 @@ public final class TelemetryPodConfig {
 
   /*
    * The environment of a consistent region operator: the controller's telemetry, its service, its
-   * resource. Empty without telemetry.
+   * resource (its pod; its job's name and UID: the operator knows no job ID). Empty without
+   * telemetry.
    */
   public List<EnvVar> operatorEnv(
-      String namespace, String deployment, String container, String jobName, String jobId) {
+      String namespace, String deployment, String container, String jobName, String jobUid) {
     if (isEmpty()) {
       return List.of();
     }
@@ -174,8 +175,8 @@ public final class TelemetryPodConfig {
     attributes.put("k8s.container.name", container);
     attributes.put("k8s.deployment.name", deployment);
     attributes.put("streams.job.name", jobName);
-    if (jobId != null) {
-      attributes.put("streams.job.id", jobId);
+    if (jobUid != null) {
+      attributes.put("streams.job.uid", jobUid);
     }
     var value =
         attributes.entrySet().stream()

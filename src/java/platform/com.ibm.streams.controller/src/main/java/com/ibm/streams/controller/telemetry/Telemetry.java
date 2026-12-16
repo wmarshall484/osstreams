@@ -224,7 +224,7 @@ public final class Telemetry {
               + " spans of the Kubernetes API calls: {}",
           orDefault(env.get("OTEL_TRACES_EXPORTER"), "otlp"),
           orDefault(env.get("OTEL_METRICS_EXPORTER"), "otlp"),
-          orDefault(env.get("OTEL_EXPORTER_OTLP_ENDPOINT"), "the default"),
+          endpoint(env.get("OTEL_EXPORTER_OTLP_ENDPOINT")),
           k8sSpans.name().toLowerCase());
     } catch (RuntimeException e) {
       /*
@@ -268,6 +268,23 @@ public final class Telemetry {
       builder.put(SERVICE_VERSION, version.get());
     }
     return builder.build();
+  }
+
+  /* The endpoint, for the log: without user information, a query or a fragment. */
+  static String endpoint(String value) {
+    if (value == null || value.isBlank()) {
+      return "the default";
+    }
+    try {
+      var uri = java.net.URI.create(value.trim());
+      return uri.getScheme()
+          + "://"
+          + uri.getHost()
+          + (uri.getPort() < 0 ? "" : ":" + uri.getPort())
+          + (uri.getRawPath() == null ? "" : uri.getRawPath());
+    } catch (IllegalArgumentException e) {
+      return "(not a URL)";
+    }
   }
 
   private static String trim(String s) {
