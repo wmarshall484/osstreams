@@ -45,6 +45,8 @@ import com.ibm.streams.controller.crds.pes.ProcessingElement;
 import com.ibm.streams.controller.crds.pes.ProcessingElementSpec;
 import com.ibm.streams.controller.crds.pes.ProcessingElementStore;
 import com.ibm.streams.controller.k8s.pods.PodStore;
+import com.ibm.streams.controller.telemetry.ConsistentRegionTraces;
+import com.ibm.streams.controller.telemetry.TestTelemetry;
 import io.fabric8.kubernetes.api.model.ObjectMetaBuilder;
 import io.fabric8.kubernetes.api.model.OwnerReference;
 import io.fabric8.kubernetes.api.model.OwnerReferenceBuilder;
@@ -54,6 +56,8 @@ import io.fabric8.kubernetes.client.KubernetesClient;
 import io.fabric8.kubernetes.client.KubernetesClientBuilder;
 import io.fabric8.kubernetes.client.KubernetesClientException;
 import io.fabric8.kubernetes.client.utils.KubernetesSerialization;
+import io.opentelemetry.api.common.AttributeKey;
+import io.opentelemetry.api.trace.StatusCode;
 import java.math.BigInteger;
 import java.util.HashMap;
 import java.util.HashSet;
@@ -68,6 +72,7 @@ import java.util.concurrent.Executors;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.function.BooleanSupplier;
 import java.util.function.Supplier;
+import java.util.stream.Collectors;
 import org.junit.After;
 import org.junit.Test;
 import org.microbean.kubernetes.controller.AbstractEvent;
@@ -748,6 +753,66 @@ public class ConsistentRegionStateMachineTest {
     awaitNotification("resumeSubmission", "seqId=2;retId=0;pendCkpt=0");
     assertEquals(EConsistentRegionState.PROCESSING, region().getState());
     assertTrue(region().getLastResetTime() > 0);
+  }
+
+  /*
+   * With telemetry on: a checkpoint, from the drain to processing again, is a span; so is a reset,
+   * from a failure to processing again; each transition is a child of its cycle, and the write of
+   * the region is the transition's child (no write here: the factory is fake).
+   */
+  @Test
+  public void transitionsAreTraced() {
+    try (var telemetry = new TestTelemetry()) {
+      start(spec("operator driven", 1000, 1000, 5));
+      progress(EProgressType.Drain, null, 1, 0);
+      awaitState(EConsistentRegionState.DRAINING);
+      progress(EProgressType.CheckpointDone, PE1, 1, 0);
+      progress(EProgressType.CheckpointDone, PE2, 1, 0);
+      awaitNotification("resumeSubmission", "seqId=2;retId=0;pendCkpt=0");
+      var checkpoint = telemetry.awaitSpan(ConsistentRegionTraces.CHECKPOINT, s -> true, WAIT_MS);
+      assertEquals(
+          Long.valueOf(1),
+          checkpoint
+              .getAttributes()
+              .get(AttributeKey.longKey("streams.consistent_region.sequence_id")));
+      assertEquals(JOB, checkpoint.getAttributes().get(AttributeKey.stringKey("streams.job.name")));
+      var inCheckpoint =
+          telemetry.spans(
+              s ->
+                  s.getName().equals(ConsistentRegionTraces.TRANSITION)
+                      && s.getParentSpanId().equals(checkpoint.getSpanId()));
+      assertEquals(
+          List.of("PROCESSING>DRAINING", "DRAINING>PROCESSING"),
+          inCheckpoint.stream()
+              .map(
+                  t ->
+                      t.getAttributes()
+                              .get(AttributeKey.stringKey("streams.consistent_region.state.from"))
+                          + ">"
+                          + t.getAttributes()
+                              .get(AttributeKey.stringKey("streams.consistent_region.state.to")))
+              .collect(Collectors.toList()));
+      /*
+       * A PE fails: the region is unhealthy, then resets once it is healthy again.
+       */
+      pe(PE1, 2, Connectivity.None, null);
+      health(ENotificationType.PeConnectivity);
+      pe(PE1, 2, Connectivity.None, "Pending");
+      health(ENotificationType.PodPhase);
+      awaitState(EConsistentRegionState.UNHEALTHY);
+      pe(PE1, 2, Connectivity.Full, "Running");
+      health(ENotificationType.PeConnectivity);
+      awaitNotification("triggerReset", "seqId=1;resetAttempt=0");
+      progress(EProgressType.ResetDone, PE1, 1, 0);
+      progress(EProgressType.ResetDone, PE2, 1, 0);
+      var reset = telemetry.awaitSpan(ConsistentRegionTraces.RESET, s -> true, WAIT_MS);
+      awaitState(EConsistentRegionState.PROCESSING);
+      assertEquals(StatusCode.UNSET, reset.getStatus().getStatusCode());
+      telemetry.collect();
+      assertTrue(telemetry.metric("streams.consistent_region.transitions").isPresent());
+      assertTrue(telemetry.metric("streams.consistent_region.checkpoint.duration").isPresent());
+      assertTrue(telemetry.metric("streams.consistent_region.reset.duration").isPresent());
+    }
   }
 
   /*
