@@ -48,6 +48,7 @@
 #include <arpa/inet.h>
 #include <fcntl.h>
 #include <netinet/in.h>
+#include <poll.h>
 #include <signal.h>
 #include <sys/socket.h>
 #include <sys/stat.h>
@@ -594,7 +595,8 @@ Result exchange(const End& rx,
                 int trickling = 0,
                 double senderDelay = 0,
                 const std::function<void(uint16_t)>& during = nullptr,
-                bool* senderSawUntrusted = nullptr)
+                bool* senderSawUntrusted = nullptr,
+                const std::function<void()>& beforeSender = nullptr)
 {
     uint16_t port = g_port++;
     if (dialJob == 0) {
@@ -606,7 +608,13 @@ Result exchange(const End& rx,
     pid_t r = startReceiver(rx, port, senderLabel, fds[1], seconds, count);
     /* The receiver alone writes: if it dies, the read below ends. */
     close(fds[1]);
-    usleep(300000 + static_cast<useconds_t>(senderDelay * 1e6)); // the receiver listens
+    auto started = std::chrono::steady_clock::now();
+    if (beforeSender) {
+        beforeSender();
+    }
+    // The receiver listens
+    std::this_thread::sleep_until(
+      started + std::chrono::microseconds(static_cast<int64_t>(300000 + senderDelay * 1e6)));
     int reports[2] = { -1, -1 };
     if (senderSawUntrusted != nullptr) {
         FASSERT(pipe(reports) == 0);
@@ -1236,20 +1244,20 @@ class TransportTlsTest : public DistilleryApplication
          * tuples flow. A CRL that revokes the sender, connected already, while the receiver
          * waits for another one: the connection is closed, and the sender refused.
          */
+        /* The parent forks the ends: it starts no thread (ThreadSanitizer). */
         auto laterCrl = [&](const std::string& file, const std::vector<const Pki*>& revoked) {
-            return std::thread([file, revoked, &ca]() {
+            return [file, revoked, &ca]() {
                 usleep(1500000);
                 writeCrl(file, ca, revoked, -300, 3600, 2);
-            });
+            };
         };
         std::string waitLive = crlDir + "/wait-live.crl";
         writeCrl(waitLive, ca, {}, -300, 3600, 1);
         End rxWaits = rx;
         rxWaits.crl = waitLive;
         rxWaits.waits = true;
-        std::thread change = laterCrl(waitLive, {});
-        r = exchange(rxWaits, tx, 100, 64, 30, 0, 0.5, 0, 0, 0, 14);
-        change.join();
+        r = exchange(rxWaits, tx, 100, 64, 30, 0, 0.5, 0, 0, 0, 14, nullptr, nullptr,
+                     laterCrl(waitLive, {}));
         CHECK("a receiver waiting for its senders checks them when the TLS files change, and "
               "keeps waiting (" +
                 std::to_string(r.count) + " tuples, wait " + std::to_string(r.waitState) + "; " +
@@ -1261,9 +1269,8 @@ class TransportTlsTest : public DistilleryApplication
         End rxWaitsForTwo = rxWaits;
         rxWaitsForTwo.crl = waitRevoked;
         rxWaitsForTwo.alsoWaitFor = "2.4@5";
-        change = laterCrl(waitRevoked, { &job5b });
-        r = exchange(rxWaitsForTwo, tx, 100, 64, 16, 0, 0.5, 150000);
-        change.join();
+        r = exchange(rxWaitsForTwo, tx, 100, 64, 16, 0, 0.5, 150000, 0, 0, 0, nullptr, nullptr,
+                     laterCrl(waitRevoked, { &job5b }));
         CHECK("a receiver waiting for its senders closes a connected one that a new CRL lists, "
               "and refuses it then (" +
                 std::to_string(r.count) + " tuples, wait " + std::to_string(r.waitState) + "; " +
@@ -1284,6 +1291,8 @@ class TransportTlsTest : public DistilleryApplication
             TlsContext::configure(tx.dir, INSTALLATION, late);
             auto read = std::chrono::steady_clock::now();
             writeCrl(late, ca, { &job5 }, -300, 3600, 2);
+            /* Joined before the next fork (ThreadSanitizer). */
+            std::vector<std::thread> servers;
             auto serve = [&](const End& end, double at, int& fd) {
                 fd = socket(AF_INET, SOCK_STREAM, 0);
                 FASSERT(fd >= 0);
@@ -1296,7 +1305,11 @@ class TransportTlsTest : public DistilleryApplication
                 socklen_t len = sizeof(a);
                 FASSERT(getsockname(fd, reinterpret_cast<struct sockaddr*>(&a), &len) == 0);
                 uint16_t port = ntohs(a.sin_port);
-                std::thread server([end, at, fd, read]() {
+                servers.emplace_back([end, at, fd, read]() {
+                    struct pollfd p = { fd, POLLIN, 0 };
+                    if (poll(&p, 1, 30000) != 1) {
+                        return;
+                    }
                     int c = accept(fd, nullptr, nullptr);
                     if (c < 0) {
                         return;
@@ -1321,7 +1334,6 @@ class TransportTlsTest : public DistilleryApplication
                     ERR_clear_error();
                     ::close(c);
                 });
-                server.detach();
                 return port;
             };
             int fdRevoked = -1;
@@ -1362,6 +1374,9 @@ class TransportTlsTest : public DistilleryApplication
                     keptOk && TlsContext::generation() > firstGeneration);
             kept.reset();
             revoked.reset();
+            for (auto& t : servers) {
+                t.join();
+            }
             ::close(fdRevoked);
             ::close(fdKept);
             TlsContext::reset();
