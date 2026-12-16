@@ -16,6 +16,7 @@
 
 #include <K8S/K8SRestAuth.h>
 #include <K8S/K8SRestTls.h>
+#include <K8S/K8SRestTrace.h>
 #include <NAM/K8S_NameService.h>
 #include <NAM/NAM_Exceptions.h>
 #include <arpa/inet.h>
@@ -167,9 +168,9 @@ bool PePortCache::getJobName(std::string const& jobId, std::string& jobName)
     std::stringstream response;
     std::string url = m_svc + "/job/by-id/" + jobId + "/name";
     /*
-     * Set the token of the REST API.
+     * Set the token of the REST API, and the trace context of the PE's launch.
      */
-    struct curl_slist* hs = K8S::appendRestAuthorization(NULL);
+    struct curl_slist* hs = K8S::appendRestTraceContext(K8S::appendRestAuthorization(NULL));
     curl_easy_setopt(curl, CURLOPT_HTTPHEADER, hs);
     /*
      * Set CURL options.
@@ -237,9 +238,9 @@ bool EndpointCache::update(std::string const& key, std::string& value)
     std::string url = m_svc + key.substr(6, std::string::npos);
     SPCDBG(L_DEBUG, "GET " << url, K8S_GENERAL);
     /*
-     * Set the token of the REST API.
+     * Set the token of the REST API, and the trace context of the PE's launch.
      */
-    struct curl_slist* hs = K8S::appendRestAuthorization(NULL);
+    struct curl_slist* hs = K8S::appendRestTraceContext(K8S::appendRestAuthorization(NULL));
     curl_easy_setopt(curl, CURLOPT_HTTPHEADER, hs);
     /*
      * Set CURL options.
@@ -350,11 +351,11 @@ void K8S_NameService::registerObject(const std::string& name, const NameRecord& 
      */
     std::string content = nr.toString();
     /*
-     * Set the content type and the token of the REST API.
+     * Set the content type, the token of the REST API, and the trace context of the PE's launch.
      */
     struct curl_slist* hs = NULL;
     hs = curl_slist_append(hs, "Content-Type: application/json");
-    hs = K8S::appendRestAuthorization(hs);
+    hs = K8S::appendRestTraceContext(K8S::appendRestAuthorization(hs));
     curl_easy_setopt(curl, CURLOPT_HTTPHEADER, hs);
     /*
      * Set CURL options.
