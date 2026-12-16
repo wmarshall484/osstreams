@@ -1148,7 +1148,9 @@ class TransportTlsTest : public DistilleryApplication
         /*
          * Connections past TLS, in their connection handshake: capped by address (4 here: the
          * clients share one) and by job (3, with 64 an address), the oldest closed for a newer
-         * one; a sender of the same job and address gets in all the same.
+         * one; a sender of the same job gets in all the same. The sender dials the host's name,
+         * which may be another address than the clients': then it takes a place of its own
+         * address, one more at once.
          */
         int held = 0;
         /* A deadline long enough that the holders are closed for newer ones, not at it. */
@@ -1158,7 +1160,7 @@ class TransportTlsTest : public DistilleryApplication
         CHECK("past TLS, 4 of an address at once: the sender gets in, the oldest closed (" +
                 std::to_string(held) + " clients; " + describe(r.stats) + ")",
               r.count == 600 && r.bad == 0 && held == 12 && r.stats.evictedPastTls >= 8 &&
-                r.stats.peakPastTls == 4 && r.stats.handedOver == 1);
+                r.stats.peakPastTls >= 4 && r.stats.peakPastTls <= 5 && r.stats.handedOver == 1);
         setenv("STREAMS_DATA_TLS_ACCEPT_MAX_PENDING_PER_ADDRESS", "64", 1);
         setenv("STREAMS_DATA_TLS_ACCEPT_MAX_PENDING_PER_JOB", "3", 1);
         r = heldPastTls(rx, tx, 12, held);
