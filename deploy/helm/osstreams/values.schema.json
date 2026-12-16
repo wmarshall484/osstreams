@@ -248,7 +248,7 @@
           "type": "object",
           "additionalProperties": false,
           "properties": {
-            "endpoint": { "type": "string", "pattern": "^(|https?://[^\\s,]+)$" },
+            "endpoint": { "type": "string", "pattern": "^(|https?://[^\\s,@?#/]+(/[^\\s,@?#]*)?)$" },
             "protocol": { "type": "string", "enum": ["http/protobuf"] },
             "headers": {
               "type": "object",

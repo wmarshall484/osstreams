@@ -589,6 +589,12 @@ for bad in "" "--set telemetry.otlp.endpoint=grpc://c:4317" \
     "--set telemetry.resourceAttributes.team=a\\,b" \
     "--set telemetry.extraEnv[0].name=OTEL_EXPORTER_OTLP_TRACES_HEADERS --set telemetry.extraEnv[0].value=api-key=x" \
     "--set controller.extraEnv[0].name=OTEL_EXPORTER_OTLP_HEADERS --set controller.extraEnv[0].value=api-key=x" \
+    "--set telemetry.extraEnv[0].name=OTEL_EXPORTER_OTLP_METRICS_HEADERS --set telemetry.extraEnv[0].valueFrom.configMapKeyRef.name=h --set telemetry.extraEnv[0].valueFrom.configMapKeyRef.key=k" \
+    "--set telemetry.otlp.endpoint=https://user:pass@c:4318" \
+    "--set telemetry.otlp.endpoint=https://c:4318/?api-key=x" \
+    "--set telemetry.extraEnv[0].name=OTEL_EXPORTER_OTLP_TRACES_ENDPOINT --set telemetry.extraEnv[0].value=https://u:p@c:4318/v1/traces" \
+    "--set controller.javaOptions=-Dotel.exporter.otlp.headers=api-key=x" \
+    "--set controller.extraEnv[0].name=JAVA_TOOL_OPTIONS --set controller.extraEnv[0].value=-Dotel.exporter.otlp.headers=api-key=x" \
     "--set telemetry.extraEnv[0].name=OTEL_TRACES_SAMPLER --set telemetry.extraEnv[0].value=always_off"; do
   args=(--set telemetry.enabled=true)
   case $bad in
@@ -601,7 +607,7 @@ for bad in "" "--set telemetry.otlp.endpoint=grpc://c:4317" \
     echo "the chart accepts telemetry with '$bad'" >&2
     exit 1
   fi
-  grep -qE "telemetry|HEADERS" <<<"$out" || { echo "$out" >&2; exit 1; }
+  grep -qE "telemetry|HEADERS|ENDPOINT|endpoint|otel" <<<"$out" || { echo "$out" >&2; exit 1; }
   echo "  ${bad:-no endpoint}: refused"
 done
 

@@ -245,11 +245,6 @@ spec has them: the headers stay a reference to their secret), and the resource o
 {{- fail "telemetry.otlp.ca: set configMap or secret, not both" -}}
 {{- end -}}
 {{- $chartVars := list "STREAMS_TELEMETRY" "STREAMS_TELEMETRY_K8S_SPANS" "STREAMS_TELEMETRY_RESOURCE_ATTRIBUTES" "OTEL_EXPORTER_OTLP_ENDPOINT" "OTEL_EXPORTER_OTLP_PROTOCOL" "OTEL_EXPORTER_OTLP_COMPRESSION" "OTEL_EXPORTER_OTLP_HEADERS" "OTEL_EXPORTER_OTLP_CERTIFICATE" "OTEL_EXPORTER_OTLP_CLIENT_CERTIFICATE" "OTEL_EXPORTER_OTLP_CLIENT_KEY" "OTEL_TRACES_EXPORTER" "OTEL_TRACES_SAMPLER" "OTEL_TRACES_SAMPLER_ARG" "OTEL_METRICS_EXPORTER" "OTEL_METRIC_EXPORT_INTERVAL" "OTEL_LOGS_EXPORTER" "OTEL_SERVICE_NAME" "OTEL_RESOURCE_ATTRIBUTES" "MY_POD_UID" "MY_NODE_NAME" -}}
-{{- range concat $t.extraEnv .Values.controller.extraEnv -}}
-{{- if and (regexMatch "^OTEL_EXPORTER_OTLP_([A-Z]+_)?HEADERS$" .name) (hasKey . "value") -}}
-{{- fail (printf "%s may hold credentials: give it from a secret (telemetry.otlp.headers, or valueFrom.secretKeyRef), never as a value" .name) -}}
-{{- end -}}
-{{- end -}}
 {{- range $t.extraEnv -}}
 {{- if has .name $chartVars -}}
 {{- fail (printf "telemetry.extraEnv: the chart sets %s (a variable may not be given twice): use the telemetry values" .name) -}}
@@ -320,6 +315,32 @@ spec has them: the headers stay a reference to their secret), and the resource o
 {{- with $t.extraEnv }}
 {{ toYaml . }}
 {{- end }}
+{{- end -}}
+
+{{/*
+The credentials of the collector (an API key in the OTLP headers, a password in the endpoint) never
+as literal values of the controller's Deployment, which anyone who may read it sees: the headers
+come from a secret (valueFrom.secretKeyRef, not a config map), an endpoint has no user information,
+query or fragment, and the SDK's system properties (-Dotel.*, which would bypass these rules) are
+refused in controller.javaOptions and in every extra variable. Checked whether telemetry is on or
+not. The chart cannot see the values it does not set: those of a config map or secret that a
+variable refers to, or of a Deployment edited after the install.
+*/}}
+{{- define "osstreams.telemetryGuards" -}}
+{{- if contains "-Dotel." (toString .Values.controller.javaOptions) -}}
+{{- fail "controller.javaOptions: no -Dotel.* system properties: configure the telemetry with the telemetry values (its headers from a secret)" -}}
+{{- end -}}
+{{- range concat .Values.telemetry.extraEnv .Values.controller.extraEnv -}}
+{{- if and (regexMatch "^OTEL_EXPORTER_OTLP_([A-Z]+_)?HEADERS$" .name) (not (dig "valueFrom" "secretKeyRef" "name" "" .)) -}}
+{{- fail (printf "%s may hold credentials: give it from a secret (telemetry.otlp.headers, or valueFrom.secretKeyRef), never as a value or from a config map" .name) -}}
+{{- end -}}
+{{- if and (regexMatch "^OTEL_EXPORTER_OTLP_([A-Z]+_)?ENDPOINT$" .name) (regexMatch "@|[?#]" (toString (default "" .value))) -}}
+{{- fail (printf "%s: an endpoint without user information, query or fragment (credentials go in the headers, from a secret)" .name) -}}
+{{- end -}}
+{{- if contains "-Dotel." (toString (default "" .value)) -}}
+{{- fail (printf "%s: no -Dotel.* system properties: configure the telemetry with the telemetry values (its headers from a secret)" .name) -}}
+{{- end -}}
+{{- end -}}
 {{- end -}}
 
 {{/* key=value,key=value of a map of resource attributes, sorted. */}}
