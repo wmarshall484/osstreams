@@ -2736,6 +2736,20 @@ The SDK, because:
   have to keep up with; the SDK records only what the controller chooses.
 - **Configuration:** both read the same `OTEL_*` variables.
 
+### Why the PEs' metrics are scraped
+
+The PEs serve their metrics already (Prometheus, port 9696), refreshed every
+5 seconds from counters the runtime keeps anyway; the collector's Prometheus
+receiver turns them into OTLP metrics with the pods' labels, and the
+autoscaling setup reads the same endpoint. Pushing OTLP from the PEs would
+take opentelemetry-cpp into the runtime: a new dependency built from source
+in the builder image (its OTLP exporters bring protobuf and gRPC or an HTTP
+client, and abseil), more in the runtime image, and in every PE a thread and
+a connection to the collector, for the same numbers. Scraped, they cost the
+PEs nothing new. The same holds for the logs: the PEs and the controller
+write them to their standard output, which the collector's filelog receiver
+reads on the nodes, as for any pod.
+
 ### Limitations of telemetry
 
 - OTLP over HTTP only (above). `OTEL_EXPORTER_OTLP_PROTOCOL=grpc` turns
