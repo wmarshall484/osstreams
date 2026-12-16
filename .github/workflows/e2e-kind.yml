@@ -256,19 +256,23 @@ jobs:
 
       # Ubuntu's archives briefly serve indexes that do not match their files
       # while they sync or publish: apt fails to fetch an index ("File has
-      # unexpected size ... Mirror sync in progress?", run 49574726762) or a
-      # package the index lists ("404 Not Found", run 49851084320). Then only,
-      # build the image again once, a minute later; any other failure fails
-      # the step at once.
+      # unexpected size ... Mirror sync in progress?", runs 49574726762 and
+      # 49889140750) or a package the index lists ("404 Not Found", run
+      # 49851084320). Then only, build the image again, after 1, 2 and 4
+      # minutes (49889140750 still saw the same index a minute later); any
+      # other failure fails the step at once.
       - name: Build runtime image
         timeout-minutes: 30
         run: |
-          if ! make runtime-image-build 2>&1 | tee "$LOG_DIR/runtime-image.log"; then
-            grep -qE 'E: Failed to fetch http://[^ /]*ubuntu\.com/' "$LOG_DIR/runtime-image.log" || exit 1
-            echo "::warning::apt could not fetch from an Ubuntu archive; building the runtime image again"
-            sleep 60
-            make runtime-image-build 2>&1 | tee "$LOG_DIR/runtime-image-retry.log"
-          fi
+          log="$LOG_DIR/runtime-image.log"
+          for wait in 60 120 240 last; do
+            make runtime-image-build 2>&1 | tee "$log" && break
+            grep -qE 'E: Failed to fetch http://[^ /]*ubuntu\.com/' "$log" || exit 1
+            [ "$wait" != last ] || exit 1
+            echo "::warning::apt could not fetch from an Ubuntu archive; building the runtime image again in ${wait} s"
+            mv "$log" "$LOG_DIR/runtime-image-failed-$(date +%s).log"
+            sleep "$wait"
+          done
           docker image ls "${RUNTIME_IMAGE%:*}"
 
       # Pinned and checked downloads, tried again after a transient HTTP error.
