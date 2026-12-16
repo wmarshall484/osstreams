@@ -218,6 +218,8 @@ class SecureInetSocket : public InetSocket
     uint64_t _generation;
 
     void checkPeer();
+    /** Whether the peer verifies with the current TLS files, if they changed since it did. */
+    bool verifiedWithCurrentFiles(std::string& why);
     /** The connection's I/O on fd (-1: none), without SIGPIPE. */
     void setFd(int fd);
 

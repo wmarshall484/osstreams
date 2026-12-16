@@ -103,6 +103,7 @@ class TCPReceiver : public DataReceiver
         uint64_t evictedPastTls = 0; ///< past TLS, closed to make room for a newer one
         uint64_t peakPastTls = 0;    ///< most connections past TLS, not handed over, at once
         uint64_t untrusted = 0; ///< handed over, closed: their peer no longer verifies (TLS files)
+        uint64_t rechecks = 0;  ///< times the TLS files changed and the connections were checked
     };
 
     /// What the acceptor did so far.
@@ -180,7 +181,7 @@ class TCPReceiver : public DataReceiver
     // What it did (read by other threads)
     std::atomic<uint64_t> _stat_accepted, _stat_handed_over, _stat_evicted, _stat_expired,
       _stat_refused, _stat_closed_by_peer, _stat_peak, _stat_evicted_past_tls, _stat_peak_past_tls,
-      _stat_untrusted;
+      _stat_untrusted, _stat_rechecks;
 
     /// Make room for a connection from the address: close the oldest connection not past TLS,
     /// of the address if it has its share, else of any.
@@ -200,9 +201,17 @@ class TCPReceiver : public DataReceiver
     /// With TLS: if the TLS files changed since the acceptor last looked, tell the receive loop.
     void checkTlsFiles();
 
+    /// Take the acceptor's request to check the connections again (the TLS files changed).
+    void takeRecheckRequest();
+
     /// The receive loop: check the peers of the connections again (the TLS files changed), and
     /// close those that no longer verify.
     void recheckPeers();
+
+    /// wait(): check the peers of the connections accepted so far again (the TLS files changed),
+    /// and close those that no longer verify; the required ones are waited for again.
+    /// @return how many more connections to wait for
+    uint32_t recheckWaiting(PortList& waiting);
 
     /// Whether the peer of a connection handed over still verifies (TLS); logged and counted if
     /// not. Always for a plain connection.

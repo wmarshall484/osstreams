@@ -199,6 +199,12 @@ class TCPConnection
     void recheckPeer();
 
     /**
+     * How many connections of the process recheckPeer() closed (their receiver no longer
+     * verified).
+     */
+    static uint64_t untrustedClosed();
+
+    /**
      * Sets the policy regarding data write retry
      * @param autoRetry if true, data retry is always attempted. If false,
      * data retry is attempted only when the parameter alwaysRetryAfterReconnect is

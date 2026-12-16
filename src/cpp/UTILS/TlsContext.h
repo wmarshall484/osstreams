@@ -51,9 +51,14 @@ UTILS_NAMESPACE_BEGIN
  * its CA lists is refused (leaf only: the CAs are the controller's); so is one whose CA has no
  * CRL, and every peer once the CRL is past its nextUpdate (a controller stopped for long): no CRL,
  * no new connection (fail closed). A CRL whose issuer is no CA of ca.crt is ignored (the files of
- * a rotation may arrive one before the other); one that is not signed by its CA, has no
- * nextUpdate, is past it, or is older than the one the context has (a lower CRL number) keeps the
- * previous context.
+ * a rotation may arrive one before the other); so is one that is not signed by its CA, has no
+ * nextUpdate, or is past it. Each CA of ca.crt keeps the CRL it had (by the SHA-256 of its
+ * certificate) if the new file has none usable, or an older one (a lower CRL number, compared
+ * whatever its width): a file cannot take a CA back to an earlier CRL while the process runs.
+ * What the file of the CRLs has wrong is reported, and keeps nothing else back: the certificate,
+ * its key and ca.crt of the new context are used all the same (the kubelet updates the job's
+ * secret and the config map of the CRLs independently anyway). A PE that starts needs a usable
+ * CRL; a restarted one accepts any valid CRL (the controller never publishes a lower number).
  *
  * The files are read again, for new connections, when they change (a renewal of the
  * certificate, a rotation of the CA, a new CRL): the context checks them at most every

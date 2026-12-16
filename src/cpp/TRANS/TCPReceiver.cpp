@@ -59,7 +59,7 @@ DEBUG_NAMESPACE_USE
       _recheck_fd(-1), _acceptor_generation(0), _unauthenticated(0), _past_tls(0),                 \
       _stat_accepted(0), _stat_handed_over(0), _stat_evicted(0), _stat_expired(0),                 \
       _stat_refused(0), _stat_closed_by_peer(0), _stat_peak(0), _stat_evicted_past_tls(0),         \
-      _stat_peak_past_tls(0), _stat_untrusted(0)
+      _stat_peak_past_tls(0), _stat_untrusted(0), _stat_rechecks(0)
 
 #define PREFETCH_SIZE (32 * 1024)
 
@@ -483,6 +483,7 @@ TCPReceiver::AcceptStats TCPReceiver::acceptStats() const
     stats.evictedPastTls = _stat_evicted_past_tls.load(std::memory_order_relaxed);
     stats.peakPastTls = _stat_peak_past_tls.load(std::memory_order_relaxed);
     stats.untrusted = _stat_untrusted.load(std::memory_order_relaxed);
+    stats.rechecks = _stat_rechecks.load(std::memory_order_relaxed);
     return stats;
 }
 
@@ -522,19 +523,51 @@ bool TCPReceiver::peerStillTrusted(internal_port_data_t* pd)
     return false;
 }
 
-void TCPReceiver::recheckPeers()
+void TCPReceiver::takeRecheckRequest()
 {
+    // The eventfd stays readable (epoll is level-triggered) until it is read
     uint64_t count = 0;
     if (::read(_recheck_fd, &count, sizeof(count)) < 0 && errno != EAGAIN) {
         ErrnoString s(errno);
         SPCDBG(L_ERROR, "Cannot read the check count: " << s.c_str(), CORE_TRANS_TCP);
     }
+    _stat_rechecks.fetch_add(1, std::memory_order_relaxed);
+}
+
+void TCPReceiver::recheckPeers()
+{
+    takeRecheckRequest();
     for (internal_port_data_t* pd : _port_data) {
         if (!pd->accept && pd->epollRegistered && !peerStillTrusted(pd)) {
             // As a connection lost: its sender connects again (and is refused if it must be)
             closeDataPort(pd);
         }
     }
+}
+
+uint32_t TCPReceiver::recheckWaiting(PortList& waiting)
+{
+    takeRecheckRequest();
+    uint32_t again = 0;
+    PortList::iterator it = waiting.begin();
+    while (it != waiting.end()) {
+        internal_port_data_t* pd = *it;
+        if (peerStillTrusted(pd)) {
+            it++;
+            continue;
+        }
+        // A required sender is waited for again: it connects again (and is refused if it must be)
+        internal_port_data_t* listener = pd->listener;
+        if (pd->reqConnFlag && listener != NULL &&
+            listener->connections < listener->recipients.size()) {
+            listener->connections++;
+            again++;
+        }
+        pd->sock->close();
+        deletePort(pd);
+        it = waiting.erase(it);
+    }
+    return again;
 }
 
 void TCPReceiver::acceptLoop()
@@ -1281,6 +1314,19 @@ void TCPReceiver::wait()
                 SPCDBG(L_INFO, "Shutdown signal received", CORE_TRANS_TCP);
                 doShutdown();
                 THROW(ShutdownRequested, "");
+            }
+            if (evt.data.ptr == &_recheck_fd) {
+                // The TLS files changed: the connections accepted so far are checked again
+                uint32_t again = recheckWaiting(new_clients);
+                if (again > 0) {
+                    total_recipients += again;
+                    SPCDBG(L_INFO,
+                           "Waiting again for " << again
+                                                << " recipient(s) whose certificate no longer "
+                                                   "verifies",
+                           CORE_TRANS_TCP);
+                }
+                continue;
             }
             if (evt.data.ptr != &_handoff_fd) {
                 EPollEventString str(evt.events);

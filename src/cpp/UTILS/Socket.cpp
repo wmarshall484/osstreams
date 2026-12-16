@@ -582,7 +582,15 @@ void SecureInetSocket::checkPeer()
 
 bool SecureInetSocket::peerStillTrusted(std::string& why)
 {
-    if (!_handshakeDone || !_peerCert) {
+    if (!_handshakeDone) {
+        return true;
+    }
+    return verifiedWithCurrentFiles(why);
+}
+
+bool SecureInetSocket::verifiedWithCurrentFiles(std::string& why)
+{
+    if (!_peerCert) {
         return true;
     }
     const uint64_t generation = TlsContext::generation();
@@ -634,6 +642,16 @@ void SecureInetSocket::connect(const std::string& host, uint16_t port)
         THROW(Socket, "TLS handshake with " << host << ":" << port << " failed: " << why);
     }
     checkPeer();
+    /*
+     * The handshake verified the receiver with the files of the context the connection was made
+     * with: a non-blocking connect may complete long after, and the files change meanwhile.
+     */
+    std::string stale;
+    TlsContext::refresh();
+    if (!verifiedWithCurrentFiles(stale)) {
+        THROW(CertificateValidationFailed,
+              "TLS peer refused: its certificate no longer verifies: " << stale);
+    }
     _handshakeDone = true;
     SPCDBG(L_DEBUG,
            "TLS connection to " << host << ":" << port << " (" << SSL_get_version(_ssl.get())

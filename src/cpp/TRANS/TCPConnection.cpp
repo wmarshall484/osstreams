@@ -722,6 +722,15 @@ void TCPConnection::close()
     notifyOnClose();
 }
 
+namespace {
+std::atomic<uint64_t> s_untrustedClosed(0);
+}
+
+uint64_t TCPConnection::untrustedClosed()
+{
+    return s_untrustedClosed.load(std::memory_order_relaxed);
+}
+
 void TCPConnection::recheckPeer()
 {
     AutoMutex am(mutex_);
@@ -738,6 +747,7 @@ void TCPConnection::recheckPeer()
            CORE_TRANS_TCP);
     // The socket stays the connection's: its next write fails, and connects again
     ::shutdown(**socket_, SHUT_RDWR);
+    s_untrustedClosed.fetch_add(1, std::memory_order_relaxed);
 }
 
 void TCPConnection::doHeartbeat(streams_time_t beforeTime, streams_time_t curTime)
