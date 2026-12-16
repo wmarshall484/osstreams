@@ -386,6 +386,109 @@ public class ConsistentRegionsTest {
     assertTrue(pod.getVolumes() == null || pod.getVolumes().isEmpty());
   }
 
+  /*
+   * An upgrade that turns telemetry on (or off, or changes it): the new controller replaces the
+   * operator's deployment, whose telemetry is not its own. Its references to the telemetry's
+   * secrets and config maps are optional: the operator still starts once they are deleted.
+   */
+  @Test
+  public void operatorReplacedWhenTelemetryChanges() {
+    Job job = consistentJob("crotel");
+    mock.getJobClient().resource(job).createOr(NonDeletingOperation::update);
+    mock.assertJobSubmitted("crotel", 600);
+    var name = "crotel-consistent-region-operator";
+    assertEquals(
+        "off",
+        mock.getDeployment(name).getMetadata().getAnnotations().get("streams.ibm.com/telemetry"));
+    var controllerPod =
+        new io.fabric8.kubernetes.api.model.PodBuilder()
+            .withNewSpec()
+            .addNewContainer()
+            .withName("controller")
+            .addNewEnv()
+            .withName("STREAMS_TELEMETRY")
+            .withValue("true")
+            .endEnv()
+            .addNewEnv()
+            .withName("OTEL_EXPORTER_OTLP_HEADERS")
+            .withNewValueFrom()
+            .withNewSecretKeyRef("headers", "otel-auth", false)
+            .endValueFrom()
+            .endEnv()
+            .addNewVolumeMount()
+            .withName("telemetry-ca")
+            .withMountPath("/etc/streams/telemetry/ca")
+            .endVolumeMount()
+            .endContainer()
+            .addNewVolume()
+            .withName("telemetry-ca")
+            .withNewConfigMap()
+            .withName("otel-ca")
+            .endConfigMap()
+            .endVolume()
+            .endSpec()
+            .build();
+    var config =
+        com.ibm.streams.controller.telemetry.TelemetryPodConfig.of(controllerPod, "controller");
+    mock.setTelemetry(config);
+    try {
+      mock.restartController();
+      Probe.watchUntil(
+          "Replaced",
+          60,
+          () ->
+              config
+                  .stamp()
+                  .equals(
+                      mock.getDeployment(name)
+                          .getMetadata()
+                          .getAnnotations()
+                          .get("streams.ibm.com/telemetry")),
+          true);
+      var pod = mock.getDeployment(name).getSpec().getTemplate().getSpec();
+      var headers =
+          pod.getContainers().get(0).getEnv().stream()
+              .filter(e -> e.getName().equals("OTEL_EXPORTER_OTLP_HEADERS"))
+              .findFirst()
+              .orElseThrow();
+      assertEquals("otel-auth", headers.getValueFrom().getSecretKeyRef().getName());
+      assertEquals(Boolean.TRUE, headers.getValueFrom().getSecretKeyRef().getOptional());
+      var ca =
+          pod.getVolumes().stream()
+              .filter(v -> v.getName().equals("telemetry-ca"))
+              .findFirst()
+              .orElseThrow();
+      assertEquals(Boolean.TRUE, ca.getConfigMap().getOptional());
+      /* The same settings: a controller that starts again keeps the deployment. */
+      var version = mock.getDeployment(name).getMetadata().getResourceVersion();
+      mock.restartController();
+      try {
+        java.util.concurrent.TimeUnit.SECONDS.sleep(5);
+      } catch (InterruptedException e) {
+        Thread.currentThread().interrupt();
+      }
+      assertEquals(version, mock.getDeployment(name).getMetadata().getResourceVersion());
+    } finally {
+      mock.setTelemetry(com.ibm.streams.controller.telemetry.TelemetryPodConfig.none());
+    }
+    mock.restartController();
+    Probe.watchUntil(
+        "Replaced again",
+        60,
+        () ->
+            "off"
+                .equals(
+                    mock.getDeployment(name)
+                        .getMetadata()
+                        .getAnnotations()
+                        .get("streams.ibm.com/telemetry")),
+        true);
+    var pod = mock.getDeployment(name).getSpec().getTemplate().getSpec();
+    assertTrue(
+        pod.getContainers().get(0).getEnv().stream()
+            .noneMatch(e -> e.getName().startsWith("OTEL_")));
+  }
+
   private static String apiTokenStamp(io.fabric8.kubernetes.api.model.apps.Deployment d) {
     return d.getMetadata().getAnnotations().get("streams.ibm.com/api-token");
   }

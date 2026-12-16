@@ -32,6 +32,7 @@ import com.ibm.streams.controller.instance.jobs.JobTokens;
 import com.ibm.streams.controller.instance.rest.ApiToken;
 import com.ibm.streams.controller.k8s.utils.SecretEnvVars;
 import com.ibm.streams.controller.k8s.utils.SecurityContexts;
+import com.ibm.streams.controller.telemetry.TelemetryPodConfig;
 import com.ibm.streams.controller.tls.ClusterTls;
 import com.ibm.streams.controller.tls.TlsVolumes;
 import com.ibm.streams.controller.utils.CommonEnvironment;
@@ -60,6 +61,11 @@ public class DeploymentFactory {
 
   /* The operator's container. */
   public static final String OPERATOR_CONTAINER = "consistent-region-operator";
+  /*
+   * The telemetry settings an operator's deployment has (TelemetryPodConfig.stamp): a controller
+   * with other settings replaces it, as for TLS.
+   */
+  public static final String TELEMETRY_STAMP_ANNOTATION = "streams.ibm.com/telemetry";
 
   private final KubernetesClient client;
   private final CommonEnvironment env;
@@ -109,7 +115,8 @@ public class DeploymentFactory {
 
   /*
    * Why the deployment of the operator is not what the controller's settings make, if it is not:
-   * its TLS (an upgrade turned TLS on or off, or changed the operators' secret), its service
+   * its TLS (an upgrade turned TLS on or off, or changed the operators' secret), its telemetry
+   * (an upgrade changed telemetry.*: its references to the old settings' secrets go), its service
    * account, or the token of its job (an upgrade to job tokens, a job given a new token: the PEs
    * launched again with it would be refused). Empty if it is, or if it does not exist.
    */
@@ -128,6 +135,11 @@ public class DeploymentFactory {
     if (!stamp.equals(env.getOperatorTlsStamp())) {
       return Optional.of("its TLS is " + stamp + ", the controller's " + env.getOperatorTlsStamp());
     }
+    var telemetry = telemetryStamp(dep);
+    if (!telemetry.equals(env.getTelemetry().stamp())) {
+      return Optional.of(
+          "its telemetry is " + telemetry + ", the controller's " + env.getTelemetry().stamp());
+    }
     var account = dep.getSpec().getTemplate().getSpec().getServiceAccountName();
     var wanted = env.getOperatorServiceAccountName().orElse(null);
     if (!Objects.equals(account, wanted)) {
@@ -143,6 +155,16 @@ public class DeploymentFactory {
       return Optional.of("its token of the REST API is " + token + ", the job's " + wantedToken);
     }
     return Optional.empty();
+  }
+
+  /*
+   * The telemetry settings of an operator's deployment (TelemetryPodConfig.stamp): its annotation,
+   * or else (a deployment of an earlier controller) none.
+   */
+  static String telemetryStamp(Deployment dep) {
+    var annotations = dep.getMetadata().getAnnotations();
+    var stamp = annotations == null ? null : annotations.get(TELEMETRY_STAMP_ANNOTATION);
+    return stamp != null ? stamp : TelemetryPodConfig.OFF;
   }
 
   /*
@@ -248,13 +270,15 @@ public class DeploymentFactory {
      * and the operator's service and resource (its pod, its job). None when telemetry is off.
      */
     var telemetry = env.getTelemetry();
+    var taken = containerEnv.stream().map(EnvVar::getName).collect(Collectors.toSet());
     containerEnv.addAll(
         telemetry.operatorEnv(
             ns,
             getDeploymentName(cro),
             OPERATOR_CONTAINER,
             cro.getSpec().getJobName(),
-            cro.getSpec().getJobId()));
+            cro.getSpec().getJobId(),
+            taken));
     /*
      * Build the container definition.
      */
@@ -376,7 +400,9 @@ public class DeploymentFactory {
             TLS_STAMP_ANNOTATION,
             env.getOperatorTlsStamp(),
             JobTokens.STAMP_ANNOTATION,
-            tokenStamp);
+            tokenStamp,
+            TELEMETRY_STAMP_ANNOTATION,
+            telemetry.stamp());
     meta.setAnnotations(stamps);
     podTemplateMeta.setAnnotations(stamps);
     /*
