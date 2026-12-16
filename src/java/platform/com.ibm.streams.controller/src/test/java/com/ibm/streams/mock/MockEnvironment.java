@@ -206,6 +206,30 @@ public class MockEnvironment extends CommonEnvironment {
     return dataTlsCaOverlap != null ? dataTlsCaOverlap : super.getDataTlsCaOverlap();
   }
 
+  /* The CRLs' validity, the chart's value of a CA rotation: the controller's unless set. */
+  private volatile java.time.Duration dataTlsCrlDuration;
+  private volatile String dataTlsCaRotation;
+
+  public void setDataTlsCrlDuration(java.time.Duration duration) {
+    this.dataTlsCrlDuration = duration;
+  }
+
+  public void setDataTlsCaRotation(String value) {
+    this.dataTlsCaRotation = value;
+  }
+
+  @Override
+  public java.time.Duration getDataTlsCrlDuration() {
+    return dataTlsCrlDuration != null ? dataTlsCrlDuration : super.getDataTlsCrlDuration();
+  }
+
+  @Override
+  public java.util.Optional<String> getDataTlsCaRotation() {
+    return dataTlsCaRotation != null
+        ? java.util.Optional.of(dataTlsCaRotation)
+        : super.getDataTlsCaRotation();
+  }
+
   /* Whether jobs get tokens of their own (STREAMS_API_JOB_TOKENS): yes unless set. */
   private volatile boolean jobApiTokens = true;
 
