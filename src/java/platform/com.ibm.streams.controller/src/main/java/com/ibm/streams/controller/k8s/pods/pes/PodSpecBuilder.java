@@ -120,9 +120,9 @@ public class PodSpecBuilder {
   private Optional<String> apiTokenSecret = Optional.empty();
   /* The secret of the job's data-plane TLS certificate (DataPlaneTls), with data-plane TLS on. */
   private Optional<String> dataTlsSecret = Optional.empty();
-  /* Why a secret that the job names is not mounted (ProtectedSecrets): the pod is not created. */
+  /* The trace context of the PE's launch (PeTraces.env): none with telemetry off. */
   private Map<String, String> traceContext = Map.of();
-
+  /* Why a secret that the job names is not mounted (ProtectedSecrets): the pod is not created. */
   private final List<String> refusals = new ArrayList<>();
   private final VolumeMountBinder peConfigVolume;
   private final VolumeMountBinder jobConfigVolume;
@@ -334,17 +334,17 @@ public class PodSpecBuilder {
    * PE container mounts it and its connections to other PEs use TLS; without it, they do not
    * (the pod state machine holds a PE whose job has no certificate yet).
    */
+  public PodSpecBuilder withDataTlsSecret(Optional<String> secret) {
+    this.dataTlsSecret = secret;
+    return this;
+  }
+
   /*
    * The trace context of the PE's launch (TRACEPARENT, TRACESTATE: PeTraces.env), which the PE sends
    * with its requests to the controller's REST API; none when telemetry is off.
    */
   public PodSpecBuilder withTraceContext(Map<String, String> context) {
     this.traceContext = Map.copyOf(context);
-    return this;
-  }
-
-  public PodSpecBuilder withDataTlsSecret(Optional<String> secret) {
-    this.dataTlsSecret = secret;
     return this;
   }
 

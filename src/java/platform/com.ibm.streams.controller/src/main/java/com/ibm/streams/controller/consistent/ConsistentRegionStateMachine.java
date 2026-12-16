@@ -198,10 +198,16 @@ public class ConsistentRegionStateMachine implements Runnable {
       waitOnModification.set(true);
       fsmSignal.set(false);
     }
-    ConsistentRegion written;
-    try (var transition = trace(cr, n)) {
+    /*
+     * The telemetry of the transition stays out of the write: a failure of its own is logged, and
+     * changes neither the write nor what follows it.
+     */
+    var transition = trace(cr, n);
+    ConsistentRegion written = null;
+    var took = false;
+    try {
       written = crFactory.addConsistentRegion(cr, spec);
-      transition.written();
+      took = true;
     } catch (RuntimeException e) {
       /*
        * The new state is lost (the timers it set run, and resolve it): do not wait for it.
@@ -214,6 +220,8 @@ public class ConsistentRegionStateMachine implements Runnable {
       pendingNotifications.remove(regionIndex);
       resume();
       return;
+    } finally {
+      traced(transition, took, regionIndex);
     }
     /*
      * The API server does not change a resource that a write leaves as it was: no modification
@@ -236,6 +244,33 @@ public class ConsistentRegionStateMachine implements Runnable {
    * another attempt to reset): its span (telemetry on), whose child is the write.
    */
   private ConsistentRegionTraces.Transition trace(ConsistentRegion cr, Notification n) {
+    try {
+      return transition(cr, n);
+    } catch (RuntimeException e) {
+      logger.warn(
+          "Job {} region {}: the transition is not traced: {}",
+          jobName,
+          n.getRegionIndex(),
+          e.toString());
+      return ConsistentRegionTraces.Transition.none();
+    }
+  }
+
+  /* The transition's span ends: written, or not. */
+  private void traced(
+      ConsistentRegionTraces.Transition transition, boolean written, Integer regionIndex) {
+    try {
+      if (written) {
+        transition.written();
+      }
+      transition.close();
+    } catch (RuntimeException e) {
+      logger.warn(
+          "Job {} region {}: the transition is not traced: {}", jobName, regionIndex, e.toString());
+    }
+  }
+
+  private ConsistentRegionTraces.Transition transition(ConsistentRegion cr, Notification n) {
     var telemetry = Telemetry.get();
     if (!telemetry.enabled()) {
       return ConsistentRegionTraces.Transition.none();

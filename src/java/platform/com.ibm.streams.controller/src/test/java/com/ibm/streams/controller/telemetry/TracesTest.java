@@ -98,20 +98,52 @@ public class TracesTest {
     assertFalse(telemetry.exported().contains("secret detail"));
   }
 
+  /*
+   * A relaunch at once: the next launch is its child. A launch whose pod cannot be created yet is
+   * not counted, and the launch tried again is still the relaunch's child; once a pod is created,
+   * the relaunch has no other child.
+   */
   @Test
   public void relaunchAtOnce() {
     var pes = Telemetry.get().pes();
     pes.relaunch(pe(1), "deleted", 0, null, Duration.ZERO);
+    var failed = pes.startLaunch(pe(2));
+    pes.failed(failed, new IllegalStateException("no certificate yet"));
+    telemetry.collect();
+    assertTrue(telemetry.points("streams.pe.launches").isEmpty());
     var launch = pes.startLaunch(pe(2));
     pes.launched(launch, "p");
     var relaunch = telemetry.spans(PeTraces.RELAUNCH).get(0);
-    var next = telemetry.spans(PeTraces.LAUNCH).get(0);
-    assertEquals(relaunch.getSpanId(), next.getParentSpanId());
-    assertEquals(
-        "relaunch", next.getAttributes().get(AttributeKey.stringKey("streams.pe.launch.kind")));
+    var launches = telemetry.spans(PeTraces.LAUNCH);
+    assertEquals(2, launches.size());
+    assertEquals(StatusCode.ERROR, launches.get(0).getStatus().getStatusCode());
+    for (var next : launches) {
+      assertEquals(relaunch.getSpanId(), next.getParentSpanId());
+      assertEquals(
+          "relaunch", next.getAttributes().get(AttributeKey.stringKey("streams.pe.launch.kind")));
+    }
     assertEquals(
         "deleted",
         relaunch.getAttributes().get(AttributeKey.stringKey("streams.pe.relaunch.reason")));
+    telemetry.collect();
+    var counted = telemetry.metric("streams.pe.launches").orElseThrow();
+    var points = new java.util.ArrayList<>(counted.getLongSumData().getPoints());
+    assertEquals(1, points.size());
+    assertEquals(1, points.get(0).getValue());
+    /* The kind of the launch, never the job's name: a job is not a dimension of a metric. */
+    assertEquals(
+        io.opentelemetry.api.common.Attributes.of(
+            AttributeKey.stringKey("streams.pe.launch.kind"), "relaunch"),
+        points.get(0).getAttributes());
+    /* The relaunch's context is consumed: a later launch of the same count is not its child. */
+    pes.launched(pes.startLaunch(pe(2)), "p");
+    assertEquals(
+        "other",
+        telemetry
+            .spans(PeTraces.LAUNCH)
+            .get(2)
+            .getAttributes()
+            .get(AttributeKey.stringKey("streams.pe.launch.kind")));
   }
 
   /* With a backoff, the relaunch spans the wait. */
@@ -208,6 +240,38 @@ public class TracesTest {
     assertTrue(telemetry.metric("streams.consistent_region.transitions").isPresent());
     assertTrue(telemetry.metric("streams.consistent_region.checkpoint.duration").isPresent());
     assertTrue(telemetry.metric("streams.consistent_region.reset.duration").isPresent());
+  }
+
+  /*
+   * The context of a region's checkpoint or reset under way, the parent of the PEs' completions;
+   * none between them, nor for another region.
+   */
+  @Test
+  public void contextOfTheCycleUnderWay() {
+    var regions = Telemetry.get().regions();
+    assertTrue(regions.context("crjob", 0).isEmpty());
+    move(change("PROCESSING", "DRAINING", 1, 0, false));
+    var context = regions.context("crjob", 0).orElseThrow();
+    assertTrue(regions.context("crjob", 1).isEmpty());
+    assertTrue(regions.context("other", 0).isEmpty());
+    move(change("DRAINING", "CHECKPOINT_PENDING", 1, 0, false));
+    move(change("CHECKPOINT_PENDING", "PROCESSING", 2, 0, false));
+    var checkpoint = telemetry.spans(ConsistentRegionTraces.CHECKPOINT).get(0);
+    assertEquals(
+        checkpoint.getSpanId(),
+        io.opentelemetry.api.trace.Span.fromContext(context).getSpanContext().getSpanId());
+    assertTrue(regions.context("crjob", 0).isEmpty());
+    move(change("PROCESSING", "RESETTING", 2, 1, true));
+    var reset = regions.context("crjob", 0).orElseThrow();
+    move(change("RESETTING", "PROCESSING", 2, 1, false));
+    assertEquals(
+        telemetry.spans(ConsistentRegionTraces.RESET).get(0).getSpanId(),
+        io.opentelemetry.api.trace.Span.fromContext(reset).getSpanContext().getSpanId());
+    /* The transitions are counted by states, not by job. */
+    telemetry.collect();
+    assertTrue(
+        telemetry.points("streams.consistent_region.transitions").stream()
+            .allMatch(a -> a.get(AttributeKey.stringKey("streams.job.name")) == null));
   }
 
   /* A transition whose write fails did not take place. */

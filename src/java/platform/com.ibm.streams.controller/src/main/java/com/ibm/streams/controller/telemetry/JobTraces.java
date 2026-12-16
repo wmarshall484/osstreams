@@ -167,8 +167,8 @@ public final class JobTraces {
     telemetry.jobSubmissionDuration.record((System.nanoTime() - s.start) / 1e9, metric.build());
   }
 
-  /* For tests: whether a submission of the job is open. */
-  boolean isOpen(String jobName) {
+  /* Whether a submission of the job is open (for tests). */
+  public boolean isOpen(String jobName) {
     return open.containsKey(jobName);
   }
 }

@@ -16,8 +16,10 @@ import com.ibm.streams.controller.instance.utils.JobUtils;
 import com.ibm.streams.controller.k8s.pods.pes.RelaunchBackoff;
 import com.ibm.streams.controller.telemetry.JobTraces;
 import com.ibm.streams.controller.telemetry.PeTraces;
+import com.ibm.streams.controller.telemetry.Telemetry;
 import com.ibm.streams.controller.telemetry.TestTelemetry;
 import com.ibm.streams.mock.instance.MockResource;
+import com.ibm.streams.utils.Probe;
 import io.fabric8.kubernetes.api.model.ContainerStatusBuilder;
 import io.fabric8.kubernetes.api.model.Pod;
 import io.fabric8.kubernetes.client.dsl.NonDeletingOperation;
@@ -242,10 +244,13 @@ public class TelemetryIntegrationTest {
         delayed.getEndEpochNanos() - delayed.getStartEpochNanos()
             >= TimeUnit.MILLISECONDS.toNanos(900));
     /*
-     * The job's deletion: no submission is left open, nothing exported has the submission-time
-     * value.
+     * The job's deletion: once the controller forgot the job, no submission of it is open; nothing
+     * exported has the submission-time value.
      */
     mock.getJobClient().withName("traced").delete();
+    Probe.watchUntil(
+        "Job forgotten", 60, () -> mock.getJobStore().getJobWithName("traced").isPresent(), false);
+    assertFalse(Telemetry.get().jobs().isOpen("traced"));
     var exported = telemetry.exported();
     assertFalse(exported.contains(MARKER));
     telemetry.collect();
