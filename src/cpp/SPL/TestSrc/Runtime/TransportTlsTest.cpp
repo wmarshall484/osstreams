@@ -1077,11 +1077,14 @@ class TransportTlsTest : public DistilleryApplication
         CHECK("a PE with its CRLs is accepted", !refusedWith(crlFile("empty"), true));
         TlsContext::reset();
 
-        /* A CRL that expires while the receiver runs: the connections made then are refused. */
-        writeCrl(crlFile("short"), ca, {}, -300, 3);
+        /*
+         * A CRL that expires while the receiver runs (6 s after it is written; the receiver
+         * starts with it at once): the connections made then (8 s) are refused.
+         */
+        writeCrl(crlFile("short"), ca, {}, -300, 6);
         End rxShort = rx;
         rxShort.crl = crlFile("short");
-        r = exchange(rxShort, tx, 100, 64, 8, 0, 0.5, 0, 0, 0, 4);
+        r = exchange(rxShort, tx, 100, 64, 14, 0, 0.5, 0, 0, 0, 8);
         CHECK("a receiver whose CRL expired refuses new connections (" + describe(r.stats) + ")",
               r.count == 0 && r.stats.refused >= 1);
 
@@ -1148,6 +1151,8 @@ class TransportTlsTest : public DistilleryApplication
          * one; a sender of the same job and address gets in all the same.
          */
         int held = 0;
+        /* A deadline long enough that the holders are closed for newer ones, not at it. */
+        setenv("STREAMS_CONN_HANDSHAKE_TIMEOUT_USEC", "10000000", 1);
         setenv("STREAMS_DATA_TLS_ACCEPT_MAX_PENDING_PER_ADDRESS", "4", 1);
         r = heldPastTls(rx, tx, 12, held);
         CHECK("past TLS, 4 of an address at once: the sender gets in, the oldest closed (" +
@@ -1163,6 +1168,7 @@ class TransportTlsTest : public DistilleryApplication
                 r.stats.peakPastTls == 3 && r.stats.handedOver == 1);
         unsetenv("STREAMS_DATA_TLS_ACCEPT_MAX_PENDING_PER_ADDRESS");
         unsetenv("STREAMS_DATA_TLS_ACCEPT_MAX_PENDING_PER_JOB");
+        setenv("STREAMS_CONN_HANDSHAKE_TIMEOUT_USEC", "2000000", 1);
 
         /* A PE's files must be of its job. */
         bool refused = false;
