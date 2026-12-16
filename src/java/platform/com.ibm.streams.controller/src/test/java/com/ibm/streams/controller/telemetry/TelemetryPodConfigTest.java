@@ -328,6 +328,13 @@ public class TelemetryPodConfigTest {
     var volume = controller();
     volume.getSpec().getVolumes().get(0).getConfigMap().setName("other-ca");
     assertNotEquals(stamp, of(volume).stamp());
+    /* A mount's subPath or read-only flag. */
+    var subPath = controller();
+    subPath.getSpec().getContainers().get(0).getVolumeMounts().get(0).setSubPath("ca.crt");
+    assertNotEquals(stamp, of(subPath).stamp());
+    var writable = controller();
+    writable.getSpec().getContainers().get(0).getVolumeMounts().get(0).setReadOnly(false);
+    assertNotEquals(stamp, of(writable).stamp());
     assertNotEquals(stamp, of(controller(value("OTEL_BSP_SCHEDULE_DELAY", "2000"))).stamp());
     /* A variable that is not forwarded changes nothing. */
     assertEquals(stamp, of(controller(value("STREAMS_LOG_LEVEL", "DEBUG"))).stamp());
