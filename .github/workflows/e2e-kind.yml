@@ -250,10 +250,19 @@ jobs:
           make runtime 2>&1 | tee "$LOG_DIR/runtime.log"
           make python-toolkit 2>&1 | tee "$LOG_DIR/python-toolkit.log"
 
+      # Ubuntu mirrors briefly serve inconsistent indexes while they sync
+      # ("File has unexpected size ... Mirror sync in progress?"; run
+      # 49574726762 failed so). Then only, build the image again once, a minute
+      # later; any other failure fails the step at once.
       - name: Build runtime image
         timeout-minutes: 30
         run: |
-          make runtime-image-build 2>&1 | tee "$LOG_DIR/runtime-image.log"
+          if ! make runtime-image-build 2>&1 | tee "$LOG_DIR/runtime-image.log"; then
+            grep -q 'Mirror sync in progress' "$LOG_DIR/runtime-image.log" || exit 1
+            echo "::warning::An Ubuntu mirror was syncing; building the runtime image again"
+            sleep 60
+            make runtime-image-build 2>&1 | tee "$LOG_DIR/runtime-image-retry.log"
+          fi
           docker image ls "${RUNTIME_IMAGE%:*}"
 
       - name: Install kind, kubectl, helm and oras

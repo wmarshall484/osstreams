@@ -1007,13 +1007,14 @@ plain=$({ exec 3<> "/dev/tcp/$addr/$PORT" && printf "\xde\xad\xde\xad\x00\x00\x0
 echo "plain: [${plain}]"
 # The alert of the server, else the last error: s_client reports its own chain
 # check too. A TLS answer is final; a port not reached is tried again (never a
-# refusal into a pass: the checks below want the alert of the server).
+# refusal into a pass: the checks below want the alert of the server). The
+# target is an address: a name lookup (BIO_lookup) is not tried again.
 refusal() {
   local out
   for _ in 1 2 3 4 5; do
     out=$(echo INJECTED | timeout 20 openssl s_client -connect "$target" "$@" -quiet 2>&1)
     grep -qi "alert" <<< "$out" && break
-    grep -qiE "BIO_lookup|BIO_connect|connect:errno|Connection refused|No route to host" <<< "$out" || break
+    grep -qiE "BIO_connect|connect:errno|Connection refused|No route to host" <<< "$out" || break
     sleep 2
   done
   grep -m 1 -i "alert" <<< "$out" || grep -i "error" <<< "$out" | tail -n 1
