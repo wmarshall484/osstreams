@@ -2085,6 +2085,17 @@ again (a network fault), may lose what was in flight; then its sender, an
 operator inside a region, drops every tuple and DrainMarker that it sends
 until a ResetMarker passes (`PEImpl::configureAutoRetryAfterReconnect`,
 `TCPConnection::doWriteAfterReconnect`; ctest `transport-reconnect-test`).
+This holds per PE output port, after the operator of each: until
+`mod/cr-startup`, every output port of a PE had the setting of its port 0
+(`PETransportOPortCollection::open` indexed the settings with a counter
+that never moved), so in a PE with ports of operators inside and outside a
+region, a port inside the region could send again after a reconnection,
+past tuples lost in flight, and a drain then complete without them; or a
+port that leaves the region dropped everything after a reconnection, for
+good (no ResetMarker passes the end of a region). Each PE logs the setting
+of each port at its start (`PE output port <n> to '<label>': drops until a
+reset` or `sends again after a reconnection`), and `consistent.sh` checks
+it on a PE with one port of each kind.
 So a drain whose DrainMarker did not cross the connection before it broke
 never completes: once the region is healthy, the held drain goes on and
 times out (`drainTimeout`, 180 seconds unless the application says
@@ -2802,12 +2813,18 @@ seconds) with a Beacon, a stateful Custom (the running sum of the sequence
 numbers) and a sink that counts the tuples it receives and prints each one
 (`CR received seq=<n> sum=<sum> count=<count>`), and an operator-driven
 region with a Beacon that makes it consistent every 100 tuples
-(`triggerCount`) and a sink that counts the same way. The test:
+(`triggerCount`) and a sink that counts the same way; and, in no region, a
+Beacon in the PE of the periodic region's Beacon, and its sink, so that
+this PE has one output port inside a region and one in none. The test:
 
-1. waits for the job, its 5 PE pods, the operator's deployment, both
+1. waits for the job, its 6 PE pods, the operator's deployment, both
    regions `PROCESSING` with a completed checkpoint
    (`spec.lastCompletedSeqID` of the ConsistentRegion) and checkpoint files
-   on the claim;
+   on the claim; checks that each output port of the two-port PE does what
+   its own operator needs after a reconnection (its sender says it at its
+   start): the port inside the region drops what it sends until a reset,
+   the other sends again; deletes the pod of the sink in no region, whose
+   PE must print tuples again once launched again;
 2. checks the operator's REST API from a pod of the namespace, at
    `streams-<job>-consistentregion-api.<namespace>.svc` as the PEs dial it:
    without the token, with a wrong one and with `Basic`, every request is
@@ -2884,7 +2901,7 @@ about 5 minutes; `MIN_TUPLES`
 step.
 
 `tests/e2e/tls.sh` (needs `openssl` too) tests TLS on a running job with
-consistent regions, that of `consistent.sh` (5 PEs, a periodic and an
+consistent regions, that of `consistent.sh` (6 PEs, a periodic and an
 operator-driven region, checkpoints on a claim, the repository on a
 volume), which is never submitted again, with `tls.caSwitchDelaySeconds`
 `CA_SWITCH_DELAY` (default 300, the chart's):
