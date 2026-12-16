@@ -254,22 +254,24 @@ jobs:
           make runtime 2>&1 | tee "$LOG_DIR/runtime.log"
           make python-toolkit 2>&1 | tee "$LOG_DIR/python-toolkit.log"
 
-      # Ubuntu's archives briefly serve indexes that do not match their files
-      # while they sync or publish: apt fails to fetch an index ("File has
-      # unexpected size ... Mirror sync in progress?", runs 49574726762 and
-      # 49889140750) or a package the index lists ("404 Not Found", run
-      # 49851084320). Then only, build the image again, after 1, 2 and 4
-      # minutes (49889140750 still saw the same index a minute later); any
-      # other failure fails the step at once.
+      # The image build fetches from outside: Ubuntu's archives, which briefly
+      # serve indexes that do not match their files while they sync or
+      # publish (apt: "File has unexpected size ... Mirror sync in
+      # progress?", runs 49574726762 and 49889140750; "404 Not Found" for a
+      # package the index lists, run 49851084320), and Docker Hub, for the
+      # base image (no token, run 49893457350). On those failures only, build
+      # the image again, after 1, 2 and 4 minutes (49889140750 still saw the
+      # same index a minute later); any other failure fails the step at once.
       - name: Build runtime image
         timeout-minutes: 30
         run: |
           log="$LOG_DIR/runtime-image.log"
+          outside='E: Failed to fetch http://[^ /]*ubuntu\.com/|failed to resolve source metadata for docker\.io/|failed to fetch oauth token|toomanyrequests'
           for wait in 60 120 240 last; do
             make runtime-image-build 2>&1 | tee "$log" && break
-            grep -qE 'E: Failed to fetch http://[^ /]*ubuntu\.com/' "$log" || exit 1
+            grep -qE "$outside" "$log" || exit 1
             [ "$wait" != last ] || exit 1
-            echo "::warning::apt could not fetch from an Ubuntu archive; building the runtime image again in ${wait} s"
+            echo "::warning::fetching from an Ubuntu archive or Docker Hub failed; building the runtime image again in ${wait} s"
             mv "$log" "$LOG_DIR/runtime-image-failed-$(date +%s).log"
             sleep "$wait"
           done
