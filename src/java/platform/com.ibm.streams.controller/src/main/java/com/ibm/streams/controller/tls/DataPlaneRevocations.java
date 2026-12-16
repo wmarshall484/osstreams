@@ -59,6 +59,12 @@ final class DataPlaneRevocations {
   /* The version of the ledger's format. */
   private static final int VERSION = 2;
 
+  /*
+   * The most a ledger may inflate to: well above what a secret (1 MiB) holds legitimately (its
+   * JSON compresses about 2 to 3 times), far below the controller's heap (a gzip bomb).
+   */
+  static final int MAX_INFLATED = 8 * 1024 * 1024;
+
   /** A certificate that a job holds. */
   static final class Held {
     final BigInteger serial;
@@ -253,18 +259,26 @@ final class DataPlaneRevocations {
   }
 
   /**
-   * Take what a CRL of the CA lists, published by an earlier controller, that this has not (its
-   * ledger could not be written since): revoked from the CRL's revocation date until `notAfter`
-   * (the CRL has not the certificates' expiry: the CA's), and its number.
-   *
-   * @return how many certificates it adds
+   * A CRL number of the CA seen (a CRL it signed, published by an earlier controller): the next
+   * CRL's is greater (the PEs that read it refuse a lower one). Out of range: ignored.
    */
-  synchronized int absorb(X509CRL crl, Instant notAfter) {
-    var number = DataPlaneCertificates.crlNumber(crl);
+  synchronized void raiseCrlNumber(BigInteger number) {
     if (number.compareTo(crlNumber) > 0 && number.compareTo(MAX_CRL_NUMBER) <= 0) {
       crlNumber = number;
       changed = true;
     }
+  }
+
+  /**
+   * Take what a CRL of the CA lists, published by an earlier controller, that this has not (its
+   * ledger could not be written since): revoked from the CRL's revocation date. The CRL has not the
+   * certificates' expiry: an entry stays `lifetime` after its revocation date (an upper bound of a
+   * certificate's validity left when it was revoked), no later than `cap` (the CA's expiry); one
+   * past that already is not taken.
+   *
+   * @return how many certificates it adds
+   */
+  synchronized int absorb(X509CRL crl, Duration lifetime, Instant cap, Instant now) {
     var entries = crl.getRevokedCertificates();
     if (entries == null) {
       return 0;
@@ -277,13 +291,18 @@ final class DataPlaneRevocations {
       if (before != null && !before.since.isAfter(since)) {
         continue;
       }
+      var notAfter = since.plus(lifetime);
+      if (notAfter.isAfter(cap)) {
+        notAfter = cap;
+      }
+      if (before != null) {
+        notAfter = before.notAfter;
+      }
+      if (!notAfter.plus(MARGIN).isAfter(now)) {
+        continue;
+      }
       var reason = entry.getRevocationReason();
-      if (revoke(
-          serial,
-          before != null ? before.notAfter : notAfter,
-          since,
-          reason == null ? 0 : reason.ordinal(),
-          "")) {
+      if (revoke(serial, notAfter, since, reason == null ? 0 : reason.ordinal(), "")) {
         added++;
       }
     }
@@ -350,7 +369,7 @@ final class DataPlaneRevocations {
 
   /**
    * Take what the CA's secret has (replacing what this has). A CRL number out of range (RFC 5280:
-   * positive, at most 20 octets) counts as none.
+   * positive, at most 20 octets) counts as none. Read at most MAX_INFLATED bytes once inflated.
    *
    * @return whether its CRL number was out of range
    * @throws IllegalArgumentException if it is not a ledger
@@ -358,7 +377,12 @@ final class DataPlaneRevocations {
   synchronized boolean load(byte[] bytes) {
     JsonNode root;
     try (var gzip = new GZIPInputStream(new ByteArrayInputStream(bytes))) {
-      root = MAPPER.readTree(new String(gzip.readAllBytes(), StandardCharsets.UTF_8));
+      var json = gzip.readNBytes(MAX_INFLATED + 1);
+      if (json.length > MAX_INFLATED) {
+        throw new IllegalArgumentException(
+            "larger than " + MAX_INFLATED / (1024 * 1024) + " MiB once inflated");
+      }
+      root = MAPPER.readTree(new String(json, StandardCharsets.UTF_8));
     } catch (JsonProcessingException e) {
       throw new IllegalArgumentException("not JSON", e);
     } catch (IOException e) {

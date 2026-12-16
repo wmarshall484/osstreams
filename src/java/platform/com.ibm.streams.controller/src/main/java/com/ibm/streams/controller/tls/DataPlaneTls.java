@@ -268,6 +268,8 @@ public class DataPlaneTls {
   private static final Duration MAINTAIN_PERIOD = Duration.ofSeconds(30);
   /* A certificate of the previous CA stays during the switch delay while it is valid this long. */
   private static final Duration MIN_REMAINING = Duration.ofMinutes(1);
+  /* What an entry taken from a published CRL stays beyond certDuration and the switch delay. */
+  private static final Duration ABSORBED_MARGIN = Duration.ofHours(1);
   /* The most a secret or a config map holds (etcd); warned of from half of it on. */
   static final int OBJECT_LIMIT = 1024 * 1024;
 
@@ -1650,12 +1652,27 @@ public class DataPlaneTls {
         revocations.clear();
       }
     }
-    var notAfter = caCert.getNotAfter().toInstant();
+    /*
+     * A revoked certificate expired at most certDuration after its revocation date (it was issued
+     * before; a replaced one, the switch delay before), whatever the CA's expiry. A margin for
+     * the clocks, and for a certDuration made shorter since: an entry the ledger lost may leave
+     * the CRL early only if certDuration was cut by more than an hour.
+     */
+    var now = now();
+    var lifetime =
+        env.getDataTlsCertDuration().plus(env.getDataTlsSwitchDelay()).plus(ABSORBED_MARGIN);
+    var cap = caCert.getNotAfter().toInstant();
     for (var c : candidates) {
       if (!DataPlaneCertificates.crlOf(c, caCert)) {
         continue;
       }
-      var added = revocations.absorb(c, notAfter);
+      /* Its number, whether it expired or not: the PEs that read it refuse a lower one. */
+      revocations.raiseCrlNumber(DataPlaneCertificates.crlNumber(c));
+      if (c.getNextUpdate() == null || !c.getNextUpdate().toInstant().isAfter(now)) {
+        /* Expired: what it lists is not taken (an old CRL put back would revive old entries). */
+        continue;
+      }
+      var added = revocations.absorb(c, lifetime, cap, now);
       if (added > 0) {
         LOGGER.warn(
             "The CRL {} of the data-plane CA published lists {} certificate(s) that the ledger of"
@@ -2787,7 +2804,8 @@ public class DataPlaneTls {
       var serials = revokeJobNow(e.jobUid, e, now());
       if (!serials.isEmpty()) {
         LOGGER.info(
-            "Job {} deleted: its data-plane TLS certificate(s) revoked ({})",
+            "Job {} is gone or being deleted (its data-plane TLS secret went first): its"
+                + " certificate(s) revoked at once ({})",
             e.jobName,
             serials.stream().map(b -> b.toString(16)).collect(Collectors.joining(", ")));
       }

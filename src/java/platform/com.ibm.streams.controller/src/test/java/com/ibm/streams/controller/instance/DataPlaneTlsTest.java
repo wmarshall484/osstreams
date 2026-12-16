@@ -36,6 +36,7 @@ import java.time.Duration;
 import java.time.Instant;
 import java.util.Base64;
 import java.util.List;
+import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.ConcurrentLinkedQueue;
 import java.util.stream.Collectors;
@@ -1254,8 +1255,13 @@ public class DataPlaneTlsTest {
     job.getMetadata().setDeletionTimestamp(Instant.now().toString());
     mock.getJobClient().resource(job).update();
     mock.getClient().secrets().inNamespace(NS).withName(name).delete();
-    Probe.watchUntil("Listed at once", 20, () -> listed(ca, cert), true);
+    Probe.watchUntil("Listed at once", 5, () -> listed(ca, cert), true);
     assertEquals(java.security.cert.CRLReason.CESSATION_OF_OPERATION, reasonListed(ca, cert));
+    /* By the check of its secret, not by a round of maintenance that found the job gone. */
+    assertEquals(
+        1,
+        logs.countLogged(
+            "Job foreground is gone or being deleted (its data-plane TLS secret went first)"));
     /* A renewal, then the job deleted within the switch delay: both certificates at once. */
     submit("renewed", 1);
     var renewedName = secretNameOf(job("renewed"));
@@ -1689,6 +1695,135 @@ public class DataPlaneTlsTest {
     assertNotEquals(fp(planted.getCertificate()), fp(now));
     assertTrue(warnings("DataTlsCaReplaced", CA_SECRET) > 0);
     assertEquals(0, events("DataTlsCaRotationResumed", CA_SECRET));
+  }
+
+  /* The ledger as the CA's secret has it: gzipped JSON (the text given). */
+  private void plantLedger(byte[] json) throws Exception {
+    var out = new java.io.ByteArrayOutputStream();
+    try (var gzip = new GZIPOutputStream(out)) {
+      gzip.write(json);
+    }
+    var caSecret = secret(CA_SECRET);
+    caSecret
+        .getData()
+        .put(DataPlaneTls.LEDGER_KEY, Base64.getEncoder().encodeToString(out.toByteArray()));
+    mock.getClient().secrets().inNamespace(NS).resource(caSecret).update();
+  }
+
+  /*
+   * A ledger that inflates to more than the controller takes (a gzip bomb: 64 MiB of blanks
+   * around valid JSON, made here): an invalid ledger, as any other. The controller starts, takes
+   * what the CRLs published list, and writes a good ledger.
+   */
+  @Test
+  public void ledgerThatInflatesTooMuchIsRefused() throws Exception {
+    start();
+    submit("deleted", 1);
+    submit("stays", 1);
+    var ca = caOf(secret(CA_SECRET));
+    var gone = certificate(secret(secretNameOf(job("deleted"))));
+    mock.getJobClient().withName("deleted").delete();
+    Probe.watchUntil("Listed", TIMEOUT, () -> listed(ca, gone), true);
+    mock.stopController();
+    var out = new java.io.ByteArrayOutputStream();
+    try (var gzip = new GZIPOutputStream(out)) {
+      var blanks = new byte[1024 * 1024];
+      java.util.Arrays.fill(blanks, (byte) ' ');
+      for (int i = 0; i < 64; i++) {
+        gzip.write(blanks);
+      }
+      gzip.write("{\"v\":2,\"crlNumber\":\"1\",\"held\":[],\"revoked\":[]}".getBytes());
+    }
+    assertTrue(out.size() < 1024 * 1024);
+    var caSecret = secret(CA_SECRET);
+    caSecret
+        .getData()
+        .put(DataPlaneTls.LEDGER_KEY, Base64.getEncoder().encodeToString(out.toByteArray()));
+    mock.getClient().secrets().inNamespace(NS).resource(caSecret).update();
+    mock.restartController();
+    assertEquals(ca, caOf(secret(CA_SECRET)));
+    assertTrue(logs.countLogged("larger than 8 MiB once inflated") > 0);
+    assertTrue("still listed", listed(ca, gone));
+    Probe.watchUntil(
+        "A good ledger again",
+        TIMEOUT,
+        () -> ledger().length() < 100000 && ledger().contains(gone.getSerialNumber().toString(16)),
+        true);
+  }
+
+  /*
+   * The CRLs published that a controller takes at start: only those whose nextUpdate has not
+   * passed (an old CRL put back revives nothing; its number counts), and each certificate they
+   * list until its revocation date plus certDuration and the switch delay (and an hour), never the
+   * CA's expiry; one past that already is not taken.
+   */
+  @Test
+  public void publishedCrlsTakenFreshAndBounded() throws Exception {
+    shortDurations();
+    start();
+    submit("stays", 1);
+    var caSecret = secret(CA_SECRET);
+    var ca = caOf(caSecret);
+    var issued =
+        new DataPlaneCertificates.Issued(
+            ca, Pem.privateKey(data(caSecret, DataPlaneTls.CA_PRIVATE_KEY)));
+    mock.stopController();
+    var now = Instant.now();
+    var recent = new BigInteger("1000001");
+    var old = new BigInteger("1000002");
+    var revived = new BigInteger("1000003");
+    var recentSince = now.minus(Duration.ofHours(1));
+    var fresh =
+        DataPlaneCertificates.newCrl(
+            issued,
+            List.of(
+                new DataPlaneCertificates.Revocation(recent, recentSince, 5),
+                new DataPlaneCertificates.Revocation(old, now.minus(Duration.ofHours(14)), 5)),
+            BigInteger.valueOf(1000),
+            now.minus(Duration.ofHours(2)),
+            now.plus(Duration.ofDays(1)));
+    var stale =
+        DataPlaneCertificates.newCrl(
+            issued,
+            List.of(
+                new DataPlaneCertificates.Revocation(revived, now.minus(Duration.ofHours(3)), 5)),
+            BigInteger.valueOf(2000),
+            now.minus(Duration.ofDays(2)),
+            now.minus(Duration.ofHours(1)));
+    var cm = mock.getConfigMapClient().withName(CRL_CONFIG_MAP).get();
+    cm.setData(
+        new java.util.HashMap<>(
+            Map.of("ca.crl", DataPlaneCertificates.crlPem(List.of(fresh, stale)))));
+    mock.getConfigMapClient().resource(cm).update();
+    plantLedger("{\"v\":2,\"crlNumber\":\"1\",\"held\":[],\"revoked\":[]}".getBytes());
+    mock.restartController();
+    var tls = mock.getInstance().getDataPlaneTls();
+    Probe.watchUntil(
+        "Published",
+        TIMEOUT,
+        () -> {
+          try {
+            var crl = publishedCrl(ca);
+            return crl != null
+                && DataPlaneCertificates.crlNumber(crl).compareTo(BigInteger.valueOf(2000)) > 0;
+          } catch (Exception e) {
+            return false;
+          }
+        },
+        true);
+    var crl = publishedCrl(ca);
+    assertNotNull("the recent one, taken", crl.getRevokedCertificate(recent));
+    assertNull("one past its bound already", crl.getRevokedCertificate(old));
+    assertNull("one of an expired CRL", crl.getRevokedCertificate(revived));
+    /* 10 h + 300 s + 1 h after its revocation date (and the clocks' 5 min): gone. */
+    var before = recentSince.plus(Duration.ofHours(10));
+    tls.setClock(() -> before);
+    tls.maintain();
+    assertNotNull(publishedCrl(ca).getRevokedCertificate(recent));
+    var after = recentSince.plus(Duration.ofHours(11)).plus(Duration.ofSeconds(300 + 360));
+    tls.setClock(() -> after);
+    tls.maintain();
+    assertNull("its bound passed", publishedCrl(ca).getRevokedCertificate(recent));
   }
 
   /*
