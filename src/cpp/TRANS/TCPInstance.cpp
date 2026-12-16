@@ -223,14 +223,13 @@ void TCPInstance::recheckPeers()
     if (generation == checkedGeneration_) {
         return;
     }
-    const bool first = checkedGeneration_ == 0;
-    checkedGeneration_ = generation;
-    if (first) {
-        return;
+    // Each connection knows the generation it was verified with: those of this one are skipped
+    if (checkedGeneration_ != 0) {
+        SPCDBG(L_INFO,
+               "The TLS files changed: the receivers of the senders' connections are checked again",
+               CORE_TRANS_TCP);
     }
-    SPCDBG(L_INFO,
-           "The TLS files changed: the receivers of the senders' connections are checked again",
-           CORE_TRANS_TCP);
+    checkedGeneration_ = generation;
     AutoMutex am(sendersMutex_);
     for (TCPSenderList::list_iterator it(senders_.begin()); !it.end(); it++) {
         TCPSender* sender = *it;
