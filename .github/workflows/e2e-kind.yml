@@ -122,10 +122,14 @@ jobs:
       - name: Check out sources
         uses: actions/checkout@v7
 
+      # The downloads are pinned and checked against their sha256; curl tries
+      # again after a transient HTTP error (get.helm.sh answered 504 once, run
+      # 49062921512).
       - name: Install helm and kubeconform
         run: |
           mkdir -p "$RUNNER_TEMP/bin" "$RUNNER_TEMP/dl"
           cd "$RUNNER_TEMP/dl"
+          curl() { command curl --retry 3 --retry-delay 5 "$@"; }
           curl -fsSLo helm.tar.gz "https://get.helm.sh/helm-${HELM_VERSION}-linux-amd64.tar.gz"
           echo "${HELM_SHA256}  helm.tar.gz" | sha256sum -c -
           tar -xzf helm.tar.gz linux-amd64/helm
@@ -265,10 +269,12 @@ jobs:
           fi
           docker image ls "${RUNTIME_IMAGE%:*}"
 
+      # Pinned and checked downloads, tried again after a transient HTTP error.
       - name: Install kind, kubectl, helm and oras
         run: |
           mkdir -p "$RUNNER_TEMP/bin" "$RUNNER_TEMP/dl"
           cd "$RUNNER_TEMP/dl"
+          curl() { command curl --retry 3 --retry-delay 5 "$@"; }
           curl -fsSLo kind \
             "https://github.com/kubernetes-sigs/kind/releases/download/${KIND_VERSION}/kind-linux-amd64"
           echo "${KIND_SHA256}  kind" | sha256sum -c -
