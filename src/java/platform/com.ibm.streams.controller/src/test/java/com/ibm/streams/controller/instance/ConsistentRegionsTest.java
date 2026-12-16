@@ -489,6 +489,87 @@ public class ConsistentRegionsTest {
             .noneMatch(e -> e.getName().startsWith("OTEL_")));
   }
 
+  /*
+   * A controller that cannot read its own pod at once (the API server refuses the request) reads
+   * it again: its operators keep their deployments. A failed read taken for "no telemetry" (stamp
+   * "off") would replace every one of them, and each region would reset.
+   */
+  @Test
+  public void failedPodReadReplacesNoOperator() throws Exception {
+    var client = mock.getClient();
+    var ns = MockResource.KUBE_NAMESPACE;
+    client
+        .pods()
+        .inNamespace(ns)
+        .resource(
+            new io.fabric8.kubernetes.api.model.PodBuilder()
+                .withNewMetadata()
+                .withName("osstreams-ctl")
+                .withNamespace(ns)
+                .endMetadata()
+                .withNewSpec()
+                .addNewContainer()
+                .withName("controller")
+                .addNewEnv()
+                .withName("STREAMS_TELEMETRY")
+                .withValue("true")
+                .endEnv()
+                .addNewEnv()
+                .withName("OTEL_EXPORTER_OTLP_ENDPOINT")
+                .withValue("https://collector:4318")
+                .endEnv()
+                .endContainer()
+                .endSpec()
+                .build())
+        .create();
+    java.util.function.Supplier<Pod> read =
+        () -> client.pods().inNamespace(ns).withName("osstreams-ctl").get();
+    var config =
+        com.ibm.streams.controller.telemetry.TelemetryPodConfig.read(
+            read, "controller", s -> false, 1, java.time.Duration.ZERO);
+    assertTrue(!config.stamp().equals(com.ibm.streams.controller.telemetry.TelemetryPodConfig.OFF));
+    mock.setTelemetry(config);
+    try {
+      Job job = consistentJob("crread");
+      mock.getJobClient().resource(job).createOr(NonDeletingOperation::update);
+      mock.assertJobSubmitted("crread", 600);
+      var name = "crread-consistent-region-operator";
+      assertEquals(
+          config.stamp(),
+          mock.getDeployment(name).getMetadata().getAnnotations().get("streams.ibm.com/telemetry"));
+      var version = mock.getDeployment(name).getMetadata().getResourceVersion();
+      /* The next controller's first two reads of its pod are refused. */
+      var refused = new java.util.concurrent.atomic.AtomicInteger();
+      mock.setApiRefusal(
+          (method, path) ->
+              method.equals("GET")
+                      && path.contains("/pods/osstreams-ctl")
+                      && refused.incrementAndGet() <= 2
+                  ? 403
+                  : null);
+      com.ibm.streams.controller.telemetry.TelemetryPodConfig again;
+      try {
+        again =
+            com.ibm.streams.controller.telemetry.TelemetryPodConfig.read(
+                read, "controller", s -> false, 6, java.time.Duration.ofMillis(50));
+      } finally {
+        mock.setApiRefusal(null);
+      }
+      assertEquals(3, refused.get());
+      assertEquals(config.stamp(), again.stamp());
+      mock.setTelemetry(again);
+      mock.restartController();
+      try {
+        java.util.concurrent.TimeUnit.SECONDS.sleep(5);
+      } catch (InterruptedException e) {
+        Thread.currentThread().interrupt();
+      }
+      assertEquals(version, mock.getDeployment(name).getMetadata().getResourceVersion());
+    } finally {
+      mock.setTelemetry(com.ibm.streams.controller.telemetry.TelemetryPodConfig.none());
+    }
+  }
+
   private static String apiTokenStamp(io.fabric8.kubernetes.api.model.apps.Deployment d) {
     return d.getMetadata().getAnnotations().get("streams.ibm.com/api-token");
   }

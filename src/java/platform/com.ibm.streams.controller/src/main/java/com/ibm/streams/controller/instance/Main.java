@@ -237,25 +237,23 @@ public class Main {
 
   /*
    * The telemetry settings of the controller's container, from its pod, which its consistent region
-   * operators get: none if the pod cannot be read (they then run without telemetry).
+   * operators get. A read that fails is tried again for about 30 s (TelemetryPodConfig.read); then
+   * the controller does not start, and Kubernetes starts it again: it reads its own pod right after
+   * anyway (getStartInstant), and taking "no telemetry" for a failed read would replace every
+   * operator whose telemetry is on (each region resets once), and again at the next start.
    */
   private static TelemetryPodConfig getTelemetryPodConfig(
-      KubernetesClient client,
-      String ns,
-      String name,
-      java.util.function.Predicate<String> protectedSecret) {
-    try {
-      var config =
-          TelemetryPodConfig.of(
-              client.pods().inNamespace(ns).withName(name).get(), "controller", protectedSecret);
-      LOGGER.info("The consistent region operators get the telemetry settings: {}", config);
-      return config;
-    } catch (KubernetesClientException e) {
-      LOGGER.warn(
-          "Cannot read the controller's pod: the consistent region operators get no telemetry ({})",
-          e.getMessage());
-      return TelemetryPodConfig.none();
-    }
+      KubernetesClient client, String ns, String name, CommonEnvironment env)
+      throws InterruptedException {
+    var config =
+        TelemetryPodConfig.read(
+            () -> client.pods().inNamespace(ns).withName(name).get(),
+            "controller",
+            secret -> env.secretRefusal(ns, secret).isPresent(),
+            6,
+            java.time.Duration.ofSeconds(1));
+    LOGGER.info("The consistent region operators get the telemetry settings: {}", config);
+    return config;
   }
 
   public static void main(String[] args) {
@@ -317,8 +315,13 @@ public class Main {
       var token = getApiToken(env);
       var tls = getServerTls(env);
       if (Telemetry.get().enabled()) {
-        env.setTelemetry(
-            getTelemetryPodConfig(client, myNs, myName, env.getProtectedSecrets()::contains));
+        try {
+          env.setTelemetry(getTelemetryPodConfig(client, myNs, myName, env));
+        } catch (IllegalStateException e) {
+          System.err.println("The controller cannot start: " + e.getMessage());
+          System.exit(1);
+          return;
+        }
       }
       /*
        * Update the loggers.
