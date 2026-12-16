@@ -226,12 +226,23 @@ regions_line() {
   done
 }
 
+# The records that a sink printed, from the log of its PE on the standard
+# input: "CR received seq=<n> sum=<sum> count=<count>" or "CRD received
+# seq=<n> count=<count>", one per line. A record is written at once, with its
+# newline; a line of the PE's trace is not (its text and its newline are
+# written apart), so a record may come between them, after the text of a trace
+# line: a record is taken wherever it starts on its line, up to the line's
+# end. Fails if there is none.
+sink_records() {
+  grep -oE 'CRD? received seq=[0-9]+( sum=[0-9]+)? count=[0-9]+$'
+}
+
 # The output of sink $1 ("Sink" or "DrivenSink"): its PE pod is never deleted.
 sink_output() {
   local pod
   pod=$(pe_pod "$(pe_of "$1")")
   [ -n "$pod" ] || return 1
-  kn logs "$pod" -c pe --tail=-1 2> /dev/null | grep -E "$SINK_PATTERN"
+  kn logs "$pod" -c pe --tail=-1 2> /dev/null | sink_records
 }
 
 # Check the output of sink $1 and print "<lines> <highest seq> <replays>
