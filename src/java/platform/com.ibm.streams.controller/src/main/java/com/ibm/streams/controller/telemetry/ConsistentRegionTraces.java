@@ -55,11 +55,41 @@ public final class ConsistentRegionTraces {
   private static final class Cycle {
     final String kind;
     final Span span;
+    final long sequenceId;
+    final long resetAttempt;
     final long start = System.nanoTime();
 
-    Cycle(String kind, Span span) {
+    Cycle(String kind, Span span, long sequenceId, long resetAttempt) {
       this.kind = kind;
       this.span = span;
+      this.sequenceId = sequenceId;
+      this.resetAttempt = resetAttempt;
+    }
+  }
+
+  /*
+   * What a PE's completion is about, as it says (RestApiTelemetry.SUBJECT_PROPERTY): the checkpoint
+   * of a sequence ID, or the reset attempt (as the PE counts them) of a reset.
+   */
+  public static final class Completion {
+    final boolean reset;
+    final long sequenceId;
+    final long resetAttempt;
+
+    private Completion(boolean reset, long sequenceId, long resetAttempt) {
+      this.reset = reset;
+      this.sequenceId = sequenceId;
+      this.resetAttempt = resetAttempt;
+    }
+
+    /* A checkpoint done (blocking or not) of the sequence ID. */
+    public static Completion checkpoint(long sequenceId) {
+      return new Completion(false, sequenceId, -1);
+    }
+
+    /* A reset done: resetAttempt as the PE has it, the region's attempt minus one. */
+    public static Completion reset(long sequenceId, long resetAttempt) {
+      return new Completion(true, sequenceId, resetAttempt);
     }
   }
 
@@ -122,12 +152,25 @@ public final class ConsistentRegionTraces {
     }
   }
 
-  /* The context of the region's checkpoint or reset under way, if one is. */
-  public java.util.Optional<Context> context(String jobName, long index) {
+  /*
+   * The context of the region's checkpoint or reset under way that a PE's completion is about, if
+   * that one is under way: a checkpoint of the completion's sequence ID, or the reset attempt the
+   * completion answers (the region counts its attempts from the next one: the PE's plus one). A
+   * late completion (of a checkpoint or attempt that ended) gets none: it would be the child of
+   * the next one.
+   */
+  public java.util.Optional<Context> context(String jobName, long index, Completion completion) {
     var cycle = cycles.get(jobName + "/" + index);
-    return cycle == null
-        ? java.util.Optional.empty()
-        : java.util.Optional.of(Context.root().with(cycle.span));
+    if (cycle == null || completion == null) {
+      return java.util.Optional.empty();
+    }
+    var matches =
+        completion.reset
+            ? RESET.equals(cycle.kind) && cycle.resetAttempt == completion.resetAttempt + 1
+            : CHECKPOINT.equals(cycle.kind) && cycle.sequenceId == completion.sequenceId;
+    return matches
+        ? java.util.Optional.of(Context.root().with(cycle.span))
+        : java.util.Optional.empty();
   }
 
   /*
@@ -169,7 +212,7 @@ public final class ConsistentRegionTraces {
         builder.setAttribute(REGION_RESET_ATTEMPT, change.resetAttempt);
         builder.setAttribute(REGION_SEQUENCE_ID, change.sequenceId);
       }
-      opened = new Cycle(kind, builder.startSpan());
+      opened = new Cycle(kind, builder.startSpan(), change.sequenceId, change.resetAttempt);
     }
     var parent = opened != null ? opened : cycle;
     var span =

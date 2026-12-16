@@ -64,11 +64,7 @@ public class StreamsResourceConfig extends ResourceConfig {
    * The same, for an API that gives the requests of its TracedOnlyWithContext methods a parent of
    * its own (a consistent region operator: the region's checkpoint or reset under way).
    */
-  public static RestApiTelemetry restApiTelemetry(
-      java.util.function.Function<
-              javax.ws.rs.core.MultivaluedMap<String, String>,
-              java.util.Optional<io.opentelemetry.context.Context>>
-          parents) {
+  public static RestApiTelemetry restApiTelemetry(RestApiTelemetry.Parents parents) {
     return new RestApiTelemetry(ApiPrincipal.PROPERTY, StreamsResourceConfig::caller, parents);
   }
 
