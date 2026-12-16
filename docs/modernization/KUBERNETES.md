@@ -2499,9 +2499,9 @@ kubectl -n streams create configmap otel-ca --from-file=ca.crt=collector-ca.crt
 | Value | Default | |
 |---|---|---|
 | `telemetry.enabled` | `false` | the controller's and the operators' telemetry |
-| `telemetry.otlp.endpoint` | empty (required) | `OTEL_EXPORTER_OTLP_ENDPOINT`: `/v1/traces` and `/v1/metrics` are appended |
+| `telemetry.otlp.endpoint` | empty (required) | `OTEL_EXPORTER_OTLP_ENDPOINT`: `/v1/traces` and `/v1/metrics` are appended. No user information, query or fragment (the schema refuses them): credentials go in the headers |
 | `telemetry.otlp.protocol` | `http/protobuf` | the only one: OTLP over gRPC needs OkHttp and Kotlin in the controller, which left OkHttp with fabric8 4.x ([JAVA-DEPS.md](JAVA-DEPS.md)); the specification makes HTTP the default |
-| `telemetry.otlp.headers.secret`, `.key` | empty, `headers` | `OTEL_EXPORTER_OTLP_HEADERS` from the key of a secret (`secretKeyRef`): no pod spec, deployment or config map has the value. The chart refuses a literal `OTEL_EXPORTER_OTLP_*HEADERS` in `telemetry.extraEnv` or `controller.extraEnv` |
+| `telemetry.otlp.headers.secret`, `.key` | empty, `headers` | `OTEL_EXPORTER_OTLP_HEADERS` from the key of a secret (`secretKeyRef`): no pod spec, deployment or config map has the value. The chart refuses, in `telemetry.extraEnv` and `controller.extraEnv`, an `OTEL_EXPORTER_OTLP_*HEADERS` that is not a `secretKeyRef` (a literal value, a config map), an `OTEL_EXPORTER_OTLP_*ENDPOINT` with user information or a query, and any value with `-Dotel.` (the SDK's system properties, which would set the headers around these rules), as it refuses `-Dotel.` in `controller.javaOptions`; whether telemetry is on or not |
 | `telemetry.otlp.ca.configMap`, `.secret`, `.key` | empty, empty, `ca.crt` | the collector's CA, mounted at `/etc/streams/telemetry/ca` (`OTEL_EXPORTER_OTLP_CERTIFICATE`) |
 | `telemetry.otlp.clientCertificate.secret` | empty | a `kubernetes.io/tls` secret for a collector that wants mutual TLS (`OTEL_EXPORTER_OTLP_CLIENT_CERTIFICATE`, `_CLIENT_KEY`) |
 | `telemetry.otlp.compression` | empty (none) | `gzip` or `none` |
@@ -2526,6 +2526,42 @@ own service (`osstreams-consistent-region-operator`) and resource (its pod,
 job ID). A configuration that the SDK refuses
 turns telemetry off with an error in the log (it names no value): the
 controller still runs the jobs.
+
+What the chart cannot check: values it does not render (a variable's
+config map or secret, `envFrom`, the Deployment edited after the install).
+Whoever may edit the controller's Deployment may read its secrets anyway;
+the checks keep the chart's own values from putting a credential where any
+reader of the Deployment sees it.
+
+What the operators get of the controller's variables (`TelemetryPodConfig`):
+
+- the variables named `OTEL_*` and `STREAMS_TELEMETRY*`, but
+  `OTEL_SERVICE_NAME` and `OTEL_RESOURCE_ATTRIBUTES` (their own), as the pod
+  spec has them: a value, or a reference to a secret or a config map;
+- a variable that one of them refers to (`$(NAME)`) only if it is a field of
+  the pod (`metadata.name`, `.namespace`, `.uid`, `spec.nodeName`,
+  `status.hostIP(s)`, `status.podIP(s)`: the operator's pod's, then) or a
+  secret's key; nothing else of the controller's environment;
+- the volumes named `telemetry-*` and their mounts.
+
+Left out, with a line in the controller's log that names the variable and
+why (never a value): a reference to a protected secret of the installation
+(the repository's password, the API's token, the TLS secrets:
+`STREAMS_PROTECTED_SECRETS` and those the controller knows), a resource
+field of the controller's container, another field, a variable that refers
+to one left out or to one the controller's container does not have (it
+would take the operator's value: `$(STREAMS_API_TOKEN)`), a variable of a
+name the operator has itself (its own wins), and one that refers to such a
+name. The operators' references to secrets and config maps are optional: an
+operator still starts once they are deleted.
+
+The operators follow the controller's settings: each operator's deployment
+records a digest of what it got (annotation `streams.ibm.com/telemetry`,
+`off` without telemetry), and a controller whose settings differ (an
+upgrade turned telemetry on or off, or changed `telemetry.*`) replaces it,
+as for TLS. The jobs are not submitted again and the PEs are not launched
+again; the new operator writes every region `STARTED`, so that each region
+resets once to its last checkpoint ([Consistent regions](#consistent-regions)).
 
 Variables of the controller:
 
@@ -2610,7 +2646,7 @@ Traces (the scope `com.ibm.streams.controller`):
 | `streams.job.width_change` | internal | a width change, to the job `Submitted` again | none | the same, `generation` the new one; the change as an event |
 | `streams.pe.launch` | internal | the creation of the pod of a launch of a PE | the submission (first launches, width changes), the relaunch, or none (a PE restored after its deletion, launched by a new controller) | `streams.job.name`, `.id`, `streams.pe.id`, `.launch_count`, `.launch.kind` (`initial`, `relaunch`, `other`), `k8s.pod.name` |
 | `streams.pe.relaunch` | internal | the end of a launch's pod to the next launch: the relaunch backoff | none | `streams.pe.relaunch.reason` (`deleted`, `Failed`, `Succeeded`, `backoff` when a new controller relaunches), `.delay` (s), `streams.pe.consecutive_failures`, `.run_time` (s) |
-| `<method> <route>` | server | a request to the controller's REST API (and to an operator's) | the trace context of the request: a PE's launch | `http.request.method`, `http.route` (`/api/state/job/{jobName}/pe/{peId}/connectivity`), `url.path`, `url.scheme`, `http.response.status_code`, `streams.job.name`, `streams.pe.id`, `streams.consistent_region.index` (from the path), `streams.api.caller` (`instance` or `job`: whose token, never the token), `error.type` for 5xx |
+| `<method> <route>` | server | an authenticated request to the controller's REST API (and to an operator's) | the trace context of the request (a PE's launch); a PE's checkpoint or reset completion, the region's checkpoint or reset under way | `http.request.method` (a method HTTP does not define: `_OTHER`, and the span `HTTP <route>`), `http.route` (`/api/state/job/{jobName}/pe/{peId}/connectivity`), `url.path` (of a matched request only), `url.scheme`, `http.response.status_code`, `streams.job.name`, `streams.pe.id`, `streams.consistent_region.index` (from the path), `streams.api.caller` (`instance` or `job`: whose token, never the token), `error.type` for 5xx; the path and its parameters cut at 256 characters |
 | `<verb> <resource>` | client | a Kubernetes API call, to the response's headers | the span it is made in | `http.request.method`, `url.full` (without the query), `server.address`, `server.port`, `http.response.status_code`, `streams.k8s.verb` (`create`, `get`, `list`, `watch`, `update`, `patch`, `delete`), `.resource`, `.subresource`, `.name`, `k8s.namespace.name` |
 | `streams.consistent_region.checkpoint` | internal | a drain (`DRAINING`) to processing again, through `CHECKPOINT_PENDING` (an operator) | none | `streams.job.name`, `.uid`, `streams.consistent_region.index`, `.sequence_id`, `.trigger`; an error if it ends otherwise |
 | `streams.consistent_region.reset` | internal | an attempt to reset (`RESETTING`) to processing | none | the same, `.reset_attempt` |
@@ -2618,19 +2654,49 @@ Traces (the scope `com.ibm.streams.controller`):
 
 A request to a REST API, and the work it causes, joins the trace of the
 context it carries (W3C `traceparent`, whatever `OTEL_PROPAGATORS` says, then
-those it names). The controller gives each PE pod the context of its launch
-in `TRACEPARENT` (and `TRACESTATE`): OpenTelemetry's environment carrier. The
-PE sends it with its requests to the controller (`K8SRestClient`: its
-connectivity, import and export calls; the name service), so that a trace
+those it names); its span context only: the request's baggage reaches
+neither its spans nor the Kubernetes API calls it makes, which carry their
+span's trace context alone. A request without a valid token (refused with
+401 before it is matched) gets no span, and its trace context is ignored:
+whoever reaches the API could otherwise start traces, or add spans to
+others', at will. Its duration is measured all the same (status 401, no
+route), and the controller logs the refusals.
+
+The controller gives each PE pod the context of its launch in
+`TRACEPARENT` (and `TRACESTATE`): OpenTelemetry's environment carrier. The
+PE sends it with two kinds of requests to the controller only
+(`K8SRestTrace.h`): its connectivity (`PUT .../connectivity`) and the
+registration of its names (the name service's `PUT`s), so that a trace
 shows a job's submission, the launch of each PE, the creation of its pod,
-and when the PE started and connected (`PUT .../connectivity`). It exports no
-span of its own: its requests are children of the launch. Not with its polls
-(`GET /api/subscriptions/job/{jobName}/pe/{peId}` every minute, the operator's
-notifications every 5 seconds) nor with its requests to the consistent
-region operator (one per checkpoint): these would grow a launch's trace for
-as long as the PE runs. The polls get a span only when they carry a trace
-context (`@Polled`); their duration is measured all the same. The PE's
-requests follow the launch's sampling decision.
+and when the PE started, registered and connected. It exports no span of
+its own: its requests are children of the launch. It sends no context with
+the requests that repeat for as long as it runs, which would grow a
+launch's trace without end: its polls (`GET
+/api/subscriptions/job/{jobName}/pe/{peId}` every minute, the operator's
+notifications every 5 seconds), its lookups (`GET
+/api/endpoints/job/{jobName}/endpoint/{epName}` and `GET
+/api/state/job/by-id/{jobId}/name`, in loops until the name is registered,
+and again at each connection), its import and export calls (whenever the
+application makes them), and its requests to the consistent region
+operator. The routes of the polls, lookups and drains are
+`@TracedOnlyWithContext`: a span only with a trace context; their duration
+is measured all the same. The PEs' checkpoint and reset completions
+(`PUT /api/consistentregion/region/{regionId}/pe/{peId}/checkpoint`,
+`/blockingcheckpoint`, `/reset`, one per PE and checkpoint) are
+`@TracedOnlyWithContext` too, and the operator gives them a parent: the
+region's checkpoint or reset under way, whose spans then show each PE's
+completion; a completion outside one gets no span. A drain that a trigger
+operator asks for comes before its checkpoint's span: the transition that
+starts the checkpoint records it (`.notification`). The PE's requests
+follow the launch's sampling decision.
+
+A PE that reconnects (an import's other end relaunched, a network failure)
+reports its connectivity again with its launch's context (and once a
+minute while the controller does not take it): a PE that runs for weeks
+adds a span to its launch's trace at each reconnection, to a trace that
+started weeks before. A backend that closes traces after a
+while shows these as spans whose parent it no longer has; the launch's span
+itself ended when its pod was created.
 
 Metrics (the scope `com.ibm.streams.controller`):
 
@@ -2639,13 +2705,14 @@ Metrics (the scope `com.ibm.streams.controller`):
 | `http.server.request.duration` (s) | histogram | `http.request.method`, `http.route`, `http.response.status_code`, `url.scheme`, `error.type` |
 | `http.client.request.duration` (s): the Kubernetes API | histogram | `http.request.method`, `http.response.status_code`, `server.address`, `streams.k8s.verb`, `.resource`, `error.type` |
 | `streams.job.submission.duration` (s) | histogram | `streams.job.submission.outcome`, `.kind` (`streams.job.submit`, `streams.job.width_change`) |
-| `streams.pe.launches` | counter | `streams.job.name`, `streams.pe.launch.kind` |
+| `streams.pe.launches`: the pods created | counter | `streams.pe.launch.kind` |
 | `streams.pe.relaunch.delay` (s) | histogram | `streams.pe.relaunch.reason` |
-| `streams.consistent_region.transitions` | counter | `.state.from`, `.state.to`, `streams.job.name` |
+| `streams.consistent_region.transitions` | counter | `.state.from`, `.state.to` |
 | `streams.consistent_region.checkpoint.duration`, `.reset.duration` (s) | histogram | |
 
 and the SDK's own (`otlp.exporter.exported`, `otlp.exporter.seen`,
-`processedSpans`, `queueSize`). The PEs' metrics are those of
+`processedSpans`, `queueSize`). No metric has a job's name or ID: jobs come
+and go, and each would be a new series; the spans have them. The PEs' metrics are those of
 [Autoscaling](#autoscaling) (`pe_*`, `op_*`), as the collector scrapes them.
 
 ### What is never exported
@@ -2663,7 +2730,12 @@ restricted properties:
   collects the logs.
 - The headers of the exports come from a secret by reference; the operators
   get the reference. `tests/helm/validate.sh` checks that no rendering has a
-  literal `OTEL_EXPORTER_OTLP_*HEADERS` or OTLP settings in a config map.
+  literal `OTEL_EXPORTER_OTLP_*HEADERS` or OTLP settings in a config map,
+  and that the chart refuses headers from a config map or as a value, an
+  endpoint with user information or a query, and `-Dotel.` system
+  properties.
+- The baggage of a request to a REST API is dropped, and a request without
+  a valid token gets no span.
 - The unit tests check that nothing recorded holds the service account's or
   the REST API's token, the word `Bearer`, a secret's data, a failure's
   message or a submission-time value. `tests/e2e/otel.sh` searches all the
@@ -2673,7 +2745,10 @@ restricted properties:
   of every private key of the namespace's secrets, the job's submission-time
   value and its restricted properties, and checks that the collector's token
   is in no resource of the namespace but its secret, and in no log; the
-  leak checks of `kind.sh` run on that job too.
+  leak checks of `kind.sh` run on that job too. The search fails if it has
+  nothing to search (no span, no metric point or no log record received) or
+  if it cannot read what the collector exported, and it has the tokens of
+  both jobs (the first job's, kept before its deletion).
 
 ### Cost
 
@@ -2760,15 +2835,15 @@ reads on the nodes, as for any pod.
   decided with a relaunch span of their own (`backoff`). A submission that
   never completes keeps its span open until the job is deleted (its steps
   say where it waits; the job state machine adds `timing out`).
-- The PEs propagate their launch's context to the controller, not to the
-  consistent region operator, and export no span: the checkpoint and reset
-  spans of a region have no child per PE. Passing the operator's cycle
-  context with its notifications, and the PEs sending it back with their
-  completions, would join them.
-- The consistent region operators of running jobs keep the telemetry
-  settings they were created with until their deployment is replaced (a
-  resubmission, an upgrade that changes TLS or the job tokens); a change of
-  `telemetry.*` alone does not replace them.
+- The PEs' checkpoint and reset completions are children of their region's
+  checkpoint or reset because the operator attributes them to the one under
+  way, not because the PE sends its context (it sends none to the operator);
+  a completion that arrives after it ended gets no span. The PEs' polls and
+  lookups get no span unless something sends them a context.
+- Changing `telemetry.*` replaces the consistent region operators of the
+  running jobs (above): each region resets once.
+- A PE's reconnections add spans to its launch's trace for as long as it
+  runs (above).
 - A Kubernetes API span ends when the response's headers arrive, before the
   body is read; watches have no span unless `kubernetesApiSpans: all`.
 - Logs: the controller exports none (`OTEL_LOGS_EXPORTER=none`); its log
@@ -3529,13 +3604,15 @@ collector must have received:
    (`osstreams-consistent-region-operator`, with its pod, its job's name and
    UID and `deployment.environment.name` as resource attributes): a
    checkpoint (`streams.consistent_region.checkpoint`) with its transitions
-   as children, and `streams.consistent_region.transitions`; the operator's
-   deployment must get the headers from the secret, by reference, and mount
-   the collector's CA.
+   and a PE's checkpoint completion (a SERVER span) as children, no
+   completion as a root span, and `streams.consistent_region.transitions`;
+   the operator's deployment must get the headers from the secret, by
+   reference, and mount the collector's CA.
 
-Then nothing it received (traces, metrics, logs) may hold the bundle
-repository's password, the instance's or the job's API token, the
-collector's token, a line of any private key of the namespace's secrets, the
+Then nothing it received (traces, metrics, logs; none of the three may be
+empty, and the step fails if it cannot read them) may hold the bundle
+repository's password, the instance's or the two jobs' API tokens (the
+first job's kept before its deletion), the collector's token, a line of any private key of the namespace's secrets, the
 job's submission-time value or its restricted properties, nor (traces and
 metrics) the words `Bearer` or `Authorization`; the collector's token must be
 in no resource of the namespace but its secret, and in no log, and the
