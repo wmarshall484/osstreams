@@ -2031,6 +2031,49 @@ PEs report through the same API (`K8SConsistentRegionThread`,
 `K8SPlatform`), with the token. The operators checkpoint to the job's
 checkpoint store.
 
+**Start-up.** The controller creates the job's operator before the pods of
+its PEs, but they start together, and the PEs usually run first: the
+operator is a JVM, which lists its regions, the job's PEs and their pods
+before it knows the health of a region. Meanwhile:
+
+- A region is `STARTED` until every PE of the region runs (the pod of its
+  current launch) and reports full connectivity; then it is healthy for the
+  first time, and `PROCESSING`. A periodic region drains at its first
+  period after that.
+- The operator serves its API at once; the requests of the PEs wait in its
+  queue until it has listed its regions. A start operator waits for the
+  operator's API before it drains or resets (`connectToJCP`, 180 seconds at
+  most, then its PE fails), not before it submits: the sources run from the
+  start.
+- The trigger operator of an operator-driven region drains when it asks
+  (`makeConsistent`: at once, as Streams documents it), whether the operator
+  knows the region healthy or not; the e2e application's Beacon asks after
+  100 tuples, 2 seconds after its start. A drain asked for while the region
+  is `STARTED` is held (`spec.drainHeld` of the ConsistentRegion, and a line
+  in the operator's log), with the checkpoint completions that the PEs report
+  for it, until the region is healthy for the first time: then it completes,
+  and is the region's first consistent state, or, if completions are
+  missing, goes on as a drain, with the drain timeout from then. The trigger
+  operator waits in `makeConsistent` meanwhile: the region's source pauses
+  until the operator sees the region healthy, a few seconds.
+
+So the start of a job resets no region: the first reset of a region is from
+a checkpoint, and its sources replay from there. A region resets to its
+initial state (sequence ID 0: the operators' `resetToInitialState`, and the
+sources replay from their start, what the sinks may have had already) only
+after a failure before its first checkpoint, as Streams resets a region
+after a failure only: a PE of the region launched again before the region
+was healthy (not a clean start, the held drain goes), a restart of the
+operator (it resets every region once healthy), a reset that an operator
+asks for (`ConsistentRegionContext::reset`), a drain or reset that times
+out, or a drain asked for before the region is healthy that the operator
+cannot hold (of another sequence ID than the region's). Before, every drain
+asked for while the region was `STARTED` made the region reset once healthy:
+in a CI run the operator listed the PEs' pods 2.5 seconds after the PEs
+started, under a second after the Beacon's first drain, and the region reset
+to 0 (1 start of about 60 on CI; in 12 more the region was healthy less than
+a second before the first drain).
+
 `kubectl get streamscrs` shows each region's trigger, state, the sequence ID
 of its last completed checkpoint (its last consistent state) and the reset
 attempts since; `spec.lastConsistentStateTime` and `spec.lastResetTime` (ms
@@ -2200,6 +2243,7 @@ tests of the state machine (`ConsistentRegionStateMachineTest`):
 | reset asked by an operator (`ConsistentRegionContext::reset`) | yes (unit, the operator's side) |
 | `resetTimeout`, `drainTimeout` | yes: a reset or drain that times out resets the region again (unit for `resetTimeout`) |
 | `maxConsecutiveResetAttempts` | yes (unit): the region stops in `MAXIMUM_RESET_ATTEMPTS_REACHED`; the PEs get a `resetFailed` notification, on which the runtime does nothing (`ConsistentRegionEventHandler`), and a forced reset (`PUT /api/consistentregion/region/<index>/reset` with `{"request": {"force": "true"}}`) allows as many attempts again |
+| a drain that the trigger operator asks for before the operator sees the region healthy (start-up) | held until the region is healthy, then completed: no reset (unit; e2e: no reset at the start) |
 | non-blocking checkpoints (`CHECKPOINT_PENDING`) | implemented, not tested |
 | width changes of parallel regions in jobs with consistent regions | refused (see [Parallel regions](#parallel-regions-width-and-autoscaling)) |
 | checkpoints deleted with their job | yes, on a claim (e2e, unit: `CheckpointCleanupTest`, `CheckpointRecordTest`); not in a host path or Redis store |
@@ -2777,7 +2821,13 @@ region. The state of the regions is exactly once: the sources replay from
 the checkpoint, and the stateful operator and the sinks go back to it. The
 output is at least once: a replay prints again the tuples since the
 checkpoint, and must start after 0 (from a checkpoint) and at most one past
-the highest number printed before. The logs of the controllers and of the
+the highest number printed before. The start of the job must reset no region
+(see Start-up, in [Consistent regions](#consistent-regions)): a replay from 0
+is accepted only for a region that had a failure by its first checkpoint (a
+PE of the region launched more than once, or a restart of the operator, when
+step 1 sees the region checkpointed), and only before any replay from a
+checkpoint; the summary then says so. Output that breaks these rules fails
+the test at once, with the line that breaks them. The logs of the controllers and of the
 operator must not mention `NullPointerException` or
 `IllegalStateException`, and neither API may have refused a request of a
 PE. The results of the steps are in `consistent-summary.txt`, the sinks'
