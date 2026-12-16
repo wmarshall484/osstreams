@@ -16,12 +16,16 @@ install or upgrade: its kinds are listed), one that serves the policies.
 # (streams.ibm.com/data-tls), and the ConfigMap of the CRLs. Whoever else
 # may write the namespace's Secrets can no longer forge them (a certificate
 # or a CA of theirs that the PEs would trust until the controller repairs
-# it), nor delete them; the garbage collector deletes a deleted job's
-# Secret, and the namespace controller those of a deleted namespace. RBAC
-# cannot say this: the controller must create and update Secrets of names it
-# chooses at random. The policy does not protect against whoever may edit it
-# or its binding, use the controller's service account (pods or tokens of
-# it, impersonation) or edit the controller's Deployment.
+# it), nor delete them. The garbage collector deletes a deleted job's
+# Secret and takes its owner references off (a job deleted with
+# --cascade=orphan), and the namespace controller deletes those of a deleted
+# namespace: both as their own service accounts of kube-system, as
+# kube-controller-manager does with --use-service-account-credentials (kubeadm
+# and kind set it; without it they act as kube-controller-manager itself, and
+# are refused). RBAC cannot say this: the controller must create and update
+# Secrets of names it chooses at random. The policy does not protect against
+# whoever may edit it or its binding, use the controller's service account
+# (pods or tokens of it, impersonation) or edit the controller's Deployment.
 apiVersion: admissionregistration.k8s.io/v1
 kind: ValidatingAdmissionPolicy
 metadata:
@@ -47,6 +51,26 @@ spec:
           || (oldObject != null && has(oldObject.type)
             && oldObject.type in ['streams.ibm.com/data-tls', 'streams.ibm.com/data-tls-ca']))
         : request.name == '{{ $crl }}'
+  variables:
+    # An update that changes nothing but the owner references and the
+    # finalizers (what the garbage collector does to a dependent).
+    - name: ownersOnly
+      expression: >-
+        request.operation == 'UPDATE'
+        && object.metadata.name == oldObject.metadata.name
+        && has(object.metadata.labels) == has(oldObject.metadata.labels)
+        && (!has(object.metadata.labels) || object.metadata.labels == oldObject.metadata.labels)
+        && has(object.metadata.annotations) == has(oldObject.metadata.annotations)
+        && (!has(object.metadata.annotations)
+          || object.metadata.annotations == oldObject.metadata.annotations)
+        && has(object.data) == has(oldObject.data)
+        && (!has(object.data) || object.data == oldObject.data)
+        && has(object.immutable) == has(oldObject.immutable)
+        && (!has(object.immutable) || object.immutable == oldObject.immutable)
+        && (request.resource.resource == 'secrets'
+          ? object.type == oldObject.type
+          : (has(object.binaryData) == has(oldObject.binaryData)
+            && (!has(object.binaryData) || object.binaryData == oldObject.binaryData)))
   validations:
     - expression: >-
         request.userInfo.username == '{{ $controller }}'
@@ -54,6 +78,9 @@ spec:
           && request.userInfo.username in [
             'system:serviceaccount:kube-system:generic-garbage-collector',
             'system:serviceaccount:kube-system:namespace-controller'])
+        || (variables.ownersOnly
+          && request.userInfo.username
+            == 'system:serviceaccount:kube-system:generic-garbage-collector')
       messageExpression: >-
         'only the OSStreams controller ({{ $controller }}) may ' + request.operation
         + ' the data plane\'s Secrets and the ConfigMap of its CRLs (tls.dataPlane.admissionPolicy);'

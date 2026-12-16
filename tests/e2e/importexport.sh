@@ -336,6 +336,9 @@ check_admission_policy() {
   refused "update the secret of job $IMPORTER" annotate secret "$secret" forged=yes
   refused "delete the secret of job $IMPORTER" delete secret "$secret"
   refused "update the CRLs' config map" annotate configmap "$RELEASE-data-plane-crl" forged=yes
+  # Refused by the policy before the API server sees that the name is taken.
+  refused "create the CRLs' config map" create configmap "$RELEASE-data-plane-crl" \
+    --from-literal=ca.crl=forged
   refused "delete the CA's secret" delete secret "$RELEASE-data-plane-ca"
   # The cluster's admin too (a ValidatingAdmissionPolicy applies to everyone).
   if out=$(kn delete secret "$RELEASE-data-plane-ca" 2>&1); then
@@ -347,7 +350,52 @@ check_admission_policy() {
     || fail "the policy refused a secret of another type"
   kn "$as" delete secret unrelated > /dev/null
   [ -n "$(kn get secret "$secret" -o name)" ] || fail "the secret of job $IMPORTER is gone"
-  echo "admission policy $policy: the service account intruder (RBAC: secrets and config maps) was refused creating a secret of the jobs' type, updating and deleting job $IMPORTER's secret, updating the CRLs' config map, deleting the CA's secret (the cluster's admin too), and allowed another secret; the controller issued every job's certificate under it" | tee -a "$SUMMARY"
+  check_policy_garbage_collector
+  echo "admission policy $policy: the service account intruder (RBAC: secrets and config maps) was refused creating a secret of the jobs' type, updating and deleting job $IMPORTER's secret, creating and updating the CRLs' config map, deleting the CA's secret (the cluster's admin too), and allowed another secret; the garbage collector may take a data-plane secret's owner references off and delete it, not change it otherwise; the controller issued every job's certificate under it" | tee -a "$SUMMARY"
+}
+
+# What the garbage collector does to a dependent: its owner references taken
+# off (the owner deleted with --cascade=orphan), and its deletion; nothing
+# else. A secret of the jobs' type (no key in it) that the controller's service
+# account makes, owned by a config map; the garbage collector's service account
+# impersonated, as kube-controller-manager runs it (kind sets
+# --use-service-account-credentials).
+check_policy_garbage_collector() {
+  local controller gc uid out
+  controller=--as=system:serviceaccount:$NAMESPACE:$(kn get deployment "$RELEASE" -o jsonpath='{.spec.template.spec.serviceAccountName}')
+  gc=--as=system:serviceaccount:kube-system:generic-garbage-collector
+  kn create configmap policy-probe-owner --from-literal=probe=yes > /dev/null
+  uid=$(kn get configmap policy-probe-owner -o jsonpath='{.metadata.uid}')
+  kn "$controller" create -f - > /dev/null <<EOF || fail "the controller's service account could not create a data-plane secret"
+apiVersion: v1
+kind: Secret
+metadata:
+  name: policy-probe
+  ownerReferences:
+    - apiVersion: v1
+      kind: ConfigMap
+      name: policy-probe-owner
+      uid: $uid
+type: streams.ibm.com/data-tls
+data:
+  probe: $(printf probe | base64)
+EOF
+  if out=$(kn "$gc" label secret policy-probe forged=yes 2>&1); then
+    fail "the garbage collector could label a data-plane secret: $out"
+  fi
+  grep -q "denied request" <<< "$out" || fail "the garbage collector's label: not refused by the policy: $out"
+  if out=$(kn "$gc" patch secret policy-probe -p '{"data":{"probe":"Zm9yZ2Vk"}}' 2>&1); then
+    fail "the garbage collector could change a data-plane secret's data: $out"
+  fi
+  grep -q "denied request" <<< "$out" || fail "the garbage collector's data: not refused by the policy: $out"
+  out=$(kn "$gc" patch secret policy-probe --type=json \
+    -p '[{"op":"remove","path":"/metadata/ownerReferences"}]' 2>&1) \
+    || fail "the garbage collector could not take a data-plane secret's owner references off: $out"
+  [ -z "$(kn get secret policy-probe -o jsonpath='{.metadata.ownerReferences}')" ] \
+    || fail "the data-plane secret still has owner references"
+  out=$(kn "$gc" delete secret policy-probe 2>&1) \
+    || fail "the garbage collector could not delete a data-plane secret: $out"
+  kn delete configmap policy-probe-owner > /dev/null
 }
 
 pe_pod_of() {

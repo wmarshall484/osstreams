@@ -184,6 +184,14 @@ for path in sys.argv[1:]:
     secrets = {d["metadata"]["name"]: d for d in docs if d["kind"] == "Secret"}
     deployment = next(d for d in docs if d["kind"] == "Deployment")
     containers = {c["name"]: c for c in deployment["spec"]["template"]["spec"]["containers"]}
+    # The service account's token: the controller's container alone mounts it.
+    podspec = deployment["spec"]["template"]["spec"]
+    assert podspec["automountServiceAccountToken"] is False, path
+    [token] = [v for v in podspec["volumes"] if v["name"] == "serviceaccount-token"]
+    assert [s for s in token["projected"]["sources"] if "serviceAccountToken" in s], path
+    for cname, c in containers.items():
+        mounts = [m["name"] for m in c.get("volumeMounts", [])]
+        assert ("serviceaccount-token" in mounts) == (cname == "controller"), path + ": " + cname
     text = open(path).read()
     names = {}
     for what, generated, existing, key in (
@@ -284,6 +292,11 @@ for path in sys.argv[1:]:
         rule = validation["expression"]
         assert "'system:serviceaccount:streams:osstreams'" in rule, path
         assert "generic-garbage-collector" in rule and "namespace-controller" in rule, path
+        # The garbage collector may also take the owner references off, nothing else.
+        [owners] = vap["spec"]["variables"]
+        assert owners["name"] == "ownersOnly" and "variables.ownersOnly" in rule, path
+        for needle in ("object.data == oldObject.data", "object.metadata.labels == oldObject"):
+            assert needle in owners["expression"], path + ": " + needle
         assert binding["spec"]["policyName"] == name, path
         assert binding["spec"]["validationActions"] == ["Deny"], path
         assert binding["spec"]["matchResources"]["namespaceSelector"] == {
