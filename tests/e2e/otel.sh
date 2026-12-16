@@ -32,6 +32,13 @@
 #     requests and of the submission, the launches) and the PEs' metrics
 #     (pe_input_n_tuples_processed above 0, scraped);
 #  5. the logs of the controller and of the sink's PE (filelog);
+#  6. from a second job, that of tests/e2e/consistent.sh (a periodic and an
+#     operator-driven consistent region, checkpoints on a claim), the spans
+#     of its consistent region operator (osstreams-consistent-region-operator,
+#     with its pod and job as resource attributes): checkpoints from the
+#     drain to processing, and the transitions as their children; the
+#     operator's deployment gets the headers from the secret, by reference,
+#     and the collector's CA;
 #
 # and nothing it has (traces, metrics, logs) may hold the bundle repository's
 # password, the REST API's tokens (the instance's and the job's), the
@@ -51,6 +58,9 @@
 # Environment: as kind.sh (RUNTIME_IMAGE, SAB, CLUSTER (default
 # osstreams-e2e-otel), KIND_NODE_IMAGE, NAMESPACE, POD_SECURITY, ARTIFACTS
 # (default build/e2e/otel), KEEP, TIMEOUT, CHART_SET, DATA_TLS), and
+#   CR_SAB             prebuilt bundle of e2e.consistent::Main (consistent.sh
+#                      compiles it into build/e2e/consistent-app); built with
+#                      sc when empty
 #   OTEL_NAMESPACE     the collector's namespace (default otel)
 #   PRELOAD_IMAGES=1   load the collector's images from this host
 #
@@ -87,6 +97,13 @@ SECRETS_DIR=$(mktemp -d)
 BEARER_TOKEN=$(head -c 48 /dev/urandom | base64 | tr -dc 'A-Za-z0-9' | head -c 32)
 RESTRICTED_VALUE=otel-restricted-$(head -c 48 /dev/urandom | base64 | tr -dc 'A-Za-z0-9' | head -c 24)
 SUBMISSION_VALUE=$(awk '/otelMarker:/ { print $2 }' "$JOB_MANIFEST")
+# The job with consistent regions, as tests/e2e/consistent.sh runs it.
+CR_SAB=${CR_SAB:+$(realpath -m "$CR_SAB")}
+CR_JOB=cr
+CR_MANIFEST=$ROOT/tests/e2e/manifests/consistent-job.yaml
+CR_SAB_NAME=e2e.consistent.Main.sab
+CR_PVC=cr-checkpoints
+CRO=$CR_JOB-consistent-region-operator
 
 report() {
   echo "$*" | tee -a "$SUMMARY"
@@ -378,12 +395,17 @@ fetch_exported() {
 write_check() {
   cat > "$CHECK" << 'PY'
 """What the collector received (OTLP JSON lines of its file exporters):
-python3 otel-check.py DIR JOB JOB_ID MODE, MODE ready (exit 0 once everything
-arrived), report (print it, exit 1 with what is missing) or leaks (lines
+python3 otel-check.py DIR JOB JOB_ID MODE [report], MODE ready (exit 0 once
+the job's telemetry arrived; report: print it, exit 1 with what is missing),
+operator (the same of the consistent region operator of JOB) or leaks (lines
 "<what>\t<value>" on stdin; exit 1 if a value is in the files)."""
 import json, os, sys
 
 directory, job, job_id, mode = sys.argv[1:5]
+if mode == "report":
+    mode, verbose = "ready", True
+else:
+    verbose = len(sys.argv) > 5 and sys.argv[5] == "report"
 
 
 def lines(name):
@@ -465,6 +487,47 @@ if mode == "leaks":
     sys.exit(0)
 
 problems, facts = [], []
+
+
+def done():
+    if verbose:
+        print("\n".join(facts))
+    if problems:
+        if verbose:
+            print("MISSING:\n  " + "\n  ".join(problems))
+        sys.exit(1)
+    sys.exit(0)
+
+
+if mode == "operator":
+    operator = [s for s in spans if s["_resource"].get("service.name") == "osstreams-consistent-region-operator"
+                and s["_resource"].get("streams.job.name") == job]
+    checkpoints = [s for s in operator if s["name"] == "streams.consistent_region.checkpoint"
+                   and s.get("status", {}).get("code") != 2]
+    if not checkpoints:
+        problems.append("no checkpoint span of job %s's consistent region operator (%d spans of it)" % (job, len(operator)))
+    else:
+        resource = checkpoints[0]["_resource"]
+        for key in ("k8s.namespace.name", "k8s.pod.name", "k8s.pod.uid", "k8s.node.name",
+                    "k8s.deployment.name", "streams.job.uid", "deployment.environment.name"):
+            if not resource.get(key) or "$(" in str(resource.get(key)):
+                problems.append("the operator's resource has no %s: %s" % (key, resource))
+        ids = set(c["spanId"] for c in checkpoints)
+        transitions = [s for s in operator if s["name"] == "streams.consistent_region.transition"
+                       and s.get("parentSpanId") in ids]
+        if not transitions:
+            problems.append("no transition span of a checkpoint")
+        regions = sorted(set(c["_attrs"].get("streams.consistent_region.index") for c in checkpoints))
+        moves = sorted(set("%s>%s" % (t["_attrs"].get("streams.consistent_region.state.from"),
+                                      t["_attrs"].get("streams.consistent_region.state.to")) for t in transitions))
+        facts.append("operator: %d spans, %d checkpoints of regions %s, %d transitions in them (%s), resource %s" % (
+            len(operator), len(checkpoints), regions, len(transitions), ", ".join(moves),
+            {k: resource.get(k) for k in ("service.name", "k8s.pod.name", "streams.job.name", "streams.job.uid")}))
+    names = set(n for n, r, a, p in metrics if r.get("service.name") == "osstreams-consistent-region-operator")
+    if "streams.consistent_region.transitions" not in names:
+        problems.append("the operator's metrics miss streams.consistent_region.transitions (has %s)" % sorted(names))
+    done()
+
 controller = lambda s: s["_resource"].get("service.name") == "osstreams-controller"
 submits = [s for s in spans if s["name"] == "streams.job.submit" and s["_attrs"].get("streams.job.name") == job]
 submit = next((s for s in submits if s["_attrs"].get("streams.job.submission.outcome") == "submitted"), None)
@@ -518,12 +581,7 @@ if not sink or not controller_logs:
     problems.append("logs: %d records of the sink, %d of the controller" % (len(sink), len(controller_logs)))
 facts.append("logs: %d records, %d of the sink, %d of the controller" % (len(logs), len(sink), len(controller_logs)))
 facts.append("received: %d spans, %d metric points, %d log records" % (len(spans), len(metrics), len(logs)))
-if mode == "report":
-    print("\n".join(facts))
-if problems:
-    if mode == "report":
-        print("MISSING:\n  " + "\n  ".join(problems))
-    sys.exit(1)
+done()
 PY
 }
 
@@ -576,7 +634,13 @@ check_telemetry() {
   python3 "$CHECK" "$EXPORTED" "$JOB" "$(job_id)" report | tee -a "$SUMMARY" \
     || fail "the collector did not receive the job's telemetry (see $SUMMARY)"
 
+}
+
+# Nothing the collector received holds a secret, a key or a value of the job;
+# the collector's token is in its secret only.
+check_leaks() {
   log "Checking that nothing exported holds a secret, a key or a value of the job"
+  fetch_exported
   secret_values > "$SECRETS_DIR/needles"
   [ "$(grep -c "private key\|tls.key\|ca.key" "$SECRETS_DIR/needles")" -ge 3 ] \
     || fail "no private key found in the namespace's secrets"
@@ -597,6 +661,77 @@ check_telemetry() {
     -o jsonpath='{.spec.template.spec.containers[?(@.name=="controller")].env[?(@.name=="OTEL_EXPORTER_OTLP_HEADERS")].valueFrom.secretKeyRef.name}')" = otel-auth ] \
     || fail "the controller does not get OTEL_EXPORTER_OTLP_HEADERS from secret otel-auth"
   report "the collector's bearer token is in no resource but its secret, and in no log; the controller gets the headers from secret otel-auth"
+}
+
+# The bundle of tests/e2e/consistent, as consistent.sh compiles it.
+build_cr_sab() {
+  if [ -n "$CR_SAB" ]; then
+    [ -f "$CR_SAB" ] || fail "CR_SAB=$CR_SAB does not exist"
+    return
+  fi
+  local sab=$SAB app_dir=$APP_DIR main=$MAIN_COMPOSITE app_out=$APP_OUT name=$SAB_NAME
+  SAB='' APP_DIR=$ROOT/tests/e2e/consistent MAIN_COMPOSITE=e2e.consistent::Main
+  APP_OUT=$ROOT/build/e2e/consistent-app SAB_NAME=$CR_SAB_NAME
+  build_sab
+  CR_SAB=$SAB
+  SAB=$sab APP_DIR=$app_dir MAIN_COMPOSITE=$main APP_OUT=$app_out SAB_NAME=$name
+}
+
+# The job with consistent regions: its bundle, its claim, the job.
+start_cr_job() {
+  local sab=$SAB name=$SAB_NAME
+  SAB=$CR_SAB SAB_NAME=$CR_SAB_NAME
+  upload_bundle
+  SAB=$sab SAB_NAME=$name
+  log "Submitting job $CR_JOB (consistent regions), its checkpoints on the claim $CR_PVC"
+  kn apply -f - << YAML
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: $CR_PVC
+spec:
+  accessModes: ["ReadWriteOnce"]
+  resources:
+    requests:
+      storage: 1Gi
+YAML
+  kn apply -f "$CR_MANIFEST"
+}
+
+cro_available() {
+  [ "$(kn get deployment "$CRO" -o jsonpath='{.status.availableReplicas}')" = 1 ]
+}
+
+cr_telemetry_arrived() {
+  fetch_exported
+  python3 "$CHECK" "$EXPORTED" "$CR_JOB" "" operator
+}
+
+# The consistent region operator's telemetry: the controller's settings, its
+# spans.
+check_operator_telemetry() {
+  log "Checking the telemetry of the consistent region operator $CRO"
+  wait_for "the consistent region operator $CRO to be available" "$TIMEOUT" cro_available
+  local headers ca
+  headers=$(kn get deployment "$CRO" \
+    -o jsonpath='{.spec.template.spec.containers[0].env[?(@.name=="OTEL_EXPORTER_OTLP_HEADERS")].valueFrom.secretKeyRef.name}')
+  [ "$headers" = otel-auth ] || fail "the operator does not get OTEL_EXPORTER_OTLP_HEADERS from secret otel-auth: '$headers'"
+  ca=$(kn get deployment "$CRO" -o jsonpath='{.spec.template.spec.volumes[?(@.name=="telemetry-ca")].configMap.name}')
+  [ "$ca" = otel-ca ] || fail "the operator does not mount the collector's CA (config map otel-ca): '$ca'"
+  local end=$((SECONDS + TIMEOUT))
+  until cr_telemetry_arrived > /dev/null 2>&1 || [ "$SECONDS" -ge "$end" ]; do
+    sleep 5
+  done
+  fetch_exported
+  python3 "$CHECK" "$EXPORTED" "$CR_JOB" "" operator report | tee -a "$SUMMARY" \
+    || fail "the collector did not receive the consistent region operator's telemetry (see $SUMMARY)"
+  report "the operator $CRO gets the headers from secret otel-auth and mounts the collector's CA (config map otel-ca)"
+}
+
+stop_cr_job() {
+  log "Deleting job $CR_JOB"
+  kn delete streamsjob "$CR_JOB" --wait=true --timeout "${TIMEOUT}s"
+  kn delete pvc "$CR_PVC" --wait=false
 }
 
 check_running_job() {
@@ -639,6 +774,7 @@ main() {
   [ -n "$SUBMISSION_VALUE" ] || fail "no otelMarker in $JOB_MANIFEST"
   write_check
   build_sab
+  build_cr_sab
   create_cluster
   if [ "$PRELOAD_IMAGES" = 1 ]; then
     preload_images
@@ -647,6 +783,12 @@ main() {
   install_chart
   upload_bundle
   run_job
+  # After the first job: kind.sh's run_job wants no PE left once it deleted
+  # its job.
+  start_cr_job
+  check_operator_telemetry
+  check_leaks
+  stop_cr_job
   check_controller_log
   log "Summary"
   cat "$SUMMARY"
