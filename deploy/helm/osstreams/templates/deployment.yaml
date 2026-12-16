@@ -136,6 +136,8 @@ spec:
               value: {{ .Values.tls.dataPlane.enabled | quote }}
             - name: STREAMS_DATA_TLS_CA_SECRET
               value: {{ include "osstreams.dataPlaneCASecretName" . | quote }}
+            - name: STREAMS_DATA_TLS_CRL_CONFIG_MAP
+              value: {{ include "osstreams.dataPlaneCRLConfigMapName" . | quote }}
             {{- if .Values.tls.dataPlane.enabled }}
             {{- include "osstreams.checkDataPlane" . }}
             - name: STREAMS_DATA_TLS_CERT_DURATION
@@ -148,6 +150,12 @@ spec:
               value: {{ .Values.tls.dataPlane.caOverlap | quote }}
             - name: STREAMS_DATA_TLS_SWITCH_DELAY
               value: {{ .Values.tls.dataPlane.caSwitchDelaySeconds | quote }}
+            - name: STREAMS_DATA_TLS_CRL_DURATION
+              value: {{ .Values.tls.dataPlane.crlDuration | quote }}
+            {{- with .Values.tls.dataPlane.caRotation }}
+            - name: STREAMS_DATA_TLS_CA_ROTATION
+              value: {{ . | quote }}
+            {{- end }}
             {{- end }}
             # The consistent region operators' service account, and the
             # secrets that no job may name (its PEs would mount them, or the
