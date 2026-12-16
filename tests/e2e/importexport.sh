@@ -74,7 +74,7 @@ ROOT=$(cd "$(dirname "$0")/../.." && pwd)
 export APP_DIR=$ROOT/tests/e2e/importexport
 export CLUSTER=${CLUSTER:-osstreams-e2e-importexport}
 export ARTIFACTS=${ARTIFACTS:-$ROOT/build/e2e/importexport}
-export SINK_PATTERN='^IE received seq=[0-9]+$'
+export SINK_RECORD='IE received seq=[0-9]+'
 # The admission policy of the data plane's secrets, with data-plane TLS.
 export DATA_TLS_POLICY=${DATA_TLS_POLICY:-${DATA_TLS:-true}}
 SAB_EXPORTER=${SAB_EXPORTER:+$(realpath -m "$SAB_EXPORTER")}
@@ -122,18 +122,30 @@ job_runs() {
     && [ "$(kn get pods -l "$(job_selector "$1")" --field-selector=status.phase=Running -o name | wc -l)" -eq "$2" ]
 }
 
-# The PE of job $1 printed a line that matches $2.
+# The log of a PE of job $1 has a line that matches $2 (a trace line).
 job_printed() {
   local logs
   logs=$(kn logs -l "$(job_selector "$1")" -c pe --tail=-1 2> /dev/null) || return 1
   grep -qE "$2" <<< "$logs"
 }
 
+# A PE of job $1 printed the application's line $2, an extended regular
+# expression of the whole line (tests/e2e/lib/sink.sh, log_lines).
+job_printed_line() {
+  local logs
+  logs=$(kn logs -l "$(job_selector "$1")" -c pe --tail=-1 2> /dev/null) || return 1
+  log_lines "$2" <<< "$logs" > /dev/null
+}
+
+# The records of the importer's sink (SINK_RECORD).
+imported_records() {
+  { kn logs -l "$(job_selector "$IMPORTER")" -c pe --tail=-1 2> /dev/null || true; } \
+    | { sink_records "$SINK_RECORD" || true; }
+}
+
 # The importer's sink printed MIN_TUPLES tuples.
 imported() {
-  local logs
-  logs=$(kn logs -l "$(job_selector "$IMPORTER")" -c pe --tail=-1 2> /dev/null) || return 1
-  [ "$(grep -cE "$SINK_PATTERN" <<< "$logs")" -ge "$MIN_TUPLES" ]
+  [ "$(imported_records | wc -l)" -ge "$MIN_TUPLES" ]
 }
 
 # The Export resource of the exporter has the property its PE set.
@@ -153,14 +165,14 @@ run_jobs() {
 
   log "The exporting PE sets the properties of its export through the REST API"
   wait_for "the exporter to set its export properties" "$TIMEOUT" \
-    job_printed "$EXPORTER" '^IE export properties set rc='
-  job_printed "$EXPORTER" '^IE export properties set rc=0$' \
-    || fail "setOutputPortExportProperties failed: $(kn logs -l "$(job_selector "$EXPORTER")" -c pe --tail=-1 | grep '^IE export')"
+    job_printed_line "$EXPORTER" 'IE export properties set rc=-?[0-9]+'
+  job_printed_line "$EXPORTER" 'IE export properties set rc=0' \
+    || fail "setOutputPortExportProperties failed: $(kn logs -l "$(job_selector "$EXPORTER")" -c pe --tail=-1 | log_lines 'IE export properties set rc=-?[0-9]+')"
   wait_for "the Export resource to have the property topic e2e.numbers" "$TIMEOUT" export_property_set
 
   log "Waiting for the importer to print $MIN_TUPLES tuples of the exporter"
   wait_for "$MIN_TUPLES imported tuples" "$TIMEOUT" imported
-  kn logs -l "$(job_selector "$IMPORTER")" -c pe --tail=-1 | grep -E "$SINK_PATTERN" | tail -n 5
+  imported_records | tail -n 5
 
   local job
   for job in "$EXPORTER" "$IMPORTER"; do
@@ -191,7 +203,7 @@ run_jobs() {
   kn logs -l app=streams,svc=pe -c pe --tail=-1 --prefix > "$ARTIFACTS/pe-logs.txt" 2>&1 || true
   kn get streamsexports,streamsimports -o yaml > "$ARTIFACTS/imports-exports.yaml" 2>&1 || true
   printf 'export properties set by the PE (rc=0), Export resource updated, %s tuples imported, PEs fully connected, no refused PE request\n' \
-    "$(kn logs -l "$(job_selector "$IMPORTER")" -c pe --tail=-1 | grep -cE "$SINK_PATTERN")" | tee -a "$SUMMARY"
+    "$(imported_records | wc -l)" | tee -a "$SUMMARY"
 
   log "Deleting the jobs"
   kn delete streamsjob "$EXPORTER" "$IMPORTER" "$PAIR" --ignore-not-found --wait=true --timeout "${TIMEOUT}s"
@@ -208,7 +220,7 @@ check_other_job_refused() {
   log "Job $PAIR: a data port that imports no stream refuses the PE of job $EXPORTER"
   kn apply -f "$ROOT/tests/e2e/manifests/ie-pair.yaml"
   wait_for "job $PAIR to run" "$TIMEOUT" job_runs "$PAIR" 2
-  wait_for "the sink of job $PAIR to print tuples" "$TIMEOUT" job_printed "$PAIR" '^IE pair seq=[0-9]+$'
+  wait_for "the sink of job $PAIR to print tuples" "$TIMEOUT" job_printed_line "$PAIR" 'IE pair seq=[0-9]+'
   JOB=$PAIR PE_SELECTOR=$(job_selector "$PAIR") check_data_plane_tls | tee -a "$SUMMARY"
   read -r svc port <<< "$(data_port "$PAIR")"
   [ -n "$svc" ] && [ -n "$port" ] || fail "no data port of job $PAIR"
@@ -236,7 +248,7 @@ echo "exit: $rc"
   pair_id=$(kn get streamsjob "$PAIR" -o jsonpath='{.spec.id}')
   wait_for "the sink of job $PAIR to log the refusal" 60 job_printed "$PAIR" \
     "Refusing a TLS connection on input port .*its certificate is of job $exporter_id, and this input port of job $pair_id imports no stream"
-  job_printed "$PAIR" '^IE pair seq=[0-9]+$' || fail "job $PAIR stopped"
+  job_printed_line "$PAIR" 'IE pair seq=[0-9]+' || fail "job $PAIR stopped"
   echo "job $PAIR: the PE of job $EXPORTER (its certificate, of the installation's CA, names job $exporter_id) made the TLS handshake with its sink's data port $svc:$port (the server's certificate verified), and the port closed the connection (it imports no stream), logging why" | tee -a "$SUMMARY"
   check_deleted_job_revoked "$pod"
 }
@@ -470,7 +482,7 @@ $imports_after"
   check_no_pe_refused
   # The PEs still connect, and the importer still prints the exporter's tuples.
   local n
-  n=$(kn logs -l "$(job_selector "$IMPORTER")" -c pe --tail=-1 | grep -cE "$SINK_PATTERN" || true)
+  n=$(imported_records | wc -l)
   MIN_TUPLES=$((n + 10)) wait_for "the importer to print more tuples" "$TIMEOUT" imported
 }
 

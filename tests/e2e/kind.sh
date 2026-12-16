@@ -68,8 +68,9 @@
 #   JOB_MANIFEST   the Job resource (default tests/e2e/manifests/job.yaml)
 #   SAB_NAME       bundle name in the repository, as in the manifest
 #                  (default e2e.Main.sab)
-#   SINK_PATTERN   extended regular expression of a line the sink prints
-#                  per tuple (default ^E2E received tuple)
+#   SINK_RECORD    extended regular expression of the whole record that the
+#                  sink prints per tuple, without ^ or $ (tests/e2e/lib/sink.sh
+#                  reads the records; default the record of tests/e2e/app)
 #   PE_BUNDLE_SOURCE  where the PEs get the bundle: repository (default:
 #                  redis-cli, with the repository's password) or registry
 #                  (a job whose bundle comes from an OCI registry: the init
@@ -110,7 +111,7 @@ RELEASE=osstreams
 JOB=${JOB:-e2e}
 JOB_MANIFEST=$(realpath -m "${JOB_MANIFEST:-$ROOT/tests/e2e/manifests/job.yaml}")
 SAB_NAME=${SAB_NAME:-e2e.Main.sab}
-SINK_PATTERN=${SINK_PATTERN:-^E2E received tuple}
+SINK_RECORD=${SINK_RECORD:-E2E received tuple [0-9]+ doubled=[0-9]+}
 APP_DIR=$(realpath -m "${APP_DIR:-$ROOT/tests/e2e/app}")
 MAIN_COMPOSITE=${MAIN_COMPOSITE:-e2e::Main}
 APP_OUT=$(realpath -m "${APP_OUT:-$ROOT/build/e2e/app}")
@@ -119,6 +120,11 @@ CREATED_CLUSTER=0
 
 log() { printf '\n=== [%s] %s\n' "$(date +%H:%M:%S)" "$*"; }
 fail() { printf '\nFAIL: %s\n' "$*" >&2; exit 1; }
+
+# shellcheck source=tests/e2e/lib/sink.sh
+source "$ROOT/tests/e2e/lib/sink.sh"
+# SINK_RECORD replaced SINK_PATTERN, a pattern matched at the start of a line.
+[ -z "${SINK_PATTERN:-}" ] || fail "SINK_PATTERN is no longer read: set SINK_RECORD (tests/e2e/lib/sink.sh)"
 k() { "$KUBECTL" --context "kind-$CLUSTER" "$@"; }
 kn() { k -n "$NAMESPACE" "$@"; }
 
@@ -1127,8 +1133,16 @@ pes_running() {
   [ "$total" -eq "$1" ] && [ "$running" -eq "$1" ]
 }
 
+# The records that the sink printed (SINK_RECORD), over the PE pods; the
+# arguments go to kubectl logs.
+# shellcheck disable=SC2120
+pe_sink_records() {
+  { kn logs -l "$PE_SELECTOR" -c pe --tail=-1 "$@" 2> /dev/null || true; } \
+    | { sink_records "$SINK_RECORD" || true; }
+}
+
 tuples_printed() {
-  [ "$(kn logs -l "$PE_SELECTOR" -c pe --tail=-1 2> /dev/null | grep -cE "$SINK_PATTERN")" -ge "$MIN_TUPLES" ]
+  [ "$(pe_sink_records | wc -l)" -ge "$MIN_TUPLES" ]
 }
 
 # Every PE pod runs on the heap allocator PE_ALLOCATOR: its bootstrap (set -x)
@@ -1176,7 +1190,7 @@ run_job() {
 
   log "Waiting for the sink to print $MIN_TUPLES tuples"
   wait_for "$MIN_TUPLES tuples" "$TIMEOUT" tuples_printed
-  kn logs -l "$PE_SELECTOR" -c pe --tail=-1 | grep -E "$SINK_PATTERN" | tail -n 5
+  pe_sink_records | tail -n 5
   check_pe_allocator
 
   # The PEs refresh their metrics every 5 seconds (K8SMetricsThread), and
