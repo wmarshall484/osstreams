@@ -214,13 +214,13 @@ check_other_job_refused() {
   [ -n "$svc" ] && [ -n "$port" ] || fail "no data port of job $PAIR"
   pod=$(pe_pod_of "$EXPORTER")
   # The client, with the exporter's files: it verifies the server (-verify_return_error), then
-  # waits for the server (-brief implies -ign_eof): it ends before the timeout only if the
-  # server closes the connection.
+  # waits for the server (-ign_eof; -brief alone ends at the end of its input): it ends before
+  # the timeout only if the server closes the connection.
   # shellcheck disable=SC2016
   out=$(kn exec "$pod" -c pe -- bash -c '
 d=${STREAMS_DATA_TLS_DIR:-/etc/streams/data-tls}
 o=$(echo hello | timeout 20 openssl s_client -connect "$1" -tls1_3 \
-  -cert "$d/tls.crt" -key "$d/tls.key" -CAfile "$d/ca.crt" -verify_return_error -brief 2>&1)
+  -cert "$d/tls.crt" -key "$d/tls.key" -CAfile "$d/ca.crt" -verify_return_error -brief -ign_eof 2>&1)
 rc=$?
 echo "$o" | tail -n 12
 echo "exit: $rc"
@@ -244,9 +244,10 @@ echo "exit: $rc"
 # A TLS client in the PE container $1 (of job EXPORTER) to the importer's
 # data port, with the files of $SAVED there: the output of openssl s_client.
 # It sends nothing (data the server never reads would make its close a reset,
-# which the client may see before the server's alert); -brief implies
-# -ign_eof: it waits for the server, which refuses at once or closes once the
-# connection handshake's deadline (5 s) has passed.
+# which the client may see before the server's alert), and waits for the
+# server (-ign_eof: -brief alone ends at the end of its input, before a TLS 1.3
+# server's refusal of its certificate arrives), which refuses it at once or
+# closes once the connection handshake's deadline (5 s) has passed.
 saved_cert_probe() {
   local svc port
   read -r svc port <<< "$(data_port "$IMPORTER")"
@@ -255,7 +256,7 @@ saved_cert_probe() {
   kn exec "$1" -c pe -- bash -c '
 d=${STREAMS_DATA_TLS_DIR:-/etc/streams/data-tls}
 o=$(timeout 20 openssl s_client -connect "$1" -tls1_3 \
-  -cert "$2/tls.crt" -key "$2/tls.key" -CAfile "$d/ca.crt" -verify_return_error -brief < /dev/null 2>&1)
+  -cert "$2/tls.crt" -key "$2/tls.key" -CAfile "$d/ca.crt" -verify_return_error -brief -ign_eof < /dev/null 2>&1)
 echo "$o" | tail -n 12
 ' probe "$svc.$NAMESPACE:$port" "$SAVED" 2>&1 || true
 }
