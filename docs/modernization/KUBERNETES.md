@@ -1165,8 +1165,13 @@ else meanwhile), the CRL published stays as it was, a Warning event
 `DataTlsRevocationsNotKept` says so, and the controller tries again each
 round (a CRL that cannot be published expires: no new connections). A
 controller that starts also takes what the CRLs published of its CA list
-that the ledger has not (a secret restored from an older copy), and their
-number: the CRL number never goes back. The CA's secret writes keep its
+that the ledger has not (a secret restored from an older copy): only from
+CRLs whose nextUpdate has not passed (an old CRL put back revives nothing),
+each certificate until its revocation date plus `certDuration`, the switch
+delay and an hour (it expired by then), never longer; and the number of
+every CRL of its CA: the CRL number never goes back. A ledger that is not
+valid (one that would inflate past 8 MiB included) is logged and replaced
+by what the published CRLs list. The CA's secret writes keep its
 finalizers. A secret or a config map holds 1 MiB: past half of it (the CA's
 secret, or the config map of the CRLs: about 70 bytes a revoked certificate,
 the previous CA's last CRL too during the overlap) a Warning
