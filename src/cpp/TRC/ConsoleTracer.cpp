@@ -55,10 +55,7 @@ void ConsoleTracer::writeMessage(int level,
 
 void ConsoleTracer::output(const string& msg)
 {
-    if (_toStdout)
-        cout << msg << endl;
-    else
-        cerr << msg << endl;
+    writeConsoleLine(_toStdout, msg);
 }
 
 int ConsoleTracer::getFD() const

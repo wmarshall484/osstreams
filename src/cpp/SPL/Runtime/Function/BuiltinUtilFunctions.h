@@ -25,6 +25,7 @@
 #include <SPL/Runtime/ProcessingElement/ProcessingElement.h>
 #include <SPL/Runtime/Type/SPLType.h>
 #include <errno.h>
+#include <stdio.h>
 
 /*
  * Builtin SPL Utility functions
@@ -917,6 +918,25 @@ inline SPL::float64 strtod(const SPL::rstring& value, SPL::int32& numCharsProces
  * Some printing functions (for debugging)
  */
 
+/// @cond
+namespace Internal {
+/// Holds the lock of `stdout` while it lives. `std::cout`, synchronized with stdio (the default),
+/// writes through `stdout`, each operation under that lock: held across the text of a line and
+/// its newline, it keeps the output of other threads (the trace of the processing element,
+/// another operator) from coming between them.
+class StdoutLineLock
+{
+  public:
+    StdoutLineLock() { flockfile(stdout); }
+    ~StdoutLineLock() { funlockfile(stdout); }
+
+  private:
+    StdoutLineLock(const StdoutLineLock&);
+    StdoutLineLock& operator=(const StdoutLineLock&);
+};
+}
+/// @endcond
+
 /// Write any SPL type to the standard output `stdout` as an SPL literal. For example, strings are
 /// quoted, and special characters are escaped. If you want to print strings
 /// without using the string literal format, use the `printString` function
@@ -933,21 +953,26 @@ inline void print(const T& t)
 }
 
 /// Write a string to the standard output, `stdout`, followed by a newline, then flush the output.
+/// The line is written whole: no output of another thread comes between the string and its newline.
 /// @param s String to print.
 /// @splnative <string T> public void printStringLn (T s)
 inline void printStringLn(const SPL::rstring& s)
 {
+    Internal::StdoutLineLock lock;
     std::cout << static_cast<const std::string&>(s) << std::endl;
 }
 
 /// Write a string to the standard output, `stdout`, followed by a newline, then flush the output.
+/// The line is written whole: no output of another thread comes between the string and its newline.
 /// @param s String to print.
 inline void printStringLn(const SPL::BString& s)
 {
+    Internal::StdoutLineLock lock;
     std::cout << s.getCString() << std::endl;
 }
 
 /// Write a string to the standard output, `stdout`, followed by a newline, then flush the output.
+/// The line is written whole: no output of another thread comes between the string and its newline.
 /// @param s String to print.
 inline void printStringLn(const SPL::ustring& s)
 {
@@ -978,12 +1003,14 @@ inline void printString(const SPL::ustring& s)
 
 /// Write any SPL type to the standard output, `stdout`, in serialized form, followed by a newline.
 /// For example, strings are quoted, and special characters are escaped.
-/// The output is then flushed.
+/// The output is then flushed. The line is written whole: no output of another thread comes
+/// between the value and its newline.
 /// @param t Value to print.
 /// @splnative <any T> public void println (T t)
 template<class T>
 inline void println(const T& t)
 {
+    Internal::StdoutLineLock lock;
     print(t);
     std::cout << std::endl;
 }
