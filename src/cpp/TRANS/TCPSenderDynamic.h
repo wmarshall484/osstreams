@@ -144,6 +144,12 @@ class TCPSenderDynamic : public TCPSender
         TCPSender::doHeartbeat(interruptFlag, beforeTime, curTime);
     }
 
+    inline void recheckPeers()
+    {
+        AutoMutex am(connsMutex_);
+        TCPSender::recheckPeers();
+    }
+
     /**
      * Add a connection to a receiver
      * @param pd  description of the remote port to connect to

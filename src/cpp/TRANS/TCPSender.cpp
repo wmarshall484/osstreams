@@ -422,4 +422,17 @@ void TCPSender::doHeartbeat(volatile bool* interruptFlag,
     }
 }
 
+void TCPSender::recheckPeers()
+{
+    for (Connections::const_iterator it = conns_.begin(); it != conns_.end(); it++) {
+        try {
+            (*it)->recheckPeer();
+        } catch (DistilleryException const& e) {
+            SPCDBG(L_ERROR, "Unexpected exception " << e, CORE_TRANS_TCP);
+        } catch (std::exception const& e) {
+            SPCDBG(L_ERROR, "Unexpected exception " << e.what(), CORE_TRANS_TCP);
+        }
+    }
+}
+
 IMPL_EXCEPTION(Distillery, TCPSender, DataSender);

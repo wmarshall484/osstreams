@@ -12,7 +12,12 @@
  *   installation are refused, both ways;
  * - a plain sender gets nothing to a TLS receiver, a TLS sender nothing to a plain one;
  * - a sender must be of the job it says in its connection handshake, and of the receiver's job
- *   unless the port imports streams; a receiver must be of the job of the port the sender dials.
+ *   unless the port imports streams; a receiver must be of the job of the port the sender dials;
+ * - revocation: a certificate that a CRL lists is refused, both ways; no CRL, an expired one, one
+ *   of no CA of ca.crt or not signed by its CA, and no connection is made (fail closed); a CRL
+ *   that expires while the PE runs refuses the connections made from then on; an open connection
+ *   whose peer a new CRL lists is closed, by the receiver and by the sender, and not made again;
+ * - the connections past TLS in their connection handshake are capped, by address and by job.
  */
 
 #include "../Utility/UtlTestCommon.h"
@@ -45,6 +50,7 @@
 #include <atomic>
 #include <chrono>
 #include <cstring>
+#include <functional>
 #include <iostream>
 #include <memory>
 #include <string>
@@ -135,6 +141,49 @@ std::string jobUri(uint64_t job,
            (uid.empty() ? "0b6c6d3e-0000-4000-8000-00000000000" + std::to_string(job % 10) : uid);
 }
 
+/*
+ * A CRL of the CA, listing the certificates, valid from `from` to `to` seconds from now, numbered,
+ * signed by `signer` (the CA's key by default), written (atomically: a new file renamed) to the
+ * path.
+ */
+void writeCrl(const std::string& path,
+              const Pki& ca,
+              const std::vector<const Pki*>& revoked,
+              long from = -300,
+              long to = 3600,
+              long number = 1,
+              const Pki* signer = nullptr)
+{
+    X509_CRL* crl = X509_CRL_new();
+    FASSERT(crl != nullptr);
+    X509_CRL_set_version(crl, 1);
+    X509_CRL_set_issuer_name(crl, X509_get_subject_name(ca.cert));
+    ASN1_TIME* t = X509_gmtime_adj(nullptr, from);
+    X509_CRL_set1_lastUpdate(crl, t);
+    for (const Pki* p : revoked) {
+        X509_REVOKED* r = X509_REVOKED_new();
+        X509_REVOKED_set_serialNumber(r, X509_get_serialNumber(p->cert));
+        X509_REVOKED_set_revocationDate(r, t);
+        X509_CRL_add0_revoked(crl, r);
+    }
+    X509_gmtime_adj(t, to);
+    X509_CRL_set1_nextUpdate(crl, t);
+    ASN1_TIME_free(t);
+    ASN1_INTEGER* n = ASN1_INTEGER_new();
+    ASN1_INTEGER_set(n, number);
+    X509_CRL_add1_ext_i2d(crl, NID_crl_number, n, 0, 0);
+    ASN1_INTEGER_free(n);
+    X509_CRL_sort(crl);
+    FASSERT(X509_CRL_sign(crl, signer != nullptr ? signer->key : ca.key, EVP_sha256()) > 0);
+    std::string tmp = path + ".new";
+    FILE* f = fopen(tmp.c_str(), "w");
+    FASSERT(f != nullptr);
+    PEM_write_X509_CRL(f, crl);
+    fclose(f);
+    FASSERT(rename(tmp.c_str(), path.c_str()) == 0);
+    X509_CRL_free(crl);
+}
+
 /* The files of an end: its certificate and key, and the CAs it trusts. */
 std::string writeFiles(const std::string& name, const Pki& leaf, const std::vector<Pki*>& cas)
 {
@@ -163,9 +212,11 @@ std::string writeFiles(const std::string& name, const Pki& leaf, const std::vect
  */
 struct End
 {
-    std::string dir;      // the TLS files, or empty for plain
-    uint64_t job = 5;     // the job the sender says it is of (handshake), the receiver's port's
-    bool imports = false; // the receiver's port imports streams
+    std::string dir;        // the TLS files, or empty for plain
+    uint64_t job = 5;       // the job the sender says it is of (handshake), the receiver's port's
+    bool imports = false;   // the receiver's port imports streams
+    std::string crl;        // the CRLs, or none
+    bool heartbeat = false; // a sender's heartbeats (and its checks of its receivers)
 };
 
 std::string portLabel(uint16_t port, uint64_t job)
@@ -177,6 +228,9 @@ void configure(const End& end)
 {
     if (!end.dir.empty()) {
         TCPInstance::instance()->setSecurityDirectory(end.dir);
+        if (!end.crl.empty()) {
+            TCPInstance::instance()->setCrlFile(end.crl);
+        }
         TCPInstance::instance()->setSecureMethod("TLSv1.3");
     }
 }
@@ -228,6 +282,9 @@ class Counter : public DataReceiver::Callback
     }
 };
 
+/* What the receiver writes to the pipe: its counts. */
+const int RESULTS = 14;
+
 /*
  * The receiver, in a child: counts the tuples for `seconds`, or until it has `expect`, and
  * writes the counts to the pipe.
@@ -269,10 +326,11 @@ pid_t startReceiver(const End& end,
             usleep(20000);
         }
         TCPReceiver::AcceptStats stats = receiver.acceptStats();
-        uint64_t result[11] = { counter.count,      counter.bytes,    counter.bad,
-                                counter.maxGapUs,   stats.accepted,   stats.handedOver,
-                                stats.evicted,      stats.expired,    stats.refused,
-                                stats.closedByPeer, stats.peakPending };
+        uint64_t result[RESULTS] = { counter.count,      counter.bytes,     counter.bad,
+                                     counter.maxGapUs,   stats.accepted,    stats.handedOver,
+                                     stats.evicted,      stats.expired,     stats.refused,
+                                     stats.closedByPeer, stats.peakPending, stats.evictedPastTls,
+                                     stats.peakPastTls,  stats.untrusted };
         FASSERT(write(fd, result, sizeof(result)) == sizeof(result));
         receiver.shutdown();
         runner.join();
@@ -304,7 +362,7 @@ pid_t startSender(const End& end,
     alarm(timeout);
     try {
         /* No heartbeats: a tuple stuck in a TLS buffer would wait for none. */
-        setenv("STREAMS_TCP_HEARTBEAT", "false", 1);
+        setenv("STREAMS_TCP_HEARTBEAT", end.heartbeat ? "true" : "false", 1);
         configure(end);
         TCPInstance::instance()->setId(TCPInstance::makeId(end.job, 2, 0));
         std::vector<DataSender::PortDescription> pds;
@@ -351,13 +409,15 @@ std::string describe(const TCPReceiver::AcceptStats& s)
            std::to_string(s.handedOver) + ", evicted " + std::to_string(s.evicted) + ", expired " +
            std::to_string(s.expired) + ", refused " + std::to_string(s.refused) +
            ", closed by the client " + std::to_string(s.closedByPeer) + ", at most " +
-           std::to_string(s.peakPending) + " at once";
+           std::to_string(s.peakPending) + " at once; past TLS: evicted " +
+           std::to_string(s.evictedPastTls) + ", at most " + std::to_string(s.peakPastTls) +
+           " at once; closed when the TLS files changed " + std::to_string(s.untrusted);
 }
 
 Result readResult(int fd)
 {
     Result result;
-    uint64_t counts[11] = { 0 };
+    uint64_t counts[RESULTS] = { 0 };
     FASSERT(read(fd, counts, sizeof(counts)) == sizeof(counts));
     result.count = counts[0];
     result.bytes = counts[1];
@@ -370,6 +430,9 @@ Result readResult(int fd)
     result.stats.refused = counts[8];
     result.stats.closedByPeer = counts[9];
     result.stats.peakPending = counts[10];
+    result.stats.evictedPastTls = counts[11];
+    result.stats.peakPastTls = counts[12];
+    result.stats.untrusted = counts[13];
     return result;
 }
 
@@ -449,7 +512,9 @@ Result exchange(const End& rx,
                 double linger = 0.5,
                 useconds_t pace = 0,
                 int silent = 0,
-                int trickling = 0)
+                int trickling = 0,
+                double senderDelay = 0,
+                const std::function<void(uint16_t)>& during = nullptr)
 {
     uint16_t port = g_port++;
     if (dialJob == 0) {
@@ -461,13 +526,16 @@ Result exchange(const End& rx,
     pid_t r = startReceiver(rx, port, senderLabel, fds[1], seconds, count);
     /* The receiver alone writes: if it dies, the read below ends. */
     close(fds[1]);
-    usleep(300000); // the receiver listens and registers its label
+    usleep(300000 + static_cast<useconds_t>(senderDelay * 1e6)); // the receiver listens
     pid_t s =
       startSender(tx, port, dialJob, count, size, linger, static_cast<int>(seconds) + 2, pace);
     int intruders = 0;
     if (silent > 0 || trickling > 0) {
         usleep(1000000); // the sender connects, and sends
         intruders = intrude(port, silent, trickling, 8);
+    }
+    if (during) {
+        during(port);
     }
     Result result = readResult(fds[0]);
     result.intruders = intruders;
@@ -517,13 +585,17 @@ std::string handshakeBytes(uint16_t port, uint64_t rxJob, uint64_t job)
 /*
  * A client, in a child, that makes its handshakes slowly but in time: the TLS handshake with the
  * files of `dir` (none: plain) and then the connection handshake, one byte every `perByte` us;
- * then it stays `hold` seconds. Exits 0 if the receiver kept the connection all along.
+ * then it stays `hold` seconds. Exits 0 if the receiver kept the connection all along. Each
+ * handshake drips for `budget` seconds at most, then sends the rest at once: the client is slow
+ * (many reads of the acceptor, across the evictions of the others) but leaves the receiver the
+ * rest of its deadline, however slow the machine (the sanitizers).
  */
 pid_t startSlowClient(uint16_t port,
                       const std::string& dir,
                       const std::string& bytes,
                       double hold,
-                      useconds_t perByte)
+                      useconds_t perByte,
+                      double budget)
 {
     pid_t pid = fork();
     FASSERT(pid >= 0);
@@ -535,9 +607,21 @@ pid_t startSlowClient(uint16_t port,
     if (fd < 0) {
         _exit(3);
     }
+    auto spent = [](std::chrono::steady_clock::time_point since) {
+        return std::chrono::duration<double>(std::chrono::steady_clock::now() - since).count();
+    };
     if (dir.empty()) {
-        for (char c : bytes) {
-            if (send(fd, &c, 1, MSG_NOSIGNAL) != 1) {
+        auto start = std::chrono::steady_clock::now();
+        for (size_t i = 0; i < bytes.size(); i++) {
+            if (spent(start) >= budget) {
+                /* The budget spent: the rest at once. */
+                size_t rest = bytes.size() - i;
+                if (send(fd, bytes.data() + i, rest, MSG_NOSIGNAL) != static_cast<ssize_t>(rest)) {
+                    _exit(4);
+                }
+                break;
+            }
+            if (send(fd, &bytes[i], 1, MSG_NOSIGNAL) != 1) {
                 _exit(4);
             }
             usleep(perByte);
@@ -562,10 +646,15 @@ pid_t startSlowClient(uint16_t port,
         bool done = false;
         size_t written = 0;
         auto end = std::chrono::steady_clock::now() + std::chrono::seconds(20);
+        /* Each handshake (TLS, then the connection's) drips within its budget. */
+        auto phase = std::chrono::steady_clock::now();
         while (std::chrono::steady_clock::now() < end) {
             if (!done) {
                 ERR_clear_error();
                 done = SSL_do_handshake(ssl) == 1;
+                if (done) {
+                    phase = std::chrono::steady_clock::now();
+                }
             }
             if (done && written < bytes.size()) {
                 size_t n = 0;
@@ -574,13 +663,17 @@ pid_t startSlowClient(uint16_t port,
                 }
             }
             bool idle = true;
-            char c;
-            if (BIO_ctrl_pending(net) > 0 && BIO_read(net, &c, 1) == 1) {
-                if (send(fd, &c, 1, MSG_NOSIGNAL) != 1) {
+            char out[16384];
+            int chunk = spent(phase) >= budget ? static_cast<int>(sizeof(out)) : 1;
+            int got = BIO_ctrl_pending(net) > 0 ? BIO_read(net, out, chunk) : 0;
+            if (got > 0) {
+                if (send(fd, out, got, MSG_NOSIGNAL) != got) {
                     _exit(4);
                 }
                 idle = false;
-                usleep(perByte);
+                if (chunk == 1) {
+                    usleep(perByte);
+                }
             }
             char in[16384];
             ssize_t n = recv(fd, in, sizeof(in), 0);
@@ -616,6 +709,77 @@ pid_t startSlowClient(uint16_t port,
 }
 
 /*
+ * Clients, in a child, with the certificate of `dir`: each makes the TLS handshake (the receiver
+ * verifies it) and then sends nothing, for `hold` seconds: a PE of the installation that holds
+ * connections in their connection handshake. Exits with the number of handshakes done.
+ */
+pid_t startTlsHolders(uint16_t port, const std::string& dir, int count, double hold)
+{
+    pid_t pid = fork();
+    FASSERT(pid >= 0);
+    if (pid != 0) {
+        return pid;
+    }
+    alarm(40);
+    SSL_CTX* ctx = SSL_CTX_new(TLS_client_method());
+    SSL_CTX_set_min_proto_version(ctx, TLS1_3_VERSION);
+    if (SSL_CTX_use_certificate_file(ctx, (dir + "/tls.crt").c_str(), SSL_FILETYPE_PEM) != 1 ||
+        SSL_CTX_use_PrivateKey_file(ctx, (dir + "/tls.key").c_str(), SSL_FILETYPE_PEM) != 1 ||
+        SSL_CTX_load_verify_locations(ctx, (dir + "/ca.crt").c_str(), nullptr) != 1) {
+        _exit(255);
+    }
+    SSL_CTX_set_verify(ctx, SSL_VERIFY_PEER, nullptr);
+    int done = 0;
+    std::vector<SSL*> held;
+    for (int i = 0; i < count; i++) {
+        int fd = connectTo(port);
+        if (fd < 0) {
+            continue;
+        }
+        SSL* ssl = SSL_new(ctx);
+        SSL_set_fd(ssl, fd);
+        if (SSL_connect(ssl) == 1) {
+            done++;
+        }
+        held.push_back(ssl);
+        /* The receiver past their TLS handshake, one at a time: the oldest first. */
+        usleep(20000);
+    }
+    usleep(static_cast<useconds_t>(hold * 1e6));
+    _exit(done);
+}
+
+/*
+ * A sender that sends 600 tuples, one every 5 ms, while `holders` clients of the installation (the
+ * sender's files) hold connections past TLS, in their connection handshake: the sender gets in,
+ * the holders beyond the caps are closed for newer ones (the oldest first).
+ */
+Result heldPastTls(const End& rx, const End& tx, int holders, int& done)
+{
+    uint16_t port = g_port++;
+    int fds[2];
+    FASSERT(pipe(fds) == 0);
+    std::string senderLabel = "2.3@" + std::to_string(tx.job);
+    const uint64_t count = 600;
+    pid_t r = startReceiver(rx, port, senderLabel, fds[1], 30, count);
+    close(fds[1]);
+    usleep(300000);
+    pid_t h = startTlsHolders(port, tx.dir, holders, 3);
+    usleep(100000);
+    pid_t s = startSender(tx, port, rx.job, count, 64, 0.5, 30, 5000);
+    Result result = readResult(fds[0]);
+    int status = 0;
+    waitpid(s, &status, 0);
+    result.senderDone = WIFEXITED(status) && WEXITSTATUS(status) == 0;
+    waitpid(h, &status, 0);
+    done = WIFEXITED(status) ? WEXITSTATUS(status) : -1;
+    waitpid(r, &status, 0);
+    FASSERT(WIFEXITED(status) && WEXITSTATUS(status) == 0);
+    close(fds[0]);
+    return result;
+}
+
+/*
  * A receiver whose slots for connections in their handshake are full: 20 silent clients take
  * them first; a sender connects meanwhile (it gets in, the oldest silent client closed for it),
  * and so does a client that makes its handshakes slowly, within the deadline; once the silent
@@ -637,7 +801,7 @@ Result crowded(const End& rx, const End& tx, int& slowStatus, int& silentConnect
     pid_t s1 = startSender(tx, port, rx.job, first, 64, 0.2, 40, 2000);
     usleep(100000);
     pid_t slow = startSlowClient(port, tx.dir, handshakeBytes(port, rx.job, tx.job), 2,
-                                 tx.dir.empty() ? 5000 : 500);
+                                 tx.dir.empty() ? 5000 : 500, 1.0);
     int status = 0;
     waitpid(s1, &status, 0);
     wave.join();
@@ -843,10 +1007,167 @@ class TransportTlsTest : public DistilleryApplication
                     r.stats.peakPending <= c.peak + 1);
         }
 
+        /*
+         * Revocation. The CRLs of an end: its CA's (empty, or listing certificates). A peer that
+         * its CA's CRL lists is refused, both ways; with an empty CRL the tuples flow.
+         */
+        std::string crlDir = g_root + "/crl";
+        FASSERT(mkdir(crlDir.c_str(), 0700) == 0);
+        auto crlFile = [&](const std::string& name) { return crlDir + "/" + name + ".crl"; };
+        writeCrl(crlFile("empty"), ca, {});
+        writeCrl(crlFile("tx-revoked"), ca, { &job5b });
+        writeCrl(crlFile("rx-revoked"), ca, { &job5 });
+        End rxCrl = rx;
+        rxCrl.crl = crlFile("empty");
+        End txCrl = tx;
+        txCrl.crl = crlFile("empty");
+        r = exchange(rxCrl, txCrl, 2000, 64, 6);
+        CHECK("TLS with CRLs: 2000 small tuples", r.count == 2000 && r.bad == 0);
+        End rxRevokesTx = rx;
+        rxRevokesTx.crl = crlFile("tx-revoked");
+        r = exchange(rxRevokesTx, txCrl, 100, 64, 3);
+        CHECK("a sender whose certificate the receiver's CRL lists is refused (" +
+                describe(r.stats) + ")",
+              r.count == 0 && r.stats.refused >= 1);
+        End txRevokesRx = tx;
+        txRevokesRx.crl = crlFile("rx-revoked");
+        r = exchange(rxCrl, txRevokesRx, 100, 64, 3);
+        CHECK("a receiver whose certificate the sender's CRL lists is refused",
+              r.count == 0 && !r.senderDone);
+
+        /* No CRL, a CRL that cannot be used: no context (fail closed). */
+        auto refusedWith = [&](const std::string& crl, bool pe) {
+            TlsContext::reset();
+            try {
+                if (pe) {
+                    TlsContext::configure(rx.dir, INSTALLATION, 5, crl);
+                } else {
+                    TlsContext::configure(rx.dir, INSTALLATION, crl);
+                }
+            } catch (SecureLocationErrorException const& e) {
+                return true;
+            }
+            return false;
+        };
+        CHECK("a PE without CRLs is refused", refusedWith("", true));
+        CHECK("a missing CRL file is refused", refusedWith(crlDir + "/none.crl", true));
+        writeCrl(crlFile("expired"), ca, {}, -7200, -3600);
+        CHECK("an expired CRL is refused", refusedWith(crlFile("expired"), false));
+        writeCrl(crlFile("of-another-ca"), other, {});
+        CHECK("a CRL of no CA of ca.crt alone is refused",
+              refusedWith(crlFile("of-another-ca"), false));
+        writeCrl(crlFile("forged"), ca, {}, -300, 3600, 1, &other);
+        CHECK("a CRL not signed by its CA is refused", refusedWith(crlFile("forged"), false));
+        {
+            /* No nextUpdate: a CRL that would never expire. */
+            X509_CRL* crl = X509_CRL_new();
+            X509_CRL_set_version(crl, 1);
+            X509_CRL_set_issuer_name(crl, X509_get_subject_name(ca.cert));
+            ASN1_TIME* t = X509_gmtime_adj(nullptr, -300);
+            X509_CRL_set1_lastUpdate(crl, t);
+            ASN1_TIME_free(t);
+            FASSERT(X509_CRL_sign(crl, ca.key, EVP_sha256()) > 0);
+            FILE* f = fopen(crlFile("forever").c_str(), "w");
+            PEM_write_X509_CRL(f, crl);
+            fclose(f);
+            X509_CRL_free(crl);
+        }
+        CHECK("a CRL without nextUpdate is refused", refusedWith(crlFile("forever"), false));
+        TlsContext::reset();
+        CHECK("a PE with its CRLs is accepted", !refusedWith(crlFile("empty"), true));
+        TlsContext::reset();
+
+        /* A CRL that expires while the receiver runs: the connections made then are refused. */
+        writeCrl(crlFile("short"), ca, {}, -300, 3);
+        End rxShort = rx;
+        rxShort.crl = crlFile("short");
+        r = exchange(rxShort, tx, 100, 64, 8, 0, 0.5, 0, 0, 0, 4);
+        CHECK("a receiver whose CRL expired refuses new connections (" + describe(r.stats) + ")",
+              r.count == 0 && r.stats.refused >= 1);
+
+        /*
+         * A connection open when a new CRL lists its peer: the receiver (its acceptor reads its
+         * files again, at most every RELOAD_SECONDS) closes it, and the sender, which connects
+         * again, is refused. 8000 tuples, one every 2 ms (16 s or more): the CRL changes after 2 s.
+         */
+        std::string rxLive = crlDir + "/rx-live.crl";
+        writeCrl(rxLive, ca, {}, -300, 3600, 1);
+        End rxLiveEnd = rx;
+        rxLiveEnd.crl = rxLive;
+        auto start = std::chrono::steady_clock::now();
+        r = exchange(rxLiveEnd, tx, 8000, 64, 20, 0, 0.5, 2000, 0, 0, 0, [&](uint16_t) {
+            usleep(2000000);
+            writeCrl(rxLive, ca, { &job5b }, -300, 3600, 2);
+        });
+        double took =
+          std::chrono::duration<double>(std::chrono::steady_clock::now() - start).count();
+        CHECK("the receiver closes an open connection whose sender a new CRL lists, and refuses it "
+              "then (" +
+                std::to_string(r.count) + " tuples; " + describe(r.stats) + ")",
+              r.count > 0 && r.count < 8000 && r.bad == 0 && r.stats.untrusted == 1 &&
+                r.stats.refused >= 1 && took < 40);
+        /*
+         * The same from the sender's end: its heartbeat thread reads its files again, closes the
+         * connection whose receiver a new CRL lists, and does not connect again; the receiver
+         * closed nothing.
+         */
+        std::string txLive = crlDir + "/tx-live.crl";
+        writeCrl(txLive, ca, {}, -300, 3600, 1);
+        End txLiveEnd = tx;
+        txLiveEnd.crl = txLive;
+        txLiveEnd.heartbeat = true;
+        r = exchange(rxCrl, txLiveEnd, 8000, 64, 20, 0, 0.5, 2000, 0, 0, 0, [&](uint16_t) {
+            usleep(2000000);
+            writeCrl(txLive, ca, { &job5 }, -300, 3600, 2);
+        });
+        CHECK("the sender closes an open connection whose receiver a new CRL lists, and does not "
+              "connect again (" +
+                std::to_string(r.count) + " tuples; " + describe(r.stats) + ")",
+              r.count > 0 && r.count < 8000 && r.bad == 0 && r.stats.untrusted == 0 &&
+                r.stats.handedOver == 1);
+        /* A CRL older than the one read before (a lower number): the files read before stay. */
+        TlsContext::reset();
+        std::string rollback = crlDir + "/rollback.crl";
+        writeCrl(rollback, ca, { &job5b }, -300, 3600, 5);
+        TlsContext::configure(rx.dir, INSTALLATION, rollback);
+        uint64_t before = TlsContext::generation();
+        sleep(1);
+        writeCrl(rollback, ca, {}, -300, 3600, 4);
+        sleep(TlsContext::RELOAD_SECONDS);
+        uint64_t after = TlsContext::refresh();
+        bool kept = after == before;
+        writeCrl(rollback, ca, {}, -300, 3600, 6);
+        sleep(TlsContext::RELOAD_SECONDS);
+        CHECK("a CRL older than the one read keeps the files read before; a newer one is read",
+              kept && TlsContext::refresh() > before);
+        TlsContext::reset();
+
+        /*
+         * Connections past TLS, in their connection handshake: capped by address (4 here: the
+         * clients share one) and by job (3, with 64 an address), the oldest closed for a newer
+         * one; a sender of the same job and address gets in all the same.
+         */
+        int held = 0;
+        setenv("STREAMS_DATA_TLS_ACCEPT_MAX_PENDING_PER_ADDRESS", "4", 1);
+        r = heldPastTls(rx, tx, 12, held);
+        CHECK("past TLS, 4 of an address at once: the sender gets in, the oldest closed (" +
+                std::to_string(held) + " clients; " + describe(r.stats) + ")",
+              r.count == 600 && r.bad == 0 && held == 12 && r.stats.evictedPastTls >= 8 &&
+                r.stats.peakPastTls == 4 && r.stats.handedOver == 1);
+        setenv("STREAMS_DATA_TLS_ACCEPT_MAX_PENDING_PER_ADDRESS", "64", 1);
+        setenv("STREAMS_DATA_TLS_ACCEPT_MAX_PENDING_PER_JOB", "3", 1);
+        r = heldPastTls(rx, tx, 12, held);
+        CHECK("past TLS, 3 of a job at once: the sender gets in, the oldest closed (" +
+                std::to_string(held) + " clients; " + describe(r.stats) + ")",
+              r.count == 600 && r.bad == 0 && held == 12 && r.stats.evictedPastTls >= 9 &&
+                r.stats.peakPastTls == 3 && r.stats.handedOver == 1);
+        unsetenv("STREAMS_DATA_TLS_ACCEPT_MAX_PENDING_PER_ADDRESS");
+        unsetenv("STREAMS_DATA_TLS_ACCEPT_MAX_PENDING_PER_JOB");
+
         /* A PE's files must be of its job. */
         bool refused = false;
         try {
-            TlsContext::configure(rx.dir, INSTALLATION, 7);
+            TlsContext::configure(rx.dir, INSTALLATION, 7, crlFile("empty"));
         } catch (SecureLocationErrorException const& e) {
             refused = true;
         }
@@ -854,7 +1175,7 @@ class TransportTlsTest : public DistilleryApplication
         TlsContext::reset();
         bool taken = true;
         try {
-            TlsContext::configure(rx.dir, INSTALLATION, 5);
+            TlsContext::configure(rx.dir, INSTALLATION, 5, crlFile("empty"));
         } catch (SecureLocationErrorException const& e) {
             taken = false;
         }

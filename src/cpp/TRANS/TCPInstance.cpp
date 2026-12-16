@@ -58,6 +58,9 @@ TCPInstance::TCPInstance()
   , securityType_(Security::None)
   , securityDirectorySet_(false)
   , securityDirectory_()
+  , crlFileSet_(false)
+  , crlFile_()
+  , checkedGeneration_(0)
   , heartBeatOn_(TransportUtils::configureHeartbeatOn())
   , monitor_(this)
 {
@@ -82,16 +85,22 @@ void TCPInstance::setSecureMethod(const std::string& method)
     if (type == Security::TLS) {
         std::string dir = securityDirectorySet_ ? securityDirectory_
                                                 : TransportUtils::getTransportSecurityDirectory();
-        /* In a PE (its ID is set), the certificate must be of its job. */
+        /*
+         * In a PE (its ID is set), the certificate must be of its job, and the peers' are checked
+         * against the CRLs of the installation (none: no connection).
+         */
         if (id_.peId != std::numeric_limits<uint64_t>::max()) {
-            TlsContext::configure(dir, Distillery::getInstanceId(), id_.jobId);
+            std::string crl = crlFileSet_ ? crlFile_ : TransportUtils::getTransportCrlFile();
+            TlsContext::configure(dir, Distillery::getInstanceId(), id_.jobId, crl);
         } else {
-            TlsContext::configure(dir, Distillery::getInstanceId());
+            TlsContext::configure(dir, Distillery::getInstanceId(),
+                                  crlFileSet_ ? crlFile_ : std::string());
         }
         if (!secure_) {
             SPCDBG(L_INFO,
-                   "The connections between PEs use TLS 1.3 (" << method << "), with the files of "
-                                                               << dir,
+                   "The connections between PEs use TLS 1.3 ("
+                     << method << "), with the files of " << dir
+                     << (TlsContext::checksRevocation() ? ", and the CRLs" : ", no CRL"),
                    CORE_TRANS_TCP);
         }
     }
@@ -208,10 +217,36 @@ void TCPInstance::remove(TCPSender* const sender)
     }
 }
 
+void TCPInstance::recheckPeers()
+{
+    const uint64_t generation = TlsContext::refresh();
+    if (generation == checkedGeneration_) {
+        return;
+    }
+    const bool first = checkedGeneration_ == 0;
+    checkedGeneration_ = generation;
+    if (first) {
+        return;
+    }
+    SPCDBG(L_INFO,
+           "The TLS files changed: the receivers of the senders' connections are checked again",
+           CORE_TRANS_TCP);
+    AutoMutex am(sendersMutex_);
+    for (TCPSenderList::list_iterator it(senders_.begin()); !it.end(); it++) {
+        TCPSender* sender = *it;
+        if (!sender->completedShutdown()) {
+            sender->recheckPeers();
+        }
+    }
+}
+
 void TCPInstance::doHeartbeat(volatile bool* interruptFlag,
                               streams_time_t beforeTime,
                               streams_time_t curTime)
 {
+    if (secure_) {
+        recheckPeers();
+    }
     AutoMutex am(sendersMutex_);
     if (senders_.size() > 0) {
         SPCDBG(L_TRACE,

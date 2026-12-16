@@ -157,6 +157,15 @@ class InetSocket : public Socket
      */
     virtual bool getPeerJob(uint64_t& jobId) const { return false; }
 
+    /**
+     * Whether the peer's certificate, verified at the handshake, still verifies with the TLS
+     * files of now (TlsContext::stillTrusted()), if they changed since: a CA that left ca.crt,
+     * a certificate expired or revoked does not. Call it from the thread that owns the socket.
+     * Always true for a plain socket.
+     * @param why why not, otherwise
+     */
+    virtual bool peerStillTrusted(std::string& why) { return true; }
+
   private:
     void updateTCPTimeout();
 };
@@ -199,6 +208,14 @@ class SecureInetSocket : public InetSocket
     bool _hasPeerJob;
     uint64_t _peerJob;
     std::unique_ptr<char[]> _record;
+    struct X509Free
+    {
+        void operator()(X509* x) const { X509_free(x); }
+    };
+    /** The peer's certificate, once verified (for peerStillTrusted()). */
+    std::unique_ptr<X509, X509Free> _peerCert;
+    /** The generation of the TLS files that the peer was last verified with. */
+    uint64_t _generation;
 
     void checkPeer();
     /** The connection's I/O on fd (-1: none), without SIGPIPE. */
@@ -234,6 +251,7 @@ class SecureInetSocket : public InetSocket
     virtual bool hasPendingData() const;
     virtual void expectPeerJob(uint64_t jobId);
     virtual bool getPeerJob(uint64_t& jobId) const;
+    virtual bool peerStillTrusted(std::string& why);
 
     /** How long a TLS handshake may take (microseconds). */
     static long getHandshakeTimeoutUsec();

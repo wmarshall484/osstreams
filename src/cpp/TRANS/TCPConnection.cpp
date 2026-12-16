@@ -722,6 +722,24 @@ void TCPConnection::close()
     notifyOnClose();
 }
 
+void TCPConnection::recheckPeer()
+{
+    AutoMutex am(mutex_);
+    if (!connConnected_ || socket_.get() == NULL || !socket_->isSecure()) {
+        return;
+    }
+    std::string why;
+    if (socket_->peerStillTrusted(why)) {
+        return;
+    }
+    SPCDBG(L_ERROR,
+           "Closing the TLS connection to " << QT(label()) << ": the receiver's certificate no "
+                                            << "longer verifies (" << why << "); connecting again",
+           CORE_TRANS_TCP);
+    // The socket stays the connection's: its next write fails, and connects again
+    ::shutdown(**socket_, SHUT_RDWR);
+}
+
 void TCPConnection::doHeartbeat(streams_time_t beforeTime, streams_time_t curTime)
 {
     // don't need to send a heartbeat if the connection has been recently used

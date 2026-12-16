@@ -191,6 +191,14 @@ class TCPConnection
     void doHeartbeat(streams_time_t beforeTime, streams_time_t curTime);
 
     /**
+     * With TLS: whether the receiver's certificate, verified at the handshake, still verifies
+     * with the TLS files of now; if not, the connection is shut down, and the next write (a
+     * tuple, a heartbeat) connects again, as after any connection lost.
+     * @note obtains mutex_
+     */
+    void recheckPeer();
+
+    /**
      * Sets the policy regarding data write retry
      * @param autoRetry if true, data retry is always attempted. If false,
      * data retry is attempted only when the parameter alwaysRetryAfterReconnect is
