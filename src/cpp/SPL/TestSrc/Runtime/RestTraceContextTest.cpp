@@ -5,7 +5,8 @@
 // The trace context that a PE on Kubernetes sends with its requests to the controller's REST API
 // (K8S/K8SRestTrace.h): the headers made of TRACEPARENT and TRACESTATE, which the controller sets
 // in the PE's pod when telemetry is on. Malformed values (a wrong length, upper case, an ID of
-// zeros, a line break that would add a header) give no header.
+// zeros, a line break that would add a header) give no header. Only the requests a PE sends once
+// per event of its launch carry them, not its polls, lookups or completions.
 
 #include "../Utility/UtlTestCommon.h"
 
@@ -35,6 +36,7 @@ class RestTraceContextTest : public DistilleryApplication
         testTracestate();
         testHeaders();
         testEnvironment();
+        testRequests();
         cerr << "Success!" << endl;
         return 0;
     }
@@ -98,6 +100,20 @@ class RestTraceContextTest : public DistilleryApplication
         FASSERT(::unsetenv("TRACEPARENT") == 0);
         FASSERT(restTraceHeaders().size() == 2);
         cerr << "environment: ok" << endl;
+    }
+
+    void testRequests()
+    {
+        // once per event of the launch: traced
+        FASSERT(isTracedRestRequest(RestRequest::Connectivity));
+        FASSERT(isTracedRestRequest(RestRequest::Registration));
+        // repeated for as long as the PE runs, in loops, or as often as the application likes:
+        // never, or the launch's trace would grow without end
+        FASSERT(!isTracedRestRequest(RestRequest::Lookup));
+        FASSERT(!isTracedRestRequest(RestRequest::Poll));
+        FASSERT(!isTracedRestRequest(RestRequest::ConsistentRegion));
+        FASSERT(!isTracedRestRequest(RestRequest::ImportExport));
+        cerr << "requests: ok" << endl;
     }
 };
 

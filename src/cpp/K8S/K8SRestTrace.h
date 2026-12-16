@@ -16,12 +16,13 @@ K8S_NAMESPACE_BEGIN
  * The trace context of the PE's launch. With the chart's telemetry on, the controller gives the PE
  * pod the W3C trace context of the span of its launch (streams.pe.launch) in TRACEPARENT, and
  * TRACESTATE if it has one: OpenTelemetry's environment carrier. The PE sends it, as the headers
- * traceparent and tracestate, with its requests to the controller's REST API (connectivity, name
- * service, import/export), so that the controller's spans of these requests join the launch's
- * trace. The PE exports no span of its own: its requests are children of the launch. Not with the
- * polls (subscriptions every minute, the consistent region operator's notifications every 5 s) nor
- * with the requests to the consistent region operator (one per checkpoint): they would grow the
- * launch's trace for as long as the PE runs. Without TRACEPARENT (telemetry off), nothing.
+ * traceparent and tracestate, with its requests to the controller's REST API about its connectivity
+ * and the registration of its endpoints, so that the controller's spans of these requests join the
+ * launch's trace. The PE exports no span of its own: its requests are children of the launch. Not
+ * with the requests it repeats (isTracedRestRequest): the polls, the name lookups, the import and
+ * export calls (whenever the application makes them), the requests to the consistent region
+ * operator; they would grow the launch's trace for as long as the PE runs. Without TRACEPARENT
+ * (telemetry off), nothing.
  *
  * Header-only: the name service of libstreams-runtime uses it too. Not on the per-tuple path:
  * control-plane requests only.
@@ -93,6 +94,44 @@ inline std::vector<std::string> restTraceHeaders(const char* traceparent, const 
     return headers;
 }
 
+/* The requests of a PE to the REST APIs, by what makes it send them. */
+enum class RestRequest
+{
+    /* Its connectivity to the controller, at each change (K8SRestClient "state"). */
+    Connectivity,
+    /* The registration of its endpoints (the name service). */
+    Registration,
+    /* The application's import and export calls (K8SRestClient "subscriptions"). */
+    ImportExport,
+    /* Name lookups (endpoints, the jobs of PE ports): again in loops until a name resolves. */
+    Lookup,
+    /* The polls of subscriptions and of the consistent region operator's notifications. */
+    Poll,
+    /* To the consistent region operator: completions at every checkpoint and reset. */
+    ConsistentRegion
+};
+
+/*
+ * Whether a request carries the launch's trace context: those a PE sends once per event of its
+ * launch (its connectivity changes, the registration of its endpoints), not those it sends again
+ * and again for as long as it runs or in loops, nor those its application sends as often as it
+ * likes (import and export), which would grow the launch's trace without end.
+ */
+inline bool isTracedRestRequest(RestRequest request)
+{
+    switch (request) {
+        case RestRequest::Connectivity:
+        case RestRequest::Registration:
+            return true;
+        case RestRequest::ImportExport:
+        case RestRequest::Lookup:
+        case RestRequest::Poll:
+        case RestRequest::ConsistentRegion:
+            return false;
+    }
+    return false;
+}
+
 /* The headers of the PE's trace context, read once from TRACEPARENT and TRACESTATE. */
 inline std::vector<std::string> const& restTraceHeaders()
 {
@@ -103,10 +142,14 @@ inline std::vector<std::string> const& restTraceHeaders()
 
 /*
  * Appends the PE's trace context to a list of headers for CURLOPT_HTTPHEADER (NULL: a new list),
- * and returns the list; the list unchanged when there is none, or no memory.
+ * if the request is traced, and returns the list; the list unchanged when there is none, or no
+ * memory.
  */
-inline curl_slist* appendRestTraceContext(curl_slist* headers)
+inline curl_slist* appendRestTraceContext(curl_slist* headers, RestRequest request)
 {
+    if (!isTracedRestRequest(request)) {
+        return headers;
+    }
     for (std::string const& header : restTraceHeaders()) {
         curl_slist* result = curl_slist_append(headers, header.c_str());
         if (result == NULL) {
