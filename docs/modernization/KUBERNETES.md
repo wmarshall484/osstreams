@@ -1076,11 +1076,22 @@ delete the secrets of the types `streams.ibm.com/data-tls` and
 `streams.ibm.com/data-tls-ca` (matched on the object's type, and on the old
 object's for updates and deletions) and the config map of the CRLs (below);
 the garbage collector and the namespace controller may still delete them (a
-deleted job's secret, a deleted namespace). Everyone else is refused, the
-cluster's admins included: rotate the CA with `tls.dataPlane.caRotation`
-then (below). It does not protect against whoever may edit the policy or
-its binding (cluster-scoped), use the controller's service account (create
-pods or tokens of it, impersonate it) or edit the controller's Deployment.
+deleted job's secret, a deleted namespace), and the garbage collector may
+take their owner references off (a job deleted with `--cascade=orphan`;
+nothing else of them changes). Both exemptions name the service accounts of
+`kube-system` that kube-controller-manager uses with
+`--use-service-account-credentials` (kubeadm, kind and most distributions
+set it): where it runs with its own credentials instead, the policy refuses
+it too, a deleted job's secret stays (until the namespace goes, which then
+hangs on it) and its certificate is revoked all the same. Everyone else is
+refused, the cluster's admins included: rotate the CA with
+`tls.dataPlane.caRotation` then (below). It does not protect against
+whoever may edit the policy or its binding (cluster-scoped), use the
+controller's service account (create pods or tokens of it, impersonate it)
+or edit the controller's Deployment. The controller's pod mounts the
+service account's token in the controller's container only
+(`automountServiceAccountToken: false` and a projected volume): the bundle
+repository's container, which the PEs reach, has none.
 It needs Kubernetes 1.30 or later (`admissionregistration.k8s.io/v1`, GA in
 1.30; the chart supports 1.29): the chart fails to install it on a cluster
 that does not serve it, and installing it needs the right to create
@@ -1134,16 +1145,34 @@ the config map `<fullname>-data-plane-crl` (key `ca.crl`, label
 `svc=data-tls-crl`), which every PE container mounts at
 `/etc/streams/data-tls-crl` (a CRL is public: no secret). It lists:
 
-- the certificate of a deleted job, at once (reason cessation of operation);
-  the controller keeps the certificates the jobs hold, and those revoked, in
-  the CA's secret (`ledger.json`), so that the next controller revokes the
-  certificate of a job deleted while none ran;
-- a certificate that the controller replaced (a renewal, a repair, a job's
-  secret deleted and issued again), once `caSwitchDelaySeconds` has passed
-  (superseded): until then the PEs may present it, while the kubelet gives
-  them the new one;
+- the certificates of a deleted job, at once (reason cessation of
+  operation), also when its secret goes first (a deletion in the
+  foreground), and those it had replaced within the switch delay;
+- a certificate that the controller replaced, once `caSwitchDelaySeconds`
+  has passed (superseded): a renewal, a repair (also the certificate the
+  controller issued when someone else overwrote it), a job's secret deleted
+  or replaced and issued again (also while no controller ran): every
+  certificate the job held but its new one. Until then the PEs may present
+  it, while the kubelet gives them the new one;
 
-until each certificate expires. The controller signs it again whenever what
+until each certificate expires. The controller keeps the certificates the
+jobs hold, and those revoked, in the CA's secret (`ledger.json.gz`, compact
+gzipped JSON: about 50 bytes a certificate), so that the next
+controller revokes the certificates of a job deleted while none ran, and goes
+on with the CRL numbers. It publishes a CRL only once the ledger has what it
+lists: if the CA's secret cannot be written (refused, written by someone
+else meanwhile), the CRL published stays as it was, a Warning event
+`DataTlsRevocationsNotKept` says so, and the controller tries again each
+round (a CRL that cannot be published expires: no new connections). A
+controller that starts also takes what the CRLs published of its CA list
+that the ledger has not (a secret restored from an older copy), and their
+number: the CRL number never goes back. The CA's secret writes keep its
+finalizers. A secret or a config map holds 1 MiB: past half of it (the CA's
+secret, or the config map of the CRLs: about 70 bytes a revoked certificate,
+the previous CA's last CRL too during the overlap) a Warning
+`DataTlsRevocationsLarge`; several thousand certificates revoked within a
+certificate's validity (`certDuration`: jobs deleted, certificates replaced)
+fit. The controller signs it again whenever what
 it lists changes, and once a quarter of `crlDuration` has passed; it writes
 the config map back if someone else changed it. A PE checks its peers'
 certificates against the CRL of their CA (leaf only, OpenSSL's
@@ -1152,9 +1181,14 @@ certificate revoked, logged by the receiver as "Refusing a TLS connection");
 and so is every certificate of a CA without a CRL, and every certificate
 once the CRL is past its nextUpdate: a controller stopped for three quarters
 of `crlDuration` stops new connections between PEs (fail closed). A PE does
-not start with TLS without a CRL it can use, and it ignores a new file whose
-CRL is not signed by its CA, has no nextUpdate, has expired, or is older
-than the one it has (a lower CRL number): it keeps the files it had.
+not start with TLS without a CRL it can use. In a new file it ignores, and
+logs, a CRL that is not signed by its CA, has no nextUpdate, has expired, or
+is older than the one it has for that CA (a lower CRL number, compared in
+full): each CA of `ca.crt` keeps the CRL it had then, also when the file has
+none of it (a CA is told by its certificate, not its name). The rest of the
+new files (a renewed certificate, a new `ca.crt`) is used all the same. The
+CRLs a PE read are in memory: a PE that starts takes any valid CRL, and the
+controller never publishes a lower number than one it published.
 
 The certificates of a previous CA cannot be revoked once a rotation has
 replaced it (its key is not kept): at the rotation the controller signs that
@@ -1178,7 +1212,11 @@ sees new files (it looks every second, and the files are read at most every
 10 s); a closed connection is counted (`untrusted`) and logged ("Closing the
 TLS connection of sender ..."). The senders check from their heartbeat
 thread (every 3 s; none with `STREAMS_TCP_HEARTBEAT=false`) and log
-"Closing the TLS connection to ...". So a deleted job's PEs, or a key taken
+"Closing the TLS connection to ..."; a sender's connection whose handshake
+completes after the files changed (an optional connection to an import port
+that connects for long) checks its receiver with the new files first. A
+receiver still waiting for its required senders (at the PE's start) checks
+those connected so far, and waits again for those it closed. So a deleted job's PEs, or a key taken
 from one, lose their connections to the other jobs' import ports within the
 kubelet's sync (a minute or so) and 10 s after the job's deletion; a rotation
 with `caOverlap` 0 cuts the connections of the previous CA's certificates
@@ -1216,8 +1254,9 @@ the sum); the chart refuses such values.
 
 A CA's secret held in its deletion by a finalizer: the controller sends a
 Warning event `DataTlsCaDeletionHeld`, keeps renewing the jobs'
-certificates with the CA it has in memory (and does not write the secret),
-and makes a new CA once the secret is gone.
+certificates with the CA it has in memory (it writes only its ledger into
+the secret, its finalizers kept, and publishes the CRLs), and makes a new CA
+once the secret is gone.
 
 **Emergency rotation** (a CA key, or a job's key, is out; a job's key alone:
 deleting the job revokes it, and so does its secret's deletion after the
