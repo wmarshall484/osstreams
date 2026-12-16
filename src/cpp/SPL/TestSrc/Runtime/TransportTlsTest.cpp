@@ -415,7 +415,8 @@ pid_t startSender(const End& end,
                   double linger,
                   int timeout,
                   useconds_t pace = 0,
-                  int reportFd = -1)
+                  int reportFd = -1,
+                  uint64_t outPort = 3)
 {
     pid_t pid = fork();
     FASSERT(pid >= 0);
@@ -442,7 +443,7 @@ pid_t startSender(const End& end,
         std::vector<DataSender::PortDescription> pds;
         pds.push_back(DataSender::PortDescription(portLabel(port, dialJob)));
         std::unique_ptr<DataSender> sender(
-          TCPInstance::instance()->newSender(3, pds, TCPInstance::Static));
+          TCPInstance::instance()->newSender(outPort, pds, TCPInstance::Static));
         sender->connect();
         std::vector<unsigned char> buf(size);
         size_t m = strlen(MARKER);
@@ -1269,14 +1270,31 @@ class TransportTlsTest : public DistilleryApplication
         End rxWaitsForTwo = rxWaits;
         rxWaitsForTwo.crl = waitRevoked;
         rxWaitsForTwo.alsoWaitFor = "2.4@5";
-        r = exchange(rxWaitsForTwo, tx, 100, 64, 16, 0, 0.5, 150000, 0, 0, 0, nullptr, nullptr,
-                     laterCrl(waitRevoked, { &job5b }));
+        /*
+         * The other required sender (port 4, a certificate the CRL does not list) comes 13.5 s
+         * in, after the first was closed: the receiver still waits for the first one's place.
+         */
+        pid_t second = -1;
+        auto waitedFrom = std::chrono::steady_clock::now();
+        r = exchange(
+          rxWaitsForTwo, tx, 100, 64, 18, 0, 0.5, 150000, 0, 0, 0,
+          [&](uint16_t port) {
+              std::this_thread::sleep_until(waitedFrom + std::chrono::milliseconds(13500));
+              End other = rx;
+              other.crl = crlFile("empty");
+              second = startSender(other, port, 5, 100, 64, 10, 14, 50000, -1, 4);
+          },
+          nullptr, laterCrl(waitRevoked, { &job5b }));
+        if (second > 0) {
+            kill(second, SIGKILL);
+            waitpid(second, nullptr, 0);
+        }
         CHECK("a receiver waiting for its senders closes a connected one that a new CRL lists, "
-              "and refuses it then (" +
+              "refuses it then, and still waits for its place when the other one comes (" +
                 std::to_string(r.count) + " tuples, wait " + std::to_string(r.waitState) + "; " +
                 describe(r.stats) + ")",
               r.count == 0 && r.waitState == WAITING && r.stats.rechecks >= 1 &&
-                r.stats.untrusted == 1 && r.stats.refused >= 1);
+                r.stats.untrusted == 1 && r.stats.refused >= 1 && r.stats.handedOver >= 2);
 
         /*
          * A sender's connection whose TLS handshake completes after the files changed (made with
