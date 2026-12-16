@@ -282,6 +282,11 @@ class TCPReceiver : public DataReceiver
     /// Register the connections handed over: with the epoll instance, and in the ports.
     void registerConnection(internal_port_data_t* new_pd);
 
+    /// The receive loop: take the connections that the acceptor handed over, check them (with
+    /// TLS, their peer against the TLS files of now), and register them. Cold: out of the loop's
+    /// code.
+    __attribute__((noinline)) void takeConnections();
+
     /// The receive loop: the same for plain connections and TLS, but TLS also reads the data
     /// that a TLS socket buffered (records decrypted but not read yet), which epoll cannot see.
     template<bool Secure>

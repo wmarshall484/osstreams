@@ -1071,6 +1071,43 @@ void TCPReceiver::registerConnection(internal_port_data_t* new_pd)
     }
 }
 
+void TCPReceiver::takeConnections()
+{
+    std::deque<internal_port_data_t*> accepted;
+    takeHandedOver(accepted);
+    while (!accepted.empty()) {
+        internal_port_data_t* new_pd = accepted.front();
+        accepted.pop_front();
+        internal_port_data_t* listener = new_pd->listener;
+        try {
+            // Verified with TLS files older than the receive loop's check
+            if (_secure && !peerStillTrusted(new_pd)) {
+                new_pd->sock->close();
+                deletePort(new_pd);
+                continue;
+            }
+            rejectSameSender(&new_pd, _port_data);
+            rejectUnexpectedSender(&new_pd, listener);
+            if (new_pd != NULL) {
+                registerConnection(new_pd);
+            }
+        } catch (...) {
+            // The one that failed, unless it is the ports' already (registerConnection()), and
+            // the others: closed
+            if (new_pd != NULL &&
+                std::find(_port_data.begin(), _port_data.end(), new_pd) == _port_data.end()) {
+                new_pd->sock->close();
+                deletePort(new_pd);
+            }
+            for (internal_port_data_t* pd : accepted) {
+                pd->sock->close();
+                deletePort(pd);
+            }
+            throw;
+        }
+    }
+}
+
 void TCPReceiver::closeDataPort(internal_port_data_t* pd)
 {
     if (pd->epollRegistered) {
@@ -1629,41 +1666,7 @@ void TCPReceiver::runLoop()
          * The connections that the acceptor accepted.
          */
         if (evt.data.ptr == &_handoff_fd) {
-            std::deque<internal_port_data_t*> accepted;
-            takeHandedOver(accepted);
-            while (!accepted.empty()) {
-                internal_port_data_t* new_pd = accepted.front();
-                accepted.pop_front();
-                internal_port_data_t* listener = new_pd->listener;
-                try {
-                    if constexpr (Secure) {
-                        // Verified with TLS files older than the receive loop's check
-                        if (!peerStillTrusted(new_pd)) {
-                            new_pd->sock->close();
-                            deletePort(new_pd);
-                            continue;
-                        }
-                    }
-                    rejectSameSender(&new_pd, _port_data);
-                    rejectUnexpectedSender(&new_pd, listener);
-                    if (new_pd != NULL) {
-                        registerConnection(new_pd);
-                    }
-                } catch (...) {
-                    // The one that failed, unless it is the ports' already
-                    // (registerConnection()), and the others: closed
-                    if (new_pd != NULL && std::find(_port_data.begin(), _port_data.end(), new_pd) ==
-                                            _port_data.end()) {
-                        new_pd->sock->close();
-                        deletePort(new_pd);
-                    }
-                    for (internal_port_data_t* pd : accepted) {
-                        pd->sock->close();
-                        deletePort(pd);
-                    }
-                    throw;
-                }
-            }
+            takeConnections();
             continue;
         }
 
