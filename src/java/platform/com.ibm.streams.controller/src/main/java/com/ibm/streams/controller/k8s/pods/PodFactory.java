@@ -113,8 +113,9 @@ public class PodFactory {
   /**
    * @param apiTokenStamp what token of the REST API the pod gets (JobTokens.STAMP_ANNOTATION)
    * @param dataTlsStamp the pod's data-plane TLS (DataPlaneTls.STAMP_ANNOTATION)
+   * @return the pod's name
    */
-  public void addPod(
+  public String addPod(
       ProcessingElement pe, PodSpec spec, String apiTokenStamp, String dataTlsStamp) {
     /*
      * Allocate a unique pod name.
@@ -180,6 +181,7 @@ public class PodFactory {
         .inNamespace(pe.getMetadata().getNamespace())
         .resource(pod)
         .createOr(NonDeletingOperation::update);
+    return name;
   }
 
   public void markFailedPodAsZombie(ProcessingElement pe, Pod pod) {

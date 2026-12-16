@@ -42,6 +42,8 @@ import com.ibm.streams.controller.crds.crs.EPeStatus;
 import com.ibm.streams.controller.crds.crs.consistent.ConsistentRegionController;
 import com.ibm.streams.controller.crds.pes.ProcessingElementStore;
 import com.ibm.streams.controller.k8s.pods.PodStore;
+import com.ibm.streams.controller.telemetry.ConsistentRegionTraces;
+import com.ibm.streams.controller.telemetry.Telemetry;
 import java.io.IOException;
 import java.math.BigInteger;
 import java.net.DatagramPacket;
@@ -197,8 +199,9 @@ public class ConsistentRegionStateMachine implements Runnable {
       fsmSignal.set(false);
     }
     ConsistentRegion written;
-    try {
+    try (var transition = trace(cr, n)) {
       written = crFactory.addConsistentRegion(cr, spec);
+      transition.written();
     } catch (RuntimeException e) {
       /*
        * The new state is lost (the timers it set run, and resolve it): do not wait for it.
@@ -226,6 +229,41 @@ public class ConsistentRegionStateMachine implements Runnable {
       sendPendingNotification(spec);
       resume();
     }
+  }
+
+  /*
+   * The transition of the region that the new spec makes, if it makes one (another state, or
+   * another attempt to reset): its span (telemetry on), whose child is the write.
+   */
+  private ConsistentRegionTraces.Transition trace(ConsistentRegion cr, Notification n) {
+    var telemetry = Telemetry.get();
+    if (!telemetry.enabled()) {
+      return ConsistentRegionTraces.Transition.none();
+    }
+    var before = cr.getSpec().getState();
+    var after = spec.getState();
+    var newAttempt = spec.getCurrentResetAttempt() != cr.getSpec().getCurrentResetAttempt();
+    if (before == after && !(after == EConsistentRegionState.RESETTING && newAttempt)) {
+      return ConsistentRegionTraces.Transition.none();
+    }
+    String notification = String.valueOf(n.getType());
+    if (n.getProgress() != null && n.getProgress().getProgressType() != null) {
+      notification += "/" + n.getProgress().getProgressType();
+    } else if (n.getTimeout() != null && n.getTimeout().getEvent() != null) {
+      notification += "/" + n.getTimeout().getEvent();
+    }
+    return telemetry
+        .regions()
+        .transition(
+            new ConsistentRegionTraces.Region(jobName, jobId, n.getRegionIndex()),
+            new ConsistentRegionTraces.Change(
+                String.valueOf(before),
+                String.valueOf(after),
+                notification,
+                spec.getCurrentSeqID(),
+                spec.getCurrentResetAttempt(),
+                newAttempt,
+                spec.getTrigger()));
   }
 
   /*

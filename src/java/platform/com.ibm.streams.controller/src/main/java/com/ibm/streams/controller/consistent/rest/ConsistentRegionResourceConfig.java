@@ -25,6 +25,7 @@ import com.ibm.streams.controller.instance.rest.ApiToken;
 import com.ibm.streams.controller.instance.rest.ApiTokenFilter;
 import com.ibm.streams.controller.instance.rest.JobScopeFilter;
 import com.ibm.streams.controller.instance.rest.NotFoundExceptionProvider;
+import com.ibm.streams.controller.instance.rest.StreamsResourceConfig;
 import java.util.Optional;
 import org.glassfish.jersey.jackson.JacksonFeature;
 import org.glassfish.jersey.server.ResourceConfig;
@@ -66,5 +67,6 @@ public class ConsistentRegionResourceConfig extends ResourceConfig {
         new ConsistentRegionBinder(
             crController, crNotificationBoard, jobName, crStore, numRegions));
     register(NotFoundExceptionProvider.class);
+    register(StreamsResourceConfig.restApiTelemetry());
   }
 }

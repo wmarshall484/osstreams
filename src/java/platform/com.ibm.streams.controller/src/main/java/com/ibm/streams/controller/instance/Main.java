@@ -22,13 +22,15 @@ import com.ibm.streams.controller.executor.Utils;
 import com.ibm.streams.controller.instance.rest.ApiToken;
 import com.ibm.streams.controller.instance.rest.StreamsResourceConfig;
 import com.ibm.streams.controller.k8s.utils.TimeUtils;
+import com.ibm.streams.controller.telemetry.KubernetesApiTelemetry;
+import com.ibm.streams.controller.telemetry.Telemetry;
+import com.ibm.streams.controller.telemetry.TelemetryPodConfig;
 import com.ibm.streams.controller.tls.ClusterTls;
 import com.ibm.streams.controller.tls.Pem;
 import com.ibm.streams.controller.utils.CommonEnvironment;
 import com.ibm.streams.controller.utils.KubernetesEnvironment;
 import io.fabric8.kubernetes.api.model.ConfigMap;
 import io.fabric8.kubernetes.client.KubernetesClient;
-import io.fabric8.kubernetes.client.KubernetesClientBuilder;
 import io.fabric8.kubernetes.client.KubernetesClientException;
 import java.io.IOException;
 import java.nio.file.Files;
@@ -233,6 +235,25 @@ public class Main {
     }
   }
 
+  /*
+   * The telemetry settings of the controller's container, from its pod, which its consistent region
+   * operators get: none if the pod cannot be read (they then run without telemetry).
+   */
+  private static TelemetryPodConfig getTelemetryPodConfig(
+      KubernetesClient client, String ns, String name) {
+    try {
+      var config =
+          TelemetryPodConfig.of(client.pods().inNamespace(ns).withName(name).get(), "controller");
+      LOGGER.info("The consistent region operators get the telemetry settings: {}", config);
+      return config;
+    } catch (KubernetesClientException e) {
+      LOGGER.warn(
+          "Cannot read the controller's pod: the consistent region operators get no telemetry ({})",
+          e.getMessage());
+      return TelemetryPodConfig.none();
+    }
+  }
+
   public static void main(String[] args) {
     /*
      * Register a shutdown hook.
@@ -270,9 +291,14 @@ public class Main {
       var myNs =
           Optional.ofNullable(System.getenv("MY_POD_NAMESPACE")).orElseThrow(RuntimeException::new);
       /*
+       * Telemetry (off unless STREAMS_TELEMETRY is true), before the Kube client: its requests are
+       * measured.
+       */
+      Telemetry.init(Telemetry.CONTROLLER_SERVICE);
+      /*
        * Grab a new Kube client.
        */
-      var client = new KubernetesClientBuilder().build();
+      var client = KubernetesApiTelemetry.clientBuilder().build();
       /*
        * Create the environment.
        */
@@ -286,6 +312,9 @@ public class Main {
       }
       var token = getApiToken(env);
       var tls = getServerTls(env);
+      if (Telemetry.get().enabled()) {
+        env.setTelemetry(getTelemetryPodConfig(client, myNs, myName));
+      }
       /*
        * Update the loggers.
        */
