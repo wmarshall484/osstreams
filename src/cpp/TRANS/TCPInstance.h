@@ -25,6 +25,7 @@
 #include <UTILS/Mutex.h>
 #include <UTILS/Security.h>
 
+#include <atomic>
 #include <boost/noncopyable.hpp>
 #include <memory>
 
@@ -112,7 +113,7 @@ class TCPInstance : private boost::noncopyable
     /**
      * Whether the connections use the mutual TLS of the data plane (TlsContext).
      */
-    bool isSecure() const { return secure_; };
+    bool isSecure() const { return secure_.load(std::memory_order_acquire); };
     bool hasSecurityDirectory() const { return securityDirectorySet_; };
 
     /**
@@ -136,6 +137,16 @@ class TCPInstance : private boost::noncopyable
     }
 
     std::string getSecurityDirectory() { return securityDirectory_; }
+
+    /**
+     * The file of the CRLs (PEM); call before setSecureMethod(). Otherwise, in a PE,
+     * TransportUtils::getTransportCrlFile(), and none (no revocation) in the transport's tools.
+     */
+    void setCrlFile(const std::string& file)
+    {
+        crlFile_ = file;
+        crlFileSet_ = true;
+    }
 
     /**
      * Returns a new DataSender instance.
@@ -223,10 +234,15 @@ class TCPInstance : private boost::noncopyable
     typedef LinkedList<TCPSender*> TCPSenderList;
     mutable Mutex sendersMutex_;
     TCPSenderList senders_;
-    bool secure_;
+    // Set by setSecureMethod(), read by the heartbeat thread too
+    std::atomic<bool> secure_;
     Security::Type securityType_;
     bool securityDirectorySet_;
     std::string securityDirectory_;
+    bool crlFileSet_;
+    std::string crlFile_;
+    // The generation of the TLS files that the senders' connections were last checked with
+    uint64_t checkedGeneration_;
 
     /*
      * Controlling the heartbeat mechanism.  Turning heartbeat off
@@ -246,6 +262,11 @@ class TCPInstance : private boost::noncopyable
     void doHeartbeat(volatile bool* interruptFlag,
                      streams_time_t beforeTime,
                      streams_time_t curTime);
+
+    // With TLS, by the same thread: when the TLS files changed (a new CRL, a CA that left
+    // ca.crt), the receivers of the senders' connections are checked again, and the connections
+    // to those that no longer verify are made again
+    void recheckPeers();
 
     TCPInstance();
     void init();

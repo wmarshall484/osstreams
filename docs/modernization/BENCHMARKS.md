@@ -3123,6 +3123,66 @@ see [HANDOFF.md](HANDOFF.md)): several small tuples per record (a flush policy, 
 has), kernel TLS (`SSL_OP_ENABLE_KTLS`, which needs the `tls` module loaded on the nodes:
 a PE cannot load it), a later OpenSSL (3.2 reworked the record layer).
 
+### Revocation and the hardening (`mod/dtls-hardening`)
+
+`mod/dtls-hardening` adds revocation (a CRL per CA, checked by OpenSSL at each handshake, both
+ways), checks of the open connections when the TLS files change (from the acceptor and the
+heartbeat thread, not the receive loop), caps on connections past TLS (the acceptor), and
+moves the receive loop's hand-over of new connections to a function of its own. Nothing of it
+runs per message: the CRL is checked when a connection is made, the files are looked at by
+the acceptor (every second) and the heartbeat thread (every 3 s), and the receive loop sees
+an eventfd only when they changed (TLS only: the plain loop has no such event). Questions:
+is the plain path unchanged per message, and does TLS cost the same per message.
+
+**Result:** the plain path is unchanged within what can be measured: 2 instructions more per
+message under Callgrind (+0.2%; GCC keeps the shutdown flag's address on the stack instead of
+a register in the receive loop, a register-allocation choice that moving the hand-over out of
+the loop did not change; the loop's code is 118 instructions shorter), and throughput and
+latency within the scatter of the base: 64-byte messages -2% (30 interleaved pairs, CVs
+11-13%), 1 KiB +1%, 64 KiB and latency the same. TLS costs the same per message with the CRL
+check as without; a handshake costs more (the CRL's lookup and signature check, about 2.8
+million instructions once per connection, client side).
+
+Method: A = `modernization` at `66ef9c5` (the base, built from a copy of its sources), B =
+`mod/dtls-hardening`, the same image and flags, `benchmarks/trans.sh -r 10` run in the
+builder image, one boot. Gate 2 (B as merged) ran on a quieter machine (load 0.3 to 1.8);
+gate 1 (B before the hand-over function and the atomic of `TCPInstance::secure_`, neither on
+the message path) while another agent's kind clusters ran (load 1.3 to 4.6). CVs 4-16% for
+throughput, 25-60% for p99. Callgrind (paced, one message per wakeup; `TCPReceiver::runLoop`
+and `TCPSender::write` inclusive) settles the per-message question. Raw lines:
+[`20261216-dtls-hardening-transbench.json`](benchmark-results/20261216-dtls-hardening-transbench.json).
+
+Gate 2, medians of ten runs, msgs/s or us:
+
+| Case | A | B | A2 | B2 | A, TLS | B, TLS |
+|---|---|---|---|---|---|---|
+| 64 B | 968,625 | 939,147 | 968,208 | 921,511 | 553,419 | 537,486 |
+| 1 KiB | 666,080 | 626,347 | 673,226 | 650,054 | 507,410 | 512,328 |
+| 64 KiB | 36,057 | 36,024 | 35,368 | 37,305 | 28,742 | 29,128 |
+| latency p50 / p99 | 19.15 / 58.1 | 19.2 / 59.3 | 19.95 / 66.4 | 19.3 / 74.7 | 23.45 / 75.5 | 23.3 / 87.9 |
+| CPU ns per message, 64 B | 1,648 | 1,697 | 1,651 | 1,723 | 3,303 | 3,417 |
+
+B's 64 B and 1 KiB medians fell 3-6% below A and A2 (CVs 4-16%), so those cases ran
+interleaved, 30 pairs, A and B alternating which goes first: 64 B A 974,030 / B 951,862
+msgs/s (CVs 11-13%; receiver 616 / 634 ns per message, sender 1,022 / 1,048), 1 KiB A 627,633
+/ B 635,704 (CVs 8-15%; receiver 934 / 926, sender 1,588 / 1,568). Gate 1 gave the same
+picture (64 B: A 1,237,200, B 1,185,670, A2 1,072,420, B2 1,089,540; 20 interleaved pairs
+A 1,152,060 / B 1,108,570; 1 KiB pairs A 754,846 / B 801,159; TLS pairs 64 B A 593,174 / B
+663,740, 1 KiB A 514,294 / B 495,932).
+
+Instructions per message, Callgrind, paced at 1,000 per second; runs of 10,000 and 20,000
+messages, whose difference is the cost of 10,000 messages without the costs per run:
+
+| Case | A | B |
+|---|---|---|
+| 64 B plain, per message | 909.6 | 911.6-911.9 (+0.2%) |
+| 1 KiB plain, per message in a run of 10,000 | 1,465-1,466 | 1,468 |
+| 64 KiB plain, throughput, per message | 34,376-34,377 | 34,237-34,377 |
+| 64 B TLS, a run of 10,000 / 20,000 | 140.4 / 283.6 million | 143.2 / 283.7 million |
+
+The TLS runs differ by 2.8 million instructions in the first pair and 0.05 million in the
+second: a cost per run (the client's handshake checks the CRL), not per message.
+
 ## Noise and how to get trustworthy numbers
 
 * **Absolute numbers need dedicated hardware.** On a shared or virtualized machine,

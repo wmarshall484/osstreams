@@ -68,7 +68,16 @@ bundles cross the pod network in clear.
 The connections between PEs use mutual TLS 1.3 (tls.dataPlane.enabled): each
 job's certificate is in a secret of its own, mounted by its PEs only, of the
 data-plane CA that the controller keeps in {{ include "osstreams.dataPlaneCASecretName" . }} (no pod mounts it).
-The controller renews them in place. Deleting that secret rotates the CA.
+The controller renews them in place. Deleting that secret rotates the CA
+(or a new value of tls.dataPlane.caRotation). A deleted job's certificate is
+revoked at once: the controller publishes the CRL in the ConfigMap
+{{ include "osstreams.dataPlaneCRLConfigMapName" . }}, which every PE pod mounts; PEs make no new connection
+once it is past its nextUpdate (a controller stopped for long).
+{{- if .Values.tls.dataPlane.admissionPolicy.enabled }}
+Only the controller's service account may write the data plane's Secrets and
+that ConfigMap (the ValidatingAdmissionPolicy {{ include "osstreams.dataPlanePolicyName" . }}):
+rotate the CA with tls.dataPlane.caRotation.
+{{- end }}
 {{- else }}
 The connections between PEs carry the tuples in clear (tls.dataPlane.enabled
 is false): whoever reaches the pod network can read them, and send tuples to

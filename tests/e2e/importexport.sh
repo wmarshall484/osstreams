@@ -29,6 +29,24 @@
 # refused by the data port of ie-pair's sink, which imports no stream: the
 # port closes the connection, and its PE logs why.
 #
+# Revocation: the exporter's PE container gets a copy of ie-pair's
+# certificate and key (as someone who took them from one of its PEs would);
+# with them, a TLS client is accepted by the data port of the importer,
+# which imports streams (a PE of any job of the installation). Then ie-pair
+# is deleted: the controller lists its certificate in the CRL that it
+# publishes (the config map that every PE mounts), and once the importer's
+# PE has read it, the same client is refused (alert certificate revoked),
+# and the PE logs why.
+#
+# The admission policy (tls.dataPlane.admissionPolicy, on here with
+# data-plane TLS): another service account of the namespace, which RBAC
+# lets write secrets and config maps, may not create a secret of the jobs'
+# type, update or delete a job's secret, update the CRLs' config map, nor
+# may the cluster's admin delete the CA's secret; it may write other
+# secrets. The controller issues the jobs' certificates under it, the
+# garbage collector deletes a deleted job's secret, and helm uninstall
+# removes it.
+#
 # Each job has a token of its own, which its PEs send. From the PE container
 # of each job, with its token: its own connectivity and subscriptions answer
 # (200), and the other job's name too (the cross-job read the name service
@@ -57,6 +75,8 @@ export APP_DIR=$ROOT/tests/e2e/importexport
 export CLUSTER=${CLUSTER:-osstreams-e2e-importexport}
 export ARTIFACTS=${ARTIFACTS:-$ROOT/build/e2e/importexport}
 export SINK_PATTERN='^IE received seq=[0-9]+$'
+# The admission policy of the data plane's secrets, with data-plane TLS.
+export DATA_TLS_POLICY=${DATA_TLS_POLICY:-${DATA_TLS:-true}}
 SAB_EXPORTER=${SAB_EXPORTER:+$(realpath -m "$SAB_EXPORTER")}
 SAB_IMPORTER=${SAB_IMPORTER:+$(realpath -m "$SAB_IMPORTER")}
 SAB_PAIR=${SAB_PAIR:+$(realpath -m "$SAB_PAIR")}
@@ -161,6 +181,9 @@ run_jobs() {
     [ "$(data_tls_secret "$EXPORTER")" != "$(data_tls_secret "$IMPORTER")" ] \
       || fail "the exporter and the importer have the same data-plane TLS secret"
     echo "the exporter's tuples reached the importer over TLS, each job with its own certificate" | tee -a "$SUMMARY"
+    if [ "$DATA_TLS_POLICY" = true ]; then
+      check_admission_policy
+    fi
     check_other_job_refused
   fi
 
@@ -191,13 +214,13 @@ check_other_job_refused() {
   [ -n "$svc" ] && [ -n "$port" ] || fail "no data port of job $PAIR"
   pod=$(pe_pod_of "$EXPORTER")
   # The client, with the exporter's files: it verifies the server (-verify_return_error), then
-  # waits for the server (-brief implies -ign_eof): it ends before the timeout only if the
-  # server closes the connection.
+  # waits for the server (-ign_eof; -brief alone ends at the end of its input): it ends before
+  # the timeout only if the server closes the connection.
   # shellcheck disable=SC2016
   out=$(kn exec "$pod" -c pe -- bash -c '
 d=${STREAMS_DATA_TLS_DIR:-/etc/streams/data-tls}
 o=$(echo hello | timeout 20 openssl s_client -connect "$1" -tls1_3 \
-  -cert "$d/tls.crt" -key "$d/tls.key" -CAfile "$d/ca.crt" -verify_return_error -brief 2>&1)
+  -cert "$d/tls.crt" -key "$d/tls.key" -CAfile "$d/ca.crt" -verify_return_error -brief -ign_eof 2>&1)
 rc=$?
 echo "$o" | tail -n 12
 echo "exit: $rc"
@@ -215,7 +238,164 @@ echo "exit: $rc"
     "Refusing a TLS connection on input port .*its certificate is of job $exporter_id, and this input port of job $pair_id imports no stream"
   job_printed "$PAIR" '^IE pair seq=[0-9]+$' || fail "job $PAIR stopped"
   echo "job $PAIR: the PE of job $EXPORTER (its certificate, of the installation's CA, names job $exporter_id) made the TLS handshake with its sink's data port $svc:$port (the server's certificate verified), and the port closed the connection (it imports no stream), logging why" | tee -a "$SUMMARY"
+  check_deleted_job_revoked "$pod"
+}
+
+# A TLS client in the PE container $1 (of job EXPORTER) to the importer's
+# data port, with the files of $SAVED there: the output of openssl s_client.
+# It sends nothing (data the server never reads would make its close a reset,
+# which the client may see before the server's alert), and waits for the
+# server (-ign_eof: -brief alone ends at the end of its input, before a TLS 1.3
+# server's refusal of its certificate arrives), which refuses it at once or
+# closes once the connection handshake's deadline (5 s) has passed.
+saved_cert_probe() {
+  local svc port
+  read -r svc port <<< "$(data_port "$IMPORTER")"
+  [ -n "$svc" ] && [ -n "$port" ] || fail "no data port of job $IMPORTER"
+  # shellcheck disable=SC2016
+  kn exec "$1" -c pe -- bash -c '
+d=${STREAMS_DATA_TLS_DIR:-/etc/streams/data-tls}
+o=$(timeout 20 openssl s_client -connect "$1" -tls1_3 \
+  -cert "$2/tls.crt" -key "$2/tls.key" -CAfile "$d/ca.crt" -verify_return_error -brief -ign_eof < /dev/null 2>&1)
+echo "$o" | tail -n 12
+' probe "$svc.$NAMESPACE:$port" "$SAVED" 2>&1 || true
+}
+
+saved_cert_revoked() {
+  grep -q "certificate revoked" <<< "$(saved_cert_probe "$1")"
+}
+
+# The certificate of job PAIR is in the CRL that the controller publishes.
+pair_serial_listed() {
+  kn get configmap "$RELEASE-data-plane-crl" -o jsonpath='{.data.ca\.crl}' \
+    | openssl crl -noout -text 2> /dev/null | grep -qi "Serial Number: *$PAIR_SERIAL"
+}
+
+pair_secret_gone() {
+  [ -z "$(kn get secret "$PAIR_SECRET" -o name --ignore-not-found)" ]
+}
+
+# Job PAIR deleted, the PE of job EXPORTER ($1) that has a copy of its
+# certificate and key is refused by the importer's data port (an import port
+# accepts a PE of any job of the installation): its certificate revoked.
+check_deleted_job_revoked() {
+  local pod=$1 pair_pod out before
+  log "Revocation: job $PAIR deleted, its certificate is refused by the importer's data port"
+  pair_pod=$(pe_pod_of "$PAIR")
+  SAVED=/tmp/revoked-$PAIR
+  PAIR_SECRET=$(data_tls_secret "$PAIR")
+  # The copy: through this shell's pipe, never a file of the host, an argument or a log.
+  kn exec "$pod" -c pe -- bash -c "umask 077; mkdir -p $SAVED"
+  for f in tls.crt tls.key; do
+    kn exec "$pair_pod" -c pe -- cat "/etc/streams/data-tls/$f" \
+      | kn exec -i "$pod" -c pe -- bash -c "umask 077; cat > $SAVED/$f"
+  done
+  PAIR_SERIAL=$(kn exec "$pod" -c pe -- openssl x509 -in "$SAVED/tls.crt" -noout -serial | sed 's/^serial=//')
+  [ -n "$PAIR_SERIAL" ] || fail "no copy of the certificate of job $PAIR"
+  out=$(saved_cert_probe "$pod")
+  echo "$out"
+  grep -q "^CONNECTION ESTABLISHED" <<< "$out" && ! grep -q "certificate revoked" <<< "$out" \
+    || fail "the importer's data port did not accept the certificate of job $PAIR before the job was deleted: $out"
   kn delete streamsjob "$PAIR" --wait=true --timeout "${TIMEOUT}s"
+  before=$SECONDS
+  wait_for "the CRL to list the certificate of job $PAIR ($PAIR_SERIAL)" "$TIMEOUT" pair_serial_listed
+  wait_for "the secret of job $PAIR to be deleted (the garbage collector)" "$TIMEOUT" pair_secret_gone
+  wait_for "the importer's data port to refuse the certificate of job $PAIR" "$TIMEOUT" saved_cert_revoked "$pod"
+  out=$(saved_cert_probe "$pod")
+  echo "$out"
+  wait_for "the importer to log the refusal" 60 job_printed "$IMPORTER" \
+    "Refusing a TLS connection on input port .*certificate revoked"
+  kn exec "$pod" -c pe -- rm -rf "$SAVED"
+  echo "revocation: job $PAIR deleted, its certificate ($PAIR_SERIAL) in the published CRL, and refused by the importer's data port (alert certificate revoked) $((SECONDS - before)) s later, where it was accepted before; its secret deleted by the garbage collector" | tee -a "$SUMMARY"
+}
+
+# tls.dataPlane.admissionPolicy: only the controller writes the data plane's
+# secrets and the CRLs' config map (the garbage collector deletes them).
+check_admission_policy() {
+  local policy as secret out
+  log "The admission policy of the data plane's secrets"
+  policy=$NAMESPACE-$RELEASE-data-plane-secrets
+  k get validatingadmissionpolicy "$policy" > /dev/null || fail "no ValidatingAdmissionPolicy $policy"
+  k get validatingadmissionpolicybinding "$policy" > /dev/null || fail "no binding $policy"
+  # A service account that RBAC lets write the namespace's secrets and config maps.
+  kn create serviceaccount intruder
+  kn create role intruder --verb=get,list,create,update,patch,delete --resource=secrets,configmaps
+  kn create rolebinding intruder --role=intruder --serviceaccount="$NAMESPACE:intruder"
+  as=--as=system:serviceaccount:$NAMESPACE:intruder
+  secret=$(data_tls_secret "$IMPORTER")
+  refused() {
+    local what=$1 out
+    shift
+    if out=$(kn "$as" "$@" 2>&1); then
+      fail "the service account intruder could $what: $out"
+    fi
+    grep -q "denied request" <<< "$out" || fail "$what: not refused by the policy: $out"
+  }
+  refused "create a secret of the jobs' type" create secret generic forged \
+    --type=streams.ibm.com/data-tls --from-literal=tls.crt=forged
+  refused "update the secret of job $IMPORTER" annotate secret "$secret" forged=yes
+  refused "delete the secret of job $IMPORTER" delete secret "$secret"
+  refused "update the CRLs' config map" annotate configmap "$RELEASE-data-plane-crl" forged=yes
+  # Refused by the policy before the API server sees that the name is taken.
+  refused "create the CRLs' config map" create configmap "$RELEASE-data-plane-crl" \
+    --from-literal=ca.crl=forged
+  refused "delete the CA's secret" delete secret "$RELEASE-data-plane-ca"
+  # The cluster's admin too (a ValidatingAdmissionPolicy applies to everyone).
+  if out=$(kn delete secret "$RELEASE-data-plane-ca" 2>&1); then
+    fail "the cluster's admin could delete the data-plane CA's secret"
+  fi
+  grep -q "denied request" <<< "$out" || fail "the admin's delete: not refused by the policy: $out"
+  # Other secrets: as RBAC says.
+  kn "$as" create secret generic unrelated --from-literal=x=y > /dev/null \
+    || fail "the policy refused a secret of another type"
+  kn "$as" delete secret unrelated > /dev/null
+  [ -n "$(kn get secret "$secret" -o name)" ] || fail "the secret of job $IMPORTER is gone"
+  check_policy_garbage_collector
+  echo "admission policy $policy: the service account intruder (RBAC: secrets and config maps) was refused creating a secret of the jobs' type, updating and deleting job $IMPORTER's secret, creating and updating the CRLs' config map, deleting the CA's secret (the cluster's admin too), and allowed another secret; the garbage collector may take a data-plane secret's owner references off and delete it, not change it otherwise; the controller issued every job's certificate under it" | tee -a "$SUMMARY"
+}
+
+# What the garbage collector does to a dependent: its owner references taken
+# off (the owner deleted with --cascade=orphan), and its deletion; nothing
+# else. A secret of the jobs' type (no key in it) that the controller's service
+# account makes, owned by a config map; the garbage collector's service account
+# impersonated, as kube-controller-manager runs it (kind sets
+# --use-service-account-credentials).
+check_policy_garbage_collector() {
+  local controller gc uid out
+  controller=--as=system:serviceaccount:$NAMESPACE:$(kn get deployment "$RELEASE" -o jsonpath='{.spec.template.spec.serviceAccountName}')
+  gc=--as=system:serviceaccount:kube-system:generic-garbage-collector
+  kn create configmap policy-probe-owner --from-literal=probe=yes > /dev/null
+  uid=$(kn get configmap policy-probe-owner -o jsonpath='{.metadata.uid}')
+  kn "$controller" create -f - > /dev/null <<EOF || fail "the controller's service account could not create a data-plane secret"
+apiVersion: v1
+kind: Secret
+metadata:
+  name: policy-probe
+  ownerReferences:
+    - apiVersion: v1
+      kind: ConfigMap
+      name: policy-probe-owner
+      uid: $uid
+type: streams.ibm.com/data-tls
+data:
+  probe: $(printf probe | base64)
+EOF
+  if out=$(kn "$gc" label secret policy-probe forged=yes 2>&1); then
+    fail "the garbage collector could label a data-plane secret: $out"
+  fi
+  grep -q "denied request" <<< "$out" || fail "the garbage collector's label: not refused by the policy: $out"
+  if out=$(kn "$gc" patch secret policy-probe -p '{"data":{"probe":"Zm9yZ2Vk"}}' 2>&1); then
+    fail "the garbage collector could change a data-plane secret's data: $out"
+  fi
+  grep -q "denied request" <<< "$out" || fail "the garbage collector's data: not refused by the policy: $out"
+  out=$(kn "$gc" patch secret policy-probe --type=json \
+    -p '[{"op":"remove","path":"/metadata/ownerReferences"}]' 2>&1) \
+    || fail "the garbage collector could not take a data-plane secret's owner references off: $out"
+  [ -z "$(kn get secret policy-probe -o jsonpath='{.metadata.ownerReferences}')" ] \
+    || fail "the data-plane secret still has owner references"
+  out=$(kn "$gc" delete secret policy-probe 2>&1) \
+    || fail "the garbage collector could not delete a data-plane secret: $out"
+  kn delete configmap policy-probe-owner > /dev/null
 }
 
 pe_pod_of() {
@@ -320,6 +500,11 @@ main() {
   if [ "$KEEP" != 1 ]; then
     log "Uninstalling the chart"
     "$HELM" --kube-context "kind-$CLUSTER" uninstall "$RELEASE" --namespace "$NAMESPACE" --wait
+    if [ "$DATA_TLS" = true ] && [ "$DATA_TLS_POLICY" = true ]; then
+      [ -z "$(k get validatingadmissionpolicy -o name | grep data-plane-secrets || true)" ] \
+        || fail "helm uninstall left the admission policy"
+      echo "helm uninstall: done, the admission policy removed" | tee -a "$SUMMARY"
+    fi
   fi
 }
 

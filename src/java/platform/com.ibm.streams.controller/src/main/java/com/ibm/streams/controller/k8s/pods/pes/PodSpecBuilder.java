@@ -364,11 +364,12 @@ public class PodSpecBuilder {
       mounts.add(TlsVolumes.caMount());
     }
     /*
-     * The job's data-plane certificate, its key and the CAs to trust: the PE container only (not
-     * the init container).
+     * The job's data-plane certificate, its key and the CAs to trust, and the CRLs of the data
+     * plane (a config map): the PE container only (not the init container).
      */
     if (dataTlsSecret.isPresent()) {
       mounts.add(DataPlaneTls.mount());
+      mounts.add(DataPlaneTls.crlMount());
     }
     mounts.addAll(peConfigVolume.getMounts());
     mounts.addAll(jobConfigVolume.getMounts());
@@ -408,6 +409,8 @@ public class PodSpecBuilder {
       volumes.add(TlsVolumes.caVolume());
     }
     dataTlsSecret.ifPresent(secret -> volumes.add(DataPlaneTls.volume(secret)));
+    dataTlsSecret.ifPresent(
+        secret -> volumes.add(DataPlaneTls.crlVolume(env.getDataTlsCrlConfigMap())));
     volumes.add(peConfigVolume.build());
     volumes.add(jobConfigVolume.build());
     dataVolume.ifPresent(v -> volumes.add(v.build()));

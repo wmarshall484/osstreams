@@ -26,6 +26,7 @@
 #include <UTILS/RuntimeMessages.h>
 #include <UTILS/SBuffer.h>
 #include <UTILS/SupportFunctions.h>
+#include <UTILS/TlsContext.h>
 #include <UTILS/auto_array.h>
 
 #include <arpa/inet.h>
@@ -50,8 +51,15 @@ DEBUG_NAMESPACE_USE
       _tls_accept_timeout_ns(static_cast<int64_t>(sizeFromEnv(                                     \
                                "STREAMS_DATA_TLS_ACCEPT_TIMEOUT_USEC", TLS_ACCEPT_TIMEOUT_USEC)) * \
                              1000),                                                                \
-      _unauthenticated(0), _stat_accepted(0), _stat_handed_over(0), _stat_evicted(0),              \
-      _stat_expired(0), _stat_refused(0), _stat_closed_by_peer(0), _stat_peak(0)
+      _max_past_tls(sizeFromEnv("STREAMS_DATA_TLS_ACCEPT_MAX_PENDING", MAX_PAST_TLS)),             \
+      _max_past_tls_per_peer(                                                                      \
+        sizeFromEnv("STREAMS_DATA_TLS_ACCEPT_MAX_PENDING_PER_ADDRESS", MAX_PAST_TLS_PER_PEER)),    \
+      _max_past_tls_per_job(                                                                       \
+        sizeFromEnv("STREAMS_DATA_TLS_ACCEPT_MAX_PENDING_PER_JOB", MAX_PAST_TLS_PER_JOB)),         \
+      _recheck_fd(-1), _acceptor_generation(0), _unauthenticated(0), _past_tls(0),                 \
+      _stat_accepted(0), _stat_handed_over(0), _stat_evicted(0), _stat_expired(0),                 \
+      _stat_refused(0), _stat_closed_by_peer(0), _stat_peak(0), _stat_evicted_past_tls(0),         \
+      _stat_peak_past_tls(0), _stat_untrusted(0), _stat_rechecks(0)
 
 #define PREFETCH_SIZE (32 * 1024)
 
@@ -59,6 +67,10 @@ uint16_t TCPReceiver::PORT_BASE = 10000;
 
 const size_t TCPReceiver::MAX_PENDING;
 const size_t TCPReceiver::MAX_PENDING_PER_PEER;
+const size_t TCPReceiver::MAX_PAST_TLS;
+const size_t TCPReceiver::MAX_PAST_TLS_PER_PEER;
+const size_t TCPReceiver::MAX_PAST_TLS_PER_JOB;
+const int TCPReceiver::TLS_REFRESH_MS;
 const long TCPReceiver::TLS_ACCEPT_TIMEOUT_USEC;
 const int TCPReceiver::MAX_ACCEPTS_PER_WAKEUP;
 const uint32_t TCPReceiver::MAX_HANDSHAKE_SIZE;
@@ -116,7 +128,9 @@ struct TCPReceiver::pending_connection_t
     in_addr_t peer = 0;
     int64_t accepted = 0; // when (CLOCK_MONOTONIC, ns)
     int64_t deadline = 0;
-    bool counted = true; // not past TLS: counts against the limits
+    bool counted = true;  // not past TLS: counts against the limits
+    bool pastTls = false; // past TLS, not handed over: counts against the limits past TLS
+    uint64_t peerJob = 0; // past TLS: the job of the peer's certificate
     Step step = TLS;
     uint32_t events = EPOLLIN; // what the acceptor's epoll instance waits for
     unsigned char header[sizeof(socket_header_t)];
@@ -201,6 +215,9 @@ TCPReceiver::~TCPReceiver()
     if (_handoff_fd != -1) {
         close(_handoff_fd);
     }
+    if (_recheck_fd != -1) {
+        close(_recheck_fd);
+    }
     SPCDBG(L_TRACE, "exit", CORE_TRANS_TCP);
 }
 
@@ -265,6 +282,18 @@ TCPReceiver::internal_port_data_t* TCPReceiver::createAcceptSocket(uint16_t tcp_
             ErrnoString s(errno);
             THROW_CHAR(TCPReceiver, "epoll_ctl_add failed", TRANSSystemCallFailed, "epoll_ctl_add",
                        s.c_str());
+        }
+        // With TLS: the acceptor tells the receive loop that the TLS files changed
+        if (_secure) {
+            _recheck_fd = eventfd(0, EFD_NONBLOCK | EFD_CLOEXEC);
+            memset(&evt, 0, sizeof(evt));
+            evt.events = EPOLLIN;
+            evt.data.ptr = &_recheck_fd;
+            if (_recheck_fd == -1 || epoll_ctl(_epoll_fd, EPOLL_CTL_ADD, _recheck_fd, &evt)) {
+                ErrnoString s(errno);
+                THROW_CHAR(TCPReceiver, "eventfd() or epoll_ctl_add failed", TRANSSystemCallFailed,
+                           "eventfd", s.c_str());
+            }
         }
     }
 
@@ -451,7 +480,94 @@ TCPReceiver::AcceptStats TCPReceiver::acceptStats() const
     stats.refused = _stat_refused.load(std::memory_order_relaxed);
     stats.closedByPeer = _stat_closed_by_peer.load(std::memory_order_relaxed);
     stats.peakPending = _stat_peak.load(std::memory_order_relaxed);
+    stats.evictedPastTls = _stat_evicted_past_tls.load(std::memory_order_relaxed);
+    stats.peakPastTls = _stat_peak_past_tls.load(std::memory_order_relaxed);
+    stats.untrusted = _stat_untrusted.load(std::memory_order_relaxed);
+    stats.rechecks = _stat_rechecks.load(std::memory_order_relaxed);
     return stats;
+}
+
+void TCPReceiver::checkTlsFiles()
+{
+    const uint64_t generation = TlsContext::refresh();
+    if (generation == _acceptor_generation) {
+        return;
+    }
+    const bool first = _acceptor_generation == 0;
+    _acceptor_generation = generation;
+    if (first) {
+        return;
+    }
+    SPCDBG(L_INFO, "The TLS files changed: the peers of the connections are checked again",
+           CORE_TRANS_TCP);
+    uint64_t one = 1;
+    if (::write(_recheck_fd, &one, sizeof(one)) != sizeof(one) && errno != EAGAIN) {
+        ErrnoString s(errno);
+        SPCDBG(L_ERROR, "Cannot ask for the connections to be checked again: " << s.c_str(),
+               CORE_TRANS_TCP);
+    }
+}
+
+bool TCPReceiver::peerStillTrusted(internal_port_data_t* pd)
+{
+    std::string why;
+    if (pd->sock->peerStillTrusted(why)) {
+        return true;
+    }
+    _stat_untrusted.fetch_add(1, std::memory_order_relaxed);
+    SPCDBG(L_ERROR,
+           "Closing the TLS connection of sender "
+             << QT(pd->senderId) << " on input port " << QT(pd->ns_label)
+             << ": its certificate no longer verifies (" << why << ")",
+           CORE_TRANS_TCP);
+    return false;
+}
+
+void TCPReceiver::takeRecheckRequest()
+{
+    // The eventfd stays readable (epoll is level-triggered) until it is read
+    uint64_t count = 0;
+    if (::read(_recheck_fd, &count, sizeof(count)) < 0 && errno != EAGAIN) {
+        ErrnoString s(errno);
+        SPCDBG(L_ERROR, "Cannot read the check count: " << s.c_str(), CORE_TRANS_TCP);
+    }
+    _stat_rechecks.fetch_add(1, std::memory_order_relaxed);
+}
+
+void TCPReceiver::recheckPeers()
+{
+    takeRecheckRequest();
+    for (internal_port_data_t* pd : _port_data) {
+        if (!pd->accept && pd->epollRegistered && !peerStillTrusted(pd)) {
+            // As a connection lost: its sender connects again (and is refused if it must be)
+            closeDataPort(pd);
+        }
+    }
+}
+
+uint32_t TCPReceiver::recheckWaiting(PortList& waiting)
+{
+    takeRecheckRequest();
+    uint32_t again = 0;
+    PortList::iterator it = waiting.begin();
+    while (it != waiting.end()) {
+        internal_port_data_t* pd = *it;
+        if (peerStillTrusted(pd)) {
+            it++;
+            continue;
+        }
+        // A required sender is waited for again: it connects again (and is refused if it must be)
+        internal_port_data_t* listener = pd->listener;
+        if (pd->reqConnFlag && listener != NULL &&
+            listener->connections < listener->recipients.size()) {
+            listener->connections++;
+            again++;
+        }
+        pd->sock->close();
+        deletePort(pd);
+        it = waiting.erase(it);
+    }
+    return again;
 }
 
 void TCPReceiver::acceptLoop()
@@ -460,9 +576,13 @@ void TCPReceiver::acceptLoop()
     const int MAX_EVENTS = 16;
     struct epoll_event events[MAX_EVENTS];
     bool stop = false;
+    if (_secure) {
+        checkTlsFiles();
+    }
     while (!stop && !_acceptor_stop.load(std::memory_order_acquire)) {
-        // Until the first deadline of a connection being accepted
-        int timeout = -1;
+        // Until the first deadline of a connection being accepted; with TLS, a look at the TLS
+        // files now and then
+        int timeout = _secure ? TLS_REFRESH_MS : -1;
         if (!_pending.empty()) {
             int64_t first = INT64_MAX;
             for (pending_connection_t* pc : _pending) {
@@ -515,6 +635,9 @@ void TCPReceiver::acceptLoop()
             _stat_expired.fetch_add(1, std::memory_order_relaxed);
             dropPending(pc, true);
         }
+        if (_secure && !stop) {
+            checkTlsFiles();
+        }
     }
     std::vector<pending_connection_t*> all(_pending.begin(), _pending.end());
     for (pending_connection_t* pc : all) {
@@ -563,14 +686,81 @@ void TCPReceiver::makeRoom(in_addr_t peer)
 
 void TCPReceiver::uncount(pending_connection_t* pc)
 {
-    if (!pc->counted) {
-        return;
+    if (pc->counted) {
+        pc->counted = false;
+        _unauthenticated--;
+        auto it = _pending_per_peer.find(pc->peer);
+        if (it != _pending_per_peer.end() && --it->second == 0) {
+            _pending_per_peer.erase(it);
+        }
     }
-    pc->counted = false;
-    _unauthenticated--;
-    auto it = _pending_per_peer.find(pc->peer);
-    if (it != _pending_per_peer.end() && --it->second == 0) {
-        _pending_per_peer.erase(it);
+    if (pc->pastTls) {
+        pc->pastTls = false;
+        _past_tls--;
+        auto it = _past_tls_per_peer.find(pc->peer);
+        if (it != _past_tls_per_peer.end() && --it->second == 0) {
+            _past_tls_per_peer.erase(it);
+        }
+        auto jt = _past_tls_per_job.find(pc->peerJob);
+        if (jt != _past_tls_per_job.end() && --jt->second == 0) {
+            _past_tls_per_job.erase(jt);
+        }
+    }
+}
+
+void TCPReceiver::makeRoomPastTls(in_addr_t peer, uint64_t job)
+{
+    for (int round = 0; round < 3; round++) {
+        // First the job's share, then the address's, then all
+        bool full;
+        if (round == 0) {
+            auto it = _past_tls_per_job.find(job);
+            full = it != _past_tls_per_job.end() && it->second >= _max_past_tls_per_job;
+        } else if (round == 1) {
+            auto it = _past_tls_per_peer.find(peer);
+            full = it != _past_tls_per_peer.end() && it->second >= _max_past_tls_per_peer;
+        } else {
+            full = _past_tls >= _max_past_tls;
+        }
+        if (!full) {
+            continue;
+        }
+        pending_connection_t* oldest = NULL;
+        for (pending_connection_t* pc : _pending) {
+            if (pc->pastTls && (round != 0 || pc->peerJob == job) &&
+                (round != 1 || pc->peer == peer) &&
+                (oldest == NULL || pc->accepted < oldest->accepted)) {
+                oldest = pc;
+            }
+        }
+        if (oldest == NULL) {
+            continue;
+        }
+        uint64_t evicted = _stat_evicted_past_tls.fetch_add(1, std::memory_order_relaxed) + 1;
+        if (evicted % 100 == 1) {
+            SPCDBG(L_WARN,
+                   "Input port " << QT(oldest->accept_port->ns_label)
+                                 << " closed a TLS connection of job " << oldest->peerJob
+                                 << " from " << addressOf(oldest->peer)
+                                 << " still in its connection handshake, the oldest, for a new one"
+                                 << " of job " << job << " from " << addressOf(peer) << ": "
+                                 << _past_tls << " connections in their connection handshake ("
+                                 << evicted << " closed so far)",
+                   CORE_TRANS_TCP);
+        }
+        dropPending(oldest, true);
+    }
+}
+
+void TCPReceiver::countPastTls(pending_connection_t* pc, uint64_t job)
+{
+    pc->pastTls = true;
+    pc->peerJob = job;
+    _past_tls++;
+    _past_tls_per_peer[pc->peer]++;
+    _past_tls_per_job[job]++;
+    if (_past_tls > _stat_peak_past_tls.load(std::memory_order_relaxed)) {
+        _stat_peak_past_tls.store(_past_tls, std::memory_order_relaxed);
     }
 }
 
@@ -711,8 +901,13 @@ void TCPReceiver::advance(pending_connection_t* pc)
                         return;
                     }
                     // Past TLS: a PE of the installation, which no longer counts against the
-                    // limits; its connection handshake within its time
+                    // limits of the TLS handshakes, but against those past it (of its job, of
+                    // its address); its connection handshake within its time
                     uncount(pc);
+                    uint64_t peerJob = 0;
+                    pc->socket->getPeerJob(peerJob);
+                    makeRoomPastTls(pc->peer, peerJob);
+                    countPastTls(pc, peerJob);
                     pc->deadline =
                       monotonicNanos() +
                       static_cast<int64_t>(ConnectionHandshake::getTimeoutUsec(true)) * 1000;
@@ -811,6 +1006,12 @@ void TCPReceiver::advance(pending_connection_t* pc)
                "Rejecting Connection for input port "
                  << QT(label) << ", connection handshake exception : " << ex.getExplanation(),
                CORE_TRANS_TCP);
+    } catch (const CertificateValidationFailedException& ex) {
+        // A client whose certificate does not verify: revoked, expired, of another CA...
+        SPCDBG(L_ERROR,
+               "Refusing a TLS connection on input port "
+                 << QT(label) << " from " << addressOf(pc->peer) << ": " << ex.getExplanation(),
+               CORE_TRANS_TCP);
     } catch (const DistilleryException& ex) {
         SPCDBG(L_INFO,
                "Skipping Connection for input port "
@@ -900,6 +1101,43 @@ void TCPReceiver::registerConnection(internal_port_data_t* new_pd)
         ss << "Socket fd=" << **new_pd->sock << " from " << new_pd->senderId
            << " already registered with the epoll instance";
         THROW_STRING(LogicError, new_pd->ns_label.str(), TRANSLogicError, ss.str().c_str());
+    }
+}
+
+void TCPReceiver::takeConnections()
+{
+    std::deque<internal_port_data_t*> accepted;
+    takeHandedOver(accepted);
+    while (!accepted.empty()) {
+        internal_port_data_t* new_pd = accepted.front();
+        accepted.pop_front();
+        internal_port_data_t* listener = new_pd->listener;
+        try {
+            // Verified with TLS files older than the receive loop's check
+            if (_secure && !peerStillTrusted(new_pd)) {
+                new_pd->sock->close();
+                deletePort(new_pd);
+                continue;
+            }
+            rejectSameSender(&new_pd, _port_data);
+            rejectUnexpectedSender(&new_pd, listener);
+            if (new_pd != NULL) {
+                registerConnection(new_pd);
+            }
+        } catch (...) {
+            // The one that failed, unless it is the ports' already (registerConnection()), and
+            // the others: closed
+            if (new_pd != NULL &&
+                std::find(_port_data.begin(), _port_data.end(), new_pd) == _port_data.end()) {
+                new_pd->sock->close();
+                deletePort(new_pd);
+            }
+            for (internal_port_data_t* pd : accepted) {
+                pd->sock->close();
+                deletePort(pd);
+            }
+            throw;
+        }
     }
 }
 
@@ -1029,6 +1267,9 @@ void TCPReceiver::wait()
 
     PortList new_clients;
     uint32_t total_recipients = 0;
+    // The connections handed over and not looked at yet, and the one being looked at
+    std::deque<internal_port_data_t*> accepted;
+    internal_port_data_t* current = NULL;
 
     // Calculate count of expected connections on all input ports
     PortList::iterator it1 = _port_data.begin();
@@ -1074,6 +1315,19 @@ void TCPReceiver::wait()
                 doShutdown();
                 THROW(ShutdownRequested, "");
             }
+            if (evt.data.ptr == &_recheck_fd) {
+                // The TLS files changed: the connections accepted so far are checked again
+                uint32_t again = recheckWaiting(new_clients);
+                if (again > 0) {
+                    total_recipients += again;
+                    SPCDBG(L_INFO,
+                           "Waiting again for " << again
+                                                << " recipient(s) whose certificate no longer "
+                                                   "verifies",
+                           CORE_TRANS_TCP);
+                }
+                continue;
+            }
             if (evt.data.ptr != &_handoff_fd) {
                 EPollEventString str(evt.events);
                 THROW(AcceptError, "Invalid event on epoll_wait(" << _epoll_fd << "...)",
@@ -1081,12 +1335,21 @@ void TCPReceiver::wait()
             }
 
             // The connections that the acceptor accepted
-            std::deque<internal_port_data_t*> accepted;
             takeHandedOver(accepted);
-            for (internal_port_data_t* new_pd : accepted) {
+            while (!accepted.empty()) {
+                internal_port_data_t* new_pd = accepted.front();
+                accepted.pop_front();
+                current = new_pd;
                 internal_port_data_t* pd = new_pd->listener;
+                if (_secure && !peerStillTrusted(new_pd)) {
+                    current = NULL;
+                    new_pd->sock->close();
+                    deletePort(new_pd);
+                    continue;
+                }
                 rejectSameSender(&new_pd, new_clients);
                 rejectUnexpectedSender(&new_pd, pd);
+                current = NULL;
 
                 if (new_pd == NULL) {
                     continue;
@@ -1141,12 +1404,20 @@ void TCPReceiver::wait()
             it2++;
         }
     } catch (...) {
-        // The connections accepted and not registered: closed (those registered are the ports')
+        // The connections accepted and not registered: closed (those registered are the ports'),
+        // and those handed over and not looked at yet, the one being looked at included
         for (internal_port_data_t* pd : new_clients) {
             if (std::find(_port_data.begin(), _port_data.end(), pd) == _port_data.end()) {
                 pd->sock->close();
                 deletePort(pd);
             }
+        }
+        if (current != NULL) {
+            accepted.push_front(current);
+        }
+        for (internal_port_data_t* pd : accepted) {
+            pd->sock->close();
+            deletePort(pd);
         }
         throw;
     }
@@ -1441,28 +1712,16 @@ void TCPReceiver::runLoop()
          * The connections that the acceptor accepted.
          */
         if (evt.data.ptr == &_handoff_fd) {
-            std::deque<internal_port_data_t*> accepted;
-            takeHandedOver(accepted);
-            while (!accepted.empty()) {
-                internal_port_data_t* new_pd = accepted.front();
-                accepted.pop_front();
-                internal_port_data_t* listener = new_pd->listener;
-                try {
-                    rejectSameSender(&new_pd, _port_data);
-                    rejectUnexpectedSender(&new_pd, listener);
-                    if (new_pd != NULL) {
-                        registerConnection(new_pd);
-                    }
-                } catch (...) {
-                    // The others are closed (the one that failed is the ports')
-                    for (internal_port_data_t* pd : accepted) {
-                        pd->sock->close();
-                        deletePort(pd);
-                    }
-                    throw;
-                }
-            }
+            takeConnections();
             continue;
+        }
+
+        if constexpr (Secure) {
+            // The TLS files changed (the acceptor says): the peers checked again
+            if (evt.data.ptr == &_recheck_fd) {
+                recheckPeers();
+                continue;
+            }
         }
 
         if (evt.events == EPOLLIN) {

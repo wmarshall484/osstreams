@@ -488,7 +488,6 @@ long SecureInetSocket::getHandshakeTimeoutUsec()
 
 SecureInetSocket::SecureInetSocket(bool server)
   : InetSocket()
-  , _ssl(TlsContext::newConnection())
   , _server(server)
   , _isInetConnected(false)
   , _handshakeDone(false)
@@ -498,7 +497,10 @@ SecureInetSocket::SecureInetSocket(bool server)
   , _hasPeerJob(false)
   , _peerJob(0)
   , _record(server ? nullptr : new char[RECORD_LEN])
-{}
+  , _generation(0)
+{
+    _ssl.reset(TlsContext::newConnection(&_generation));
+}
 
 SecureInetSocket::~SecureInetSocket() {}
 
@@ -575,6 +577,31 @@ void SecureInetSocket::checkPeer()
     }
     _peerJob = jobId;
     _hasPeerJob = true;
+    _peerCert.reset(SSL_get1_peer_certificate(_ssl.get()));
+}
+
+bool SecureInetSocket::peerStillTrusted(std::string& why)
+{
+    if (!_handshakeDone) {
+        return true;
+    }
+    return verifiedWithCurrentFiles(why);
+}
+
+bool SecureInetSocket::verifiedWithCurrentFiles(std::string& why)
+{
+    if (!_peerCert) {
+        return true;
+    }
+    const uint64_t generation = TlsContext::generation();
+    if (generation == _generation) {
+        return true;
+    }
+    if (!TlsContext::stillTrusted(_peerCert.get(), !_server, why)) {
+        return false;
+    }
+    _generation = generation;
+    return true;
 }
 
 void SecureInetSocket::connect(const std::string& host, uint16_t port)
@@ -599,17 +626,32 @@ void SecureInetSocket::connect(const std::string& host, uint16_t port)
             THROW(SecureHandshakeWantRead, "TLS handshake in progress");
         }
         int err = SSL_get_error(_ssl.get(), res);
+        const long verified = SSL_get_verify_result(_ssl.get());
         std::string why = err == SSL_ERROR_SYSCALL && ERR_peek_error() == 0
                             ? std::string("the connection was closed (") +
                                 (errno != 0 ? strerror(errno) : "end of file") +
                                 "): is the server without TLS?"
                             : TlsContext::lastError();
+        if (verified != X509_V_OK) {
+            why = std::string("its certificate is not trusted: ") +
+                  X509_verify_cert_error_string(verified) + " (" + why + ")";
+        }
         ERR_clear_error();
         SPCDBG(L_INFO, "TLS handshake with " << host << ":" << port << " failed: " << why,
                CORE_TRANS_TCP_SECURE);
         THROW(Socket, "TLS handshake with " << host << ":" << port << " failed: " << why);
     }
     checkPeer();
+    /*
+     * The handshake verified the receiver with the files of the context the connection was made
+     * with: a non-blocking connect may complete long after, and the files change meanwhile.
+     */
+    std::string stale;
+    TlsContext::refresh();
+    if (!verifiedWithCurrentFiles(stale)) {
+        THROW(CertificateValidationFailed,
+              "TLS peer refused: its certificate no longer verifies: " << stale);
+    }
     _handshakeDone = true;
     SPCDBG(L_DEBUG,
            "TLS connection to " << host << ":" << port << " (" << SSL_get_version(_ssl.get())
@@ -654,10 +696,16 @@ InetSocket::AcceptStatus SecureInetSocket::acceptStep()
         return SSL_want_write(_ssl.get()) ? WANTS_WRITE : WANTS_READ;
     }
     int err = SSL_get_error(_ssl.get(), res);
+    const long verified = SSL_get_verify_result(_ssl.get());
     std::string why = err == SSL_ERROR_SYSCALL && ERR_peek_error() == 0
                         ? std::string("the connection was closed")
                         : TlsContext::lastError();
     ERR_clear_error();
+    if (verified != X509_V_OK) {
+        /* The client's certificate: revoked, expired, of another CA... */
+        THROW(CertificateValidationFailed, "TLS peer refused: its certificate is not trusted: "
+                                             << X509_verify_cert_error_string(verified));
+    }
     THROW(Socket, "TLS handshake refused (" << why << ")");
 }
 
