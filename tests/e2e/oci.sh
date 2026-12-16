@@ -110,7 +110,9 @@ registry_up() {
 }
 
 start_registries() {
-  docker pull -q "$REGISTRY_IMAGE" > /dev/null
+  # Pinned by digest: an image of that digest here is that image. Pulling it
+  # anyway asks Docker Hub, which answered a local run with HTTP 429.
+  docker image inspect "$REGISTRY_IMAGE" > /dev/null 2>&1 || docker pull -q "$REGISTRY_IMAGE" > /dev/null
   start_registry "$REGISTRY" "$REGISTRY_PORT"
   start_registry "$AUTH_REGISTRY" "$AUTH_REGISTRY_PORT" \
     -v "$ROOT/tests/e2e/registry/htpasswd:/auth/htpasswd:ro" \
