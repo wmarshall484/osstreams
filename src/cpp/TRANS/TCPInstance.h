@@ -25,6 +25,7 @@
 #include <UTILS/Mutex.h>
 #include <UTILS/Security.h>
 
+#include <atomic>
 #include <boost/noncopyable.hpp>
 #include <memory>
 
@@ -112,7 +113,7 @@ class TCPInstance : private boost::noncopyable
     /**
      * Whether the connections use the mutual TLS of the data plane (TlsContext).
      */
-    bool isSecure() const { return secure_; };
+    bool isSecure() const { return secure_.load(std::memory_order_acquire); };
     bool hasSecurityDirectory() const { return securityDirectorySet_; };
 
     /**
@@ -233,7 +234,8 @@ class TCPInstance : private boost::noncopyable
     typedef LinkedList<TCPSender*> TCPSenderList;
     mutable Mutex sendersMutex_;
     TCPSenderList senders_;
-    bool secure_;
+    // Set by setSecureMethod(), read by the heartbeat thread too
+    std::atomic<bool> secure_;
     Security::Type securityType_;
     bool securityDirectorySet_;
     std::string securityDirectory_;

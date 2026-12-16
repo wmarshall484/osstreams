@@ -96,7 +96,7 @@ void TCPInstance::setSecureMethod(const std::string& method)
             TlsContext::configure(dir, Distillery::getInstanceId(),
                                   crlFileSet_ ? crlFile_ : std::string());
         }
-        if (!secure_) {
+        if (!isSecure()) {
             SPCDBG(L_INFO,
                    "The connections between PEs use TLS 1.3 ("
                      << method << "), with the files of " << dir
@@ -105,7 +105,7 @@ void TCPInstance::setSecureMethod(const std::string& method)
         }
     }
     securityType_ = type;
-    secure_ = type != Security::None;
+    secure_.store(type != Security::None, std::memory_order_release);
 }
 
 void TCPInstance::start()
@@ -179,7 +179,7 @@ DataSender* TCPInstance::newSender(const std::string& address, uint16_t port, co
 
 InetSocket* TCPInstance::newSocket(const bool server)
 {
-    return newSocket(server, secure_);
+    return newSocket(server, isSecure());
 }
 
 InetSocket* TCPInstance::newSocket(const bool server, const bool secure)
@@ -243,7 +243,7 @@ void TCPInstance::doHeartbeat(volatile bool* interruptFlag,
                               streams_time_t beforeTime,
                               streams_time_t curTime)
 {
-    if (secure_) {
+    if (isSecure()) {
         recheckPeers();
     }
     AutoMutex am(sendersMutex_);
