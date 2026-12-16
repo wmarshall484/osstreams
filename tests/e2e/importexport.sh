@@ -243,6 +243,10 @@ echo "exit: $rc"
 
 # A TLS client in the PE container $1 (of job EXPORTER) to the importer's
 # data port, with the files of $SAVED there: the output of openssl s_client.
+# It sends nothing (data the server never reads would make its close a reset,
+# which the client may see before the server's alert); -brief implies
+# -ign_eof: it waits for the server, which refuses at once or closes once the
+# connection handshake's deadline (5 s) has passed.
 saved_cert_probe() {
   local svc port
   read -r svc port <<< "$(data_port "$IMPORTER")"
@@ -250,8 +254,8 @@ saved_cert_probe() {
   # shellcheck disable=SC2016
   kn exec "$1" -c pe -- bash -c '
 d=${STREAMS_DATA_TLS_DIR:-/etc/streams/data-tls}
-o=$(echo hello | timeout 20 openssl s_client -connect "$1" -tls1_3 \
-  -cert "$2/tls.crt" -key "$2/tls.key" -CAfile "$d/ca.crt" -verify_return_error -brief 2>&1)
+o=$(timeout 20 openssl s_client -connect "$1" -tls1_3 \
+  -cert "$2/tls.crt" -key "$2/tls.key" -CAfile "$d/ca.crt" -verify_return_error -brief < /dev/null 2>&1)
 echo "$o" | tail -n 12
 ' probe "$svc.$NAMESPACE:$port" "$SAVED" 2>&1 || true
 }
