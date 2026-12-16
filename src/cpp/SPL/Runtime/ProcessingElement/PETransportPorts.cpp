@@ -568,8 +568,6 @@ void PETransportOPortCollection::open(const std::vector<bool>& autoRetryAfterRec
             instance->setId(
               TCPInstance::makeId(pe_->getJobId(), pe_->getPEId(), pe_->getRelaunchCount()));
         }
-        // Index for oportToOperMapping array
-        uint32_t operMapIt = 0;
         augmentedPEOutputPortsType::outputPort_const_iterator op;
         for (op = opdc.outputPort().begin(); op != opdc.outputPort().end(); ++op) {
             vector<DataSender::PortDescription> pds;
@@ -609,12 +607,24 @@ void PETransportOPortCollection::open(const std::vector<bool>& autoRetryAfterRec
                        SPL_PE_DBG);
             }
             /*
-             * Create the transport output port.
+             * Create the transport output port. Whether it sends again what it sends after a
+             * connection came back is the port's own (PEImpl::configureAutoRetryAfterReconnect:
+             * one per PE output port, in the order of the model's): off for a port of an operator
+             * inside a consistent region, which then drops everything until a ResetMarker passes.
+             * Every port had port 0's before.
              */
+            bool autoRetry = autoRetryAfterReconnect.at(o);
+            for (DataSender::PortDescription const& pd : pds) {
+                SPCDBG(L_INFO,
+                       "PE output port " << o << " to " << QT(pd.label) << ": "
+                                         << (autoRetry ? "sends again" : "drops until a reset")
+                                         << " after a reconnection",
+                       DEBUG_NAMESPACE_QUALIFIER CORE_TRANS);
+            }
             std::string sectype = pe_->getPlatform().getTransportSecurityType();
-            PETransportOPort* pop = new PETransportOPort(
-              pe_->getPEId(), static_cast<uint64_t>(op->id()), pds, transport_,
-              pe_->isExportedPort(o), autoRetryAfterReconnect[operMapIt], sectype);
+            PETransportOPort* pop =
+              new PETransportOPort(pe_->getPEId(), static_cast<uint64_t>(op->id()), pds, transport_,
+                                   pe_->isExportedPort(o), autoRetry, sectype);
             pop->getStaticConnectionIds();
             pop->getStaticConnectionLabels();
             push_back(pop);
