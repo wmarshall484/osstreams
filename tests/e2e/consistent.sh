@@ -75,8 +75,8 @@
 # that the operator-driven region's Beacon asks for before the consistent
 # region operator sees the region healthy is held, not answered with a reset.
 # Only a failure before a region's first checkpoint (a PE of the region
-# launched again, or the operator restarted, by the time the region
-# checkpointed in step 1) resets it to its initial state: then, and only
+# launched again, or the operator restarted, its container or its pod, by the
+# time the region checkpointed in step 1) resets it to its initial state: then, and only
 # before any replay from a checkpoint, its sink may replay from 0 (the summary
 # says so). The summary of the steps is in
 # $ARTIFACTS/consistent-summary.txt, the sinks' output in
@@ -432,10 +432,27 @@ refused_pe_requests() {
   grep -E "Refused [A-Z]+ /api/[^ ]*/pe/[0-9]+" | grep -v -e "/pe/$NO_PE" -e "/job/e2e-intruder/" || true
 }
 
+# Whether the consistent region operator restarted since the job started:
+# its container restarted in place, or its pod was replaced (an operator that
+# finds that the job's operator started before, spec.hasStarted of the
+# ConsistentRegionOperator, logs "consistent region restarted"; the first one
+# logs "consistent region fresh start"). Prints how.
+operator_restarted() {
+  local pod restarts
+  pod=$(cro_pod)
+  [ -n "$pod" ] || return 0
+  restarts=$(cro_restarts)
+  if [ "${restarts:-0}" -gt 0 ]; then
+    echo "the operator's container restarted $restarts times"
+  elif grep -q "consistent region restarted" < <(kn logs "$pod" 2> /dev/null); then
+    echo "the operator's pod was replaced"
+  fi
+}
+
 # The failure that region $1 had, if any: a PE of the region launched more
-# than once, or the operator's container restarted. Prints it.
+# than once, or the operator restarted. Prints it.
 region_failure() {
-  local pe count restarts
+  local pe count
   for pe in $(cr_field "$1" 'pesInRegion[*]'); do
     count=$(launch_count "$pe")
     if [ "$count" -gt 1 ]; then
@@ -443,10 +460,7 @@ region_failure() {
       return
     fi
   done
-  restarts=$(cro_restarts)
-  if [ "${restarts:-0}" -gt 0 ]; then
-    echo "the operator restarted $restarts times"
-  fi
+  operator_restarted
 }
 
 # Region $1, whose sink is $2, has just checkpointed for the first time: if it
