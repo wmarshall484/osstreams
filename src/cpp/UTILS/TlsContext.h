@@ -17,6 +17,7 @@
 
 #include <UTILS/UTILSTypes.h>
 #include <openssl/ssl.h>
+#include <openssl/x509.h>
 
 #include <cstdint>
 #include <string>
@@ -45,13 +46,29 @@ UTILS_NAMESPACE_BEGIN
  * ID must also have its job's UID: a certificate of an earlier job that had the same ID (a
  * job deleted, its ID given again) is refused.
  *
+ * Revocation: in a PE, the CRLs of the installation's CAs, in a file of their own (the config
+ * map that the controller publishes them in: a CRL is public). A peer whose certificate a CRL of
+ * its CA lists is refused (leaf only: the CAs are the controller's); so is one whose CA has no
+ * CRL, and every peer once the CRL is past its nextUpdate (a controller stopped for long): no CRL,
+ * no new connection (fail closed). A CRL whose issuer is no CA of ca.crt is ignored (the files of
+ * a rotation may arrive one before the other); so is one that is not signed by its CA, has no
+ * nextUpdate, or is past it. Each CA of ca.crt keeps the CRL it had (by the SHA-256 of its
+ * certificate) if the new file has none usable, or an older one (a lower CRL number, compared
+ * whatever its width): a file cannot take a CA back to an earlier CRL while the process runs.
+ * What the file of the CRLs has wrong is reported, and keeps nothing else back: the certificate,
+ * its key and ca.crt of the new context are used all the same (the kubelet updates the job's
+ * secret and the config map of the CRLs independently anyway). A PE that starts needs a usable
+ * CRL; a restarted one accepts any valid CRL (the controller never publishes a lower number).
+ *
  * The files are read again, for new connections, when they change (a renewal of the
- * certificate, a rotation of the CA): the context checks them at most every RELOAD_SECONDS
- * (CLOCK_MONOTONIC). Connections already established keep their session: they are not
- * verified again when a CA leaves ca.crt or a certificate expires, and last until a PE ends
- * them (it ends, is launched again, or its peer goes away). Files that cannot be read, a key
- * that is not the certificate's, or a certificate of another job than the PE's own keep the
- * previous context (and are reported); without any, no connection is made (fail closed).
+ * certificate, a rotation of the CA, a new CRL): the context checks them at most every
+ * RELOAD_SECONDS (CLOCK_MONOTONIC), when a connection is made and when refresh() is called (the
+ * receivers' acceptors and the senders' heartbeat thread call it). Each new context has a new
+ * generation: the connections established with an earlier one check their peer again
+ * (stillTrusted()), and are closed if it no longer verifies (revoked, expired, of a CA that left
+ * ca.crt); their sender connects again. Files that cannot be read, a key that is not the
+ * certificate's, or a certificate of another job than the PE's own keep the previous context
+ * (and are reported); without any, no connection is made (fail closed).
  */
 class TlsContext
 {
@@ -63,19 +80,24 @@ class TlsContext
     static const int RELOAD_SECONDS = 10;
 
     /**
-     * Use the files of the directory, for the installation: read them now.
+     * Use the files of the directory, for the installation: read them now; and the CRLs of the
+     * file, if one is given (none: no revocation, the transport's tools and tests).
      * @throws SecureLocationError if they cannot be read, or the key is not the certificate's
-     */
-    static void configure(const std::string& directory, const std::string& installation);
-
-    /**
-     * Use the files of the directory, for the installation, in a PE of the job: read them now.
-     * @throws SecureLocationError if they cannot be read, the key is not the certificate's, or
-     * the certificate does not name the job (the secret of another job)
      */
     static void configure(const std::string& directory,
                           const std::string& installation,
-                          uint64_t ownJob);
+                          const std::string& crlFile = std::string());
+
+    /**
+     * Use the files of the directory, for the installation, in a PE of the job, and the CRLs of
+     * the file: read them now.
+     * @throws SecureLocationError if they cannot be read, the key is not the certificate's, the
+     * certificate does not name the job (the secret of another job), or there is no usable CRL
+     */
+    static void configure(const std::string& directory,
+                          const std::string& installation,
+                          uint64_t ownJob,
+                          const std::string& crlFile);
 
     /** Whether configure() was called. */
     static bool isConfigured();
@@ -83,12 +105,36 @@ class TlsContext
     /** The installation that the peers must belong to. */
     static std::string getInstallation();
 
+    /** Whether the peers' certificates are checked against CRLs. */
+    static bool checksRevocation();
+
     /**
      * A new TLS connection, of the current context (read again if the files changed): the
      * caller frees it.
+     * @param generation if not null: the generation of the context
      * @throws SecureResourceError if there is no context
      */
-    static SSL* newConnection();
+    static SSL* newConnection(uint64_t* generation = nullptr);
+
+    /**
+     * Read the files again if they changed, and the last check is RELOAD_SECONDS old.
+     * @return the generation of the current context: it grows with each new one (0: none)
+     */
+    static uint64_t refresh();
+
+    /** The generation of the current context, without reading the files (0: none). */
+    static uint64_t generation();
+
+    /**
+     * Whether a peer's certificate, verified at its handshake with an earlier context, verifies
+     * with the current one: it chains to a CA of ca.crt, is valid now, and no CRL lists it. A
+     * CRL that is missing or out of date is not the peer's doing: it refuses new connections,
+     * not those there are.
+     * @param peer the peer's certificate
+     * @param peerIsServer whether the peer is the server of the connection (the receiver)
+     * @param why why not, otherwise
+     */
+    static bool stillTrusted(X509* peer, bool peerIsServer, std::string& why);
 
     /**
      * The job that the verified certificate of the peer of a connection names.

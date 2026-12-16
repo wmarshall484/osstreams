@@ -32,16 +32,18 @@ DEBUG_NAMESPACE_USE
 #define TIMEOUT_USEC_SECURED 5000000 // 5 second
 static const std::string TIMEOUT_USEC_ENV_VAR("STREAMS_CONN_HANDSHAKE_TIMEOUT_USEC");
 
-// Get the connection handshake timeout value
+// Get the connection handshake timeout value, of a connection in clear or with TLS
 long ConnectionHandshake::getTimeoutUsec(const bool secure)
 {
-    // The acceptors of several receivers may ask at once
-    static std::atomic<long> timeoutUsec{ 0 };
-    long timeout = timeoutUsec.load(std::memory_order_relaxed);
+    // The acceptors of several receivers may ask at once; one value of each kind (their defaults
+    // differ: a process may have receivers of both)
+    static std::atomic<long> timeoutUsec[2] = { { 0 }, { 0 } };
+    std::atomic<long>& cached = timeoutUsec[secure ? 1 : 0];
+    long timeout = cached.load(std::memory_order_relaxed);
     if (!timeout) {
         double defv = secure ? TIMEOUT_USEC_SECURED : TIMEOUT_USEC_DEFAULT;
         timeout = get_environment_variable(TIMEOUT_USEC_ENV_VAR, defv);
-        timeoutUsec.store(timeout, std::memory_order_relaxed);
+        cached.store(timeout, std::memory_order_relaxed);
     }
     return timeout;
 }

@@ -46,5 +46,11 @@ std::string TransportUtils::getTransportSecurityDirectory()
     return get_environment_variable("STREAMS_DATA_TLS_DIR", "/etc/streams/data-tls/");
 }
 
+std::string TransportUtils::getTransportCrlFile()
+{
+    // The CRLs that the controller publishes in a config map, as it mounts it into the PE.
+    return get_environment_variable("STREAMS_DATA_TLS_CRL", "/etc/streams/data-tls-crl/ca.crl");
+}
+
 IMPL_EXCEPTION(Distillery, Transport, Distillery);
 IMPL_EXCEPTION(Distillery, ShutdownRequested, Transport);

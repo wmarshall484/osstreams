@@ -43,13 +43,19 @@
 #         changes, never submitted again; served without a restart and
 #         trusted throughout when the certificates or the CA change; then
 #         the data plane's TLS turned on, its certificate renewed and its CA
-#         rotated in place, and turned off again). The current Kubernetes
+#         rotated in place, and turned off again; the data plane's admission
+#         policy on: deleting the CA's secret refused, a rotation by
+#         tls.dataPlane.caRotation). The current Kubernetes
 #         and the controller restarts run with the chart's default (the PEs
 #         talk in clear); every other scenario but tls.sh with data-plane TLS
 #         (tls.dataPlane.enabled): the PEs of each job have its certificate
-#         alone, and a data port refuses plain clients, TLS clients without
-#         a certificate, TLS 1.2, another CA's certificate and (importexport:
-#         a third job whose sink imports nothing) the PE of another job. The
+#         alone and mount the CRLs, and a data port refuses plain clients,
+#         TLS clients without a certificate, TLS 1.2, another CA's
+#         certificate and (importexport: a third job whose sink imports
+#         nothing) the PE of another job; importexport also deletes that job
+#         and the importer's port refuses its certificate (revoked), and runs
+#         with the admission policy of the data plane's secrets (another
+#         service account refused, helm uninstall). The
 #         bundle repository and the REST APIs must
 #         refuse clients without their password and token, plain HTTP and
 #         plain Redis, and clients that trust another CA or dial a name

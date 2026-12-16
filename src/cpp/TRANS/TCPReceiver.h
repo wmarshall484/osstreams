@@ -56,7 +56,14 @@ UTILS_NAMESPACE_BEGIN
 /// accepted, the connection handshake its own timeout after that. At most MAX_PENDING
 /// connections not past their TLS handshake (in clear: not handed over) at a time, and
 /// MAX_PENDING_PER_PEER of one address: a new one closes the oldest of them (a client that holds
-/// the slots can delay a sender's connection, not keep it out).
+/// the slots can delay a sender's connection, not keep it out). With TLS, the connections past
+/// their TLS handshake but not their connection handshake (a peer of the installation) have caps
+/// of their own, MAX_PAST_TLS in all, MAX_PAST_TLS_PER_JOB of one peer job and
+/// MAX_PAST_TLS_PER_PEER of one address, with the same eviction.
+///
+/// With TLS, when the TLS files change (a new CRL, a CA that leaves ca.crt), the acceptor tells
+/// the receive loop, which checks the peer of each of its connections again and closes those that
+/// no longer verify (revoked, expired, of a CA no longer trusted); their sender connects again.
 class TCPReceiver : public DataReceiver
 {
   public:
@@ -66,6 +73,15 @@ class TCPReceiver : public DataReceiver
     /// (STREAMS_TCP_ACCEPT_MAX_PENDING, STREAMS_TCP_ACCEPT_MAX_PENDING_PER_ADDRESS).
     static const size_t MAX_PENDING = 64;
     static const size_t MAX_PENDING_PER_PEER = 8;
+    /// Connections past their TLS handshake, not past their connection handshake, at a time: in
+    /// all, of one address and of one peer job (STREAMS_DATA_TLS_ACCEPT_MAX_PENDING,
+    /// STREAMS_DATA_TLS_ACCEPT_MAX_PENDING_PER_ADDRESS, STREAMS_DATA_TLS_ACCEPT_MAX_PENDING_PER_JOB).
+    static const size_t MAX_PAST_TLS = 64;
+    static const size_t MAX_PAST_TLS_PER_PEER = 8;
+    static const size_t MAX_PAST_TLS_PER_JOB = 16;
+    /// How often, at most, the acceptor looks for new TLS files (milliseconds; TlsContext reads
+    /// them at most every RELOAD_SECONDS).
+    static const int TLS_REFRESH_MS = 1000;
     /// How long a TLS handshake of an accepted connection may take, microseconds
     /// (STREAMS_DATA_TLS_ACCEPT_TIMEOUT_USEC).
     static const long TLS_ACCEPT_TIMEOUT_USEC = 2000000;
@@ -77,13 +93,17 @@ class TCPReceiver : public DataReceiver
     /// What the acceptor did (diagnostics, tests).
     struct AcceptStats
     {
-        uint64_t accepted = 0;     ///< connections accepted
-        uint64_t handedOver = 0;   ///< handed to the receive loop
-        uint64_t evicted = 0;      ///< closed to make room for a newer one
-        uint64_t expired = 0;      ///< closed at their deadline
-        uint64_t refused = 0;      ///< closed by a check, or a handshake that failed
-        uint64_t closedByPeer = 0; ///< closed by the client before it was done
-        uint64_t peakPending = 0;  ///< most connections not past TLS at once
+        uint64_t accepted = 0;       ///< connections accepted
+        uint64_t handedOver = 0;     ///< handed to the receive loop
+        uint64_t evicted = 0;        ///< closed to make room for a newer one
+        uint64_t expired = 0;        ///< closed at their deadline
+        uint64_t refused = 0;        ///< closed by a check, or a handshake that failed
+        uint64_t closedByPeer = 0;   ///< closed by the client before it was done
+        uint64_t peakPending = 0;    ///< most connections not past TLS at once
+        uint64_t evictedPastTls = 0; ///< past TLS, closed to make room for a newer one
+        uint64_t peakPastTls = 0;    ///< most connections past TLS, not handed over, at once
+        uint64_t untrusted = 0; ///< handed over, closed: their peer no longer verifies (TLS files)
+        uint64_t rechecks = 0;  ///< times the TLS files changed and the connections were checked
     };
 
     /// What the acceptor did so far.
@@ -139,6 +159,14 @@ class TCPReceiver : public DataReceiver
     const size_t _max_pending;
     const size_t _max_pending_per_peer;
     const int64_t _tls_accept_timeout_ns;
+    const size_t _max_past_tls;
+    const size_t _max_past_tls_per_peer;
+    const size_t _max_past_tls_per_job;
+    // With TLS: an eventfd that the acceptor writes when the TLS files changed (a new
+    // generation), and that the receive loop's epoll instance watches; the generation the
+    // acceptor last told
+    int _recheck_fd;
+    uint64_t _acceptor_generation;
     // The accept ports, as the acceptor's epoll instance tags them (set before it starts)
     std::set<internal_port_data_t*> _listeners;
     // The acceptor's connections; those not past TLS, in all and by address (only its thread
@@ -146,16 +174,48 @@ class TCPReceiver : public DataReceiver
     std::set<pending_connection_t*> _pending;
     size_t _unauthenticated;
     std::map<in_addr_t, size_t> _pending_per_peer;
+    // Those past TLS, not handed over: in all, by address, by peer job
+    size_t _past_tls;
+    std::map<in_addr_t, size_t> _past_tls_per_peer;
+    std::map<uint64_t, size_t> _past_tls_per_job;
     // What it did (read by other threads)
     std::atomic<uint64_t> _stat_accepted, _stat_handed_over, _stat_evicted, _stat_expired,
-      _stat_refused, _stat_closed_by_peer, _stat_peak;
+      _stat_refused, _stat_closed_by_peer, _stat_peak, _stat_evicted_past_tls, _stat_peak_past_tls,
+      _stat_untrusted, _stat_rechecks;
 
     /// Make room for a connection from the address: close the oldest connection not past TLS,
     /// of the address if it has its share, else of any.
     void makeRoom(in_addr_t peer);
 
-    /// The connection is past its TLS handshake: it no longer counts against the limits.
+    /// Make room for a connection past TLS, of the address and peer job: close the oldest
+    /// connection past TLS of the job if it has its share, then of the address, then of all.
+    void makeRoomPastTls(in_addr_t peer, uint64_t job);
+
+    /// The connection is past its TLS handshake: it counts against the limits past TLS.
+    void countPastTls(pending_connection_t* pc, uint64_t job);
+
+    /// The connection no longer counts against the limits it counts against (past its TLS
+    /// handshake, handed over, closed).
     void uncount(pending_connection_t* pc);
+
+    /// With TLS: if the TLS files changed since the acceptor last looked, tell the receive loop.
+    void checkTlsFiles();
+
+    /// Take the acceptor's request to check the connections again (the TLS files changed).
+    void takeRecheckRequest();
+
+    /// The receive loop: check the peers of the connections again (the TLS files changed), and
+    /// close those that no longer verify.
+    void recheckPeers();
+
+    /// wait(): check the peers of the connections accepted so far again (the TLS files changed),
+    /// and close those that no longer verify; the required ones are waited for again.
+    /// @return how many more connections to wait for
+    uint32_t recheckWaiting(PortList& waiting);
+
+    /// Whether the peer of a connection handed over still verifies (TLS); logged and counted if
+    /// not. Always for a plain connection.
+    bool peerStillTrusted(internal_port_data_t* pd);
 
     /// Start the acceptor, if it is not running.
     void startAcceptor();
@@ -230,6 +290,11 @@ class TCPReceiver : public DataReceiver
 
     /// Register the connections handed over: with the epoll instance, and in the ports.
     void registerConnection(internal_port_data_t* new_pd);
+
+    /// The receive loop: take the connections that the acceptor handed over, check them (with
+    /// TLS, their peer against the TLS files of now), and register them. Cold: out of the loop's
+    /// code.
+    __attribute__((noinline)) void takeConnections();
 
     /// The receive loop: the same for plain connections and TLS, but TLS also reads the data
     /// that a TLS socket buffered (records decrypted but not read yet), which epoll cannot see.

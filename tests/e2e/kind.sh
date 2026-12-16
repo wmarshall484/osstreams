@@ -59,6 +59,9 @@
 #   DATA_TLS       tls.dataPlane.enabled: true (default: the connections
 #                  between PEs use TLS, checked by check_data_plane_tls) or
 #                  false
+#   DATA_TLS_POLICY  tls.dataPlane.admissionPolicy.enabled: false (default)
+#                  or true (only the controller writes the data plane's
+#                  secrets; with DATA_TLS only)
 #
 # Another application (tests/e2e/python.sh) sets, with SAB:
 #   JOB            job name, as in the manifest (default e2e)
@@ -101,6 +104,7 @@ PE_ALLOCATOR=${PE_ALLOCATOR:-mimalloc}
 CHART_SET=${CHART_SET:-}
 PE_BUNDLE_SOURCE=${PE_BUNDLE_SOURCE:-repository}
 DATA_TLS=${DATA_TLS:-true}
+DATA_TLS_POLICY=${DATA_TLS_POLICY:-false}
 
 RELEASE=osstreams
 JOB=${JOB:-e2e}
@@ -296,6 +300,7 @@ helm_upgrade() {
     --set image.tag="$tag" \
     --set controller.logLevel=DEBUG \
     --set tls.dataPlane.enabled="$DATA_TLS" \
+    --set tls.dataPlane.admissionPolicy.enabled="$DATA_TLS_POLICY" \
     "${extra[@]}" "$@" \
     --wait --timeout "${TIMEOUT}s"
 }
@@ -904,14 +909,16 @@ data_port() {
 #   the job; its certificate names the job (urn:osstreams:<namespace>:job:
 #   <ID>:<name>:<UID>) and chains to the CA of the CA's secret;
 # - its PE pods: stamped on:<the secret's name>, the PE container (alone)
-#   mounts the secret at /etc/streams/data-tls, TLSv1.3; no pod uses the
-#   CA's secret, and no other pod the job's (a volume, a projected volume,
-#   a variable);
+#   mounts the secret at /etc/streams/data-tls, TLSv1.3, and the CRLs (the
+#   config map <release>-data-plane-crl) at /etc/streams/data-tls-crl; no
+#   pod uses the CA's secret, and no other pod the job's (a volume, a
+#   projected volume, a variable);
+# - the CRLs: the config map has the CA's, signed by it, valid still;
 # - a PE's data port: a plain client, a TLS client without a certificate,
 #   with TLS 1.2, and with a certificate of another CA that names the job
 #   are refused, and what they sent never reaches the sink.
 check_data_plane_tls() {
-  local secret job_uid job_id pod name stamp vol mounts init env svc port out cert ca
+  local secret job_uid job_id pod name stamp vol mounts init env svc port out cert ca next
   log "Checking the data plane's TLS for job $JOB"
   secret=$(data_tls_secret)
   [ -n "$secret" ] || fail "job $JOB has no data-plane TLS secret (annotation streams.ibm.com/data-tls-secret)"
@@ -932,6 +939,12 @@ check_data_plane_tls() {
     [ -z "$init" ] || fail "an init container of $pod mounts the data-plane TLS secret"
     env=$(kn get pod "$pod" -o jsonpath='{.spec.containers[0].env[?(@.name=="STREAMS_TRANSPORT_SECURITY_TYPE")].value}')
     [ "$env" = TLSv1.3 ] || fail "pod $pod has STREAMS_TRANSPORT_SECURITY_TYPE '$env'"
+    vol=$(kn get pod "$pod" -o jsonpath='{.spec.volumes[?(@.name=="data-tls-crl")].configMap.name}')
+    [ "$vol" = "$RELEASE-data-plane-crl" ] || fail "pod $pod does not mount the CRLs' config map: '$vol'"
+    mounts=$(kn get pod "$pod" -o jsonpath='{.spec.containers[0].volumeMounts[?(@.name=="data-tls-crl")].mountPath}')
+    [ "$mounts" = /etc/streams/data-tls-crl ] || fail "the PE container of $pod mounts the CRLs at '$mounts'"
+    env=$(kn get pod "$pod" -o jsonpath='{.spec.containers[0].env[?(@.name=="STREAMS_DATA_TLS_CRL")].value}')
+    [ "$env" = /etc/streams/data-tls-crl/ca.crl ] || fail "pod $pod has STREAMS_DATA_TLS_CRL '$env'"
   done
   # No pod uses the CA's secret, nor a job's secret but its PE pods.
   while read -r pod name; do
@@ -956,24 +969,47 @@ check_data_plane_tls() {
   grep -qF "URI:urn:osstreams:$NAMESPACE:job:$job_id:$JOB:$job_uid" <<< "$out" \
     || fail "the certificate of job $JOB does not name it: $out"
   openssl verify -CAfile "$ca" "$cert" > /dev/null || fail "the certificate of job $JOB is not of the data-plane CA"
+  # The CRLs: the CA's first, signed by it, valid still.
+  kn get configmap "$RELEASE-data-plane-crl" -o jsonpath='{.data.ca\.crl}' > "$ARTIFACTS/data-tls.crl"
+  out=$(openssl crl -in "$ARTIFACTS/data-tls.crl" -CAfile "$ca" -noout -nextupdate 2>&1) \
+    || fail "the CRLs' config map has no CRL of the data-plane CA: $out"
+  grep -qi "verify OK" <<< "$out" || fail "the CRL is not signed by the data-plane CA: $out"
+  next=$(sed -n 's/^nextUpdate=//p' <<< "$out")
+  [ "$(date -d "$next" +%s)" -gt "$(date +%s)" ] || fail "the data-plane CRL expired at $next"
   # A PE's data port refuses whoever has no certificate of the installation.
   read -r svc port <<< "$(data_port)"
   if [ -z "$svc" ] || [ -z "$port" ]; then
     # A job whose PEs have no input port (an exporter of a source alone).
-    echo "job $JOB: secret $secret (owned by the job, of type streams.ibm.com/data-tls), its certificate names the job (ID $job_id) and chains to the data-plane CA; its PE containers alone mount it (TLSv1.3, stamp on:$secret); no pod uses the CA's secret; its PEs have no data port to probe"
+    echo "job $JOB: secret $secret (owned by the job, of type streams.ibm.com/data-tls), its certificate names the job (ID $job_id) and chains to the data-plane CA; its PE containers alone mount it (TLSv1.3, stamp on:$secret) and the CRLs (the CA's valid until $next); no pod uses the CA's secret; its PEs have no data port to probe"
     return 0
   fi
   # shellcheck disable=SC2016
   out=$(client_pod "$JOB-data-probe" '
 host=$SVC.$NS
-# The name of a headless service resolves once its pods are ready: wait for it.
-for _ in $(seq 1 30); do getent hosts "$host" > /dev/null && break; sleep 1; done
-plain=$({ exec 3<> "/dev/tcp/$host/$PORT" && printf "\xde\xad\xde\xad\x00\x00\x00\x10INJECTED-TUPLE!!" >&3 && timeout 10 head -c 64 <&3 | od -An -tx1 | tr -d " \n"; } 2>&1)
+# The name of a headless service resolves once its pods are ready: wait for it,
+# then use its address (openssl looks the name up again at each connection, and
+# that lookup failed now and then after getent had resolved it).
+addr=""
+for _ in $(seq 1 60); do
+  addr=$(getent hosts "$host" | cut -d " " -f 1 | head -n 1)
+  [ -n "$addr" ] && break
+  sleep 1
+done
+echo "address: [${addr}]"
+case $addr in *:*) target="[$addr]:$PORT" ;; *) target="$addr:$PORT" ;; esac
+plain=$({ exec 3<> "/dev/tcp/$addr/$PORT" && printf "\xde\xad\xde\xad\x00\x00\x00\x10INJECTED-TUPLE!!" >&3 && timeout 10 head -c 64 <&3 | od -An -tx1 | tr -d " \n"; } 2>&1)
 echo "plain: [${plain}]"
-# The alert of the server, else the last error: s_client reports its own chain check too.
+# The alert of the server, else the last error: s_client reports its own chain
+# check too. A TLS answer is final; a port not reached is tried again (never a
+# refusal into a pass: the checks below want the alert of the server).
 refusal() {
   local out
-  out=$(echo INJECTED | timeout 20 openssl s_client -connect "$host:$PORT" "$@" -quiet 2>&1)
+  for _ in 1 2 3 4 5; do
+    out=$(echo INJECTED | timeout 20 openssl s_client -connect "$target" "$@" -quiet 2>&1)
+    grep -qi "alert" <<< "$out" && break
+    grep -qiE "BIO_lookup|BIO_connect|connect:errno|Connection refused|No route to host" <<< "$out" || break
+    sleep 2
+  done
   grep -m 1 -i "alert" <<< "$out" || grep -i "error" <<< "$out" | tail -n 1
 }
 echo "no certificate: $(refusal -tls1_3)"
@@ -983,6 +1019,7 @@ echo "another CA: $(refusal -tls1_3 -cert /tmp/c.pem -key /tmp/k.pem)"
 rm -f /tmp/k.pem /tmp/c.pem
 ' "SVC=$svc" "PORT=$port" "NS=$NAMESPACE" "URI=urn:osstreams:$NAMESPACE:job:$job_id:$JOB:$job_uid")
   echo "$out"
+  grep -qE '^address: \[.+\]$' <<< "$out" || fail "the probe could not resolve $svc.$NAMESPACE"
   local plain_reply
   plain_reply=$(sed -n 's/^plain: \[\(.*\)\]$/\1/p' <<< "$out")
   case $plain_reply in
@@ -991,12 +1028,12 @@ rm -f /tmp/k.pem /tmp/c.pem
   esac
   grep -q '^no certificate: .*alert certificate required' <<< "$out" \
     || fail "a TLS client without a certificate was not refused by $svc:$port"
-  grep -qE '^TLS 1\.2: .*(alert|error)' <<< "$out" || fail "a TLS 1.2 client was not refused by $svc:$port"
+  grep -q '^TLS 1\.2: .*alert protocol version' <<< "$out" || fail "a TLS 1.2 client was not refused by $svc:$port"
   grep -qE '^another CA: .*alert (unknown ca|bad certificate|certificate unknown|decrypt error)' <<< "$out" \
     || fail "a TLS client with a certificate of another CA was not refused by $svc:$port"
   ! grep -q INJECTED <<< "$(kn logs -l "$PE_SELECTOR" -c pe --tail=-1 2> /dev/null)" \
     || fail "what a client without a certificate sent reached a PE"
-  echo "job $JOB: secret $secret (owned by the job, of type streams.ibm.com/data-tls), its certificate names the job (ID $job_id) and chains to the data-plane CA; its PE containers alone mount it (TLSv1.3, stamp on:$secret); no pod uses the CA's secret; the data port $svc:$port refuses plain clients, TLS clients without a certificate, TLS 1.2 and a certificate of another CA"
+  echo "job $JOB: secret $secret (owned by the job, of type streams.ibm.com/data-tls), its certificate names the job (ID $job_id) and chains to the data-plane CA; its PE containers alone mount it (TLSv1.3, stamp on:$secret) and the CRLs (the CA's valid until $next); no pod uses the CA's secret; the data port $svc:$port refuses plain clients, TLS clients without a certificate, TLS 1.2 and a certificate of another CA"
 }
 
 # The TLS secret of the consistent region operators, as the controller has

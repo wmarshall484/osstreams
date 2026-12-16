@@ -129,6 +129,12 @@ void TCPSender::deleteAllConnections()
 
 void TCPSender::deleteClosedConnections()
 {
+    // Once the sender shuts down, its connections stay until it is deleted (after TCPInstance
+    // removed it): the heartbeat thread may be walking them (doHeartbeat(), recheckPeers()), and
+    // the static sender has no lock on its writes. A static sender's connections close only then.
+    if (_shutdown_requested) {
+        return;
+    }
     Connections::iterator it;
     for (it = conns_.begin(); it != conns_.end();) {
         TCPConnection* conn = *it;
@@ -419,6 +425,19 @@ void TCPSender::doHeartbeat(volatile bool* interruptFlag,
     }
     if (canRemoveConnections) {
         deleteClosedConnections();
+    }
+}
+
+void TCPSender::recheckPeers()
+{
+    for (Connections::const_iterator it = conns_.begin(); it != conns_.end(); it++) {
+        try {
+            (*it)->recheckPeer();
+        } catch (DistilleryException const& e) {
+            SPCDBG(L_ERROR, "Unexpected exception " << e, CORE_TRANS_TCP);
+        } catch (std::exception const& e) {
+            SPCDBG(L_ERROR, "Unexpected exception " << e.what(), CORE_TRANS_TCP);
+        }
     }
 }
 

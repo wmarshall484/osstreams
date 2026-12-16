@@ -51,6 +51,7 @@ public class AttributesExtractor {
   public static final String NAMESPACE = "namespace";
 
   private static final String LABEL_KEY_PREFIX = "labels:";
+  private static final String FIELD_KEY_PREFIX = "fields:";
 
   private static final Pattern PATTERN =
       Pattern.compile(
@@ -85,7 +86,11 @@ public class AttributesExtractor {
     if (!m.matches()) {
       return new AttributeSet();
     }
-    var set = AttributeSet.merge(extract(m), extractLabelSelector(uri.getRawQuery()));
+    var set =
+        AttributeSet.merge(
+            extract(m),
+            extractLabelSelector(uri.getRawQuery()),
+            extractFieldSelector(uri.getRawQuery()));
     LOGGER.debug("fromPath {} : {}", s, set);
     return set;
   }
@@ -98,7 +103,14 @@ public class AttributesExtractor {
       return new AttributeSet();
     }
     try {
-      return extract(mapper.readValue(s, GenericKubernetesResource.class));
+      var resource = mapper.readValue(s, GenericKubernetesResource.class);
+      var attrs = extract(resource);
+      /* The type of a secret, for a field selector on it. */
+      var type = resource.getAdditionalProperties().get("type");
+      if (type instanceof String) {
+        attrs = attrs.add(new Attribute(FIELD_KEY_PREFIX + "type", (String) type));
+      }
+      return attrs;
     } catch (Exception e) {
       return new AttributeSet();
     }
@@ -235,6 +247,43 @@ public class AttributesExtractor {
           attributes = attributes.add(label);
         } else {
           LOGGER.warn("Ignoring unsupported label requirement: {}", requirement);
+        }
+      }
+    }
+    return attributes;
+  }
+
+  /*
+   * The field selector of a query, as the API server has it for secrets: metadata.name and type,
+   * with = or ==.
+   */
+  private static AttributeSet extractFieldSelector(String query) {
+    var attributes = new AttributeSet();
+    if (query == null) {
+      return attributes;
+    }
+    for (var param : query.split("&")) {
+      var kv = param.split("=", 2);
+      if (kv.length != 2 || !kv[0].equals("fieldSelector")) {
+        continue;
+      }
+      var selector = URLDecoder.decode(kv[1], StandardCharsets.UTF_8);
+      for (var requirement : selector.split(",")) {
+        var parts = requirement.split("==?", 2);
+        if (parts.length != 2 || parts[0].endsWith("!")) {
+          LOGGER.warn("Ignoring unsupported field requirement: {}", requirement);
+          continue;
+        }
+        var key = parts[0].trim();
+        var value = parts[1].trim();
+        if (key.equals("metadata.name")) {
+          attributes = attributes.add(new Attribute(NAME, value));
+        } else if (key.equals("metadata.namespace")) {
+          attributes = attributes.add(new Attribute(NAMESPACE, value));
+        } else if (key.equals("type")) {
+          attributes = attributes.add(new Attribute(FIELD_KEY_PREFIX + "type", value));
+        } else {
+          LOGGER.warn("Ignoring unsupported field requirement: {}", requirement);
         }
       }
     }

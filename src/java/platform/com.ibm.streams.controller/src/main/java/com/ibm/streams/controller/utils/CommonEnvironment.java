@@ -233,6 +233,36 @@ public abstract class CommonEnvironment {
 
   public static final String DATA_TLS_SWITCH_DELAY_ENV = "STREAMS_DATA_TLS_SWITCH_DELAY";
 
+  /*
+   * How long a CRL of the data plane is valid (STREAMS_DATA_TLS_CRL_DURATION, 168h): the
+   * controller signs a new one whenever a certificate is revoked or an entry expires, and once a
+   * quarter of its validity has passed; a PE makes no new connection with a CRL past its
+   * nextUpdate (a controller stopped for three quarters of it).
+   */
+  public java.time.Duration getDataTlsCrlDuration() {
+    return duration("STREAMS_DATA_TLS_CRL_DURATION", java.time.Duration.ofHours(168));
+  }
+
+  /*
+   * The config map where the controller publishes the data plane's CRLs, which every PE pod
+   * mounts (STREAMS_DATA_TLS_CRL_CONFIG_MAP, by default streams-data-plane-crl): a CRL is public.
+   */
+  public String getDataTlsCrlConfigMap() {
+    return getNonEmptyEnv(DATA_TLS_CRL_CONFIG_MAP_ENV).orElse("streams-data-plane-crl");
+  }
+
+  public static final String DATA_TLS_CRL_CONFIG_MAP_ENV = "STREAMS_DATA_TLS_CRL_CONFIG_MAP";
+
+  /*
+   * A value of the chart (tls.dataPlane.caRotation): each new value rotates the data-plane CA
+   * once, as deleting its secret does (STREAMS_DATA_TLS_CA_ROTATION; none if unset).
+   */
+  public Optional<String> getDataTlsCaRotation() {
+    return getNonEmptyEnv(DATA_TLS_CA_ROTATION_ENV).map(String::trim).filter(v -> !v.isEmpty());
+  }
+
+  public static final String DATA_TLS_CA_ROTATION_ENV = "STREAMS_DATA_TLS_CA_ROTATION";
+
   /* A duration: 720h, 90m, 30s, 2d, or ISO-8601; the default if unset or invalid. */
   public static java.time.Duration parseDuration(String value) {
     var v = value.trim();

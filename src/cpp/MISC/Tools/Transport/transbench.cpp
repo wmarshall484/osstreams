@@ -16,8 +16,8 @@
  *                                                from write to delivery (CLOCK_MONOTONIC)
  *
  * Options (after the others): warmup=N (messages not measured, default COUNT / 10), tls (make a
- * CA and a certificate in a temporary directory, removed at the end, and use TLS), rx-cpu=N,
- * tx-cpu=N, port=N.
+ * CA, its CRL and a certificate in a temporary directory, removed at the end, and use TLS with
+ * the CRL, as PEs do), rx-cpu=N, tx-cpu=N, port=N.
  *
  * Prints one line: transbench <mode> size=... tls=on|off msgs_per_s=... MB_per_s=...
  * cpu_ns_per_msg=... (throughput) or p50_us=... p99_us=... p999_us=... max_us=... (latency).
@@ -161,6 +161,24 @@ void writeTlsFiles(const string& dir, const string& installation)
     f = fopen((dir + "/ca.crt").c_str(), "w");
     PEM_write_X509(f, ca);
     fclose(f);
+    /* The CA's CRL, valid a day, empty: the ends check each other against it, as PEs do. */
+    X509_CRL* crl = X509_CRL_new();
+    if (crl == nullptr || X509_CRL_set_version(crl, 1) != 1 ||
+        X509_CRL_set_issuer_name(crl, X509_get_subject_name(ca)) != 1) {
+        die("cannot make a CRL");
+    }
+    ASN1_TIME* t = X509_gmtime_adj(nullptr, -300);
+    X509_CRL_set1_lastUpdate(crl, t);
+    X509_gmtime_adj(t, 86400);
+    X509_CRL_set1_nextUpdate(crl, t);
+    ASN1_TIME_free(t);
+    if (X509_CRL_sign(crl, caKey, EVP_sha256()) <= 0) {
+        die("cannot sign the CRL");
+    }
+    f = fopen((dir + "/ca.crl").c_str(), "w");
+    PEM_write_X509_CRL(f, crl);
+    fclose(f);
+    X509_CRL_free(crl);
     X509_free(cert);
     X509_free(ca);
     EVP_PKEY_free(key);
@@ -251,6 +269,7 @@ void configureTls(const Options& o)
 {
     if (o.tls) {
         TCPInstance::instance()->setSecurityDirectory(o.tlsDir);
+        TCPInstance::instance()->setCrlFile(o.tlsDir + "ca.crl");
         TCPInstance::instance()->setSecureMethod("TLSv1.3");
     }
 }
