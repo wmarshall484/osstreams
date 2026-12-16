@@ -32,7 +32,9 @@ controller:
   # log4j level of the controller (and of the consistent region operators):
   # TRACE, DEBUG, INFO, WARN, ERROR.
   logLevel: INFO
-  # Extra JVM options (JDK_JAVA_OPTIONS).
+  # Extra JVM options (JDK_JAVA_OPTIONS). No -Dotel.* system properties (the
+  # chart refuses them: see telemetry.extraEnv); an OpenTelemetry agent of
+  # your own takes OTEL_* variables in extraEnv instead.
   javaOptions: "-XX:MaxRAMPercentage=75"
   # Host paths mounted into every processing element at /checkpoint and /data
   # unless the job names its own volumes. Empty: none. hostPath volumes are
@@ -454,10 +456,13 @@ telemetry:
   # OTEL_EXPORTER_OTLP_TIMEOUT: only OTEL_* and STREAMS_TELEMETRY* names
   # reach the operators. Not a variable that the values above set (a
   # container may not have one twice: the chart refuses it). The chart
-  # refuses credentials as literal values here and in controller.extraEnv:
-  # OTLP headers other than from a secret (valueFrom.secretKeyRef), an
-  # endpoint with user information or a query, and -Dotel.* system
-  # properties (in controller.javaOptions too), which would bypass this.
+  # refuses credentials as literal values here and in controller.extraEnv,
+  # whatever the case of the names: OTLP headers other than from a secret
+  # (valueFrom.secretKeyRef), an endpoint with user information or a query,
+  # $(NAME) in an OTEL_* or STREAMS_TELEMETRY* value (Kubernetes would put
+  # another variable of the controller there), and -Dotel.* system
+  # properties in any case (in controller.javaOptions too), which would
+  # bypass this; whether telemetry is on or not.
   extraEnv: []
 
 metrics:

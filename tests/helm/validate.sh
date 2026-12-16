@@ -595,6 +595,16 @@ for bad in "" "--set telemetry.otlp.endpoint=grpc://c:4317" \
     "--set telemetry.extraEnv[0].name=OTEL_EXPORTER_OTLP_TRACES_ENDPOINT --set telemetry.extraEnv[0].value=https://u:p@c:4318/v1/traces" \
     "--set controller.javaOptions=-Dotel.exporter.otlp.headers=api-key=x" \
     "--set controller.extraEnv[0].name=JAVA_TOOL_OPTIONS --set controller.extraEnv[0].value=-Dotel.exporter.otlp.headers=api-key=x" \
+    "--set telemetry.extraEnv[0].name=otel_exporter_otlp_headers --set telemetry.extraEnv[0].value=api-key=x" \
+    "--set controller.extraEnv[0].name=Otel.Exporter.Otlp.Traces.Headers --set controller.extraEnv[0].value=api-key=x" \
+    "--set controller.javaOptions=-DOTEL.EXPORTER.OTLP.HEADERS=api-key=x" \
+    "--set controller.javaOptions=-Dotel-exporter-otlp-headers=api-key=x" \
+    "--set controller.extraEnv[0].name=JDK_JAVA_OPTIONS --set controller.extraEnv[0].value=-DOtel_Exporter_Otlp_Headers=api-key=x" \
+    "--set telemetry.extraEnv[0].name=otel_exporter_otlp_traces_endpoint --set telemetry.extraEnv[0].value=https://u:p@c/v1/traces" \
+    "--set controller.extraEnv[0].name=OTEL_EXPORTER_OTLP_LOGS_ENDPOINT --set controller.extraEnv[0].value=https://c/v1/logs?key=x" \
+    "--set telemetry.extraEnv[0].name=OTEL_EXPORTER_OTLP_TRACES_ENDPOINT --set telemetry.extraEnv[0].value=https://c/\$(STREAMS_API_TOKEN)/v1/traces" \
+    "--set controller.extraEnv[0].name=otel_resource_attributes_extra --set controller.extraEnv[0].value=k=\$(STREAMS_API_TOKEN)" \
+    "--set telemetry.extraEnv[0].name=otel_traces_sampler --set telemetry.extraEnv[0].value=always_off" \
     "--set telemetry.extraEnv[0].name=OTEL_TRACES_SAMPLER --set telemetry.extraEnv[0].value=always_off"; do
   args=(--set telemetry.enabled=true)
   case $bad in

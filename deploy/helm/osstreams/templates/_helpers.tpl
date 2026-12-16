@@ -246,7 +246,7 @@ spec has them: the headers stay a reference to their secret), and the resource o
 {{- end -}}
 {{- $chartVars := list "STREAMS_TELEMETRY" "STREAMS_TELEMETRY_K8S_SPANS" "STREAMS_TELEMETRY_RESOURCE_ATTRIBUTES" "OTEL_EXPORTER_OTLP_ENDPOINT" "OTEL_EXPORTER_OTLP_PROTOCOL" "OTEL_EXPORTER_OTLP_COMPRESSION" "OTEL_EXPORTER_OTLP_HEADERS" "OTEL_EXPORTER_OTLP_CERTIFICATE" "OTEL_EXPORTER_OTLP_CLIENT_CERTIFICATE" "OTEL_EXPORTER_OTLP_CLIENT_KEY" "OTEL_TRACES_EXPORTER" "OTEL_TRACES_SAMPLER" "OTEL_TRACES_SAMPLER_ARG" "OTEL_METRICS_EXPORTER" "OTEL_METRIC_EXPORT_INTERVAL" "OTEL_LOGS_EXPORTER" "OTEL_SERVICE_NAME" "OTEL_RESOURCE_ATTRIBUTES" "MY_POD_UID" "MY_NODE_NAME" -}}
 {{- range $t.extraEnv -}}
-{{- if has .name $chartVars -}}
+{{- if has (upper (toString .name)) $chartVars -}}
 {{- fail (printf "telemetry.extraEnv: the chart sets %s (a variable may not be given twice): use the telemetry values" .name) -}}
 {{- end -}}
 {{- end -}}
@@ -319,26 +319,38 @@ spec has them: the headers stay a reference to their secret), and the resource o
 
 {{/*
 The credentials of the collector (an API key in the OTLP headers, a password in the endpoint) never
-as literal values of the controller's Deployment, which anyone who may read it sees: the headers
-come from a secret (valueFrom.secretKeyRef, not a config map), an endpoint has no user information,
-query or fragment, and the SDK's system properties (-Dotel.*, which would bypass these rules) are
-refused in controller.javaOptions and in every extra variable. Checked whether telemetry is on or
-not. The chart cannot see the values it does not set: those of a config map or secret that a
-variable refers to, or of a Deployment edited after the install.
+as literal values of the controller's Deployment, which anyone who may read it sees, and no other
+credential of the controller sent to the collector. In telemetry.extraEnv and controller.extraEnv,
+whatever the case of the names and . or _ in them (the SDK reads otel.exporter.otlp.headers and
+otel_exporter_otlp_headers as OTEL_EXPORTER_OTLP_HEADERS):
+the OTLP headers come from a secret (valueFrom.secretKeyRef, not a config map nor a value); an
+endpoint (OTEL_*ENDPOINT) has no user information, query or fragment; an OTEL_* or
+STREAMS_TELEMETRY* value has no $(NAME) (Kubernetes would put the controller's variable there:
+$(STREAMS_API_TOKEN) would send the API's token); and no value, nor controller.javaOptions, sets
+the SDK's system properties (-Dotel.*, -DOTEL-*: they would bypass these rules). Checked whether
+telemetry is on or not. The chart cannot see the values it does not render: those of a config map
+or secret that a variable refers to, envFrom, an @argfile of the JVM's options, a Deployment edited
+after the install.
 */}}
 {{- define "osstreams.telemetryGuards" -}}
-{{- if contains "-Dotel." (toString .Values.controller.javaOptions) -}}
-{{- fail "controller.javaOptions: no -Dotel.* system properties: configure the telemetry with the telemetry values (its headers from a secret)" -}}
+{{- $sysprops := "(?i)-Dotel[._-]" -}}
+{{- if regexMatch $sysprops (toString (default "" .Values.controller.javaOptions)) -}}
+{{- fail "controller.javaOptions: no -Dotel.* system properties: configure the telemetry with the telemetry values (its headers from a secret), or an agent of your own with OTEL_* variables" -}}
 {{- end -}}
 {{- range concat .Values.telemetry.extraEnv .Values.controller.extraEnv -}}
-{{- if and (regexMatch "^OTEL_EXPORTER_OTLP_([A-Z]+_)?HEADERS$" .name) (not (dig "valueFrom" "secretKeyRef" "name" "" .)) -}}
+{{- $name := upper (toString .name) | replace "." "_" | replace "-" "_" -}}
+{{- $value := toString (default "" .value) -}}
+{{- if and (regexMatch "^OTEL_EXPORTER_OTLP_([A-Z]+_)?HEADERS$" $name) (not (dig "valueFrom" "secretKeyRef" "name" "" .)) -}}
 {{- fail (printf "%s may hold credentials: give it from a secret (telemetry.otlp.headers, or valueFrom.secretKeyRef), never as a value or from a config map" .name) -}}
 {{- end -}}
-{{- if and (regexMatch "^OTEL_EXPORTER_OTLP_([A-Z]+_)?ENDPOINT$" .name) (regexMatch "@|[?#]" (toString (default "" .value))) -}}
+{{- if and (regexMatch "^OTEL_.*ENDPOINT$" $name) (regexMatch "@|[?#]" $value) -}}
 {{- fail (printf "%s: an endpoint without user information, query or fragment (credentials go in the headers, from a secret)" .name) -}}
 {{- end -}}
-{{- if contains "-Dotel." (toString (default "" .value)) -}}
-{{- fail (printf "%s: no -Dotel.* system properties: configure the telemetry with the telemetry values (its headers from a secret)" .name) -}}
+{{- if and (regexMatch "^(OTEL|STREAMS_TELEMETRY)" $name) (contains "$(" $value) -}}
+{{- fail (printf "%s: no $(NAME) in the value of a telemetry variable (Kubernetes would put another variable of the controller there, and the SDK would send it)" .name) -}}
+{{- end -}}
+{{- if regexMatch $sysprops $value -}}
+{{- fail (printf "%s: no -Dotel.* system properties: configure the telemetry with the telemetry values (its headers from a secret), or an agent of your own with OTEL_* variables" .name) -}}
 {{- end -}}
 {{- end -}}
 {{- end -}}
