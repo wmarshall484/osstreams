@@ -97,7 +97,7 @@ RESTARTS=0
 # The controller pod that is not being deleted.
 controller_pod() {
   kn get pods -l "$CONTROLLER_SELECTOR" -o go-template='{{range .items}}{{if not .metadata.deletionTimestamp}}{{.metadata.name}}{{"\n"}}{{end}}{{end}}' \
-    | head -n 1
+    | sed -n 1p
 }
 
 # A controller pod other than $1 runs and is ready.
@@ -466,18 +466,18 @@ check_controller_logs() {
   log "Controller logs: $ARTIFACTS/controller-*.log"
   local npes jedis refused
   npes=$(cat "$ARTIFACTS"/controller-*.log | grep -c NullPointerException || true)
-  grep -n NullPointerException "$ARTIFACTS"/controller-*.log | head -n 20 || true
+  grep -n NullPointerException "$ARTIFACTS"/controller-*.log | sed -n 1,20p || true
   [ "$npes" -eq 0 ] || fail "$npes lines of the controller logs mention NullPointerException"
   # A controller that starts waits for the bundle repository of its pod.
   grep -h -E "The bundle repository .* (answers|does not answer)" "$ARTIFACTS"/controller-*.log || true
   jedis=$(cat "$ARTIFACTS"/controller-*.log | grep -c "Jedis connection exception" || true)
-  grep -n "Jedis connection exception" "$ARTIFACTS"/controller-*.log | head -n 20 || true
+  grep -n "Jedis connection exception" "$ARTIFACTS"/controller-*.log | sed -n 1,20p || true
   [ "$jedis" -eq 0 ] || fail "$jedis lines of the controller logs mention a Jedis connection exception"
   # Every request to the REST API, the PEs' and the width change's, had a
   # token the controller knew: the instance's, then the job's, which each
   # controller read from its secret before it served.
   refused=$(cat "$ARTIFACTS"/controller-*.log | grep -c "Refused " || true)
-  grep -n "Refused " "$ARTIFACTS"/controller-*.log | head -n 20 || true
+  grep -n "Refused " "$ARTIFACTS"/controller-*.log | sed -n 1,20p || true
   [ "$refused" -eq 0 ] || fail "$refused lines of the controller logs mention a refused request"
   printf 'controller logs: %s controllers, no NullPointerException, no Jedis connection exception, no refused request, %s ERROR lines\n' \
     "$RESTARTS" "$(cat "$ARTIFACTS"/controller-*.log | grep -c ' ERROR ' || true)" | tee -a "$SUMMARY"

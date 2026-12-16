@@ -150,7 +150,7 @@ imported() {
 
 # The Export resource of the exporter has the property its PE set.
 export_property_set() {
-  kn get streamsexports -l "streams.ibm.com/job=$EXPORTER" -o yaml | grep -q 'e2e\.numbers'
+  grep -q 'e2e\.numbers' <<< "$(kn get streamsexports -l "streams.ibm.com/job=$EXPORTER" -o yaml)"
 }
 
 run_jobs() {
@@ -279,8 +279,10 @@ saved_cert_revoked() {
 
 # The certificate of job PAIR is in the CRL that the controller publishes.
 pair_serial_listed() {
-  kn get configmap "$RELEASE-data-plane-crl" -o jsonpath='{.data.ca\.crl}' \
-    | openssl crl -noout -text 2> /dev/null | grep -qi "Serial Number: *$PAIR_SERIAL"
+  local crl
+  crl=$(kn get configmap "$RELEASE-data-plane-crl" -o jsonpath='{.data.ca\.crl}' \
+    | openssl crl -noout -text 2> /dev/null) || return 1
+  grep -qi "Serial Number: *$PAIR_SERIAL" <<< "$crl"
 }
 
 pair_secret_gone() {

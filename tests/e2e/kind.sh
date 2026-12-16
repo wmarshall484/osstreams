@@ -209,7 +209,7 @@ build_sab() {
     return
   fi
   local install
-  install=$(find "$ROOT/build/install/Streams" -mindepth 1 -maxdepth 1 -type d 2> /dev/null | head -n 1)
+  install=$(find "$ROOT/build/install/Streams" -mindepth 1 -maxdepth 1 -type d 2> /dev/null | sed -n 1p)
   [ -n "$install" ] || fail "no install tree in build/install; run make platform runtime, or set SAB"
   log "Compiling the application with sc (install tree $install)"
   # Under the source tree: the builder container only sees that. sc writes
@@ -401,7 +401,7 @@ api_request() {
   k -n "$NAMESPACE" port-forward service/streams-api :10000 > "$out" 2>&1 &
   pid=$!
   for _ in $(seq 1 100); do
-    port=$(sed -n 's/^Forwarding from 127\.0\.0\.1:\([0-9]*\) .*/\1/p' "$out" | head -n 1)
+    port=$(sed -n 's/^Forwarding from 127\.0\.0\.1:\([0-9]*\) .*/\1/p' "$out" | sed -n 1p)
     [ -n "$port" ] && break
     kill -0 "$pid" 2> /dev/null || break
     sleep 0.2
@@ -481,7 +481,7 @@ req() {
         www-authenticate:*) challenge=${line#*: } ;;
       esac
     done
-    content=$(tr "\r\n" "  " | head -c 500)
+    content=$(tr "\r\n" "  " | cut -c 1-500)
   } < /tmp/response
   case $proto in
     HTTP/*) ;;
@@ -616,7 +616,7 @@ check_repository_auth() {
 r() {
   local label=$1
   shift
-  echo "$label: $("$@" 2>&1 | grep -v "^$" | tail -n 1 | head -c 300)"
+  echo "$label: $("$@" 2>&1 | grep -v "^$" | tail -n 1 | cut -c 1-300)"
 }
 FETCH=/usr/local/streams/system/impl/bin/streams-k8s-bundle-fetch
 if [ -n "${CA:-}" ]; then
@@ -907,7 +907,7 @@ data_port() {
   # shellcheck disable=SC2016
   kn get services -l "streams.ibm.com/job=${1:-$JOB}" \
     -o go-template='{{range .items}}{{$n := .metadata.name}}{{range .spec.ports}}{{if eq .protocol "TCP"}}{{if ne .name "sys-metrics"}}{{$n}} {{.port}}{{"\n"}}{{end}}{{end}}{{end}}{{end}}' \
-    | head -n 1
+    | sed -n 1p
 }
 
 # The data plane's TLS (tls.dataPlane.enabled), for the job JOB that runs:
@@ -997,7 +997,7 @@ host=$SVC.$NS
 # that lookup failed now and then after getent had resolved it).
 addr=""
 for _ in $(seq 1 60); do
-  addr=$(getent hosts "$host" | cut -d " " -f 1 | head -n 1)
+  addr=$(getent hosts "$host" | cut -d " " -f 1 | sed -n 1p)
   [ -n "$addr" ] && break
   sleep 1
 done

@@ -163,14 +163,14 @@ INITIAL_RESETS=" "
 pe_of() {
   kn get streamspes -l "$JOB_SELECTOR" \
     -o go-template='{{range .items}}{{$id := .spec.id}}{{range .spec.operators}}{{if eq . "'"$1"'"}}{{$id}}{{"\n"}}{{end}}{{end}}{{end}}' \
-    | head -n 1
+    | sed -n 1p
 }
 
 # The running pod of PE $1 that is not being deleted.
 pe_pod() {
   kn get pods -l "$PE_SELECTOR,streams.ibm.com/pe=$1" --field-selector=status.phase=Running \
     -o go-template='{{range .items}}{{if not .metadata.deletionTimestamp}}{{.metadata.name}}{{"\n"}}{{end}}{{end}}' \
-    | head -n 1
+    | sed -n 1p
 }
 
 launch_count() {
@@ -190,7 +190,7 @@ pe_launched() {
 region_with_trigger() {
   kn get streamscrs -l "$JOB_SELECTOR" \
     -o go-template='{{range .items}}{{if eq .spec.trigger "'"$1"'"}}{{.metadata.name}}{{"\n"}}{{end}}{{end}}' \
-    | head -n 1
+    | sed -n 1p
 }
 
 regions_exist() {
@@ -352,7 +352,7 @@ cro_available() {
 cro_pod() {
   kn get pods -l "$CRO_SELECTOR" \
     -o go-template='{{range .items}}{{if not .metadata.deletionTimestamp}}{{.metadata.name}}{{"\n"}}{{end}}{{end}}' \
-    | head -n 1
+    | sed -n 1p
 }
 
 cro_restarts() {
@@ -379,7 +379,7 @@ save_cro_log() {
 controller_pod() {
   kn get pods -l "$CONTROLLER_SELECTOR" \
     -o go-template='{{range .items}}{{if not .metadata.deletionTimestamp}}{{.metadata.name}}{{"\n"}}{{end}}{{end}}' \
-    | head -n 1
+    | sed -n 1p
 }
 
 controller_replaced() {
@@ -963,7 +963,7 @@ check_logs() {
   logs=$(cat "$ARTIFACTS"/controller-*.log "$ARTIFACTS"/cro.log)
   for n in NullPointerException IllegalStateException; do
     if grep -q "$n" <<< "$logs"; then
-      grep -n "$n" "$ARTIFACTS"/controller-*.log "$ARTIFACTS"/cro.log | head -n 20
+      grep -n "$n" "$ARTIFACTS"/controller-*.log "$ARTIFACTS"/cro.log | sed -n 1,20p
       fail "the logs mention $n"
     fi
   done

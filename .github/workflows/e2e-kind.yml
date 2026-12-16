@@ -6,7 +6,9 @@
 #         (tests/helm/validate.sh).
 #         It also checks, without a cluster, how every scenario reads the
 #         records of its sinks in the logs of its PEs (tests/e2e/lib/sink.sh,
-#         tests/e2e/sink-check-test.sh).
+#         tests/e2e/sink-check-test.sh), and that no pipeline of the scripts
+#         ends in a command that can stop reading early, which pipefail turns
+#         into a failure (tests/e2e/pipefail-check.sh).
 #  e2e    builds OSStreams (Release) in the modern builder image, the runtime
 #         image (make runtime-image-build) and runs tests/e2e/kind.sh on kind
 #         clusters of the oldest supported and of a current Kubernetes: the
@@ -142,6 +144,9 @@ jobs:
 
       - name: Check how the end-to-end tests read the sinks
         run: tests/e2e/sink-check-test.sh
+
+      - name: Check the pipelines of the scripts under pipefail
+        run: tests/e2e/pipefail-check.sh
 
   e2e:
     name: kind end-to-end test

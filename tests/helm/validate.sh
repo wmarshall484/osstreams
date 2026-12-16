@@ -89,7 +89,7 @@ declare -A VALUE_SETS=(
 
 # Whether Kubernetes $1 serves ValidatingAdmissionPolicy (v1 from 1.30).
 serves_policies() {
-  [ "$(printf '%s\n' 1.30.0 "$1" | sort -V | head -n 1)" = 1.30.0 ]
+  [ "$(printf '%s\n' 1.30.0 "$1" | sort -V | sed -n 1p)" = 1.30.0 ]
 }
 
 echo "== helm lint"

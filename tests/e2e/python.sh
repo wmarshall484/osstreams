@@ -27,7 +27,7 @@ log() { printf '\n=== [%s] %s\n' "$(date +%H:%M:%S)" "$*"; }
 fail() { printf '\nFAIL: %s\n' "$*" >&2; exit 1; }
 
 if [ -z "${SAB:-}" ]; then
-  install=$(find "$ROOT/build/install/Streams" -mindepth 1 -maxdepth 1 -type d 2> /dev/null | head -n 1)
+  install=$(find "$ROOT/build/install/Streams" -mindepth 1 -maxdepth 1 -type d 2> /dev/null | sed -n 1p)
   [ -n "$install" ] || fail "no install tree in build/install; run make platform runtime python-toolkit, or set SAB"
   toolkit=$install/toolkits/com.ibm.streamsx.topology
   [ -f "$toolkit/toolkit.xml" ] || fail "no toolkit in $toolkit; run make python-toolkit, or set SAB"

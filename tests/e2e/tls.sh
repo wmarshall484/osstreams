@@ -130,7 +130,7 @@ STAMP='{.metadata.annotations.streams\.ibm\.com/tls}'
 controller_uid() {
   kn get pods -l "$CONTROLLER_SELECTOR" \
     -o go-template='{{range .items}}{{if not .metadata.deletionTimestamp}}{{.metadata.uid}}{{"\n"}}{{end}}{{end}}' \
-    | head -n 1
+    | sed -n 1p
 }
 
 controller_ready() {
@@ -245,7 +245,7 @@ served_serial() {
   k -n "$NAMESPACE" port-forward "service/$service" ":$target" > "$out" 2>&1 &
   pid=$!
   for _ in $(seq 1 100); do
-    port=$(sed -n 's/^Forwarding from 127\.0\.0\.1:\([0-9]*\) .*/\1/p' "$out" | head -n 1)
+    port=$(sed -n 's/^Forwarding from 127\.0\.0\.1:\([0-9]*\) .*/\1/p' "$out" | sed -n 1p)
     [ -n "$port" ] && break
     kill -0 "$pid" 2> /dev/null || break
     sleep 0.2
@@ -560,8 +560,10 @@ data_tls_serial_changed() {
 
 # The CRL that the controller publishes lists the serial $1 (serial=HEX).
 data_tls_revoked() {
-  kn get configmap "$RELEASE-data-plane-crl" -o jsonpath='{.data.ca\.crl}' \
-    | openssl crl -noout -text 2> /dev/null | grep -qi "Serial Number: *${1#serial=}"
+  local crl
+  crl=$(kn get configmap "$RELEASE-data-plane-crl" -o jsonpath='{.data.ca\.crl}' \
+    | openssl crl -noout -text 2> /dev/null) || return 1
+  grep -qi "Serial Number: *${1#serial=}" <<< "$crl"
 }
 
 data_tls_ca() {
