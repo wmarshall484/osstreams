@@ -110,22 +110,25 @@ class TCPInstance : private boost::noncopyable
     const TCPInstance::Id& id() const { return id_; }
 
     /**
-     * TLS/SSL Enablement
+     * Whether the connections use the mutual TLS of the data plane (TlsContext).
      */
     bool isSecure() const { return secure_; };
     bool hasSecurityDirectory() const { return securityDirectorySet_; };
 
     /**
-     * Set & Get the SSL/TLS preference
+     * Set the transport's security (transportSecurityType, see Security::parseType). With TLS,
+     * the files of the security directory are read now, for the installation of this process
+     * (STREAMS_INSTANCE_ID).
+     * @throws SecureLocationError if they cannot be read: no connection is made in clear instead
      */
-    void setSecureMethod(const std::string& method)
-    {
-        securityType_ = Security::parseType(method);
-        secure_ = securityType_ != Security::None;
-    }
+    void setSecureMethod(const std::string& method);
 
     Security::Type getSecureMethod() { return securityType_; }
 
+    /**
+     * The directory of tls.crt, tls.key and ca.crt; call before setSecureMethod(). Otherwise
+     * TransportUtils::getTransportSecurityDirectory().
+     */
     void setSecurityDirectory(const std::string& dir)
     {
         securityDirectory_ = dir;
@@ -176,12 +179,21 @@ class TCPInstance : private boost::noncopyable
     DataSender* newSender(const std::string& address, uint16_t port, const SenderType type);
 
     /**
-     * Return a new InetSocket dependening on the security settings.
+     * Return a new InetSocket dependening on the security settings: a SecureInetSocket with TLS.
      *
-     * @param server the socket is a server socket
+     * @param server the socket is the server end of a connection (attach())
      * @return a new socket
      */
     InetSocket* newSocket(const bool server);
+
+    /**
+     * Return a new InetSocket: a SecureInetSocket if secure.
+     *
+     * @param server the socket is the server end of a connection (attach())
+     * @param secure whether it uses TLS
+     * @return a new socket
+     */
+    InetSocket* newSocket(const bool server, const bool secure);
 
     /**
      * Registers the specified sender to this instance.

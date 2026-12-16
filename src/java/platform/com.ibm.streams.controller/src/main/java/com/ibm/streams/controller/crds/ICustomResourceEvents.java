@@ -46,6 +46,21 @@ public interface ICustomResourceEvents {
    * (ProtectedSecrets), which its pod would mount.
    */
   String PE_SECRET_REFUSED = "SecretRefused";
+  /*
+   * Data-plane TLS (DataPlaneTls): a job whose certificate cannot be had or renewed, a job that
+   * has it after it waited, a PE launched again because its pod's data-plane TLS is not the
+   * controller's, a job that asks for the transport's security while data-plane TLS is off (its
+   * PEs get no pod), a job's secret whose contents the controller did not write (repaired); on the
+   * CA's secret: a CA that the controller did not make for these jobs (replaced at start), a CA
+   * changed while it runs (refused, written back).
+   */
+  String JOB_DATA_TLS_FAILURE = "DataTlsFailed";
+  String JOB_DATA_TLS_ISSUED = "DataTlsIssued";
+  String PE_DATA_TLS_RELAUNCH = "DataTlsRelaunch";
+  String JOB_DATA_TLS_REQUIRED = "DataTlsRequired";
+  String JOB_DATA_TLS_REPAIRED = "DataTlsRepaired";
+  String DATA_TLS_CA_REPLACED = "DataTlsCaReplaced";
+  String DATA_TLS_CA_REFUSED = "DataTlsCaRefused";
   String BUNDLE_PIN_IGNORED = "BundlePinIgnored";
 
   /*

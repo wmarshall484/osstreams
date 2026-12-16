@@ -26,10 +26,21 @@
 #include <UTILS/SerializationBuffer.h>
 #include <UTILS/SupportFunctions.h>
 #include <UTILS/UTILSTypes.h>
+#include <cstring>
 #include <exception>
 #include <limits.h>
 
 UTILS_NAMESPACE_BEGIN
+
+/// A value of type T at an address of any alignment (the bytes of a serialized buffer):
+/// memcpy, which compilers turn into a plain load where the target allows it.
+template<class T>
+inline T loadUnaligned(const unsigned char* p)
+{
+    T value;
+    memcpy(&value, p, sizeof(T));
+    return value;
+}
 
 /// This class implements a serialization buffer, where objects can be
 /// serialiazed into the buffer or de-serialized from the buffer. In a typical
@@ -386,7 +397,7 @@ class SBuffer : public SerializationBuffer
             THROW(Serialization, "attempt to read beyond buffer limits");
         }
         uint16_t temp =
-          Streams::network_to_host<uint16_t>(*reinterpret_cast<uint16_t*>(buf + ocursor)).data;
+          Streams::network_to_host<uint16_t>(loadUnaligned<uint16_t>(buf + ocursor)).data;
         ocursor += sizeof(uint16_t);
         return temp;
     }
@@ -401,7 +412,7 @@ class SBuffer : public SerializationBuffer
         if (offset + sizeof(uint16_t) > size) {
             THROW(Serialization, "attempt to read beyond buffer limits");
         }
-        return Streams::network_to_host<uint16_t>(*reinterpret_cast<uint16_t*>(buf + offset)).data;
+        return Streams::network_to_host<uint16_t>(loadUnaligned<uint16_t>(buf + offset)).data;
     }
 
     // HANDLING INT16 -------------------------------------------------------------
@@ -438,7 +449,7 @@ class SBuffer : public SerializationBuffer
             THROW(Serialization, "attempt to read beyond buffer limits");
         }
         int16_t temp =
-          Streams::network_to_host<int16_t>(*reinterpret_cast<int16_t*>(buf + ocursor)).data;
+          Streams::network_to_host<int16_t>(loadUnaligned<int16_t>(buf + ocursor)).data;
         ocursor += sizeof(int16_t);
         return temp;
     }
@@ -453,7 +464,7 @@ class SBuffer : public SerializationBuffer
         if (offset + sizeof(int16_t) > size) {
             THROW(Serialization, "attempt to read beyond buffer limits");
         }
-        return Streams::network_to_host<int16_t>(*reinterpret_cast<int16_t*>(buf + offset)).data;
+        return Streams::network_to_host<int16_t>(loadUnaligned<int16_t>(buf + offset)).data;
     }
 
     // HANDLING UINT32 ------------------------------------------------------------
@@ -490,7 +501,7 @@ class SBuffer : public SerializationBuffer
             THROW(Serialization, "attempt to read beyond buffer limits");
         }
         uint32_t temp =
-          Streams::network_to_host<uint32_t>(*reinterpret_cast<uint32_t*>(buf + ocursor)).data;
+          Streams::network_to_host<uint32_t>(loadUnaligned<uint32_t>(buf + ocursor)).data;
         ocursor += sizeof(uint32_t);
         return temp;
     }
@@ -505,7 +516,7 @@ class SBuffer : public SerializationBuffer
         if (offset + sizeof(uint32_t) > size) {
             THROW(Serialization, "attempt to read beyond buffer limits");
         }
-        return Streams::network_to_host<uint32_t>(*reinterpret_cast<uint32_t*>(buf + offset)).data;
+        return Streams::network_to_host<uint32_t>(loadUnaligned<uint32_t>(buf + offset)).data;
     }
 
     // HANDLING INT32 -------------------------------------------------------------
@@ -542,7 +553,7 @@ class SBuffer : public SerializationBuffer
             THROW(Serialization, "attempt to read beyond buffer limits");
         }
         uint32_t temp =
-          Streams::network_to_host<uint32_t>(*reinterpret_cast<uint32_t*>(buf + ocursor)).data;
+          Streams::network_to_host<uint32_t>(loadUnaligned<uint32_t>(buf + ocursor)).data;
         ocursor += sizeof(int32_t);
         return temp;
     }
@@ -557,7 +568,7 @@ class SBuffer : public SerializationBuffer
         if (offset + sizeof(int32_t) > size) {
             THROW(Serialization, "attempt to read beyond buffer limits");
         }
-        return Streams::network_to_host<uint32_t>(*reinterpret_cast<uint32_t*>(buf + offset)).data;
+        return Streams::network_to_host<uint32_t>(loadUnaligned<uint32_t>(buf + offset)).data;
     }
 
     // HANDLING UINT64 ------------------------------------------------------------
@@ -594,7 +605,7 @@ class SBuffer : public SerializationBuffer
             THROW(Serialization, "attempt to read beyond buffer limits");
         }
         uint64_t temp =
-          Streams::network_to_host<uint64_t>(*reinterpret_cast<uint64_t*>(buf + ocursor)).data;
+          Streams::network_to_host<uint64_t>(loadUnaligned<uint64_t>(buf + ocursor)).data;
         ocursor += sizeof(uint64_t);
         return temp;
     }
@@ -609,7 +620,7 @@ class SBuffer : public SerializationBuffer
         if (offset + sizeof(uint64_t) > size) {
             THROW(Serialization, "attempt to read beyond buffer limits");
         }
-        return Streams::network_to_host<uint64_t>(*reinterpret_cast<uint64_t*>(buf + offset)).data;
+        return Streams::network_to_host<uint64_t>(loadUnaligned<uint64_t>(buf + offset)).data;
     }
 
     // HANDLING INT64 -------------------------------------------------------------
@@ -646,7 +657,7 @@ class SBuffer : public SerializationBuffer
             THROW(Serialization, "attempt to read beyond buffer limits");
         }
         int64_t temp =
-          Streams::network_to_host<int64_t>(*reinterpret_cast<int64_t*>(buf + ocursor)).data;
+          Streams::network_to_host<int64_t>(loadUnaligned<int64_t>(buf + ocursor)).data;
         ocursor += sizeof(int64_t);
         return temp;
     }
@@ -661,7 +672,7 @@ class SBuffer : public SerializationBuffer
         if (offset + sizeof(int64_t) > size) {
             THROW(Serialization, "attempt to read beyond buffer limits");
         }
-        return Streams::network_to_host<int64_t>(*reinterpret_cast<int64_t*>(buf + offset)).data;
+        return Streams::network_to_host<int64_t>(loadUnaligned<int64_t>(buf + offset)).data;
     }
 
     // HANDLING FLOAT -------------------------------------------------------------
@@ -697,7 +708,7 @@ class SBuffer : public SerializationBuffer
         if (ocursor + sizeof(float) > size) {
             THROW(Serialization, "attempt to read beyond buffer limits");
         }
-        float temp = Streams::network_to_host<float>(*reinterpret_cast<float*>(buf + ocursor)).data;
+        float temp = Streams::network_to_host<float>(loadUnaligned<float>(buf + ocursor)).data;
         ocursor += sizeof(float);
         return temp;
     }
@@ -712,7 +723,7 @@ class SBuffer : public SerializationBuffer
         if (offset + sizeof(float) > size) {
             THROW(Serialization, "attempt to read beyond buffer limits");
         }
-        return Streams::network_to_host<float>(*reinterpret_cast<float*>(buf + offset)).data;
+        return Streams::network_to_host<float>(loadUnaligned<float>(buf + offset)).data;
     }
 
     // HANDLING DOUBLE -------------------------------------------------------------
@@ -748,8 +759,7 @@ class SBuffer : public SerializationBuffer
         if (ocursor + sizeof(double) > size) {
             THROW(Serialization, "attempt to read beyond buffer limits");
         }
-        double temp =
-          Streams::network_to_host<double>(*reinterpret_cast<double*>(buf + ocursor)).data;
+        double temp = Streams::network_to_host<double>(loadUnaligned<double>(buf + ocursor)).data;
         ocursor += sizeof(double);
         return temp;
     }
@@ -764,7 +774,7 @@ class SBuffer : public SerializationBuffer
         if (offset + sizeof(double) > size) {
             THROW(Serialization, "attempt to read beyond buffer limits");
         }
-        return Streams::network_to_host<double>(*reinterpret_cast<double*>(buf + offset)).data;
+        return Streams::network_to_host<double>(loadUnaligned<double>(buf + offset)).data;
     }
 
     // ----------------------------------------------------------------------------

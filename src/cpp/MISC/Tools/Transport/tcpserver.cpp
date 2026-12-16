@@ -175,8 +175,8 @@ class datareceiver
     {
         unique_ptr<DataReceiver> data_recv;
 
-        TCPInstance::instance()->setSecureMethod(_secure ? "TLSv1.2" : "none");
         TCPInstance::instance()->setSecurityDirectory("./");
+        TCPInstance::instance()->setSecureMethod(_secure ? "TLSv1.3" : "none");
         data_recv.reset(new TCPReceiver(_ports));
 
         cout << "[tcpserver] Listening on several ports" << endl;

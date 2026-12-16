@@ -166,6 +166,113 @@ public abstract class CommonEnvironment {
   }
 
   /*
+   * Whether the connections between PEs use mutual TLS (DataPlaneTls): STREAMS_DATA_TLS, the
+   * chart's tls.dataPlane.enabled; off unless "true".
+   */
+  public boolean dataPlaneTls() {
+    return getNonEmptyEnv(DATA_TLS_ENV).map(v -> v.equalsIgnoreCase("true")).orElse(false);
+  }
+
+  public static final String DATA_TLS_ENV = "STREAMS_DATA_TLS";
+
+  /*
+   * The secret of the data-plane CA, which the controller makes and keeps there (no pod mounts
+   * it): STREAMS_DATA_TLS_CA_SECRET, by default streams-data-plane-ca.
+   */
+  public String getDataTlsCaSecret() {
+    return getNonEmptyEnv(DATA_TLS_CA_SECRET_ENV).orElse("streams-data-plane-ca");
+  }
+
+  public static final String DATA_TLS_CA_SECRET_ENV = "STREAMS_DATA_TLS_CA_SECRET";
+
+  /*
+   * How long a job's data-plane certificate is valid (STREAMS_DATA_TLS_CERT_DURATION, 720h), and
+   * how long before it expires it is issued again (STREAMS_DATA_TLS_RENEW_BEFORE, 240h); how long
+   * the CA is valid (STREAMS_DATA_TLS_CA_DURATION, 87600h), and how long the previous CA stays
+   * trusted after a new one is made, beyond the switch delay (STREAMS_DATA_TLS_CA_OVERLAP, 24h; 0s
+   * for an emergency rotation). Durations as 720h, 90m, 3600s, or ISO-8601 (PT720H).
+   */
+  public java.time.Duration getDataTlsCertDuration() {
+    return duration("STREAMS_DATA_TLS_CERT_DURATION", java.time.Duration.ofHours(720));
+  }
+
+  public java.time.Duration getDataTlsRenewBefore() {
+    return duration("STREAMS_DATA_TLS_RENEW_BEFORE", java.time.Duration.ofHours(240));
+  }
+
+  public java.time.Duration getDataTlsCaDuration() {
+    return duration("STREAMS_DATA_TLS_CA_DURATION", java.time.Duration.ofHours(87600));
+  }
+
+  public java.time.Duration getDataTlsCaOverlap() {
+    return duration("STREAMS_DATA_TLS_CA_OVERLAP", java.time.Duration.ofHours(24), true);
+  }
+
+  /*
+   * How long after a new data-plane CA the jobs' certificates are issued by it: the kubelet
+   * updates every PE's ca.crt meanwhile. STREAMS_DATA_TLS_SWITCH_DELAY (the chart's
+   * tls.dataPlane.caSwitchDelaySeconds), or else the REST APIs' (STREAMS_TLS_CA_SWITCH_DELAY),
+   * seconds; 300 s by default.
+   */
+  public java.time.Duration getDataTlsSwitchDelay() {
+    return getNonEmptyEnv(DATA_TLS_SWITCH_DELAY_ENV)
+        .or(this::getTlsCaSwitchDelay)
+        .flatMap(
+            v -> {
+              try {
+                var seconds = Long.parseLong(v.trim());
+                return seconds < 0
+                    ? Optional.<java.time.Duration>empty()
+                    : Optional.of(java.time.Duration.ofSeconds(seconds));
+              } catch (NumberFormatException e) {
+                return Optional.empty();
+              }
+            })
+        .orElse(java.time.Duration.ofSeconds(300));
+  }
+
+  public static final String DATA_TLS_SWITCH_DELAY_ENV = "STREAMS_DATA_TLS_SWITCH_DELAY";
+
+  /* A duration: 720h, 90m, 30s, 2d, or ISO-8601; the default if unset or invalid. */
+  public static java.time.Duration parseDuration(String value) {
+    var v = value.trim();
+    var m = java.util.regex.Pattern.compile("([0-9]+)([dhms])").matcher(v);
+    if (m.matches()) {
+      var n = Long.parseLong(m.group(1));
+      switch (m.group(2)) {
+        case "d":
+          return java.time.Duration.ofDays(n);
+        case "h":
+          return java.time.Duration.ofHours(n);
+        case "m":
+          return java.time.Duration.ofMinutes(n);
+        default:
+          return java.time.Duration.ofSeconds(n);
+      }
+    }
+    return java.time.Duration.parse(v);
+  }
+
+  private static java.time.Duration duration(String name, java.time.Duration defaultValue) {
+    return duration(name, defaultValue, false);
+  }
+
+  private static java.time.Duration duration(
+      String name, java.time.Duration defaultValue, boolean zero) {
+    return getNonEmptyEnv(name)
+        .flatMap(
+            v -> {
+              try {
+                var d = parseDuration(v);
+                return d.isNegative() || (d.isZero() && !zero) ? Optional.empty() : Optional.of(d);
+              } catch (RuntimeException e) {
+                return Optional.empty();
+              }
+            })
+        .orElse(defaultValue);
+  }
+
+  /*
    * The service account of the consistent region operators (STREAMS_OPERATOR_SERVICE_ACCOUNT):
    * the chart's has only what they use (no secrets). Without it, the controller's, as before.
    */
@@ -178,8 +285,8 @@ public abstract class CommonEnvironment {
   /*
    * The secrets of the installation, which no job may name (its PEs would mount them, or the
    * controller would send them to the job's URL): the repository's password, the API's token,
-   * the TLS secrets, and STREAMS_PROTECTED_SECRETS (comma-separated: the CA's secret, those of
-   * cert-manager). The secrets of the jobs' tokens are refused by their type and label
+   * the TLS secrets, the data-plane CA's, and STREAMS_PROTECTED_SECRETS (comma-separated: the CA's
+   * secret, those of cert-manager). The secrets of the jobs' tokens are refused by their type and label
    * (ProtectedSecrets).
    */
   public java.util.Set<String> getProtectedSecrets() {
@@ -188,6 +295,7 @@ public abstract class CommonEnvironment {
     getApiSecret().ifPresent(names::add);
     getTlsSecret().ifPresent(names::add);
     getTlsOperatorSecret().ifPresent(names::add);
+    names.add(getDataTlsCaSecret());
     getNonEmptyEnv(PROTECTED_SECRETS_ENV)
         .ifPresent(
             v -> {

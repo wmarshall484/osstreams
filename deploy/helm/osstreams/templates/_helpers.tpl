@@ -132,6 +132,42 @@ the controller's (shared).
 {{- end -}}
 
 {{/*
+The data-plane CA's Secret: the controller makes it (no pod mounts it).
+*/}}
+{{- define "osstreams.dataPlaneCASecretName" -}}
+{{- printf "%s-data-plane-ca" (include "osstreams.fullname" .) -}}
+{{- end -}}
+
+{{/*
+A duration of the chart's values (a number and h, m or s), in seconds.
+*/}}
+{{- define "osstreams.seconds" -}}
+{{- $v := toString . -}}
+{{- $n := trimSuffix "s" (trimSuffix "m" (trimSuffix "h" $v)) | int64 -}}
+{{- if hasSuffix "h" $v -}}{{ mul $n 3600 }}{{- else if hasSuffix "m" $v -}}{{ mul $n 60 }}{{- else -}}{{ $n }}{{- end -}}
+{{- end -}}
+
+{{/*
+The data plane's durations that would not work: a certificate due for
+renewal as soon as it is issued; a CA valid less than twice a certificate's
+validity, its renewal and the switch delay (the controller would make new CAs
+too often; it uses twice that sum then).
+*/}}
+{{- define "osstreams.checkDataPlane" -}}
+{{- $dp := .Values.tls.dataPlane -}}
+{{- $cert := include "osstreams.seconds" $dp.certDuration | int64 -}}
+{{- $before := include "osstreams.seconds" $dp.renewBefore | int64 -}}
+{{- $ca := include "osstreams.seconds" $dp.caDuration | int64 -}}
+{{- $switch := int64 $dp.caSwitchDelaySeconds -}}
+{{- if ge $before $cert -}}
+{{- fail "tls.dataPlane.renewBefore must be less than tls.dataPlane.certDuration" -}}
+{{- end -}}
+{{- if lt $ca (mul 2 (add $cert $before $switch)) -}}
+{{- fail "tls.dataPlane.caDuration must be at least twice certDuration + renewBefore + caSwitchDelaySeconds: the CA must outlive the certificates it issues" -}}
+{{- end -}}
+{{- end -}}
+
+{{/*
 The DNS names of the controller's certificate (the chart's or
 cert-manager's), one per line: what the PEs and the controller dial
 (streams-api.<namespace>), and the other names of the service.

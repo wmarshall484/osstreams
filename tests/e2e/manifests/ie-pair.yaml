@@ -1,0 +1,15 @@
+# SPDX-License-Identifier: Apache-2.0
+#
+# A Streams job of the import/export end-to-end test
+# (tests/e2e/importexport.sh): e2e.importexport::Pair in two processing
+# elements, a source and a sink that imports nothing. With data-plane TLS,
+# the sink's data port refuses the PE of another job.
+apiVersion: streams.ibm.com/v1
+kind: Job
+metadata:
+  name: ie-pair
+spec:
+  bundle:
+    name: e2e.importexport.Pair.sab
+  fusion:
+    manual: 2

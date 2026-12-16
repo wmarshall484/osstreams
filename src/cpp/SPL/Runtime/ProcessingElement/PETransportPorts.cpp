@@ -352,6 +352,12 @@ void PETransportIPortCollection::open()
         if (isShutdown_) {
             return;
         }
+        // The TCP instance's identity, as for the output ports: with TLS, the PE takes only a
+        // certificate of its own job, also when it has no output port
+        if (transport_ == PETransportType::TCP) {
+            TCPInstance::instance()->setId(
+              TCPInstance::makeId(pe_->getJobId(), pe_->getPEId(), pe_->getRelaunchCount()));
+        }
         uint64_t i = 0;
         augmentedPEInputPortsType::inputPort_const_iterator ip;
         for (ip = ipdc.inputPort().begin(); ip != ipdc.inputPort().end(); ++ip) {
@@ -372,6 +378,10 @@ void PETransportIPortCollection::open()
             pd.ns_label = StrDup(endpoint.c_str());
             pd.operator_ns_label = StrDup(operator_endpoint.c_str());
             pd.callback = pe_;
+            /*
+             * With TLS, PEs of other jobs may connect to the ports that import streams only.
+             */
+            pd.otherJobs = pe_->isImportedPort(static_cast<uint32_t>(i));
             pd.user_data.u64 = i++;
             /*
              * Prepare the recipient list.

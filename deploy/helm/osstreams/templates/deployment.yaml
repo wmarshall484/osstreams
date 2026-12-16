@@ -129,6 +129,26 @@ spec:
             - name: STREAMS_TLS_CA_SWITCH_DELAY
               value: {{ .Values.tls.caSwitchDelaySeconds | quote }}
             {{- end }}
+            # The data plane: whether the connections between PEs use TLS,
+            # the Secret of its CA (the controller makes it), and the
+            # validity and renewal of the certificates.
+            - name: STREAMS_DATA_TLS
+              value: {{ .Values.tls.dataPlane.enabled | quote }}
+            - name: STREAMS_DATA_TLS_CA_SECRET
+              value: {{ include "osstreams.dataPlaneCASecretName" . | quote }}
+            {{- if .Values.tls.dataPlane.enabled }}
+            {{- include "osstreams.checkDataPlane" . }}
+            - name: STREAMS_DATA_TLS_CERT_DURATION
+              value: {{ .Values.tls.dataPlane.certDuration | quote }}
+            - name: STREAMS_DATA_TLS_RENEW_BEFORE
+              value: {{ .Values.tls.dataPlane.renewBefore | quote }}
+            - name: STREAMS_DATA_TLS_CA_DURATION
+              value: {{ .Values.tls.dataPlane.caDuration | quote }}
+            - name: STREAMS_DATA_TLS_CA_OVERLAP
+              value: {{ .Values.tls.dataPlane.caOverlap | quote }}
+            - name: STREAMS_DATA_TLS_SWITCH_DELAY
+              value: {{ .Values.tls.dataPlane.caSwitchDelaySeconds | quote }}
+            {{- end }}
             # The consistent region operators' service account, and the
             # secrets that no job may name (its PEs would mount them, or the
             # controller would send them to the job's URL), besides those

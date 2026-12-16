@@ -223,8 +223,8 @@ class datasender : public DistilleryApplication
         DataSender* data_sender = NULL;
 
         if (remainings_args.size() == 2 && _entries.size() == 0) {
-            TCPInstance::instance()->setSecureMethod(_secure ? "TLSv1.2" : "none");
             TCPInstance::instance()->setSecurityDirectory("./");
+            TCPInstance::instance()->setSecureMethod(_secure ? "TLSv1.3" : "none");
             data_sender = TCPInstance::instance()->newSender(
               remainings_args[0], atoi(remainings_args[1].c_str()),
               _dynamic ? TCPInstance::Dynamic : TCPInstance::Static);
@@ -234,8 +234,8 @@ class datasender : public DistilleryApplication
                     DataSender::PortDescription pd(
                       _entries[0], std::shared_ptr<DataSender::ConnectionCallback>(
                                      new ConnectionCallback(_entries[0], _callbacks)));
-                    TCPInstance::instance()->setSecureMethod(_secure ? "TLSv1.2" : "none");
                     TCPInstance::instance()->setSecurityDirectory("./");
+                    TCPInstance::instance()->setSecureMethod(_secure ? "TLSv1.3" : "none");
                     data_sender = TCPInstance::instance()->newSender(
                       pd, _dynamic ? TCPInstance::Dynamic : TCPInstance::Static);
                 } else {
@@ -247,8 +247,8 @@ class datasender : public DistilleryApplication
                         pds.push_back(pd);
                     }
 
-                    TCPInstance::instance()->setSecureMethod(_secure ? "TLSv1.2" : "none");
                     TCPInstance::instance()->setSecurityDirectory("./");
+                    TCPInstance::instance()->setSecureMethod(_secure ? "TLSv1.3" : "none");
                     data_sender = TCPInstance::instance()->newSender(
                       pds, _dynamic ? TCPInstance::Dynamic : TCPInstance::Static);
                 }

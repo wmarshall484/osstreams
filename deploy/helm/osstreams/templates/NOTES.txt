@@ -64,5 +64,15 @@ the previous one stays trusted for {{ .Values.tls.generated.caOverlapDays }} day
 TLS is off (tls.enabled=false): the token, the repository's password and the
 bundles cross the pod network in clear.
 {{- end }}
+{{- if .Values.tls.dataPlane.enabled }}
+The connections between PEs use mutual TLS 1.3 (tls.dataPlane.enabled): each
+job's certificate is in a secret of its own, mounted by its PEs only, of the
+data-plane CA that the controller keeps in {{ include "osstreams.dataPlaneCASecretName" . }} (no pod mounts it).
+The controller renews them in place. Deleting that secret rotates the CA.
+{{- else }}
+The connections between PEs carry the tuples in clear (tls.dataPlane.enabled
+is false): whoever reaches the pod network can read them, and send tuples to
+a PE's data ports.
+{{- end }}
 
 See docs/modernization/KUBERNETES.md in the OSStreams sources.

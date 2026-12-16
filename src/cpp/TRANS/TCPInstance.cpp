@@ -22,10 +22,8 @@
 #include <TRC/RuntimeTrcAspects.h>
 #include <UTILS/DistilleryException.h>
 #include <UTILS/RuntimeMessages.h>
-
-#include <openssl/engine.h>
-#include <openssl/err.h>
-#include <openssl/ssl.h>
+#include <UTILS/SupportFunctions.h>
+#include <UTILS/TlsContext.h>
 
 using namespace Distillery;
 using namespace Distillery::debug;
@@ -69,24 +67,36 @@ TCPInstance::TCPInstance()
 
 void TCPInstance::init()
 {
-    SSL_library_init();
-    SSL_load_error_strings();
-    OpenSSL_add_ssl_algorithms();
-    ENGINE_load_builtin_engines();
-    ENGINE_register_all_complete();
-
+    // OpenSSL 1.1 and later initialize themselves.
     SPCDBG(L_INFO, "Successfully initialized", CORE_TRANS_TCP);
 }
 
 TCPInstance::~TCPInstance()
 {
-    // FIPS mode is never turned on, so there is nothing to turn off
-    // (FIPS_mode_set() is gone from OpenSSL 3).
-    ENGINE_cleanup();
-    EVP_cleanup();
-    CRYPTO_cleanup_all_ex_data();
-    ERR_free_strings();
     SPCDBG(L_INFO, "TCPInstance destroyed", CORE_TRANS_TCP);
+}
+
+void TCPInstance::setSecureMethod(const std::string& method)
+{
+    Security::Type type = Security::parseType(method);
+    if (type == Security::TLS) {
+        std::string dir = securityDirectorySet_ ? securityDirectory_
+                                                : TransportUtils::getTransportSecurityDirectory();
+        /* In a PE (its ID is set), the certificate must be of its job. */
+        if (id_.peId != std::numeric_limits<uint64_t>::max()) {
+            TlsContext::configure(dir, Distillery::getInstanceId(), id_.jobId);
+        } else {
+            TlsContext::configure(dir, Distillery::getInstanceId());
+        }
+        if (!secure_) {
+            SPCDBG(L_INFO,
+                   "The connections between PEs use TLS 1.3 (" << method << "), with the files of "
+                                                               << dir,
+                   CORE_TRANS_TCP);
+        }
+    }
+    securityType_ = type;
+    secure_ = type != Security::None;
 }
 
 void TCPInstance::start()
@@ -160,15 +170,13 @@ DataSender* TCPInstance::newSender(const std::string& address, uint16_t port, co
 
 InetSocket* TCPInstance::newSocket(const bool server)
 {
-    if (secure_) {
-        if (server) {
-            return new SecureInetSocket(securityType_,
-                                        TransportUtils::getTransportCertificatePath(),
-                                        TransportUtils::getTransportKeyPath());
-        } else {
-            return new SecureInetSocket(securityType_,
-                                        TransportUtils::getTransportCertificatePath());
-        }
+    return newSocket(server, secure_);
+}
+
+InetSocket* TCPInstance::newSocket(const bool server, const bool secure)
+{
+    if (secure) {
+        return new SecureInetSocket(server);
     }
     return new InetSocket;
 }

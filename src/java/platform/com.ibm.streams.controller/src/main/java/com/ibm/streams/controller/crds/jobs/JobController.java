@@ -27,6 +27,7 @@ import com.ibm.streams.controller.instance.jobs.JobLauncher;
 import com.ibm.streams.controller.instance.jobs.JobRecovery;
 import com.ibm.streams.controller.instance.jobs.JobTokens;
 import com.ibm.streams.controller.k8s.utils.EventUtils;
+import com.ibm.streams.controller.tls.DataPlaneTls;
 import com.ibm.streams.controller.utils.CommonEnvironment;
 import io.fabric8.kubernetes.client.KubernetesClient;
 import java.io.IOException;
@@ -51,6 +52,7 @@ public class JobController extends GenericEventQueueConsumer<Job> {
   private final CheckpointCleanup checkpointCleanup;
   private final JobIds jobIds;
   private final JobTokens jobTokens;
+  private final DataPlaneTls dataPlaneTls;
   private final ParallelRegionReconciler prReconciler;
   private final String ns;
   private final CommonEnvironment env;
@@ -68,6 +70,7 @@ public class JobController extends GenericEventQueueConsumer<Job> {
       CheckpointCleanup checkpointCleanup,
       JobIds jobIds,
       JobTokens jobTokens,
+      DataPlaneTls dataPlaneTls,
       ParallelRegionReconciler prReconciler,
       String ns,
       CommonEnvironment env) {
@@ -86,6 +89,7 @@ public class JobController extends GenericEventQueueConsumer<Job> {
     this.checkpointCleanup = checkpointCleanup;
     this.jobIds = jobIds;
     this.jobTokens = jobTokens;
+    this.dataPlaneTls = dataPlaneTls;
     this.prReconciler = prReconciler;
     this.ns = ns;
     this.env = env;
@@ -203,6 +207,7 @@ public class JobController extends GenericEventQueueConsumer<Job> {
      * Its token goes with it (its secret is owned by the job): the REST API refuses it from now on.
      */
     jobTokens.forget(job);
+    dataPlaneTls.forget(job);
   }
 
   public void start() throws IOException {
