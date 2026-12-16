@@ -209,7 +209,10 @@ public final class KubernetesApiTelemetry {
       }
     }
 
-    /* The request to send: with the span's trace context, if it has a span. */
+    /*
+     * The request to send: with the span's trace context, if it has a span. Its trace context
+     * alone: no baggage reaches the API server, whatever the current context holds.
+     */
     HttpRequest request(HttpRequest request) {
       if (span == null) {
         return request;
@@ -217,7 +220,7 @@ public final class KubernetesApiTelemetry {
       var builder = HttpRequest.newBuilder(request, (n, v) -> true);
       telemetry
           .propagator()
-          .inject(Context.current().with(span), builder, (b, k, v) -> b.setHeader(k, v));
+          .inject(Context.root().with(span), builder, (b, k, v) -> b.setHeader(k, v));
       return builder.build();
     }
 

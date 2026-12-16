@@ -57,7 +57,22 @@ public class StreamsResourceConfig extends ResourceConfig {
 
   /* The spans and the durations of the requests, when telemetry is on: who called, not the token. */
   public static RestApiTelemetry restApiTelemetry() {
-    return new RestApiTelemetry(
-        ApiPrincipal.PROPERTY, p -> ((ApiPrincipal) p).isAdmin() ? "instance" : "job");
+    return new RestApiTelemetry(ApiPrincipal.PROPERTY, StreamsResourceConfig::caller);
+  }
+
+  /*
+   * The same, for an API that gives the requests of its TracedOnlyWithContext methods a parent of
+   * its own (a consistent region operator: the region's checkpoint or reset under way).
+   */
+  public static RestApiTelemetry restApiTelemetry(
+      java.util.function.Function<
+              javax.ws.rs.core.MultivaluedMap<String, String>,
+              java.util.Optional<io.opentelemetry.context.Context>>
+          parents) {
+    return new RestApiTelemetry(ApiPrincipal.PROPERTY, StreamsResourceConfig::caller, parents);
+  }
+
+  private static String caller(Object principal) {
+    return ((ApiPrincipal) principal).isAdmin() ? "instance" : "job";
   }
 }

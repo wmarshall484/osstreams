@@ -26,6 +26,7 @@ import com.ibm.streams.controller.instance.rest.ApiTokenFilter;
 import com.ibm.streams.controller.instance.rest.JobScopeFilter;
 import com.ibm.streams.controller.instance.rest.NotFoundExceptionProvider;
 import com.ibm.streams.controller.instance.rest.StreamsResourceConfig;
+import com.ibm.streams.controller.telemetry.Telemetry;
 import java.util.Optional;
 import org.glassfish.jersey.jackson.JacksonFeature;
 import org.glassfish.jersey.server.ResourceConfig;
@@ -67,6 +68,22 @@ public class ConsistentRegionResourceConfig extends ResourceConfig {
         new ConsistentRegionBinder(
             crController, crNotificationBoard, jobName, crStore, numRegions));
     register(NotFoundExceptionProvider.class);
-    register(StreamsResourceConfig.restApiTelemetry());
+    /*
+     * The PEs' checkpoint and reset completions, which they send without a trace context, are
+     * children of their region's checkpoint or reset under way (none: no span).
+     */
+    register(
+        StreamsResourceConfig.restApiTelemetry(
+            params -> {
+              var region = params.getFirst("regionId");
+              if (region == null) {
+                return java.util.Optional.empty();
+              }
+              try {
+                return Telemetry.get().regions().context(jobName, Long.parseLong(region));
+              } catch (NumberFormatException e) {
+                return java.util.Optional.empty();
+              }
+            }));
   }
 }

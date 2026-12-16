@@ -24,6 +24,8 @@ import io.opentelemetry.context.Scope;
 import io.opentelemetry.context.propagation.TextMapGetter;
 import java.util.ArrayList;
 import java.util.Collections;
+import java.util.Optional;
+import java.util.Set;
 import java.util.concurrent.TimeUnit;
 import java.util.function.Function;
 import javax.ws.rs.core.MultivaluedMap;
@@ -36,17 +38,31 @@ import org.glassfish.jersey.server.monitoring.RequestEventListener;
 
 /*
  * The requests to a REST API (the controller's, a consistent region operator's): a SERVER span
- * "<method> <route>" per request, the child of the trace context the request carries (a PE's
- * launch), current while the resource method runs (what it does, the Kubernetes API calls, are
- * its children), and its duration (http.server.request.duration, by method, route and status).
+ * "<method> <route>" per authenticated request, the child of the trace context the request carries
+ * (a PE's launch), current while the resource method runs (what it does, the Kubernetes API calls,
+ * are its children), and the duration of every request (http.server.request.duration, by method,
+ * route and status).
  *
- * Recorded: the method, the route (its template, /api/state/job/{jobName}/pe/{peId}/connectivity),
- * the path, the job, PE and region of the path, the status, and who called (the instance's token
- * or a job's: never the token). Never a header, a query or a body. Requests refused before they
- * are matched (401) have no route. The polls of the PEs (@Polled) get a span only when they carry
- * a trace context.
+ * Recorded: the method (one of HTTP's, else _OTHER, whose span is "HTTP <route>"), the route (its
+ * template, /api/state/job/{jobName}/pe/{peId}/connectivity), the path of a matched request and the
+ * job, PE and region of the path (at most 256 characters each), the status, and who called (the
+ * instance's token or a job's: never the token). Never a header, a query or a body.
+ *
+ * A request without a valid token (refused before it is matched, 401) gets no span, and its trace
+ * context is ignored: whoever reaches the API could otherwise make traces, or join others', at
+ * will. Its duration is measured (status 401, no route), as the controller logs the refusals.
+ * Methods of TracedOnlyWithContext get a span only with a trace context: the request's, or the one
+ * that the API gives them (parents: a consistent region's checkpoint or reset under way). The
+ * baggage of a request is dropped: it reaches neither the spans nor the Kubernetes API calls.
  */
 public final class RestApiTelemetry implements ApplicationEventListener {
+
+  /* The longest path, and path parameter, recorded. */
+  static final int MAX_LENGTH = 256;
+
+  /* The methods recorded as they are (the conventions' known methods); any other is _OTHER. */
+  static final Set<String> METHODS =
+      Set.of("CONNECT", "DELETE", "GET", "HEAD", "OPTIONS", "PATCH", "POST", "PUT", "TRACE");
 
   private static final TextMapGetter<ContainerRequest> HEADERS =
       new TextMapGetter<>() {
@@ -65,19 +81,35 @@ public final class RestApiTelemetry implements ApplicationEventListener {
   private final String principalProperty;
   /* What the caller is, from that property: "instance" or "job". */
   private final Function<Object, String> caller;
+  /* The context the API gives a request of a TracedOnlyWithContext method, from its path. */
+  private final Function<MultivaluedMap<String, String>, Optional<Context>> parents;
 
   /**
-   * @param principalProperty the request property of the caller's principal
+   * @param principalProperty the request property of the caller's principal, set once the request's
+   *     token is accepted
    * @param caller what to record of the principal: never a token
    */
   public RestApiTelemetry(String principalProperty, Function<Object, String> caller) {
+    this(principalProperty, caller, params -> Optional.empty());
+  }
+
+  /**
+   * @param parents the parent of a request of a TracedOnlyWithContext method that carries no trace
+   *     context, from its path parameters, if it has one
+   */
+  public RestApiTelemetry(
+      String principalProperty,
+      Function<Object, String> caller,
+      Function<MultivaluedMap<String, String>, Optional<Context>> parents) {
     this.principalProperty = principalProperty;
     this.caller = caller;
+    this.parents = parents;
   }
 
   @Override
   public void onEvent(ApplicationEvent event) {}
 
+  /* Off: no listener, nothing per request. */
   @Override
   public RequestEventListener onRequest(RequestEvent event) {
     var telemetry = Telemetry.get();
@@ -85,6 +117,30 @@ public final class RestApiTelemetry implements ApplicationEventListener {
       return null;
     }
     return new Listener(telemetry, event.getContainerRequest());
+  }
+
+  /* The method as recorded: one of HTTP's, or _OTHER. */
+  static String method(String method) {
+    return method != null && METHODS.contains(method) ? method : "_OTHER";
+  }
+
+  /* "<method> <route>"; HTTP for _OTHER, and without a route the method alone. */
+  static String spanName(String method, String route) {
+    var name = "_OTHER".equals(method) ? "HTTP" : method;
+    return route == null ? name : name + " " + route;
+  }
+
+  static String capped(String s) {
+    return s == null || s.length() <= MAX_LENGTH ? s : s.substring(0, MAX_LENGTH);
+  }
+
+  /*
+   * The parent that a request's headers give: their span context alone, without their baggage.
+   * Root if they give none.
+   */
+  static Context parentOf(Context extracted) {
+    var span = Span.fromContext(extracted);
+    return span.getSpanContext().isValid() ? Context.root().with(span) : Context.root();
   }
 
   /* The route of a matched request: the templates of its resource and method. */
@@ -116,79 +172,93 @@ public final class RestApiTelemetry implements ApplicationEventListener {
   private final class Listener implements RequestEventListener {
     private final Telemetry telemetry;
     private final ContainerRequest request;
-    private final Context parent;
+    private final String method;
     private final long startNanos;
     private final long startEpochNanos;
     private Span span;
     private Scope scope;
     private String route;
-    private boolean skipSpan;
+    private MultivaluedMap<String, String> params;
+    private boolean contextOnly;
     private Throwable failure;
 
     Listener(Telemetry telemetry, ContainerRequest request) {
       this.telemetry = telemetry;
       this.request = request;
+      this.method = method(request.getMethod());
       this.startNanos = System.nanoTime();
       this.startEpochNanos = TimeUnit.MILLISECONDS.toNanos(System.currentTimeMillis());
-      this.parent = telemetry.propagator().extract(Context.root(), request, HEADERS);
     }
 
-    private boolean hasParent() {
-      return Span.fromContext(parent).getSpanContext().isValid();
+    private boolean authenticated() {
+      return request.getProperty(principalProperty) != null;
     }
 
+    /*
+     * The span of an authenticated request: the child of its trace context, or of the one the API
+     * gives it; none for a request of a TracedOnlyWithContext method that has neither.
+     */
     private void startSpan() {
-      if (span != null || skipSpan) {
+      if (span != null || !authenticated()) {
         return;
       }
-      var method = request.getMethod();
-      span =
+      var parent = parentOf(telemetry.propagator().extract(Context.root(), request, HEADERS));
+      if (contextOnly && !Span.fromContext(parent).getSpanContext().isValid()) {
+        var given = params == null ? Optional.<Context>empty() : parents.apply(params);
+        if (given.isEmpty()) {
+          return;
+        }
+        parent = given.get();
+      }
+      var builder =
           telemetry
               .tracer()
-              .spanBuilder(route == null ? method : method + " " + route)
+              .spanBuilder(spanName(method, route))
               .setSpanKind(SpanKind.SERVER)
               .setParent(parent)
               .setStartTimestamp(startEpochNanos, TimeUnit.NANOSECONDS)
               .setAttribute(HTTP_REQUEST_METHOD, method)
-              .setAttribute(URL_SCHEME, request.getRequestUri().getScheme())
-              .setAttribute(URL_PATH, request.getRequestUri().getRawPath())
-              .startSpan();
+              .setAttribute(URL_SCHEME, request.getRequestUri().getScheme());
       if (route != null) {
-        span.setAttribute(HTTP_ROUTE, route);
+        builder
+            .setAttribute(HTTP_ROUTE, route)
+            .setAttribute(URL_PATH, capped(request.getRequestUri().getRawPath()));
       }
+      if (params != null) {
+        var job = params.getFirst("jobName");
+        if (job != null) {
+          builder.setAttribute(JOB_NAME, capped(job));
+        }
+        var pe = params.getFirst("peId");
+        if (pe != null) {
+          builder.setAttribute(PE_ID, capped(pe));
+        }
+        var region = params.getFirst("regionId");
+        if (region != null) {
+          try {
+            builder.setAttribute(REGION_INDEX, Long.parseLong(region));
+          } catch (NumberFormatException ignored) {
+            /* Not a region: the resource refuses it. */
+          }
+        }
+      }
+      span = builder.startSpan();
     }
 
     private void matched(RequestEvent event) {
       var info = event.getUriInfo();
       route = route(info);
-      var method = info.getMatchedResourceMethod();
-      var polled =
-          method != null
-              && method.getInvocable() != null
-              && method.getInvocable().getHandlingMethod() != null
-              && method.getInvocable().getHandlingMethod().isAnnotationPresent(Polled.class);
-      skipSpan = polled && !hasParent();
+      params = info.getPathParameters();
+      var resourceMethod = info.getMatchedResourceMethod();
+      contextOnly =
+          resourceMethod != null
+              && resourceMethod.getInvocable() != null
+              && resourceMethod.getInvocable().getHandlingMethod() != null
+              && resourceMethod
+                  .getInvocable()
+                  .getHandlingMethod()
+                  .isAnnotationPresent(TracedOnlyWithContext.class);
       startSpan();
-      if (span == null) {
-        return;
-      }
-      MultivaluedMap<String, String> params = info.getPathParameters();
-      var job = params.getFirst("jobName");
-      if (job != null) {
-        span.setAttribute(JOB_NAME, job);
-      }
-      var pe = params.getFirst("peId");
-      if (pe != null) {
-        span.setAttribute(PE_ID, pe);
-      }
-      var region = params.getFirst("regionId");
-      if (region != null) {
-        try {
-          span.setAttribute(REGION_INDEX, Long.parseLong(region));
-        } catch (NumberFormatException ignored) {
-          /* Not a region: the resource refuses it. */
-        }
-      }
     }
 
     @Override
@@ -223,6 +293,7 @@ public final class RestApiTelemetry implements ApplicationEventListener {
       }
     }
 
+    /* The span ends first, then the duration is recorded: once it is, the request is done. */
     private void finished(RequestEvent event) {
       closeScope();
       var response = event.getContainerResponse();
@@ -234,9 +305,22 @@ public final class RestApiTelemetry implements ApplicationEventListener {
                 ? failure.getClass().getName()
                 : Integer.toString(status);
       }
+      startSpan();
+      if (span != null) {
+        span.setAttribute(HTTP_RESPONSE_STATUS_CODE, (long) status);
+        var principal = request.getProperty(principalProperty);
+        if (principal != null) {
+          span.setAttribute(API_CALLER, caller.apply(principal));
+        }
+        if (errorType != null) {
+          span.setAttribute(ERROR_TYPE, errorType);
+          span.setStatus(StatusCode.ERROR);
+        }
+        span.end();
+      }
       var metric =
           Attributes.builder()
-              .put(HTTP_REQUEST_METHOD, request.getMethod())
+              .put(HTTP_REQUEST_METHOD, method)
               .put(URL_SCHEME, request.getRequestUri().getScheme())
               .put(HTTP_RESPONSE_STATUS_CODE, (long) status);
       if (route != null) {
@@ -246,20 +330,6 @@ public final class RestApiTelemetry implements ApplicationEventListener {
         metric.put(ERROR_TYPE, errorType);
       }
       telemetry.serverDuration.record((System.nanoTime() - startNanos) / 1e9, metric.build());
-      startSpan();
-      if (span == null) {
-        return;
-      }
-      span.setAttribute(HTTP_RESPONSE_STATUS_CODE, (long) status);
-      var principal = event.getContainerRequest().getProperty(principalProperty);
-      if (principal != null) {
-        span.setAttribute(API_CALLER, caller.apply(principal));
-      }
-      if (errorType != null) {
-        span.setAttribute(ERROR_TYPE, errorType);
-        span.setStatus(StatusCode.ERROR);
-      }
-      span.end();
     }
   }
 }
