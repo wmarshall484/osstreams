@@ -248,7 +248,7 @@
           "type": "object",
           "additionalProperties": false,
           "properties": {
-            "endpoint": { "type": "string", "pattern": "^(|https?://[^\\s,@?#/]+(/[^\\s,@?#]*)?)$" },
+            "endpoint": { "type": "string", "pattern": "^(|https?://[^\\s,@?#/$]+(/[^\\s,@?#$]*)?)$" },
             "protocol": { "type": "string", "enum": ["http/protobuf"] },
             "headers": {
               "type": "object",
@@ -293,7 +293,7 @@
                 "parentbased_traceidratio"
               ]
             },
-            "samplerArg": { "type": "string" },
+            "samplerArg": { "type": "string", "pattern": "^[^$]*$" },
             "kubernetesApiSpans": { "type": "string", "enum": ["parented", "all", "none"] }
           }
         },
