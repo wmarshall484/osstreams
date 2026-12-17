@@ -52,7 +52,7 @@ you, so files in `build/` stay owned by your user.
 | `platform` | Builds the Java modules with Maven (`mvn package`). |
 | `runtime` | Configures CMake/ninja in `build/objects`, builds the C++ compiler and runtime, installs into `build/install/Streams/<version>`, indexes the SPL standard toolkit (`spl-make-toolkit`) and generates its SPLDOC (`spl-make-doc`). Needs `platform` first. |
 | `platform-test` | Runs the Maven unit tests. Tests use the install tree, so build the runtime first. |
-| `runtime-test` | Runs the C++ tests (`ninja test`, i.e. CTest) in `build/objects`. |
+| `runtime-test` | Runs the C++ tests (`ninja test`, i.e. CTest) in `build/objects`. A test that sets no `TIMEOUT` of its own gets 300 s (the CMake cache variable `TEST_TIMEOUT`); ctest has no default. |
 | `runtime-doc` | Generates the SPL and C++ API documentation. |
 | `python-toolkit` | Builds the Python application toolkit (`contrib/streamsx.topology`) into the install tree, `toolkits/com.ibm.streamsx.topology`; needs `runtime` first. See [PYTHON.md](PYTHON.md). |
 | `python-test` | Compiles the sample Python application into a bundle and runs it standalone, checking its output; needs `python-toolkit`. |
@@ -82,6 +82,7 @@ environment.
 | `DOCKER_TTY` | `-it` if stdin is a terminal, else empty | Terminal flags for `docker run`. |
 | `AS_UID`, `AS_GID` | your uid and gid | Identity the build runs as in the container. With uid 0 the build runs directly as root. |
 | `M2_DIR` | `~/.m2` | Host Maven directory mounted into the container (repository cache and `settings.xml`). |
+| `CCACHE_DIR` | empty | Host directory of a ccache cache: it is mounted into the container at the same path, and the runtime's C and C++ compilations go through ccache (the builder image has it). CI sets it. |
 | `CMD` | empty | Command line for `make shell`. It reaches the container shell unchanged, so `$VAR` refers to the container's environment. |
 | `HARDENING` | `ON` | Hardening level of the runtime and of the applications `sc` compiles: `ON` (fortify, PIE, full RELRO), `FULL` (also stack protector, stack clash protection, CET) or `OFF` (as Streams 6). See [HARDENING.md](HARDENING.md). |
 | `CMAKE_ARGS` | empty | Extra CMake arguments for the runtime, e.g. `CMAKE_ARGS=-DHARDENING_GLIBCXX_ASSERTIONS=ON`, or the [build options for speed](#build-options-for-speed) (`-DLTO=ON`, `-DTLS_MODEL=...`, ...). |
@@ -309,14 +310,75 @@ image is `make -C docker runtime`.
 
 ## Continuous integration
 
-`.github/workflows/build.yml` runs on every push and pull request (except
-documentation-only changes). It builds the builder image from
-`docker/images/builder-modern` with the GitHub Actions cache as layer cache
-(an unchanged image is all cache hits), then builds the platform and a Release
-runtime and runs both test suites in it through the targets above. It caches
-`~/.m2/repository` and uploads the logs and test reports as the
-`build-reports` artifact. On a fork, enable GitHub Actions in the repository's
-Actions tab first.
+Three workflows run on a push (`.github/workflows`); a round is the time from
+the push to the last workflow's result.
+
+| Workflow | Runs on | Jobs (side by side unless marked) |
+|---|---|---|
+| `build` | every push and pull request, except documentation-only changes | `Platform tests`: platform build and `make platform-test`. `Build and test`: platform and Release runtime build, the formatting check (C++ and Java), `make runtime-test` (ctest), hardening, build options, the hello sample, message sets, threading models, tuple types, Java operators, Python. |
+| `sanitizers` | pushes to `modernization` and `mod/**`, weekly, on demand | The runtime built with ASan+UBSan and with TSan, and ctest under each (see [SANITIZERS.md](SANITIZERS.md)). |
+| `e2e-kind` | pushes to `modernization` and `mod/k8s`, on demand (`gh workflow run e2e-kind.yml --ref <branch>`) | `chart` (Helm lint, schema validation, the sink and pipefail checks); `build`, then the scenario shards (after `build`), then `summary` (after the shards). |
+
+`e2e-kind`'s `build` job builds the platform, the Release runtime, the Python
+toolkit and the runtime image once, and hands the install tree (with
+`build/pkgconfig`) and the runtime image to the shards as the artifact
+`e2e-build` (zstd tar files, about 80 and 230 MB, kept 3 days). Each shard
+runs its scenarios one after the other on kind clusters of their own; a
+scenario that fails fails its shard, and the shard's other scenarios still
+run. The shards are balanced by the scenarios' measured times; the mapping
+is the `scenarios` job's matrix:
+
+| Shard | Scenarios |
+|---|---|
+| 1 | `tls` |
+| 2 | `oldest`, `autoscale`, `restart`, `consistent` |
+| 3 | `current`, `python`, `oci`, `parallel`, `oci-pin`, `placement`, `importexport`, `otel` |
+
+Each scenario step runs in the shard whose `scenarios` name it, and is
+skipped in the others; a scenario whose bundle another one compiled
+(`SAB`, `CR_SAB`) compiles it itself when that one ran in another shard.
+Each shard uploads `e2e-kind-<shard>` (`build/ci-logs`, `build/e2e`: logs,
+diagnostics, summaries) and `e2e-results-<shard>` (the outcome of every
+scenario step). `summary` fails unless every scenario ran in exactly one
+shard and passed, and lists them in the job summary. To move a scenario,
+change its shard's `scenarios`.
+
+### Caches
+
+Everything is in the GitHub Actions cache (no image registry). A branch
+reads its own entries and those of the default branch (`main`, which has
+none), so the first run on a new branch fills them; pull requests read
+their own and the base branch's.
+
+| Cache | Key | What is in it | Written |
+|---|---|---|---|
+| Builder image | `builder-modern-v<N>-<hash>`: N is `KEY_VERSION` in `.github/actions/builder-image/action.yml`, the hash is of `docker/images/builder-modern/Dockerfile`, its `scripts/`, `docker/images/builder/doas` and `docker/packages/decnumber/` | The image's `docker save` tar (about 2.2 GB, 0.7 GB in the cache) | By a job that missed it, after building the image with buildx; jobs that miss it at once all build it, the first to finish saves it |
+| Builder layers | buildx's `type=gha,scope=builder-modern` | The image's layers, every stage's (`mode=max`) | Only when the builder image is built |
+| ccache | `ccache-<kind>-<builder key>-<commit>`, kind `release` (`build` and `e2e-kind`), `asan`, `tsan`; restored from the newest entry of its kind and builder key | The objects of one runtime build (about 0.1 GB) | After a runtime build that succeeded, unless its entry came from this commit; first the entries this build did not use are dropped |
+| Maven | `m2-Linux-<hash of the pom.xml files>` | `~/.m2/repository` | By `actions/cache` at the end of a job that missed it |
+
+ccache decides itself what is a hit, with no sloppiness: the compiler (its
+size and time, within one builder image: the builder's key is part of the
+cache's), every option, and the preprocessed source with every header it
+reads. A hit gives the object the compiler would give: one commit built
+without ccache, through an empty cache and through the cache that filled
+gave byte-identical objects and ELF files, for the three kinds of build.
+The `build` jobs report the hit rate in their summary (`ccache (release):
+... hits`). `make` uses ccache when `CCACHE_DIR` names a cache directory on
+the host (see Variables), as CI does.
+
+A cancelled or failed job saves nothing: the saves come after the build
+step succeeded, and an interrupted upload is never committed.
+
+To clear a cache: delete its entries in the repository's Actions tab
+(Caches; filter by the key's prefix) or with `gh cache delete <key>` (`gh
+cache list` shows them), or change its key: `KEY_VERSION` for the builder
+image (and with it every ccache), a `pom.xml` for Maven. A new builder key
+starts with an empty ccache.
+
+### Times
+
+TIMES_PLACEHOLDER
 
 To reproduce a CI run locally:
 
