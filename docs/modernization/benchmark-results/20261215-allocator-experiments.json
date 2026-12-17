@@ -1,0 +1,2002 @@
+{
+ "description": "mod/deepbind-mimalloc experiments, install 8599e36 (no RTLD_DEEPBIND), dm-exp image (builder image of 2026-12-12 plus libmimalloc2.0, libjemalloc2, libtcmalloc-minimal4t64, redis-server), pinned to CPUs 1-3, idle machine, bench lock held. Allocators preloaded with LD_PRELOAD; pad64* are glibc's malloc through a shim that aligns blocks to 64 bytes and rounds them up to 64 (small: blocks of at most 64 bytes only; large: larger blocks only).",
+ "threaded_dynamic_allocators": {
+  "date": "2026-12-15 01:08 UTC (boot of 00:06, 2.10 GHz)",
+  "runs": [
+   {
+    "variant": "glibc",
+    "rep": 1,
+    "result": {
+     "bench": "threaded_dynamic",
+     "kind": "throughput",
+     "tuples": 9000000,
+     "elapsed_ns": 3530257631,
+     "tuples_per_sec": 2549389,
+     "sink_tuples": 8574219,
+     "cpu_ns": 9046271075
+    }
+   },
+   {
+    "variant": "mimalloc",
+    "rep": 1,
+    "result": {
+     "bench": "threaded_dynamic",
+     "kind": "throughput",
+     "tuples": 9000000,
+     "elapsed_ns": 3603261528,
+     "tuples_per_sec": 2497737,
+     "sink_tuples": 8574219,
+     "cpu_ns": 9103444970
+    }
+   },
+   {
+    "variant": "pad64",
+    "rep": 1,
+    "result": {
+     "bench": "threaded_dynamic",
+     "kind": "throughput",
+     "tuples": 9000000,
+     "elapsed_ns": 3529689143,
+     "tuples_per_sec": 2549799,
+     "sink_tuples": 8574219,
+     "cpu_ns": 9073816307
+    }
+   },
+   {
+    "variant": "jemalloc",
+    "rep": 1,
+    "result": {
+     "bench": "threaded_dynamic",
+     "kind": "throughput",
+     "tuples": 9000000,
+     "elapsed_ns": 3449702546,
+     "tuples_per_sec": 2608920,
+     "sink_tuples": 8574219,
+     "cpu_ns": 8749108499
+    }
+   },
+   {
+    "variant": "tcmalloc",
+    "rep": 1,
+    "result": {
+     "bench": "threaded_dynamic",
+     "kind": "throughput",
+     "tuples": 9000000,
+     "elapsed_ns": 3832986085,
+     "tuples_per_sec": 2348038,
+     "sink_tuples": 8574219,
+     "cpu_ns": 9829954645
+    }
+   },
+   {
+    "variant": "glibc",
+    "rep": 2,
+    "result": {
+     "bench": "threaded_dynamic",
+     "kind": "throughput",
+     "tuples": 9000000,
+     "elapsed_ns": 4357927788,
+     "tuples_per_sec": 2065201,
+     "sink_tuples": 8574219,
+     "cpu_ns": 11581123442
+    }
+   },
+   {
+    "variant": "mimalloc",
+    "rep": 2,
+    "result": {
+     "bench": "threaded_dynamic",
+     "kind": "throughput",
+     "tuples": 9000000,
+     "elapsed_ns": 3968914826,
+     "tuples_per_sec": 2267622,
+     "sink_tuples": 8574219,
+     "cpu_ns": 10056440417
+    }
+   },
+   {
+    "variant": "pad64",
+    "rep": 2,
+    "result": {
+     "bench": "threaded_dynamic",
+     "kind": "throughput",
+     "tuples": 9000000,
+     "elapsed_ns": 4032353634,
+     "tuples_per_sec": 2231947,
+     "sink_tuples": 8574219,
+     "cpu_ns": 10178770097
+    }
+   },
+   {
+    "variant": "jemalloc",
+    "rep": 2,
+    "result": {
+     "bench": "threaded_dynamic",
+     "kind": "throughput",
+     "tuples": 9000000,
+     "elapsed_ns": 3591834984,
+     "tuples_per_sec": 2505683,
+     "sink_tuples": 8574219,
+     "cpu_ns": 9161516643
+    }
+   },
+   {
+    "variant": "tcmalloc",
+    "rep": 2,
+    "result": {
+     "bench": "threaded_dynamic",
+     "kind": "throughput",
+     "tuples": 9000000,
+     "elapsed_ns": 3377046988,
+     "tuples_per_sec": 2665050,
+     "sink_tuples": 8574219,
+     "cpu_ns": 8756851297
+    }
+   },
+   {
+    "variant": "glibc",
+    "rep": 3,
+    "result": {
+     "bench": "threaded_dynamic",
+     "kind": "throughput",
+     "tuples": 9000000,
+     "elapsed_ns": 4661187098,
+     "tuples_per_sec": 1930838,
+     "sink_tuples": 8574219,
+     "cpu_ns": 12579105846
+    }
+   },
+   {
+    "variant": "mimalloc",
+    "rep": 3,
+    "result": {
+     "bench": "threaded_dynamic",
+     "kind": "throughput",
+     "tuples": 9000000,
+     "elapsed_ns": 3787124775,
+     "tuples_per_sec": 2376473,
+     "sink_tuples": 8574219,
+     "cpu_ns": 9594437312
+    }
+   },
+   {
+    "variant": "pad64",
+    "rep": 3,
+    "result": {
+     "bench": "threaded_dynamic",
+     "kind": "throughput",
+     "tuples": 9000000,
+     "elapsed_ns": 3815719998,
+     "tuples_per_sec": 2358663,
+     "sink_tuples": 8574219,
+     "cpu_ns": 9864312302
+    }
+   },
+   {
+    "variant": "jemalloc",
+    "rep": 3,
+    "result": {
+     "bench": "threaded_dynamic",
+     "kind": "throughput",
+     "tuples": 9000000,
+     "elapsed_ns": 3587390054,
+     "tuples_per_sec": 2508787,
+     "sink_tuples": 8574219,
+     "cpu_ns": 9230503029
+    }
+   },
+   {
+    "variant": "tcmalloc",
+    "rep": 3,
+    "result": {
+     "bench": "threaded_dynamic",
+     "kind": "throughput",
+     "tuples": 9000000,
+     "elapsed_ns": 3703259019,
+     "tuples_per_sec": 2430291,
+     "sink_tuples": 8574219,
+     "cpu_ns": 9494247290
+    }
+   },
+   {
+    "variant": "glibc",
+    "rep": 4,
+    "result": {
+     "bench": "threaded_dynamic",
+     "kind": "throughput",
+     "tuples": 9000000,
+     "elapsed_ns": 4647163276,
+     "tuples_per_sec": 1936665,
+     "sink_tuples": 8574219,
+     "cpu_ns": 12504323657
+    }
+   },
+   {
+    "variant": "mimalloc",
+    "rep": 4,
+    "result": {
+     "bench": "threaded_dynamic",
+     "kind": "throughput",
+     "tuples": 9000000,
+     "elapsed_ns": 3607355797,
+     "tuples_per_sec": 2494902,
+     "sink_tuples": 8574219,
+     "cpu_ns": 9230349459
+    }
+   },
+   {
+    "variant": "pad64",
+    "rep": 4,
+    "result": {
+     "bench": "threaded_dynamic",
+     "kind": "throughput",
+     "tuples": 9000000,
+     "elapsed_ns": 3602627728,
+     "tuples_per_sec": 2498176,
+     "sink_tuples": 8574219,
+     "cpu_ns": 9237644308
+    }
+   },
+   {
+    "variant": "jemalloc",
+    "rep": 4,
+    "result": {
+     "bench": "threaded_dynamic",
+     "kind": "throughput",
+     "tuples": 9000000,
+     "elapsed_ns": 4059560929,
+     "tuples_per_sec": 2216988,
+     "sink_tuples": 8574219,
+     "cpu_ns": 10257419829
+    }
+   },
+   {
+    "variant": "tcmalloc",
+    "rep": 4,
+    "result": {
+     "bench": "threaded_dynamic",
+     "kind": "throughput",
+     "tuples": 9000000,
+     "elapsed_ns": 3453945675,
+     "tuples_per_sec": 2605715,
+     "sink_tuples": 8574219,
+     "cpu_ns": 8776060193
+    }
+   },
+   {
+    "variant": "glibc",
+    "rep": 5,
+    "result": {
+     "bench": "threaded_dynamic",
+     "kind": "throughput",
+     "tuples": 9000000,
+     "elapsed_ns": 4239134966,
+     "tuples_per_sec": 2123074,
+     "sink_tuples": 8574219,
+     "cpu_ns": 11408496924
+    }
+   },
+   {
+    "variant": "mimalloc",
+    "rep": 5,
+    "result": {
+     "bench": "threaded_dynamic",
+     "kind": "throughput",
+     "tuples": 9000000,
+     "elapsed_ns": 3701353609,
+     "tuples_per_sec": 2431542,
+     "sink_tuples": 8574219,
+     "cpu_ns": 9528327380
+    }
+   },
+   {
+    "variant": "pad64",
+    "rep": 5,
+    "result": {
+     "bench": "threaded_dynamic",
+     "kind": "throughput",
+     "tuples": 9000000,
+     "elapsed_ns": 3500926086,
+     "tuples_per_sec": 2570748,
+     "sink_tuples": 8574219,
+     "cpu_ns": 8988678545
+    }
+   },
+   {
+    "variant": "jemalloc",
+    "rep": 5,
+    "result": {
+     "bench": "threaded_dynamic",
+     "kind": "throughput",
+     "tuples": 9000000,
+     "elapsed_ns": 3781072094,
+     "tuples_per_sec": 2380277,
+     "sink_tuples": 8574219,
+     "cpu_ns": 9669205471
+    }
+   },
+   {
+    "variant": "tcmalloc",
+    "rep": 5,
+    "result": {
+     "bench": "threaded_dynamic",
+     "kind": "throughput",
+     "tuples": 9000000,
+     "elapsed_ns": 3657556067,
+     "tuples_per_sec": 2460659,
+     "sink_tuples": 8574219,
+     "cpu_ns": 9278021094
+    }
+   },
+   {
+    "variant": "glibc",
+    "rep": 6,
+    "result": {
+     "bench": "threaded_dynamic",
+     "kind": "throughput",
+     "tuples": 9000000,
+     "elapsed_ns": 4321243437,
+     "tuples_per_sec": 2082733,
+     "sink_tuples": 8574219,
+     "cpu_ns": 11462551218
+    }
+   },
+   {
+    "variant": "mimalloc",
+    "rep": 6,
+    "result": {
+     "bench": "threaded_dynamic",
+     "kind": "throughput",
+     "tuples": 9000000,
+     "elapsed_ns": 3859354943,
+     "tuples_per_sec": 2331995,
+     "sink_tuples": 8574219,
+     "cpu_ns": 9826150259
+    }
+   },
+   {
+    "variant": "pad64",
+    "rep": 6,
+    "result": {
+     "bench": "threaded_dynamic",
+     "kind": "throughput",
+     "tuples": 9000000,
+     "elapsed_ns": 3842968399,
+     "tuples_per_sec": 2341939,
+     "sink_tuples": 8574219,
+     "cpu_ns": 9953344798
+    }
+   },
+   {
+    "variant": "jemalloc",
+    "rep": 6,
+    "result": {
+     "bench": "threaded_dynamic",
+     "kind": "throughput",
+     "tuples": 9000000,
+     "elapsed_ns": 3542961716,
+     "tuples_per_sec": 2540247,
+     "sink_tuples": 8574219,
+     "cpu_ns": 9110416568
+    }
+   },
+   {
+    "variant": "tcmalloc",
+    "rep": 6,
+    "result": {
+     "bench": "threaded_dynamic",
+     "kind": "throughput",
+     "tuples": 9000000,
+     "elapsed_ns": 3431260205,
+     "tuples_per_sec": 2622943,
+     "sink_tuples": 8574219,
+     "cpu_ns": 8831530489
+    }
+   },
+   {
+    "variant": "glibc",
+    "rep": 7,
+    "result": {
+     "bench": "threaded_dynamic",
+     "kind": "throughput",
+     "tuples": 9000000,
+     "elapsed_ns": 4953002881,
+     "tuples_per_sec": 1817079,
+     "sink_tuples": 8574219,
+     "cpu_ns": 13169108083
+    }
+   },
+   {
+    "variant": "mimalloc",
+    "rep": 7,
+    "result": {
+     "bench": "threaded_dynamic",
+     "kind": "throughput",
+     "tuples": 9000000,
+     "elapsed_ns": 4052599236,
+     "tuples_per_sec": 2220796,
+     "sink_tuples": 8574219,
+     "cpu_ns": 10224332761
+    }
+   },
+   {
+    "variant": "pad64",
+    "rep": 7,
+    "result": {
+     "bench": "threaded_dynamic",
+     "kind": "throughput",
+     "tuples": 9000000,
+     "elapsed_ns": 3576023944,
+     "tuples_per_sec": 2516761,
+     "sink_tuples": 8574219,
+     "cpu_ns": 9218472965
+    }
+   },
+   {
+    "variant": "jemalloc",
+    "rep": 7,
+    "result": {
+     "bench": "threaded_dynamic",
+     "kind": "throughput",
+     "tuples": 9000000,
+     "elapsed_ns": 3732180272,
+     "tuples_per_sec": 2411459,
+     "sink_tuples": 8574219,
+     "cpu_ns": 9681187044
+    }
+   },
+   {
+    "variant": "tcmalloc",
+    "rep": 7,
+    "result": {
+     "bench": "threaded_dynamic",
+     "kind": "throughput",
+     "tuples": 9000000,
+     "elapsed_ns": 3714222574,
+     "tuples_per_sec": 2423118,
+     "sink_tuples": 8574219,
+     "cpu_ns": 9422444503
+    }
+   },
+   {
+    "variant": "glibc",
+    "rep": 8,
+    "result": {
+     "bench": "threaded_dynamic",
+     "kind": "throughput",
+     "tuples": 9000000,
+     "elapsed_ns": 4250271934,
+     "tuples_per_sec": 2117511,
+     "sink_tuples": 8574219,
+     "cpu_ns": 11266605191
+    }
+   },
+   {
+    "variant": "mimalloc",
+    "rep": 8,
+    "result": {
+     "bench": "threaded_dynamic",
+     "kind": "throughput",
+     "tuples": 9000000,
+     "elapsed_ns": 3501324202,
+     "tuples_per_sec": 2570456,
+     "sink_tuples": 8574219,
+     "cpu_ns": 8838542309
+    }
+   },
+   {
+    "variant": "pad64",
+    "rep": 8,
+    "result": {
+     "bench": "threaded_dynamic",
+     "kind": "throughput",
+     "tuples": 9000000,
+     "elapsed_ns": 3939774517,
+     "tuples_per_sec": 2284394,
+     "sink_tuples": 8574219,
+     "cpu_ns": 9958072350
+    }
+   },
+   {
+    "variant": "jemalloc",
+    "rep": 8,
+    "result": {
+     "bench": "threaded_dynamic",
+     "kind": "throughput",
+     "tuples": 9000000,
+     "elapsed_ns": 4028115754,
+     "tuples_per_sec": 2234295,
+     "sink_tuples": 8574219,
+     "cpu_ns": 10212639681
+    }
+   },
+   {
+    "variant": "tcmalloc",
+    "rep": 8,
+    "result": {
+     "bench": "threaded_dynamic",
+     "kind": "throughput",
+     "tuples": 9000000,
+     "elapsed_ns": 3989463134,
+     "tuples_per_sec": 2255942,
+     "sink_tuples": 8574219,
+     "cpu_ns": 10108309285
+    }
+   },
+   {
+    "variant": "glibc",
+    "rep": 9,
+    "result": {
+     "bench": "threaded_dynamic",
+     "kind": "throughput",
+     "tuples": 9000000,
+     "elapsed_ns": 4280910257,
+     "tuples_per_sec": 2102356,
+     "sink_tuples": 8574219,
+     "cpu_ns": 11639508878
+    }
+   },
+   {
+    "variant": "mimalloc",
+    "rep": 9,
+    "result": {
+     "bench": "threaded_dynamic",
+     "kind": "throughput",
+     "tuples": 9000000,
+     "elapsed_ns": 3441158412,
+     "tuples_per_sec": 2615398,
+     "sink_tuples": 8574219,
+     "cpu_ns": 8986523069
+    }
+   },
+   {
+    "variant": "pad64",
+    "rep": 9,
+    "result": {
+     "bench": "threaded_dynamic",
+     "kind": "throughput",
+     "tuples": 9000000,
+     "elapsed_ns": 4212325778,
+     "tuples_per_sec": 2136586,
+     "sink_tuples": 8574219,
+     "cpu_ns": 10681149077
+    }
+   },
+   {
+    "variant": "jemalloc",
+    "rep": 9,
+    "result": {
+     "bench": "threaded_dynamic",
+     "kind": "throughput",
+     "tuples": 9000000,
+     "elapsed_ns": 3318812508,
+     "tuples_per_sec": 2711813,
+     "sink_tuples": 8574219,
+     "cpu_ns": 8622148720
+    }
+   },
+   {
+    "variant": "tcmalloc",
+    "rep": 9,
+    "result": {
+     "bench": "threaded_dynamic",
+     "kind": "throughput",
+     "tuples": 9000000,
+     "elapsed_ns": 4070929430,
+     "tuples_per_sec": 2210797,
+     "sink_tuples": 8574219,
+     "cpu_ns": 10160763636
+    }
+   },
+   {
+    "variant": "glibc",
+    "rep": 10,
+    "result": {
+     "bench": "threaded_dynamic",
+     "kind": "throughput",
+     "tuples": 9000000,
+     "elapsed_ns": 3780749742,
+     "tuples_per_sec": 2380480,
+     "sink_tuples": 8574219,
+     "cpu_ns": 9714400045
+    }
+   },
+   {
+    "variant": "mimalloc",
+    "rep": 10,
+    "result": {
+     "bench": "threaded_dynamic",
+     "kind": "throughput",
+     "tuples": 9000000,
+     "elapsed_ns": 3641724010,
+     "tuples_per_sec": 2471356,
+     "sink_tuples": 8574219,
+     "cpu_ns": 9271299189
+    }
+   },
+   {
+    "variant": "pad64",
+    "rep": 10,
+    "result": {
+     "bench": "threaded_dynamic",
+     "kind": "throughput",
+     "tuples": 9000000,
+     "elapsed_ns": 3608445514,
+     "tuples_per_sec": 2494148,
+     "sink_tuples": 8574219,
+     "cpu_ns": 9288576681
+    }
+   },
+   {
+    "variant": "jemalloc",
+    "rep": 10,
+    "result": {
+     "bench": "threaded_dynamic",
+     "kind": "throughput",
+     "tuples": 9000000,
+     "elapsed_ns": 3496924185,
+     "tuples_per_sec": 2573690,
+     "sink_tuples": 8574219,
+     "cpu_ns": 9100184482
+    }
+   },
+   {
+    "variant": "tcmalloc",
+    "rep": 10,
+    "result": {
+     "bench": "threaded_dynamic",
+     "kind": "throughput",
+     "tuples": 9000000,
+     "elapsed_ns": 3285107431,
+     "tuples_per_sec": 2739636,
+     "sink_tuples": 8574219,
+     "cpu_ns": 8444032569
+    }
+   }
+  ]
+ },
+ "threaded_dynamic_padding": {
+  "date": "2026-12-15 01:58 UTC (boot of 01:14, 2.10 GHz)",
+  "runs": [
+   {
+    "variant": "glibc",
+    "rep": 1,
+    "result": {
+     "bench": "threaded_dynamic",
+     "kind": "throughput",
+     "tuples": 9000000,
+     "elapsed_ns": 3447340211,
+     "tuples_per_sec": 2610708,
+     "sink_tuples": 8574219,
+     "cpu_ns": 9458928790
+    }
+   },
+   {
+    "variant": "pad64small",
+    "rep": 1,
+    "result": {
+     "bench": "threaded_dynamic",
+     "kind": "throughput",
+     "tuples": 9000000,
+     "elapsed_ns": 2807055833,
+     "tuples_per_sec": 3206206,
+     "sink_tuples": 8574219,
+     "cpu_ns": 7333780293
+    }
+   },
+   {
+    "variant": "pad64large",
+    "rep": 1,
+    "result": {
+     "bench": "threaded_dynamic",
+     "kind": "throughput",
+     "tuples": 9000000,
+     "elapsed_ns": 3029478411,
+     "tuples_per_sec": 2970808,
+     "sink_tuples": 8574219,
+     "cpu_ns": 8011698226
+    }
+   },
+   {
+    "variant": "mimalloc",
+    "rep": 1,
+    "result": {
+     "bench": "threaded_dynamic",
+     "kind": "throughput",
+     "tuples": 9000000,
+     "elapsed_ns": 3053172843,
+     "tuples_per_sec": 2947753,
+     "sink_tuples": 8574219,
+     "cpu_ns": 7910507665
+    }
+   },
+   {
+    "variant": "glibc",
+    "rep": 2,
+    "result": {
+     "bench": "threaded_dynamic",
+     "kind": "throughput",
+     "tuples": 9000000,
+     "elapsed_ns": 3307704438,
+     "tuples_per_sec": 2720920,
+     "sink_tuples": 8574219,
+     "cpu_ns": 8738857045
+    }
+   },
+   {
+    "variant": "pad64small",
+    "rep": 2,
+    "result": {
+     "bench": "threaded_dynamic",
+     "kind": "throughput",
+     "tuples": 9000000,
+     "elapsed_ns": 3022599913,
+     "tuples_per_sec": 2977569,
+     "sink_tuples": 8574219,
+     "cpu_ns": 7810620510
+    }
+   },
+   {
+    "variant": "pad64large",
+    "rep": 2,
+    "result": {
+     "bench": "threaded_dynamic",
+     "kind": "throughput",
+     "tuples": 9000000,
+     "elapsed_ns": 3102038383,
+     "tuples_per_sec": 2901318,
+     "sink_tuples": 8574219,
+     "cpu_ns": 8290033384
+    }
+   },
+   {
+    "variant": "mimalloc",
+    "rep": 2,
+    "result": {
+     "bench": "threaded_dynamic",
+     "kind": "throughput",
+     "tuples": 9000000,
+     "elapsed_ns": 2932392549,
+     "tuples_per_sec": 3069166,
+     "sink_tuples": 8574219,
+     "cpu_ns": 7692392155
+    }
+   },
+   {
+    "variant": "glibc",
+    "rep": 3,
+    "result": {
+     "bench": "threaded_dynamic",
+     "kind": "throughput",
+     "tuples": 9000000,
+     "elapsed_ns": 3444102747,
+     "tuples_per_sec": 2613162,
+     "sink_tuples": 8574219,
+     "cpu_ns": 9399864332
+    }
+   },
+   {
+    "variant": "pad64small",
+    "rep": 3,
+    "result": {
+     "bench": "threaded_dynamic",
+     "kind": "throughput",
+     "tuples": 9000000,
+     "elapsed_ns": 3017215078,
+     "tuples_per_sec": 2982883,
+     "sink_tuples": 8574219,
+     "cpu_ns": 7898136867
+    }
+   },
+   {
+    "variant": "pad64large",
+    "rep": 3,
+    "result": {
+     "bench": "threaded_dynamic",
+     "kind": "throughput",
+     "tuples": 9000000,
+     "elapsed_ns": 3016541913,
+     "tuples_per_sec": 2983548,
+     "sink_tuples": 8574219,
+     "cpu_ns": 7677513212
+    }
+   },
+   {
+    "variant": "mimalloc",
+    "rep": 3,
+    "result": {
+     "bench": "threaded_dynamic",
+     "kind": "throughput",
+     "tuples": 9000000,
+     "elapsed_ns": 2770914881,
+     "tuples_per_sec": 3248024,
+     "sink_tuples": 8574219,
+     "cpu_ns": 7202757341
+    }
+   },
+   {
+    "variant": "glibc",
+    "rep": 4,
+    "result": {
+     "bench": "threaded_dynamic",
+     "kind": "throughput",
+     "tuples": 9000000,
+     "elapsed_ns": 3386884871,
+     "tuples_per_sec": 2657309,
+     "sink_tuples": 8574219,
+     "cpu_ns": 9273297958
+    }
+   },
+   {
+    "variant": "pad64small",
+    "rep": 4,
+    "result": {
+     "bench": "threaded_dynamic",
+     "kind": "throughput",
+     "tuples": 9000000,
+     "elapsed_ns": 2897850028,
+     "tuples_per_sec": 3105750,
+     "sink_tuples": 8574219,
+     "cpu_ns": 7563200494
+    }
+   },
+   {
+    "variant": "pad64large",
+    "rep": 4,
+    "result": {
+     "bench": "threaded_dynamic",
+     "kind": "throughput",
+     "tuples": 9000000,
+     "elapsed_ns": 2899053736,
+     "tuples_per_sec": 3104461,
+     "sink_tuples": 8574219,
+     "cpu_ns": 7600736058
+    }
+   },
+   {
+    "variant": "mimalloc",
+    "rep": 4,
+    "result": {
+     "bench": "threaded_dynamic",
+     "kind": "throughput",
+     "tuples": 9000000,
+     "elapsed_ns": 3017494252,
+     "tuples_per_sec": 2982607,
+     "sink_tuples": 8574219,
+     "cpu_ns": 7881830370
+    }
+   },
+   {
+    "variant": "glibc",
+    "rep": 5,
+    "result": {
+     "bench": "threaded_dynamic",
+     "kind": "throughput",
+     "tuples": 9000000,
+     "elapsed_ns": 3468844904,
+     "tuples_per_sec": 2594523,
+     "sink_tuples": 8574219,
+     "cpu_ns": 9540484731
+    }
+   },
+   {
+    "variant": "pad64small",
+    "rep": 5,
+    "result": {
+     "bench": "threaded_dynamic",
+     "kind": "throughput",
+     "tuples": 9000000,
+     "elapsed_ns": 2895610249,
+     "tuples_per_sec": 3108153,
+     "sink_tuples": 8574219,
+     "cpu_ns": 7586310208
+    }
+   },
+   {
+    "variant": "pad64large",
+    "rep": 5,
+    "result": {
+     "bench": "threaded_dynamic",
+     "kind": "throughput",
+     "tuples": 9000000,
+     "elapsed_ns": 3011364870,
+     "tuples_per_sec": 2988678,
+     "sink_tuples": 8574219,
+     "cpu_ns": 7808052325
+    }
+   },
+   {
+    "variant": "mimalloc",
+    "rep": 5,
+    "result": {
+     "bench": "threaded_dynamic",
+     "kind": "throughput",
+     "tuples": 9000000,
+     "elapsed_ns": 2947142792,
+     "tuples_per_sec": 3053805,
+     "sink_tuples": 8574219,
+     "cpu_ns": 7630006779
+    }
+   },
+   {
+    "variant": "glibc",
+    "rep": 6,
+    "result": {
+     "bench": "threaded_dynamic",
+     "kind": "throughput",
+     "tuples": 9000000,
+     "elapsed_ns": 3000736980,
+     "tuples_per_sec": 2999263,
+     "sink_tuples": 8574219,
+     "cpu_ns": 7803489931
+    }
+   },
+   {
+    "variant": "pad64small",
+    "rep": 6,
+    "result": {
+     "bench": "threaded_dynamic",
+     "kind": "throughput",
+     "tuples": 9000000,
+     "elapsed_ns": 3074237027,
+     "tuples_per_sec": 2927555,
+     "sink_tuples": 8574219,
+     "cpu_ns": 7993110581
+    }
+   },
+   {
+    "variant": "pad64large",
+    "rep": 6,
+    "result": {
+     "bench": "threaded_dynamic",
+     "kind": "throughput",
+     "tuples": 9000000,
+     "elapsed_ns": 2918736980,
+     "tuples_per_sec": 3083525,
+     "sink_tuples": 8574219,
+     "cpu_ns": 7570020749
+    }
+   },
+   {
+    "variant": "mimalloc",
+    "rep": 6,
+    "result": {
+     "bench": "threaded_dynamic",
+     "kind": "throughput",
+     "tuples": 9000000,
+     "elapsed_ns": 2964611516,
+     "tuples_per_sec": 3035810,
+     "sink_tuples": 8574219,
+     "cpu_ns": 7789505456
+    }
+   },
+   {
+    "variant": "glibc",
+    "rep": 7,
+    "result": {
+     "bench": "threaded_dynamic",
+     "kind": "throughput",
+     "tuples": 9000000,
+     "elapsed_ns": 3526566941,
+     "tuples_per_sec": 2552057,
+     "sink_tuples": 8574219,
+     "cpu_ns": 9640890983
+    }
+   },
+   {
+    "variant": "pad64small",
+    "rep": 7,
+    "result": {
+     "bench": "threaded_dynamic",
+     "kind": "throughput",
+     "tuples": 9000000,
+     "elapsed_ns": 2988753626,
+     "tuples_per_sec": 3011288,
+     "sink_tuples": 8574219,
+     "cpu_ns": 7793630311
+    }
+   },
+   {
+    "variant": "pad64large",
+    "rep": 7,
+    "result": {
+     "bench": "threaded_dynamic",
+     "kind": "throughput",
+     "tuples": 9000000,
+     "elapsed_ns": 3063313627,
+     "tuples_per_sec": 2937994,
+     "sink_tuples": 8574219,
+     "cpu_ns": 8076861152
+    }
+   },
+   {
+    "variant": "mimalloc",
+    "rep": 7,
+    "result": {
+     "bench": "threaded_dynamic",
+     "kind": "throughput",
+     "tuples": 9000000,
+     "elapsed_ns": 3037342539,
+     "tuples_per_sec": 2963116,
+     "sink_tuples": 8574219,
+     "cpu_ns": 7992961893
+    }
+   },
+   {
+    "variant": "glibc",
+    "rep": 8,
+    "result": {
+     "bench": "threaded_dynamic",
+     "kind": "throughput",
+     "tuples": 9000000,
+     "elapsed_ns": 3306009822,
+     "tuples_per_sec": 2722314,
+     "sink_tuples": 8574219,
+     "cpu_ns": 9084525226
+    }
+   },
+   {
+    "variant": "pad64small",
+    "rep": 8,
+    "result": {
+     "bench": "threaded_dynamic",
+     "kind": "throughput",
+     "tuples": 9000000,
+     "elapsed_ns": 2821086035,
+     "tuples_per_sec": 3190260,
+     "sink_tuples": 8574219,
+     "cpu_ns": 7384770228
+    }
+   },
+   {
+    "variant": "pad64large",
+    "rep": 8,
+    "result": {
+     "bench": "threaded_dynamic",
+     "kind": "throughput",
+     "tuples": 9000000,
+     "elapsed_ns": 3000475085,
+     "tuples_per_sec": 2999524,
+     "sink_tuples": 8574219,
+     "cpu_ns": 7952992735
+    }
+   },
+   {
+    "variant": "mimalloc",
+    "rep": 8,
+    "result": {
+     "bench": "threaded_dynamic",
+     "kind": "throughput",
+     "tuples": 9000000,
+     "elapsed_ns": 3100221460,
+     "tuples_per_sec": 2903018,
+     "sink_tuples": 8574219,
+     "cpu_ns": 8099180279
+    }
+   },
+   {
+    "variant": "glibc",
+    "rep": 9,
+    "result": {
+     "bench": "threaded_dynamic",
+     "kind": "throughput",
+     "tuples": 9000000,
+     "elapsed_ns": 3485213110,
+     "tuples_per_sec": 2582338,
+     "sink_tuples": 8574219,
+     "cpu_ns": 9555631215
+    }
+   },
+   {
+    "variant": "pad64small",
+    "rep": 9,
+    "result": {
+     "bench": "threaded_dynamic",
+     "kind": "throughput",
+     "tuples": 9000000,
+     "elapsed_ns": 2900496738,
+     "tuples_per_sec": 3102916,
+     "sink_tuples": 8574219,
+     "cpu_ns": 7683056965
+    }
+   },
+   {
+    "variant": "pad64large",
+    "rep": 9,
+    "result": {
+     "bench": "threaded_dynamic",
+     "kind": "throughput",
+     "tuples": 9000000,
+     "elapsed_ns": 2991582797,
+     "tuples_per_sec": 3008440,
+     "sink_tuples": 8574219,
+     "cpu_ns": 7855093368
+    }
+   },
+   {
+    "variant": "mimalloc",
+    "rep": 9,
+    "result": {
+     "bench": "threaded_dynamic",
+     "kind": "throughput",
+     "tuples": 9000000,
+     "elapsed_ns": 3043991306,
+     "tuples_per_sec": 2956644,
+     "sink_tuples": 8574219,
+     "cpu_ns": 7925653013
+    }
+   },
+   {
+    "variant": "glibc",
+    "rep": 10,
+    "result": {
+     "bench": "threaded_dynamic",
+     "kind": "throughput",
+     "tuples": 9000000,
+     "elapsed_ns": 2895280764,
+     "tuples_per_sec": 3108506,
+     "sink_tuples": 8574219,
+     "cpu_ns": 7552313376
+    }
+   },
+   {
+    "variant": "pad64small",
+    "rep": 10,
+    "result": {
+     "bench": "threaded_dynamic",
+     "kind": "throughput",
+     "tuples": 9000000,
+     "elapsed_ns": 2895146442,
+     "tuples_per_sec": 3108651,
+     "sink_tuples": 8574219,
+     "cpu_ns": 7568518776
+    }
+   },
+   {
+    "variant": "pad64large",
+    "rep": 10,
+    "result": {
+     "bench": "threaded_dynamic",
+     "kind": "throughput",
+     "tuples": 9000000,
+     "elapsed_ns": 3048380983,
+     "tuples_per_sec": 2952386,
+     "sink_tuples": 8574219,
+     "cpu_ns": 8007148734
+    }
+   },
+   {
+    "variant": "mimalloc",
+    "rep": 10,
+    "result": {
+     "bench": "threaded_dynamic",
+     "kind": "throughput",
+     "tuples": 9000000,
+     "elapsed_ns": 2873516103,
+     "tuples_per_sec": 3132051,
+     "sink_tuples": 8574219,
+     "cpu_ns": 7522319151
+    }
+   }
+  ]
+ },
+ "long_runs_rss": {
+  "note": "PE started directly; maxrss_kb from wait4 (its JVM included); rss_samples_kb every 2 s. wa4k in the boot of 00:06, the others in the boot of 01:14.",
+  "runs": {
+   "fps-glibc-1": {
+    "cmd": [
+     "taskset",
+     "-c",
+     "1-3",
+     "/tmp/rss-fps/FusedPipelineStrings/bin/standalone",
+     "-c",
+     "count=60000000",
+     "warmup=0"
+    ],
+    "rc": 0,
+    "maxrss_kb": 183924,
+    "result": {
+     "bench": "fused_pipeline_strings",
+     "kind": "throughput",
+     "tuples": 60000000,
+     "elapsed_ns": 13266336540,
+     "tuples_per_sec": 4522725,
+     "sink_tuples": 51445312,
+     "cpu_ns": 13619057318
+    },
+    "seconds": 16.0,
+    "rss_samples_kb": [
+     [
+      0.0,
+      168
+     ],
+     [
+      2.0,
+      184416
+     ],
+     [
+      4.0,
+      184416
+     ],
+     [
+      6.0,
+      167356
+     ],
+     [
+      8.0,
+      167356
+     ],
+     [
+      10.0,
+      167356
+     ],
+     [
+      12.0,
+      167356
+     ],
+     [
+      14.0,
+      167356
+     ]
+    ]
+   },
+   "fps-glibc-2": {
+    "cmd": [
+     "taskset",
+     "-c",
+     "1-3",
+     "/tmp/rss-fps/FusedPipelineStrings/bin/standalone",
+     "-c",
+     "count=60000000",
+     "warmup=0"
+    ],
+    "rc": 0,
+    "maxrss_kb": 162200,
+    "result": {
+     "bench": "fused_pipeline_strings",
+     "kind": "throughput",
+     "tuples": 60000000,
+     "elapsed_ns": 13541988145,
+     "tuples_per_sec": 4430664,
+     "sink_tuples": 51445312,
+     "cpu_ns": 13552363403
+    },
+    "seconds": 16.0,
+    "rss_samples_kb": [
+     [
+      0.0,
+      204
+     ],
+     [
+      2.0,
+      162676
+     ],
+     [
+      4.0,
+      162676
+     ],
+     [
+      6.0,
+      157900
+     ],
+     [
+      8.0,
+      157900
+     ],
+     [
+      10.0,
+      157900
+     ],
+     [
+      12.0,
+      157900
+     ],
+     [
+      14.0,
+      157900
+     ]
+    ]
+   },
+   "fps-mimalloc-1": {
+    "cmd": [
+     "taskset",
+     "-c",
+     "1-3",
+     "/tmp/rss-fps/FusedPipelineStrings/bin/standalone",
+     "-c",
+     "count=60000000",
+     "warmup=0"
+    ],
+    "rc": 0,
+    "maxrss_kb": 171476,
+    "result": {
+     "bench": "fused_pipeline_strings",
+     "kind": "throughput",
+     "tuples": 60000000,
+     "elapsed_ns": 10653744788,
+     "tuples_per_sec": 5631822,
+     "sink_tuples": 51445312,
+     "cpu_ns": 10633717584
+    },
+    "seconds": 12.0,
+    "rss_samples_kb": [
+     [
+      0.0,
+      196
+     ],
+     [
+      2.0,
+      170036
+     ],
+     [
+      4.0,
+      170036
+     ],
+     [
+      6.0,
+      170036
+     ],
+     [
+      8.0,
+      170036
+     ],
+     [
+      10.0,
+      170036
+     ]
+    ]
+   },
+   "fps-mimalloc-2": {
+    "cmd": [
+     "taskset",
+     "-c",
+     "1-3",
+     "/tmp/rss-fps/FusedPipelineStrings/bin/standalone",
+     "-c",
+     "count=60000000",
+     "warmup=0"
+    ],
+    "rc": 0,
+    "maxrss_kb": 161008,
+    "result": {
+     "bench": "fused_pipeline_strings",
+     "kind": "throughput",
+     "tuples": 60000000,
+     "elapsed_ns": 10726670268,
+     "tuples_per_sec": 5593534,
+     "sink_tuples": 51445312,
+     "cpu_ns": 10728079141
+    },
+    "seconds": 12.0,
+    "rss_samples_kb": [
+     [
+      0.0,
+      196
+     ],
+     [
+      2.0,
+      159352
+     ],
+     [
+      4.0,
+      159352
+     ],
+     [
+      6.0,
+      159352
+     ],
+     [
+      8.0,
+      159352
+     ],
+     [
+      10.0,
+      159352
+     ]
+    ]
+   },
+   "wa256k-glibc-1": {
+    "cmd": [
+     "taskset",
+     "-c",
+     "1-3",
+     "/tmp/rss-wa256k/WindowedAggregate/bin/standalone",
+     "-c",
+     "count=100000000",
+     "warmup=0",
+     "keys=262144"
+    ],
+    "rc": 0,
+    "maxrss_kb": 652828,
+    "result": {
+     "bench": "windowed_aggregate",
+     "kind": "throughput",
+     "tuples": 100000000,
+     "elapsed_ns": 20043059727,
+     "tuples_per_sec": 4989258,
+     "sink_tuples": 100000000,
+     "cpu_ns": 20208049847
+    },
+    "seconds": 22.0,
+    "rss_samples_kb": [
+     [
+      0.0,
+      176
+     ],
+     [
+      2.0,
+      515676
+     ],
+     [
+      4.0,
+      518012
+     ],
+     [
+      6.0,
+      643372
+     ],
+     [
+      8.0,
+      643372
+     ],
+     [
+      10.0,
+      631204
+     ],
+     [
+      12.0,
+      643372
+     ],
+     [
+      14.0,
+      643372
+     ],
+     [
+      16.0,
+      631204
+     ],
+     [
+      18.0,
+      631204
+     ],
+     [
+      20.0,
+      643372
+     ]
+    ]
+   },
+   "wa256k-glibc-2": {
+    "cmd": [
+     "taskset",
+     "-c",
+     "1-3",
+     "/tmp/rss-wa256k/WindowedAggregate/bin/standalone",
+     "-c",
+     "count=100000000",
+     "warmup=0",
+     "keys=262144"
+    ],
+    "rc": 0,
+    "maxrss_kb": 635968,
+    "result": {
+     "bench": "windowed_aggregate",
+     "kind": "throughput",
+     "tuples": 100000000,
+     "elapsed_ns": 20271571517,
+     "tuples_per_sec": 4933016,
+     "sink_tuples": 100000000,
+     "cpu_ns": 20269593550
+    },
+    "seconds": 22.0,
+    "rss_samples_kb": [
+     [
+      0.0,
+      224
+     ],
+     [
+      2.0,
+      475452
+     ],
+     [
+      4.0,
+      501112
+     ],
+     [
+      6.0,
+      636280
+     ],
+     [
+      8.0,
+      636280
+     ],
+     [
+      10.0,
+      624112
+     ],
+     [
+      12.0,
+      636280
+     ],
+     [
+      14.0,
+      636280
+     ],
+     [
+      16.0,
+      624112
+     ],
+     [
+      18.0,
+      624112
+     ],
+     [
+      20.0,
+      636280
+     ]
+    ]
+   },
+   "wa256k-mimalloc-1": {
+    "cmd": [
+     "taskset",
+     "-c",
+     "1-3",
+     "/tmp/rss-wa256k/WindowedAggregate/bin/standalone",
+     "-c",
+     "count=100000000",
+     "warmup=0",
+     "keys=262144"
+    ],
+    "rc": 0,
+    "maxrss_kb": 657492,
+    "result": {
+     "bench": "windowed_aggregate",
+     "kind": "throughput",
+     "tuples": 100000000,
+     "elapsed_ns": 19464182103,
+     "tuples_per_sec": 5137642,
+     "sink_tuples": 100000000,
+     "cpu_ns": 19436527484
+    },
+    "seconds": 22.0,
+    "rss_samples_kb": [
+     [
+      0.0,
+      176
+     ],
+     [
+      2.0,
+      501384
+     ],
+     [
+      4.0,
+      501384
+     ],
+     [
+      6.0,
+      633476
+     ],
+     [
+      8.0,
+      633708
+     ],
+     [
+      10.0,
+      633708
+     ],
+     [
+      12.0,
+      657288
+     ],
+     [
+      14.0,
+      657736
+     ],
+     [
+      16.0,
+      592112
+     ],
+     [
+      18.0,
+      633696
+     ],
+     [
+      20.0,
+      631648
+     ]
+    ]
+   },
+   "wa256k-mimalloc-2": {
+    "cmd": [
+     "taskset",
+     "-c",
+     "1-3",
+     "/tmp/rss-wa256k/WindowedAggregate/bin/standalone",
+     "-c",
+     "count=100000000",
+     "warmup=0",
+     "keys=262144"
+    ],
+    "rc": 0,
+    "maxrss_kb": 659436,
+    "result": {
+     "bench": "windowed_aggregate",
+     "kind": "throughput",
+     "tuples": 100000000,
+     "elapsed_ns": 19546940811,
+     "tuples_per_sec": 5115890,
+     "sink_tuples": 100000000,
+     "cpu_ns": 19538843739
+    },
+    "seconds": 22.0,
+    "rss_samples_kb": [
+     [
+      0.0,
+      168
+     ],
+     [
+      2.0,
+      503376
+     ],
+     [
+      4.0,
+      503376
+     ],
+     [
+      6.0,
+      635468
+     ],
+     [
+      8.0,
+      635700
+     ],
+     [
+      10.0,
+      635700
+     ],
+     [
+      12.0,
+      659280
+     ],
+     [
+      14.0,
+      659280
+     ],
+     [
+      16.0,
+      594104
+     ],
+     [
+      18.0,
+      635688
+     ],
+     [
+      20.0,
+      633640
+     ]
+    ]
+   },
+   "wa4k-glibc-1": {
+    "cmd": [
+     "taskset",
+     "-c",
+     "1-3",
+     "/tmp/rss-wa4k/WindowedAggregate/bin/standalone",
+     "-c",
+     "count=100000000",
+     "warmup=0",
+     "keys=4096"
+    ],
+    "rc": 0,
+    "maxrss_kb": 169184,
+    "result": {
+     "bench": "windowed_aggregate",
+     "kind": "throughput",
+     "tuples": 100000000,
+     "elapsed_ns": 14487933517,
+     "tuples_per_sec": 6902295,
+     "sink_tuples": 100000000,
+     "cpu_ns": 14548739668
+    },
+    "seconds": 16.0,
+    "rss_samples_kb": [
+     [
+      0.0,
+      316
+     ],
+     [
+      2.0,
+      169504
+     ],
+     [
+      4.0,
+      169504
+     ],
+     [
+      6.0,
+      163252
+     ],
+     [
+      8.0,
+      163252
+     ],
+     [
+      10.0,
+      163252
+     ],
+     [
+      12.0,
+      163252
+     ],
+     [
+      14.0,
+      163252
+     ]
+    ]
+   },
+   "wa4k-glibc-2": {
+    "cmd": [
+     "taskset",
+     "-c",
+     "1-3",
+     "/tmp/rss-wa4k/WindowedAggregate/bin/standalone",
+     "-c",
+     "count=100000000",
+     "warmup=0",
+     "keys=4096"
+    ],
+    "rc": 0,
+    "maxrss_kb": 170936,
+    "result": {
+     "bench": "windowed_aggregate",
+     "kind": "throughput",
+     "tuples": 100000000,
+     "elapsed_ns": 14701012943,
+     "tuples_per_sec": 6802252,
+     "sink_tuples": 100000000,
+     "cpu_ns": 14715527276
+    },
+    "seconds": 16.0,
+    "rss_samples_kb": [
+     [
+      0.0,
+      188
+     ],
+     [
+      2.0,
+      169384
+     ],
+     [
+      4.0,
+      169384
+     ],
+     [
+      6.0,
+      169384
+     ],
+     [
+      8.0,
+      169384
+     ],
+     [
+      10.0,
+      169384
+     ],
+     [
+      12.0,
+      169384
+     ],
+     [
+      14.0,
+      169384
+     ]
+    ]
+   },
+   "wa4k-mimalloc-1": {
+    "cmd": [
+     "taskset",
+     "-c",
+     "1-3",
+     "/tmp/rss-wa4k/WindowedAggregate/bin/standalone",
+     "-c",
+     "count=100000000",
+     "warmup=0",
+     "keys=4096"
+    ],
+    "rc": 0,
+    "maxrss_kb": 177180,
+    "result": {
+     "bench": "windowed_aggregate",
+     "kind": "throughput",
+     "tuples": 100000000,
+     "elapsed_ns": 13821507100,
+     "tuples_per_sec": 7235101,
+     "sink_tuples": 100000000,
+     "cpu_ns": 13927635455
+    },
+    "seconds": 16.0,
+    "rss_samples_kb": [
+     [
+      0.0,
+      184
+     ],
+     [
+      2.0,
+      175776
+     ],
+     [
+      4.0,
+      175776
+     ],
+     [
+      6.0,
+      175776
+     ],
+     [
+      8.0,
+      175752
+     ],
+     [
+      10.0,
+      175776
+     ],
+     [
+      12.0,
+      175712
+     ],
+     [
+      14.0,
+      175752
+     ]
+    ]
+   },
+   "wa4k-mimalloc-2": {
+    "cmd": [
+     "taskset",
+     "-c",
+     "1-3",
+     "/tmp/rss-wa4k/WindowedAggregate/bin/standalone",
+     "-c",
+     "count=100000000",
+     "warmup=0",
+     "keys=4096"
+    ],
+    "rc": 0,
+    "maxrss_kb": 179872,
+    "result": {
+     "bench": "windowed_aggregate",
+     "kind": "throughput",
+     "tuples": 100000000,
+     "elapsed_ns": 14326911402,
+     "tuples_per_sec": 6979871,
+     "sink_tuples": 100000000,
+     "cpu_ns": 14435299832
+    },
+    "seconds": 16.0,
+    "rss_samples_kb": [
+     [
+      0.0,
+      176
+     ],
+     [
+      2.0,
+      178040
+     ],
+     [
+      4.0,
+      178104
+     ],
+     [
+      6.0,
+      178040
+     ],
+     [
+      8.0,
+      178104
+     ],
+     [
+      10.0,
+      178040
+     ],
+     [
+      12.0,
+      178040
+     ],
+     [
+      14.0,
+      178104
+     ]
+    ]
+   }
+  }
+ },
+ "sc_compile": {
+  "date": "2026-12-15 02:28 UTC (boot of 01:14)",
+  "note": "sc -a -j 3 pinned to CPUs 1-3, mimalloc preloaded into the whole sc process tree (make, g++)",
+  "runs": [
+   {
+    "variant": "glibc",
+    "rep": 1,
+    "composite": "tuples::Main",
+    "rc": 0,
+    "seconds": 57.94
+   },
+   {
+    "variant": "glibc",
+    "rep": 1,
+    "composite": "bench::FusedPipelineStrings",
+    "rc": 0,
+    "seconds": 7.15
+   },
+   {
+    "variant": "mimalloc",
+    "rep": 1,
+    "composite": "tuples::Main",
+    "rc": 0,
+    "seconds": 55.7
+   },
+   {
+    "variant": "mimalloc",
+    "rep": 1,
+    "composite": "bench::FusedPipelineStrings",
+    "rc": 0,
+    "seconds": 6.66
+   },
+   {
+    "variant": "glibc",
+    "rep": 2,
+    "composite": "tuples::Main",
+    "rc": 0,
+    "seconds": 53.9
+   },
+   {
+    "variant": "glibc",
+    "rep": 2,
+    "composite": "bench::FusedPipelineStrings",
+    "rc": 0,
+    "seconds": 6.81
+   },
+   {
+    "variant": "mimalloc",
+    "rep": 2,
+    "composite": "tuples::Main",
+    "rc": 0,
+    "seconds": 52.7
+   },
+   {
+    "variant": "mimalloc",
+    "rep": 2,
+    "composite": "bench::FusedPipelineStrings",
+    "rc": 0,
+    "seconds": 6.71
+   },
+   {
+    "variant": "glibc",
+    "rep": 3,
+    "composite": "tuples::Main",
+    "rc": 0,
+    "seconds": 54.52
+   },
+   {
+    "variant": "glibc",
+    "rep": 3,
+    "composite": "bench::FusedPipelineStrings",
+    "rc": 0,
+    "seconds": 6.97
+   },
+   {
+    "variant": "mimalloc",
+    "rep": 3,
+    "composite": "tuples::Main",
+    "rc": 0,
+    "seconds": 50.22
+   },
+   {
+    "variant": "mimalloc",
+    "rep": 3,
+    "composite": "bench::FusedPipelineStrings",
+    "rc": 0,
+    "seconds": 5.93
+   }
+  ]
+ }
+}

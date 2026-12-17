@@ -1,0 +1,137 @@
+#
+# Run the libFuzzer targets (docs/modernization/FUZZING.md) for a few minutes
+# each: weekly, and on demand. Not on every push: the corpus replays already
+# run as unit tests in the build and sanitizers workflows.
+#
+# The runtime is built normally (gcc, Release); the fuzz targets are then
+# built with clang in the streams-fuzz image (docker/images/fuzz), which adds
+# clang's libFuzzer runtime to the builder image.
+#
+name: fuzz
+
+on:
+  workflow_dispatch:
+    inputs:
+      fuzz_time:
+        description: Seconds per fuzz target
+        default: "300"
+      fuzz_targets:
+        description: Fuzz targets (space separated; empty for all)
+        default: ""
+  schedule:
+    - cron: "41 5 * * 3"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  fuzz:
+    name: Fuzz (libFuzzer, ASan+UBSan)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 300
+    env:
+      BUILDER_IMAGE: docker.io/openstreams/streams-builder-modern:7.x86_64
+      FUZZ_IMAGE: docker.io/openstreams/streams-fuzz:7.x86_64
+      BUILD_TYPE: Release
+      MIN_FREE_GB: 40
+      LOG_DIR: build/ci-logs
+      FUZZ_TIME: ${{ github.event.inputs.fuzz_time || '300' }}
+      FUZZ_TARGETS: ${{ github.event.inputs.fuzz_targets || '' }}
+    steps:
+      - name: Free disk space
+        run: |
+          df -h /
+          avail_gb=$(df --output=avail -BG / | tail -n 1 | tr -dc '0-9')
+          if [ "$avail_gb" -lt "$MIN_FREE_GB" ]; then
+            echo "Only ${avail_gb} GB free, removing unused preinstalled toolchains"
+            sudo rm -rf \
+              /opt/ghc /usr/local/.ghcup \
+              /opt/hostedtoolcache/CodeQL \
+              /usr/local/lib/android \
+              /usr/local/share/boost \
+              /usr/local/share/chromium \
+              /usr/local/share/powershell \
+              /usr/share/dotnet \
+              /usr/share/swift
+            docker image prune --all --force > /dev/null
+            sudo apt-get clean
+            df -h /
+          fi
+
+      - name: Check out sources
+        uses: actions/checkout@v7
+
+      - name: Cache Maven repository
+        uses: actions/cache@v6
+        with:
+          path: ~/.m2/repository
+          key: m2-${{ runner.os }}-${{ hashFiles('**/pom.xml') }}
+          restore-keys: |
+            m2-${{ runner.os }}-
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@v4
+
+      # All cache hits when docker/images/builder-modern did not change (the
+      # build workflow fills the cache).
+      - name: Build builder image
+        timeout-minutes: 150
+        uses: docker/build-push-action@v7
+        with:
+          context: docker
+          file: docker/images/builder-modern/Dockerfile
+          build-args: |
+            NPROC=4
+          tags: ${{ env.BUILDER_IMAGE }}
+          load: true
+          push: false
+          cache-from: type=gha,scope=builder-modern
+
+      # FROM the builder image just loaded into the Docker daemon, which only
+      # the daemon's own builder ("default") sees.
+      - name: Build fuzz image
+        run: |
+          mkdir -p "$LOG_DIR"
+          docker buildx build --builder default --load \
+            --build-arg BUILDER_IMAGE="$BUILDER_IMAGE" \
+            -f docker/images/fuzz/Dockerfile -t "$FUZZ_IMAGE" docker
+
+      - name: Build platform
+        timeout-minutes: 60
+        run: |
+          mkdir -p ~/.m2
+          cp .github/maven-settings.xml ~/.m2/settings.xml
+          make platform 2>&1 | tee "$LOG_DIR/platform.log"
+
+      # The fuzz targets link against the runtime and compiler libraries of
+      # this build, and read runtime messages from its install tree.
+      - name: Build runtime
+        timeout-minutes: 150
+        run: |
+          make shell CMD="make -C src -f Makefile dstconfig configure all pkgconfig install NPROC=4 BUILD_TYPE=$BUILD_TYPE" \
+            2>&1 | tee "$LOG_DIR/runtime.log"
+
+      - name: Build fuzz targets
+        timeout-minutes: 30
+        run: make fuzz-build 2>&1 | tee "$LOG_DIR/fuzz-build.log"
+
+      - name: Fuzz
+        run: make fuzz-run FUZZ_JOBS=2 2>&1 | tee "$LOG_DIR/fuzz-run.log"
+
+      - name: Upload failing inputs and logs
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: fuzz-results
+          path: |
+            ${{ env.LOG_DIR }}
+            build/fuzz/artifacts
+          if-no-files-found: ignore

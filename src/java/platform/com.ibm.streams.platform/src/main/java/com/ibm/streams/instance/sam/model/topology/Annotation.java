@@ -22,7 +22,6 @@ import com.ibm.streams.platform.services.AnnotationAttributeValueType;
 import com.ibm.streams.platform.services.AnnotationTupleValueType;
 import com.ibm.streams.platform.services.AnnotationType;
 import java.util.List;
-import org.apache.commons.lang.StringEscapeUtils;
 
 public class Annotation implements IXmlSerializer<AnnotationType> {
   private final String tag;
@@ -65,11 +64,7 @@ public class Annotation implements IXmlSerializer<AnnotationType> {
     }
     sb.append("}");
     dumper.line(
-        "<annotation tag=\""
-            + tag
-            + "\" value=\""
-            + StringEscapeUtils.escapeXml(sb.toString())
-            + "\"/>");
+        "<annotation tag=\"" + tag + "\" value=\"" + ModelDumper.escapeXml(sb.toString()) + "\"/>");
     return dumper.toString();
   }
 

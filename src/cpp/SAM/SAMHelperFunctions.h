@@ -485,22 +485,22 @@ void updateADLPaths(ADL::applicationSetType& appset, std::string const& path);
 /// @param optionalValues names and values of the required submission time
 /// values (out argument)
 void findSubmissionTimeValues(const ADL::applicationSetType& adl,
-                              std::tr1::unordered_set<std::string>& requiredValues,
-                              std::tr1::unordered_map<std::string, std::string>& optionalValues);
+                              std::unordered_set<std::string>& requiredValues,
+                              std::unordered_map<std::string, std::string>& optionalValues);
 
 /// Set the submission time value fields in the ADL
 /// @param adl application set
 /// @param namedValues list of name/value pairs. First element in the pair is
 /// the submission time value name and the second one is the actual value
 void setSubmissionTimeValues(ADL::applicationSetType& adl,
-                             const std::vector<std::pair<std::string, std::string> >& namedValues);
+                             const std::vector<std::pair<std::string, std::string>>& namedValues);
 
 /// Set the submission time configs in the ADL
 /// @param adl application set
 /// @param namedValues list of name/value pairs. First element in the pair is
 /// the config name and the second one is the actual value
 void setSubmissionAppConfigs(ADL::applicationSetType& adl,
-                             const std::vector<std::pair<std::string, std::string> >& namedValues);
+                             const std::vector<std::pair<std::string, std::string>>& namedValues);
 
 /// Set the submission time ADL file absolute path
 /// @param adl application set
@@ -573,7 +573,7 @@ class SubmissionTimeErrors
 /// PE runtime constants
 void replaceSubmissionTimeValues(
   ADL::applicationSetType& adl,
-  const std::vector<std::pair<std::string, std::string> >& namedValues,
+  const std::vector<std::pair<std::string, std::string>>& namedValues,
   SubmissionTimeErrors& problems,
   bool updatePeConstants = true);
 
@@ -602,7 +602,7 @@ SAM_NAMESPACE_END
 #endif /* SAMHELPERFUNCTIONS_H */
 
 #define DESER_FROM_BLOB(vartype, varid, buf)                                                       \
-    auto_ptr<vartype##Type> varid;                                                                 \
+    unique_ptr<vartype##Type> varid;                                                               \
     do {                                                                                           \
         uint32_t __iblobsize;                                                                      \
         const char* __blb = reinterpret_cast<const char*>(buf.getBlob(__iblobsize));               \

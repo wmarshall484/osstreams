@@ -59,7 +59,6 @@
 // #define DEFAULT_NS_NAME ""
 
 using namespace std;
-using namespace tr1;
 using namespace SPL;
 
 // Given an ast fragment, which should be an r- or u-string literal, extract the value as a string
@@ -2120,9 +2119,9 @@ void OpInvokeSym::ensureNoDuplicateClauses()
                 } else if (AST::opInvokeLogicOnProcess::is(branchAst)) {
                     os << "onProcess";
                 } else {
-                    os << (AST::opInvokeLogicOnTuple::is(branchAst)
-                             ? "onTuple"
-                             : AST::opInvokeLogicOnPunct::is(branchAst) ? "onPunct" : "onWatermark")
+                    os << (AST::opInvokeLogicOnTuple::is(branchAst)   ? "onTuple"
+                           : AST::opInvokeLogicOnPunct::is(branchAst) ? "onPunct"
+                                                                      : "onWatermark")
                        << " ";
                     printPortLabel(os, _astNode, sourceLocation(), branchAst, true);
                     isOnTupleOrOnPunct = true;
@@ -2234,8 +2233,7 @@ OperatorSym* OpInvokeSym::op() const
 
 ostream& OpInvokeSym::print(ostream& os) const
 {
-    return os << "OpInvokeSym("
-              << "ast=" << _astNode << ", scope=" << heldScope() << ")";
+    return os << "OpInvokeSym(" << "ast=" << _astNode << ", scope=" << heldScope() << ")";
 }
 
 RootTyp const& OpInvokeSym::type() const
@@ -2340,8 +2338,7 @@ OtherScopeHolderSym::OtherScopeHolderSym(SourceLocation const& loc,
 
 ostream& OtherScopeHolderSym::print(ostream& os) const
 {
-    return os << "OtherScopeHolderSym("
-              << "ast=" << _astNode << ", scope=" << heldScope() << ")";
+    return os << "OtherScopeHolderSym(" << "ast=" << _astNode << ", scope=" << heldScope() << ")";
 }
 
 // .................................................................
@@ -2387,8 +2384,7 @@ IsPresentReferenceSym::IsPresentReferenceSym(SourceLocation const& loc,
   , _type(intype)
 {
     SPLDBG(__PRETTY_FUNCTION__, Debug::TraceSymbolCreation);
-    MODEL("IsPresent(" << (void*)this << ", " << (void*)(&lhs) << ", "
-                       << ")\n");
+    MODEL("IsPresent(" << (void*)this << ", " << (void*)(&lhs) << ", " << ")\n");
     // if(NULL != astNode)
     setAstSymbol(AstPool::instance(), astNode, *this);
 }
@@ -2413,8 +2409,7 @@ UnwrapReferenceSym::UnwrapReferenceSym(SourceLocation const& loc,
   , _type(intype)
 {
     SPLDBG(__PRETTY_FUNCTION__, Debug::TraceSymbolCreation);
-    MODEL("UnwrapReference(" << (void*)this << ", " << (void*)(&_lhs) << ", "
-                             << ")\n");
+    MODEL("UnwrapReference(" << (void*)this << ", " << (void*)(&_lhs) << ", " << ")\n");
     // if(NULL != astNode)
     setAstSymbol(AstPool::instance(), astNode, *this);
 }
@@ -2982,8 +2977,7 @@ TupleLiteralSym::TupleLiteralSym(SourceLocation const& loc,
 
 ostream& TupleLiteralSym::print(ostream& os) const
 {
-    return os << "TupleLiteralSym("
-              << "ast=" << _astNode << ", scope=" << heldScope() << ")";
+    return os << "TupleLiteralSym(" << "ast=" << _astNode << ", scope=" << heldScope() << ")";
 }
 
 RootTyp const& TupleLiteralSym::type() const

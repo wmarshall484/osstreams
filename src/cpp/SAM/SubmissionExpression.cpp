@@ -21,7 +21,6 @@
 #define BOOST_SPIRIT_USE_OLD_NAMESPACE
 #define BOOST_SPIRIT_THREADSAFE
 #include <boost/algorithm/string/trim.hpp>
-#include <boost/bind.hpp>
 #include <boost/spirit/include/classic.hpp>
 
 #include <stack>
@@ -1229,11 +1228,11 @@ struct ParserState
     std::stack<MulExpression*> mulExpressions;
     std::stack<CastExpression*> castExpressions;
 
-    std::auto_ptr<AddExpression> modAddExpression;
-    std::auto_ptr<PrimaryExpression> primaryExpression;
-    std::auto_ptr<Symbol> symbol;
-    std::auto_ptr<Value> value;
-    std::auto_ptr<Literal> literal;
+    std::unique_ptr<AddExpression> modAddExpression;
+    std::unique_ptr<PrimaryExpression> primaryExpression;
+    std::unique_ptr<Symbol> symbol;
+    std::unique_ptr<Value> value;
+    std::unique_ptr<Literal> literal;
 
     RelOp relOp;
     AddOp addOp;
@@ -1262,8 +1261,12 @@ struct ParserState
 
 boost::spirit::int_parser<long long> const longlong_p = boost::spirit::int_parser<long long>();
 
-#define BIND1(x) boost::bind(&ParserState::x, &const_cast<OrParser&>(self).state, _1)
-#define BIND2(x) boost::bind(&ParserState::x, &const_cast<OrParser&>(self).state, _1, _2)
+// Semantic actions. Spirit calls an action with the parsed value, or with the
+// first and last iterators of the matched text; the action passes on as many
+// arguments as the member function takes and ignores the rest.
+#define BIND1(x) ([st = &const_cast<OrParser&>(self).state](auto&& a1, auto&&...) { st->x(a1); })
+#define BIND2(x)                                                                                   \
+    ([st = &const_cast<OrParser&>(self).state](auto&& a1, auto&& a2, auto&&...) { st->x(a1, a2); })
 
 struct OrParser : public grammar<OrParser>
 {
@@ -1327,11 +1330,11 @@ struct OrParser : public grammar<OrParser>
     ParserState state;
 };
 
-std::auto_ptr<OrExpression> OrExpression::fromString(const std::string& str)
+std::unique_ptr<OrExpression> OrExpression::fromString(const std::string& str)
 {
     std::string s = boost::trim_copy(str);
     if (s.empty()) {
-        return std::auto_ptr<OrExpression>(new OrExpression());
+        return std::unique_ptr<OrExpression>(new OrExpression());
     }
 
     OrParser parser;
@@ -1346,7 +1349,7 @@ std::auto_ptr<OrExpression> OrExpression::fromString(const std::string& str)
     } else {
         THROW(LogicalToPhysical, "Internal error: OrExpression parse failure");
     }
-    return std::auto_ptr<OrExpression>(result);
+    return std::unique_ptr<OrExpression>(result);
 }
 
 } // namespace SubmissionExpressionEval

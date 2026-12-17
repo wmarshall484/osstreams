@@ -1,0 +1,320 @@
+{
+  "schema": "osstreams-bench/1",
+  "label": "hf-aln2-B",
+  "env": {
+    "streams_install": "/home/user/wt/hfC-fu/build/install/Streams/6.0.0.0",
+    "streams_product": "Version=6.0.0.0 ProductName=Streams Build=20261213082341 Architecture=x86_64 OS=Unsupported OS: deb24 OS.VERSION=Unsupported OS: deb24 OS.PATCH=Unsupported OS: deb24 Edition=Open-source EditionName=Streams Open-source Edition",
+    "streams_version": "",
+    "runtime_lib_sha256": "fc962c1964422b16107bfc2de90923aff4715d9856e2de0e78fcb50512bb2e67",
+    "cxx": "g++ (Ubuntu 13.3.0-6ubuntu2~24.04.1) 13.3.0",
+    "java": "openjdk version \"17.0.21.1\" 2026-11-17",
+    "glibc": "ldd (Ubuntu GLIBC 2.39-0ubuntu8.12) 2.39",
+    "os": "Ubuntu 24.04.5 LTS",
+    "kernel": "6.18.44-fc-v1607",
+    "cpu_model": "Intel(R) Xeon(R) Processor @ 2.30GHz",
+    "nproc": "4",
+    "cpus_allowed": "0-3",
+    "scaling_governor": "",
+    "loadavg_inner_start": "1.50 1.28 1.94",
+    "taskset_cpus": "1-3",
+    "profile": "default",
+    "scale": "1",
+    "reps": "7",
+    "extra_sc_flags": "--cxx-flags=@/home/user/osstreams/benchmarks/results/hf-flags/app-align.rsp",
+    "xsd_shim": "no",
+    "selected_benchmarks": "fused_pipeline,fused_pipeline_nofacade,fused_pipeline_strings,windowed_aggregate,tcp_hop",
+    "generated_cxx_std": "-std=gnu++17",
+    "loadavg_inner_end": "1.52 1.38 1.91",
+    "label": "hf-aln2-B",
+    "date_utc": "2026-12-13T08:49:40Z",
+    "hostname": "vm",
+    "harness_commit": "03f38daa3d1c57bd0ba51f98df0c259af535f941",
+    "harness_branch": "modernization",
+    "harness_dirty": "no",
+    "install_commit": "6fdc41b-FULL-aligned",
+    "image": "openstreams/streams-builder-modern:7.x86_64",
+    "image_id": "sha256:382dc7e2ee122d4de201c7b36648edbff42ad6e40797b0cb36527435fa640459",
+    "image_digest": "openstreams/streams-builder-modern@sha256:382dc7e2ee122d4de201c7b36648edbff42ad6e40797b0cb36527435fa640459",
+    "streams_install_arg": "/home/user/wt/hfC-fu/build/install/Streams/6.0.0.0",
+    "host_cpu_model": "Intel(R) Xeon(R) Processor @ 2.30GHz",
+    "host_nproc": "4",
+    "host_kernel": "6.18.44-fc-v1607",
+    "loadavg_start": "1.50 1.28 1.94",
+    "load_high_at_start": "1",
+    "max_load": "0.5",
+    "command": "benchmarks/run.sh --image openstreams/streams-builder-modern:7.x86_64 --cpus 1-3 --reps 7 --bench fused_pipeline\\,fused_pipeline_nofacade\\,fused_pipeline_strings\\,windowed_aggregate\\,tcp_hop --extra-sc-flags --cxx-flags=@/home/user/osstreams/benchmarks/results/hf-flags/app-align.rsp --streams-install /home/user/wt/hfC-fu/build/install/Streams/6.0.0.0 --install-commit 6fdc41b-FULL-aligned --label hf-aln2-B --out /home/user/osstreams/benchmarks/results/hf-aln2-B --skip-build --compare /home/user/osstreams/benchmarks/results/hf-aln2-A",
+    "loadavg_end": "1.52 1.38 1.91"
+  },
+  "benchmarks": {
+    "fused_pipeline": {
+      "kind": "throughput",
+      "runs": 7,
+      "errors": 0,
+      "error_messages": [],
+      "workload": {
+        "count": 30000000,
+        "warmup": 3000000
+      },
+      "metrics": {
+        "tuples_per_sec": {
+          "n": 7,
+          "values": [
+            17449794.0,
+            17630974.0,
+            17691637.0,
+            17478747.0,
+            17536599.0,
+            17178039.0,
+            17615976.0
+          ],
+          "median": 17536599.0,
+          "min": 17178039.0,
+          "max": 17691637.0,
+          "mean": 17511680.85714286,
+          "stdev": 170462.59062858784,
+          "cv": 0.009734222089769165,
+          "unit": "tuples/s",
+          "better": "higher",
+          "gated": true
+        },
+        "cpu_ns_per_tuple": {
+          "n": 7,
+          "values": [
+            57.41203759259259,
+            56.854142037037036,
+            56.61531822222222,
+            57.36926362962963,
+            57.0945647037037,
+            58.35242781481482,
+            56.33450962962963
+          ],
+          "median": 57.0945647037037,
+          "min": 56.33450962962963,
+          "max": 58.35242781481482,
+          "mean": 57.14746623280423,
+          "stdev": 0.6587920895087035,
+          "cv": 0.01152793173410265,
+          "unit": "ns",
+          "better": "lower",
+          "gated": false
+        }
+      }
+    },
+    "fused_pipeline_nofacade": {
+      "kind": "throughput",
+      "runs": 7,
+      "errors": 0,
+      "error_messages": [],
+      "workload": {
+        "count": 30000000,
+        "warmup": 3000000
+      },
+      "metrics": {
+        "tuples_per_sec": {
+          "n": 7,
+          "values": [
+            25301607.0,
+            24739026.0,
+            24702025.0,
+            23861119.0,
+            24760182.0,
+            24634701.0,
+            25430467.0
+          ],
+          "median": 24739026.0,
+          "min": 23861119.0,
+          "max": 25430467.0,
+          "mean": 24775589.57142857,
+          "stdev": 511313.80308699445,
+          "cv": 0.020637805676142054,
+          "unit": "tuples/s",
+          "better": "higher",
+          "gated": true
+        },
+        "cpu_ns_per_tuple": {
+          "n": 7,
+          "values": [
+            39.60366411111111,
+            40.50733462962963,
+            40.55819914814815,
+            42.02422222222222,
+            40.48640622222222,
+            43.03467944444444,
+            39.42270888888889
+          ],
+          "median": 40.50733462962963,
+          "min": 39.42270888888889,
+          "max": 43.03467944444444,
+          "mean": 40.80531638095238,
+          "stdev": 1.2950499677413168,
+          "cv": 0.031737285300055575,
+          "unit": "ns",
+          "better": "lower",
+          "gated": false
+        }
+      }
+    },
+    "fused_pipeline_strings": {
+      "kind": "throughput",
+      "runs": 7,
+      "errors": 0,
+      "error_messages": [],
+      "workload": {
+        "count": 8000000,
+        "warmup": 800000
+      },
+      "metrics": {
+        "tuples_per_sec": {
+          "n": 7,
+          "values": [
+            5997585.0,
+            6096864.0,
+            5917653.0,
+            5844970.0,
+            5945718.0,
+            5979683.0,
+            5888581.0
+          ],
+          "median": 5945718.0,
+          "min": 5844970.0,
+          "max": 6096864.0,
+          "mean": 5953007.714285715,
+          "stdev": 82178.03963288953,
+          "cv": 0.013804457104210195,
+          "unit": "tuples/s",
+          "better": "higher",
+          "gated": true
+        },
+        "cpu_ns_per_tuple": {
+          "n": 7,
+          "values": [
+            167.08717819444445,
+            175.59294152777778,
+            169.12409527777777,
+            171.30555319444446,
+            168.16691041666667,
+            167.6918902777778,
+            169.9342663888889
+          ],
+          "median": 169.12409527777777,
+          "min": 167.08717819444445,
+          "max": 175.59294152777778,
+          "mean": 169.8432621825397,
+          "stdev": 2.9085261343165008,
+          "cv": 0.017124766075150812,
+          "unit": "ns",
+          "better": "lower",
+          "gated": false
+        }
+      }
+    },
+    "windowed_aggregate": {
+      "kind": "throughput",
+      "runs": 7,
+      "errors": 0,
+      "error_messages": [],
+      "workload": {
+        "count": 10000000,
+        "warmup": 1000000
+      },
+      "metrics": {
+        "tuples_per_sec": {
+          "n": 7,
+          "values": [
+            6374894.0,
+            6436822.0,
+            5650844.0,
+            6188631.0,
+            5836420.0,
+            6271014.0,
+            6133574.0
+          ],
+          "median": 6188631.0,
+          "min": 5650844.0,
+          "max": 6436822.0,
+          "mean": 6127457.0,
+          "stdev": 286700.3509897863,
+          "cv": 0.04678945131557616,
+          "unit": "tuples/s",
+          "better": "higher",
+          "gated": true
+        },
+        "cpu_ns_per_tuple": {
+          "n": 7,
+          "values": [
+            156.74559233333332,
+            155.63798566666668,
+            177.03208022222222,
+            161.92745433333334,
+            171.86778755555557,
+            159.8911618888889,
+            163.1066052222222
+          ],
+          "median": 161.92745433333334,
+          "min": 155.63798566666668,
+          "max": 177.03208022222222,
+          "mean": 163.7440953174603,
+          "stdev": 7.9141713631280135,
+          "cv": 0.0483325603148275,
+          "unit": "ns",
+          "better": "lower",
+          "gated": false
+        }
+      }
+    },
+    "tcp_hop": {
+      "kind": "throughput",
+      "runs": 7,
+      "errors": 0,
+      "error_messages": [],
+      "workload": {
+        "count": 20000000,
+        "warmup": 2000000
+      },
+      "metrics": {
+        "tuples_per_sec": {
+          "n": 7,
+          "values": [
+            9417792.0,
+            9668569.0,
+            9607220.0,
+            9035861.0,
+            9118613.0,
+            9202479.0,
+            10001533.0
+          ],
+          "median": 9417792.0,
+          "min": 9035861.0,
+          "max": 10001533.0,
+          "mean": 9436009.57142857,
+          "stdev": 346155.436522312,
+          "cv": 0.036684515197021525,
+          "unit": "tuples/s",
+          "better": "higher",
+          "gated": true
+        },
+        "cpu_ns_per_tuple": {
+          "n": 7,
+          "values": [
+            73.0933705,
+            75.85627222222222,
+            78.41666044444445,
+            78.13282438888889,
+            76.21564488888889,
+            74.24446661111111,
+            71.94596072222222
+          ],
+          "median": 75.85627222222222,
+          "min": 71.94596072222222,
+          "max": 78.41666044444445,
+          "mean": 75.41502853968254,
+          "stdev": 2.4503956721186833,
+          "cv": 0.03249214008888577,
+          "unit": "ns",
+          "better": "lower",
+          "gated": false
+        }
+      }
+    }
+  }
+}

@@ -38,7 +38,6 @@ using namespace SPL;
 using namespace Distillery;
 using namespace Streams;
 using namespace std;
-using namespace std::tr1;
 
 OperatorMetricsImpl::OperatorMetricsImpl(OperatorContextImpl& opctx, PEImpl& pe)
   : opName_(opctx.getName())
@@ -89,8 +88,8 @@ OperatorMetricsImpl::OperatorMetricsImpl(OperatorContextImpl& opctx, PEImpl& pe)
 OperatorMetricsImpl::~OperatorMetricsImpl(void)
 {
     APPTRC(L_DEBUG,
-           "Deallocating metrics data structure for PE "
-             << "'" << pe_.getPEId() << ", ' operator '" << opName_ << "'",
+           "Deallocating metrics data structure for PE " << "'" << pe_.getPEId() << ", ' operator '"
+                                                         << opName_ << "'",
            SPL_METRIC_DBG);
 
     for (size_t i = 0, iu = systemMetrics_.size(); i < iu; ++i) {
@@ -153,7 +152,7 @@ void OperatorMetricsImpl::createInputPortMetric(uint32_t port,
         inputMetrics_.push_back(vector<SystemMetricImpl*>());
     }
     inputMetrics_[port].push_back(m);
-    inputMetricsRaw_[port][name].store(0, boost::memory_order_relaxed);
+    inputMetricsRaw_[port][name].store(0, std::memory_order_relaxed);
 }
 
 #if 0
@@ -185,7 +184,7 @@ void OperatorMetricsImpl::createOutputPortMetric(uint32_t port,
         outputMetrics_.push_back(vector<SystemMetricImpl*>());
     }
     outputMetrics_[port].push_back(m);
-    outputMetricsRaw_[port][name].store(0, boost::memory_order_relaxed);
+    outputMetricsRaw_[port][name].store(0, std::memory_order_relaxed);
 }
 
 #if 0
@@ -225,7 +224,7 @@ SystemMetricImpl* OperatorMetricsImpl::createPortMetric(uint32_t port,
                                                         string const& shortName,
                                                         string const& longName,
                                                         Metric::Kind kind,
-                                                        boost::atomic<int64_t>* value)
+                                                        std::atomic<int64_t>* value)
 {
     SystemMetricImpl* np =
       new SystemMetricImpl(shortName, makePortMetricDescription(port, longName), kind, value);
@@ -238,7 +237,7 @@ SystemMetricImpl* OperatorMetricsImpl::createItemsQueuedMetric(uint32_t port,
                                                                string const& longName,
                                                                Metric::Kind kind)
 {
-    boost::atomic<int64_t>*enqueuePtr, *dequeuePtr, *maxPtr;
+    std::atomic<int64_t>*enqueuePtr, *dequeuePtr, *maxPtr;
     if (name == nTuplesQueued) {
         enqueuePtr = &inputMetricsRaw_[port].nTuplesEnqueued_;
         dequeuePtr = &inputMetricsRaw_[port].nTuplesDequeued_;
@@ -253,8 +252,8 @@ SystemMetricImpl* OperatorMetricsImpl::createItemsQueuedMetric(uint32_t port,
         enqueuePtr = NULL;
         dequeuePtr = NULL;
     }
-    enqueuePtr->store(0, boost::memory_order_relaxed);
-    dequeuePtr->store(0, boost::memory_order_relaxed);
+    enqueuePtr->store(0, std::memory_order_relaxed);
+    dequeuePtr->store(0, std::memory_order_relaxed);
     maxPtr = &inputMetricsRaw_[port][recentMaxItemsQueued];
     SystemMetricImpl* np = new ItemsQueuedSystemMetricImpl(
       shortName, makePortMetricDescription(port, longName), kind, enqueuePtr, dequeuePtr, maxPtr);
@@ -267,7 +266,7 @@ SystemMetricImpl* OperatorMetricsImpl::createRecentMaxItemsQueuedMetric(uint32_t
                                                                         string const& longName,
                                                                         Metric::Kind kind)
 {
-    boost::atomic<int64_t>* curMaxPtr = &inputMetricsRaw_[port][recentMaxItemsQueued];
+    std::atomic<int64_t>* curMaxPtr = &inputMetricsRaw_[port][recentMaxItemsQueued];
     int64_t* prevMaxPtr = &inputMetricsRaw_[port].prevRecentMaxItemsQueued_;
     *prevMaxPtr = 0;
     SystemMetricImpl* np = new RecentMaxItemsQueuedSystemMetricImpl(
@@ -313,7 +312,7 @@ Metric& OperatorMetricsImpl::createCustomMetric(string const& name,
 Metric& OperatorMetricsImpl::getCustomMetricByName(string const& name)
 {
     Distillery::AutoMutex am(mutex_);
-    std::tr1::unordered_map<std::string, MetricImpl*>::iterator it = customMetrics_.find(name);
+    std::unordered_map<std::string, MetricImpl*>::iterator it = customMetrics_.find(name);
     if (it != customMetrics_.end()) {
         return *it->second;
     }
@@ -331,7 +330,7 @@ vector<string> OperatorMetricsImpl::getCustomMetricNames() const
 {
     vector<string> res;
     Distillery::AutoMutex am(mutex_);
-    std::tr1::unordered_map<std::string, MetricImpl*>::const_iterator it;
+    std::unordered_map<std::string, MetricImpl*>::const_iterator it;
     for (it = customMetrics_.begin(); it != customMetrics_.end(); it++) {
         res.push_back(it->first);
     }
@@ -348,6 +347,15 @@ Metric& OperatorMetricsImpl::getOperatorMetric(SystemMetricName metric)
 {
     systemMetrics_[metric]->setValue(pe_.getOperatorRelativeCost(opIdx_));
     return *systemMetrics_[metric];
+}
+
+void OperatorMetricsImpl::traceCounter(char const* function,
+                                       char const* file,
+                                       int line,
+                                       char const* text,
+                                       std::atomic<int64_t> const& counter)
+{
+    APPTRC_AT(L_TRACE, text << counter, SPL_OPER_DBG, function, file, line);
 }
 
 void OperatorMetricsImpl::flush() const
@@ -367,20 +375,20 @@ void OperatorMetricsImpl::processIntervalMetrics(OperatorImpl const& op) const
 
     // input port metrics
     for (uint32_t i = 0; i < numIps; ++i) {
-        boolean hasQueue = (inputMetricsRaw_[i][queueSize].load(boost::memory_order_relaxed) > 0);
+        boolean hasQueue = (inputMetricsRaw_[i][queueSize].load(std::memory_order_relaxed) > 0);
         if (!hasQueue) {
             continue;
         }
         // save max items queued for last interval and reset to current length
-        boost::atomic<int64_t>* curMaxPtr = &inputMetricsRaw_[i][recentMaxItemsQueued];
-        int64_t curMax = curMaxPtr->load(boost::memory_order_relaxed);
+        std::atomic<int64_t>* curMaxPtr = &inputMetricsRaw_[i][recentMaxItemsQueued];
+        int64_t curMax = curMaxPtr->load(std::memory_order_relaxed);
         inputMetricsRaw_[i].prevRecentMaxItemsQueued_ = curMax;
         int64_t curLen = inputMetrics_[i][nTuplesQueued]->getValue() +
                          inputMetrics_[i][nWindowPunctsQueued]->getValue() +
                          inputMetrics_[i][nFinalPunctsQueued]->getValue();
         if (curLen < curMax) {
             // curLen is unreliable due to concurrency so could be too big
-            int64_t newMax = curMaxPtr->exchange(curLen, boost::memory_order_relaxed);
+            int64_t newMax = curMaxPtr->exchange(curLen, std::memory_order_relaxed);
             if (newMax > curMax) {
                 inputMetricsRaw_[i].prevRecentMaxItemsQueued_ = newMax;
             }

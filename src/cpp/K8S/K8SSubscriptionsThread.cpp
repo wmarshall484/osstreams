@@ -14,6 +14,8 @@
  * limitations under the License.
  */
 
+#include <K8S/K8SRestAuth.h>
+#include <K8S/K8SRestTls.h>
 #include <K8S/K8SSubscriptionsThread.h>
 #include <SPL/Runtime/ProcessingElement/BasePEImpl.h>
 #include <UTILS/SupportFunctions.h>
@@ -37,6 +39,7 @@ K8SSubscriptionsThread::K8SSubscriptionsThread(PE const& pe,
   , m_running(true)
   , m_service()
   , m_curl(curl_easy_init())
+  , m_headers(appendRestAuthorization(NULL))
   , m_shutdown_pipe()
   , m_body()
 {
@@ -46,7 +49,8 @@ K8SSubscriptionsThread::K8SSubscriptionsThread(PE const& pe,
     const std::string svc_base = "streams-api." + ns;
     const std::string svc_port = std::to_string(10000);
     const std::string peid_str = std::to_string(peId);
-    m_service = svc_base + ":" + svc_port + "/api/subscriptions/job/" + jobName + "/pe/" + peid_str;
+    m_service = restScheme() + svc_base + ":" + svc_port + "/api/subscriptions/job/" + jobName +
+                "/pe/" + peid_str;
     /*
      * Initialize CURL.
      */
@@ -55,15 +59,21 @@ K8SSubscriptionsThread::K8SSubscriptionsThread(PE const& pe,
     curl_easy_setopt(m_curl, CURLOPT_WRITEFUNCTION, K8SSubscriptionsThread::callback);
     curl_easy_setopt(m_curl, CURLOPT_WRITEDATA, (void*)this);
     curl_easy_setopt(m_curl, CURLOPT_USERAGENT, "libcurl-agent/1.0");
+    curl_easy_setopt(m_curl, CURLOPT_HTTPHEADER, m_headers);
+    setRestTls(m_curl);
     /*
      * Create the shutdown pipe.
      */
-    pipe(m_shutdown_pipe);
+    if (pipe(m_shutdown_pipe) != 0) {
+        const int err = errno;
+        THROW(K8SPlatform, "Cannot create the shutdown pipe: " << strerror(err));
+    }
 }
 
 K8SSubscriptionsThread::~K8SSubscriptionsThread()
 {
     curl_easy_cleanup(m_curl);
+    curl_slist_free_all(m_headers);
     close(m_shutdown_pipe[0]);
     close(m_shutdown_pipe[1]);
 }
@@ -175,7 +185,10 @@ void K8SSubscriptionsThread::stop()
 {
     int data = 0;
     m_running = false;
-    write(m_shutdown_pipe[1], &data, sizeof(data));
+    if (!writeAll(m_shutdown_pipe[1], &data, sizeof(data))) {
+        const int err = errno;
+        SPCDBG(L_ERROR, "Cannot wake up the thread: " << strerror(err), K8S_GENERAL);
+    }
 }
 
 size_t K8SSubscriptionsThread::callback(void* content, size_t size, size_t nmemb, void* userp)

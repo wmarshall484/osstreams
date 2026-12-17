@@ -41,7 +41,7 @@
 #include <boost/algorithm/string/regex.hpp>
 #include <boost/regex.hpp>
 #include <boost/regex/icu.hpp>
-#include <boost/shared_ptr.hpp>
+#include <memory>
 
 #define WARNANDTHROW(x, y)                                                                         \
     {                                                                                              \
@@ -59,7 +59,7 @@ template<class Input, class Pattern>
 class RegularExpressionCache
 {
   public:
-    typedef boost::shared_ptr<Pattern> PatternPtr;
+    typedef std::shared_ptr<Pattern> PatternPtr;
     RegularExpressionCache()
       : rbufPos_(0)
       , rbufCsz_(0)
@@ -69,7 +69,7 @@ class RegularExpressionCache
     PatternPtr getRegEx(const Input& patt)
     {
         Distillery::AutoMutex am(regexMutex_);
-        typename tr1::unordered_map<Input, uint32_t>::iterator it;
+        typename std::unordered_map<Input, uint32_t>::iterator it;
         if ((it = regexMap_.find(patt)) != regexMap_.end()) {
             return regexBuf_[it->second].first;
         }
@@ -80,8 +80,8 @@ class RegularExpressionCache
     uint32_t rbufPos_;
     uint32_t rbufCsz_;
     uint32_t rbufCap_;
-    tr1::unordered_map<Input, uint32_t> regexMap_;
-    vector<pair<PatternPtr, Input> > regexBuf_;
+    std::unordered_map<Input, uint32_t> regexMap_;
+    vector<pair<PatternPtr, Input>> regexBuf_;
     Distillery::Mutex regexMutex_;
     PatternPtr compile(const Input& patt);
 
@@ -89,7 +89,7 @@ class RegularExpressionCache
     {
         if (rbufCsz_ == rbufCap_) {
             const Input& opatt = regexBuf_[rbufPos_].second;
-            typename tr1::unordered_map<Input, uint32_t>::iterator it = regexMap_.find(opatt);
+            typename std::unordered_map<Input, uint32_t>::iterator it = regexMap_.find(opatt);
             if (it != regexMap_.end()) {
                 regexMap_.erase(it);
             }
@@ -183,7 +183,7 @@ list<ustring> regexMatch(const ustring& text, const ustring& patt)
     list<ustring> strs;
     RegEx16Cache::PatternPtr regex = regex16Cache_.getRegEx(patt);
     UErrorCode status = U_ZERO_ERROR;
-    auto_ptr<icu::RegexMatcher> matcher(regex->matcher(text.impl(), status));
+    unique_ptr<icu::RegexMatcher> matcher(regex->matcher(text.impl(), status));
     if (U_FAILURE(status)) {
         APPTRC(L_DEBUG, "Error creating RegexMatcher: " << u_errorName(status), SPL_FUNC_DBG);
         return strs;
@@ -209,7 +209,7 @@ ustring regexReplace(const ustring& text,
     ustring result;
     RegEx16Cache::PatternPtr regex = regex16Cache_.getRegEx(searchPatt);
     UErrorCode status = U_ZERO_ERROR;
-    auto_ptr<icu::RegexMatcher> matcher(regex->matcher(text.impl(), status));
+    unique_ptr<icu::RegexMatcher> matcher(regex->matcher(text.impl(), status));
     if (U_FAILURE(status)) {
         APPTRC(L_DEBUG, "Error creating RegexMatcher: " << u_errorName(status), SPL_FUNC_DBG);
         return result;

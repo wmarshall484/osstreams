@@ -28,10 +28,9 @@
 #include <boost/filesystem/path.hpp>
 
 using namespace std;
-using namespace std::tr1;
 using namespace SPL;
 using namespace SPL::Common;
-using boost::shared_ptr;
+using std::shared_ptr;
 namespace bf = boost::filesystem;
 
 PUSH_DLL_PUBLIC
@@ -152,7 +151,7 @@ ManagedLibrary::ManagedLibrary(const managedLibraryType& xml, const std::string&
     }
 }
 
-auto_ptr<libraryType> Library::toXsdInstance() const
+unique_ptr<libraryType> Library::toXsdInstance() const
 {
     managedLibraryType p;
     const std::vector<std::string>& libs = _managed->getLibs();
@@ -168,7 +167,7 @@ auto_ptr<libraryType> Library::toXsdInstance() const
         p.includePath().push_back(includePaths[i]);
 
     descriptionType description(description_);
-    auto_ptr<libraryType> library(new libraryType(description, p));
+    unique_ptr<libraryType> library(new libraryType(description, p));
 
     return library;
 }

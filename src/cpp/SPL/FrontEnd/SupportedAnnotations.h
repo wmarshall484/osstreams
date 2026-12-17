@@ -83,7 +83,7 @@ class SupportedAnnotations : public Singleton<SupportedAnnotations>
     void addKey(const std::string& name, bool r, bool s);
 
   private:
-    typedef std::tr1::unordered_map<std::string, SupportedAnnotation*> SupportedAnnotationsMap;
+    typedef std::unordered_map<std::string, SupportedAnnotation*> SupportedAnnotationsMap;
     SupportedAnnotationsMap _supportedAnnotations;
 };
 

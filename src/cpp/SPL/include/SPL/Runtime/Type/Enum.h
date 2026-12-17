@@ -36,7 +36,7 @@ namespace SPL
 #ifndef DOXYGEN_SKIP_FOR_USERS
     struct EnumMappings
     {
-        std::tr1::unordered_map<std::string, uint32_t> nameToIndex_;
+        std::unordered_map<std::string, uint32_t> nameToIndex_;
         std::vector<std::string> indexToName_;
     };
 #endif /* DOXYGEN_SKIP_FOR_USERS */
@@ -145,7 +145,7 @@ namespace SPL
         /// @return hash code
         size_t hashCode() const
         {
-            return std::tr1::hash<uint32_t>() (index_);
+            return SPL::hash<uint32_t>() (index_);
         }
 
         /// Get the size in bytes when serialized
@@ -174,7 +174,7 @@ namespace SPL
         /// @return true if the value is valid, false otherwise
         bool isValidValue(std::string const & value) const
         {
-            std::tr1::unordered_map<std::string, uint32_t>::const_iterator it = mappings_.nameToIndex_.find(value);
+            std::unordered_map<std::string, uint32_t>::const_iterator it = mappings_.nameToIndex_.find(value);
             return (it != mappings_.nameToIndex_.end());
         }
 
@@ -237,7 +237,7 @@ namespace SPL
         /// @return index of an enum value
         uint32_t getValueIndex(std::string const & value) const
         {
-            std::tr1::unordered_map<std::string, uint32_t>::const_iterator
+            std::unordered_map<std::string, uint32_t>::const_iterator
             it = mappings_.nameToIndex_.find(value);
             return it->second;
         }

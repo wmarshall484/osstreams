@@ -29,7 +29,7 @@
 #include <UTILS/SpinLock.h>
 #include <unistd.h>
 
-#include <boost/atomic/atomic.hpp>
+#include <atomic>
 #include <cassert>
 
 namespace SPL {
@@ -177,14 +177,13 @@ class OperatorMetricsImpl : public OperatorMetrics
     /// @param name input port metric to update
     inline void incrementQueueCounterNoLock(uint32_t port, InputPortMetricName name) ALWAYS_INLINE
     {
-        boost::atomic<int64_t>* numberPtr;
+        std::atomic<int64_t>* numberPtr;
         if (LIKELY(name == nTuplesQueued)) {
             numberPtr = &inputMetricsRaw_[port].nTuplesEnqueued_;
         } else {
             numberPtr = &inputMetricsRaw_[port][name];
         }
-        numberPtr->store(numberPtr->load(boost::memory_order_relaxed) + 1,
-                         boost::memory_order_relaxed);
+        numberPtr->store(numberPtr->load(std::memory_order_relaxed) + 1, std::memory_order_relaxed);
     }
 
     /// Decrement queue counters.
@@ -193,7 +192,7 @@ class OperatorMetricsImpl : public OperatorMetrics
     /// @param name input port metric to update
     inline void decrementQueueCounterNoLock(uint32_t port, InputPortMetricName name) ALWAYS_INLINE
     {
-        boost::atomic<int64_t>* numberPtr;
+        std::atomic<int64_t>* numberPtr;
         int64_t delta;
         if (LIKELY(name == nTuplesQueued)) {
             numberPtr = &inputMetricsRaw_[port].nTuplesDequeued_;
@@ -208,8 +207,8 @@ class OperatorMetricsImpl : public OperatorMetrics
             numberPtr = &inputMetricsRaw_[port][name];
             delta = -1;
         }
-        numberPtr->store(numberPtr->load(boost::memory_order_relaxed) + delta,
-                         boost::memory_order_relaxed);
+        numberPtr->store(numberPtr->load(std::memory_order_relaxed) + delta,
+                         std::memory_order_relaxed);
     }
 
     /// Set Queue Size Metric.
@@ -219,9 +218,9 @@ class OperatorMetricsImpl : public OperatorMetrics
     /// @param value value to be set
     inline void setQueueSize(uint32_t port, int32_t value)
     {
-        inputMetricsRaw_[port][queueSize].store(value, boost::memory_order_relaxed);
+        inputMetricsRaw_[port][queueSize].store(value, std::memory_order_relaxed);
         inputMetricsRaw_[port][recentMaxItemsQueuedInterval].store(
-          1000 * getIntervalMetricsPeriod(), boost::memory_order_relaxed);
+          1000 * getIntervalMetricsPeriod(), std::memory_order_relaxed);
     }
 
     /// Update queue high water mark metrics.
@@ -230,11 +229,10 @@ class OperatorMetricsImpl : public OperatorMetrics
     /// @param length current length of queue
     inline void updateMaxItemsQueuedNoLock(uint32_t port, int32_t length) ALWAYS_INLINE
     {
-        if (length >
-            inputMetricsRaw_[port][recentMaxItemsQueued].load(boost::memory_order_relaxed)) {
-            inputMetricsRaw_[port][recentMaxItemsQueued].store(length, boost::memory_order_relaxed);
-            if (length > inputMetricsRaw_[port][maxItemsQueued].load(boost::memory_order_relaxed)) {
-                inputMetricsRaw_[port][maxItemsQueued].store(length, boost::memory_order_relaxed);
+        if (length > inputMetricsRaw_[port][recentMaxItemsQueued].load(std::memory_order_relaxed)) {
+            inputMetricsRaw_[port][recentMaxItemsQueued].store(length, std::memory_order_relaxed);
+            if (length > inputMetricsRaw_[port][maxItemsQueued].load(std::memory_order_relaxed)) {
+                inputMetricsRaw_[port][maxItemsQueued].store(length, std::memory_order_relaxed);
             }
         }
     }
@@ -247,7 +245,7 @@ class OperatorMetricsImpl : public OperatorMetrics
     /// @param port index of the input port that received data
     inline void updateReceiveCounters(UpdateType type, uint32_t port) ALWAYS_INLINE
     {
-        boost::atomic<int64_t>* numberPtr = NULL;
+        std::atomic<int64_t>* numberPtr = NULL;
         switch (type) {
             case TUPLE: {
                 numberPtr = &inputMetricsRaw_[port][nTuplesProcessed];
@@ -267,16 +265,16 @@ class OperatorMetricsImpl : public OperatorMetrics
             case RESUME_PUNCT:
             case WATERMARK_PUNCT: {
                 // TODO add metric counters for these punctuation types
-                APPTRC(L_TRACE, "nTuplesReceived: " << inputMetricsRaw_[port][nTuplesProcessed],
-                       SPL_OPER_DBG);
+                traceCounter(__FUNCTION__, __FILE__, __LINE__,
+                             "nTuplesReceived: ", inputMetricsRaw_[port][nTuplesProcessed]);
                 return;
             }
         }
         if (isSingleThreadedOnInputs_) {
-            numberPtr->store(numberPtr->load(boost::memory_order_relaxed) + 1,
-                             boost::memory_order_relaxed);
+            numberPtr->store(numberPtr->load(std::memory_order_relaxed) + 1,
+                             std::memory_order_relaxed);
         } else {
-            numberPtr->fetch_add((int64_t)1, boost::memory_order_relaxed);
+            numberPtr->fetch_add((int64_t)1, std::memory_order_relaxed);
         }
     }
 
@@ -286,7 +284,7 @@ class OperatorMetricsImpl : public OperatorMetrics
     // @param port index of the output port that received data
     inline void updateSendCounters(UpdateType type, uint32_t port) ALWAYS_INLINE
     {
-        boost::atomic<int64_t>* numberPtr = NULL;
+        std::atomic<int64_t>* numberPtr = NULL;
         switch (type) {
             case TUPLE: {
                 numberPtr = &outputMetricsRaw_[port][nTuplesSubmitted];
@@ -306,18 +304,26 @@ class OperatorMetricsImpl : public OperatorMetrics
             case RESUME_PUNCT:
             case WATERMARK_PUNCT: {
                 // TODO add metric counters for these punctuation types
-                APPTRC(L_TRACE, "nTuplesSubmitted: " << outputMetricsRaw_[port][nTuplesSubmitted],
-                       SPL_OPER_DBG);
+                traceCounter(__FUNCTION__, __FILE__, __LINE__,
+                             "nTuplesSubmitted: ", outputMetricsRaw_[port][nTuplesSubmitted]);
                 return;
             }
         }
         if (isSingleThreadedOnOutputs_) {
-            numberPtr->store(numberPtr->load(boost::memory_order_relaxed) + 1,
-                             boost::memory_order_relaxed);
+            numberPtr->store(numberPtr->load(std::memory_order_relaxed) + 1,
+                             std::memory_order_relaxed);
         } else {
-            numberPtr->fetch_add((int64_t)1, boost::memory_order_relaxed);
+            numberPtr->fetch_add((int64_t)1, std::memory_order_relaxed);
         }
     }
+
+    /// Trace a counter (APPTRC at level L_TRACE, as from the given place). Out of line and cold:
+    /// the string stream it builds would give the per-tuple counter updates a stack protector.
+    __attribute__((noinline, cold)) static void traceCounter(char const* function,
+                                                             char const* file,
+                                                             int line,
+                                                             char const* text,
+                                                             std::atomic<int64_t> const& counter);
 
     /// Flush metrics to disk
     void flush() const;
@@ -363,7 +369,7 @@ class OperatorMetricsImpl : public OperatorMetrics
                                        std::string const& shortName,
                                        std::string const& longName,
                                        Metric::Kind kind,
-                                       boost::atomic<int64_t>* value);
+                                       std::atomic<int64_t>* value);
     SystemMetricImpl* createItemsQueuedMetric(uint32_t port,
                                               InputPortMetricName name,
                                               std::string const& shortName,
@@ -383,32 +389,32 @@ class OperatorMetricsImpl : public OperatorMetrics
     PEImpl& pe_;
 
     // Metric objects
-    std::tr1::unordered_map<std::string, MetricImpl*> customMetrics_;
-    std::vector<std::vector<SystemMetricImpl*> > inputMetrics_;  // per port
-    std::vector<std::vector<SystemMetricImpl*> > outputMetrics_; // per port
+    std::unordered_map<std::string, MetricImpl*> customMetrics_;
+    std::vector<std::vector<SystemMetricImpl*>> inputMetrics_;  // per port
+    std::vector<std::vector<SystemMetricImpl*>> outputMetrics_; // per port
     std::vector<MetricImpl*> systemMetrics_;
 
 #define PADDING 256
     // Structures to hold perf. sensitive metrics, per-port
     struct InputPortMetricBlock
     {
-        boost::atomic<int64_t> metrics_[numInputPortMetrics];
-        boost::atomic<int64_t>& operator[](size_t i) { return metrics_[i]; }
+        std::atomic<int64_t> metrics_[numInputPortMetrics]{};
+        std::atomic<int64_t>& operator[](size_t i) { return metrics_[i]; }
         // For recentMaxItemsQueued, keep max from previous interval.
         int64_t prevRecentMaxItemsQueued_;
         // For nTuplesQueued, nWindowPunctsQueued, nFinalPunctsQueued,
         // we maintain seperate enqueue and dequeue counters,
         // so increments can be concurrent with decrements.
         // For nTuplesQueued, we also try to use separate cache lines.
-        boost::atomic<int64_t> nWindowPunctsDequeued_;
-        boost::atomic<int64_t> nFinalPunctsDequeued_;
-        boost::atomic<int64_t> nTuplesEnqueued_ __attribute__((aligned(PADDING)));
-        boost::atomic<int64_t> nTuplesDequeued_ __attribute__((aligned(PADDING)));
+        std::atomic<int64_t> nWindowPunctsDequeued_{};
+        std::atomic<int64_t> nFinalPunctsDequeued_{};
+        std::atomic<int64_t> nTuplesEnqueued_ __attribute__((aligned(PADDING))){};
+        std::atomic<int64_t> nTuplesDequeued_ __attribute__((aligned(PADDING))){};
     } __attribute__((aligned(PADDING)));
     struct OutputPortMetricBlock
     {
-        boost::atomic<int64_t> metrics_[numOutputPortMetrics];
-        boost::atomic<int64_t>& operator[](size_t i) { return metrics_[i]; }
+        std::atomic<int64_t> metrics_[numOutputPortMetrics]{};
+        std::atomic<int64_t>& operator[](size_t i) { return metrics_[i]; }
     } __attribute__((aligned(PADDING)));
 #undef PADDING
 

@@ -20,9 +20,11 @@ import com.ibm.streams.controller.crds.jobs.Job;
 import com.ibm.streams.controller.crds.jobs.JobStore;
 import com.ibm.streams.controller.crds.pes.ProcessingElement;
 import com.ibm.streams.controller.crds.pes.ProcessingElementStore;
+import com.ibm.streams.controller.instance.rest.JobScope;
 import com.ibm.streams.controller.instance.utils.EndpointInfo;
 import com.ibm.streams.controller.k8s.services.IServiceCoordinator;
 import com.ibm.streams.controller.k8s.services.ServiceStore;
+import com.ibm.streams.controller.telemetry.TracedOnlyWithContext;
 import io.fabric8.kubernetes.api.model.Service;
 import io.fabric8.kubernetes.api.model.ServicePort;
 import java.math.BigInteger;
@@ -41,7 +43,6 @@ import javax.ws.rs.Produces;
 import javax.ws.rs.core.Context;
 import javax.ws.rs.core.MediaType;
 import javax.ws.rs.core.Request;
-import lombok.var;
 
 @Path("/api/endpoints")
 public class EndpointsService {
@@ -75,6 +76,7 @@ public class EndpointsService {
    * Get endpoints.
    */
 
+  @JobScope(JobScope.Access.OWN_JOB)
   @GET
   @Path("/job/{jobName}/pe/{peId}")
   @Produces(MediaType.APPLICATION_JSON)
@@ -93,6 +95,12 @@ public class EndpointsService {
    * Get/set endpoint.
    */
 
+  /*
+   * A PE's name lookups, in loops while the name is not registered: a span only with a trace
+   * context.
+   */
+  @TracedOnlyWithContext
+  @JobScope(JobScope.Access.OWN_JOB)
   @GET
   @Path("/job/{jobName}/endpoint/{epName}")
   @Produces(MediaType.APPLICATION_JSON)
@@ -126,6 +134,7 @@ public class EndpointsService {
     return new EndpointInfo(canonicalName, ep.getPort(), ep.getProtocol());
   }
 
+  @JobScope(JobScope.Access.OWN_JOB)
   @PUT
   @Path("/job/{jobName}/pe/{peId}/endpoint/{epName}")
   @Consumes(MediaType.APPLICATION_JSON)
@@ -144,6 +153,7 @@ public class EndpointsService {
     svcCoordinator.addUserServicePort(svc, sp);
   }
 
+  @JobScope(JobScope.Access.OWN_JOB)
   @DELETE
   @Path("/job/{jobName}/pe/{peId}/endpoint/{epName}")
   public void deleteEndpoint(

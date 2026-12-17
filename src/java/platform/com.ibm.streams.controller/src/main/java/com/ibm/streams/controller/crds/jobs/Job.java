@@ -16,11 +16,23 @@
 
 package com.ibm.streams.controller.crds.jobs;
 
+import static com.ibm.streams.controller.crds.ICustomResourceCommons.STREAMS_CRD_GROUP;
+import static com.ibm.streams.controller.crds.ICustomResourceCommons.STREAMS_CRD_VERSION;
+
+import io.fabric8.kubernetes.api.model.Namespaced;
 import io.fabric8.kubernetes.client.CustomResource;
+import io.fabric8.kubernetes.model.annotation.Group;
+import io.fabric8.kubernetes.model.annotation.Kind;
+import io.fabric8.kubernetes.model.annotation.Plural;
+import io.fabric8.kubernetes.model.annotation.Singular;
+import io.fabric8.kubernetes.model.annotation.Version;
 
-public class Job extends CustomResource {
-
-  private JobSpec spec;
+@Group(STREAMS_CRD_GROUP)
+@Version(STREAMS_CRD_VERSION)
+@Kind("Job")
+@Singular("streamsjob")
+@Plural("streamsjobs")
+public class Job extends CustomResource<JobSpec, Void> implements Namespaced {
 
   @Override
   public String toString() {
@@ -30,15 +42,7 @@ public class Job extends CustomResource {
         + ", metadata="
         + getMetadata()
         + ", spec="
-        + spec
+        + getSpec()
         + '}';
-  }
-
-  public JobSpec getSpec() {
-    return spec;
-  }
-
-  public void setSpec(JobSpec spec) {
-    this.spec = spec;
   }
 }

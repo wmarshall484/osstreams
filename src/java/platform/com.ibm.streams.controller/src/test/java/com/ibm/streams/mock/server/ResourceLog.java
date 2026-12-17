@@ -31,7 +31,6 @@ import java.util.UUID;
 import java.util.concurrent.Delayed;
 import java.util.concurrent.TimeUnit;
 import lombok.Getter;
-import lombok.var;
 
 class ResourceLog implements Delayed {
   private static final Integer GRACE_PERIOD_IN_SECS = 1;
@@ -43,11 +42,15 @@ class ResourceLog implements Delayed {
   private long deletionTime;
   @Getter private String propagationPolicy;
 
+  /*
+   * Resource versions are strings in the metadata of resources, as Kubernetes reports them (a JSON
+   * patch may test one).
+   */
   private String updateVersion(Integer resourceVersion, String s) {
     try {
       var root = mapper.readTree(s);
       var meta = (ObjectNode) root.get("metadata");
-      meta.put("resourceVersion", resourceVersion);
+      meta.put("resourceVersion", resourceVersion.toString());
       return mapper.writeValueAsString(root);
     } catch (IOException ignored) {
       return s;
@@ -60,7 +63,7 @@ class ResourceLog implements Delayed {
       var root = mapper.readTree(s);
       var meta = (ObjectNode) root.get("metadata");
       meta.put("creationTimestamp", TimeUtils.getInstance().toString(Instant.now()));
-      meta.put("resourceVersion", resourceVersion);
+      meta.put("resourceVersion", resourceVersion.toString());
       meta.put("uid", uuid.toString());
       return mapper.writeValueAsString(root);
     } catch (IOException ignored) {
@@ -74,7 +77,7 @@ class ResourceLog implements Delayed {
       var meta = (ObjectNode) root.get("metadata");
       meta.put("deletionTimestamp", TimeUtils.getInstance().toString(Instant.now()));
       meta.put("deletionGracePeriodSeconds", GRACE_PERIOD_IN_SECS);
-      meta.put("resourceVersion", resourceVersion);
+      meta.put("resourceVersion", resourceVersion.toString());
       return mapper.writeValueAsString(root);
     } catch (IOException ignored) {
       return s;
@@ -153,7 +156,7 @@ class ResourceLog implements Delayed {
     var content = mapper.readTree(head.getContent());
     var patch = mapper.readTree(payload);
     var result = JsonPatch.apply(patch, content);
-    ((ObjectNode) result.get("metadata")).put("resourceVersion", resourceVersion);
+    ((ObjectNode) result.get("metadata")).put("resourceVersion", resourceVersion.toString());
     var update = mapper.writerWithDefaultPrettyPrinter().writeValueAsString(result);
     var next =
         new ResourceEntry(

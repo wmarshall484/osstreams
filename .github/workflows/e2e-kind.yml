@@ -1,0 +1,467 @@
+#
+# OSStreams on Kubernetes.
+#
+#  chart  lints the Helm chart (deploy/helm/osstreams) and validates what it
+#         renders against the Kubernetes 1.29 and 1.37 schemas
+#         (tests/helm/validate.sh).
+#         It also checks, without a cluster, how every scenario reads the
+#         records of its sinks in the logs of its PEs (tests/e2e/lib/sink.sh,
+#         tests/e2e/sink-check-test.sh), and that no pipeline of the scripts
+#         ends in a command that can stop reading early, which pipefail turns
+#         into a failure (tests/e2e/pipefail-check.sh).
+#  e2e    builds OSStreams (Release) in the modern builder image, the runtime
+#         image (make runtime-image-build) and runs tests/e2e/kind.sh on kind
+#         clusters of the oldest supported and of a current Kubernetes: the
+#         chart is installed, an SPL job is submitted, and its processing
+#         elements must run and pass tuples to each other. Then the same
+#         with a Python application (tests/e2e/python.sh: the toolkit of
+#         contrib/streamsx.topology and samples/pipeline.py) on the current
+#         Kubernetes, with the bundle in OCI registries
+#         (tests/e2e/oci.sh: two local registries on the kind network, one
+#         with credentials; the jobs name their bundle by an oci:// URL, are
+#         pinned to it, and their PE pods pull it by digest), and
+#         the width of a parallel region changed with kubectl scale, a patch
+#         of spec.width and a HorizontalPodAutoscaler (tests/e2e/parallel.sh:
+#         PE pods and the tuples of every channel follow the width), the width
+#         changed by KEDA on the PEs' metrics in Prometheus (tests/e2e/
+#         autoscale.sh: the Prometheus Operator scraping the chart's
+#         ServiceMonitor; the region widens under load and narrows when it
+#         drops, within bounds, and the sink misses no tuple of a run), a job
+#         pinned to a bundle whose tag moves (tests/e2e/oci-pin.sh: its PEs
+#         relaunched, after a new controller pod with an empty bundle
+#         repository too, and its width change run the bundle it was
+#         submitted with; no registry credentials in the PE containers), the
+#         controller pod deleted while a job is submitted, runs, changes width
+#         and is deleted (tests/e2e/restart.sh: the job is resumed, running PEs
+#         are not restarted, no NullPointerException in the controller logs),
+#         the placement in tagged host pools (tests/e2e/placement.sh), two
+#         jobs connected by an exported and an imported stream
+#         (tests/e2e/importexport.sh), and consistent regions
+#         (tests/e2e/consistent.sh: checkpoints on a persistent volume claim,
+#         PE pods deleted mid-stream, a controller restart and an operator
+#         restart; the regions reset and the sinks miss no tuple; a PE that
+#         cannot start is launched again with a backoff), and TLS
+#         (tests/e2e/tls.sh: a job with consistent regions runs on through
+#         the upgrade of a release without TLS to TLS, the renewal of the
+#         certificates, a rotation of the CA and TLS turned off again: its
+#         PEs and operator launched again by the controller when TLS
+#         changes, never submitted again; served without a restart and
+#         trusted throughout when the certificates or the CA change; then
+#         the data plane's TLS turned on, its certificate renewed and its CA
+#         rotated in place, and turned off again; the data plane's admission
+#         policy on: deleting the CA's secret refused, a rotation by
+#         tls.dataPlane.caRotation), and telemetry (tests/e2e/otel.sh: the
+#         chart's telemetry on, an OpenTelemetry Collector with TLS and a
+#         bearer token from a secret receives the trace of a job's
+#         submission with its ID, the PEs' launches and their requests to
+#         the controller joined to them, the controller's and the PEs'
+#         metrics, the pods' logs and a consistent region operator's
+#         checkpoints, and nothing it receives holds a token, a password, a
+#         key or the job's values). The current Kubernetes
+#         and the controller restarts run with the chart's default (the PEs
+#         talk in clear); every other scenario but tls.sh with data-plane TLS
+#         (tls.dataPlane.enabled): the PEs of each job have its certificate
+#         alone and mount the CRLs, and a data port refuses plain clients,
+#         TLS clients without a certificate, TLS 1.2, another CA's
+#         certificate and (importexport: a third job whose sink imports
+#         nothing) the PE of another job; importexport also deletes that job
+#         and the importer's port refuses its certificate (revoked), and runs
+#         with the admission policy of the data plane's secrets (another
+#         service account refused, helm uninstall). The
+#         bundle repository and the REST APIs must
+#         refuse clients without their password and token, plain HTTP and
+#         plain Redis, and clients that trust another CA or dial a name
+#         outside the certificate; the PEs, which use both, must not be
+#         refused; each job's PEs get a token of their own, which reaches
+#         that job only (importexport.sh: a PE's requests about the other
+#         job get 403; restart.sh: the upgrade to job tokens launches the
+#         running PEs again with their job's token); no private key (the
+#         data plane's included) and no token may leak. Diagnostics are uploaded when it fails.
+#
+# The builder image is built as in build.yml, with the same GitHub Actions
+# cache scope. Tools are pinned and checked against their sha256.
+#
+name: e2e-kind
+
+on:
+  push:
+    branches:
+      - modernization
+      - mod/k8s
+    paths-ignore:
+      - "docs/**"
+      - "**.md"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+defaults:
+  run:
+    shell: bash
+
+env:
+  KIND_VERSION: v0.33.0
+  KIND_SHA256: aee6151561422756b764a4ae28e7f44cda5af5a9eead3cc9985112b1de8d8e0d
+  KUBECTL_VERSION: v1.37.4
+  KUBECTL_SHA256: dbb78632a3ce9f64c5dbe98bf4200d3063ef67f806745cdf95caf0e1497f4ca8
+  HELM_VERSION: v4.3.3
+  HELM_SHA256: 6cdf79e68da335e67f615c89c9ff090ff4733dbfef5ee8fd5f93ffbdd7460656
+  KUBECONFORM_VERSION: v0.8.0
+  KUBECONFORM_SHA256: 9bc2bffbf71f261128533edaf912153948b7ff238f9a531ae6d34466ec287883
+  ORAS_VERSION: 1.4.0
+  ORAS_SHA256: d8e1dce2fd8ce996f1d901845b688eb0cf505a6082897606f053825bb47935d1
+  # kind node images: the oldest Kubernetes the chart supports, and kind's
+  # default for KIND_VERSION.
+  NODE_IMAGE_OLDEST: kindest/node:v1.29.14@sha256:8703bd94ee24e51b778d5556ae310c6c0fa67d761fae6379c8e0bb480e6fea29
+  NODE_IMAGE_CURRENT: kindest/node:v1.37.0@sha256:a1ed56cfb0e7b93589bdf97c8cd566405a265939e3620fc4f5de89adff580ae5
+
+jobs:
+  chart:
+    name: Helm chart lint and schema validation
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - name: Check out sources
+        uses: actions/checkout@v7
+
+      # The downloads are pinned and checked against their sha256; curl tries
+      # again after a transient HTTP error (get.helm.sh answered 504 once, run
+      # 49062921512).
+      - name: Install helm and kubeconform
+        run: |
+          mkdir -p "$RUNNER_TEMP/bin" "$RUNNER_TEMP/dl"
+          cd "$RUNNER_TEMP/dl"
+          curl() { command curl --retry 3 --retry-delay 5 "$@"; }
+          curl -fsSLo helm.tar.gz "https://get.helm.sh/helm-${HELM_VERSION}-linux-amd64.tar.gz"
+          echo "${HELM_SHA256}  helm.tar.gz" | sha256sum -c -
+          tar -xzf helm.tar.gz linux-amd64/helm
+          install -m 0755 linux-amd64/helm "$RUNNER_TEMP/bin/helm"
+          curl -fsSLo kubeconform.tar.gz \
+            "https://github.com/yannh/kubeconform/releases/download/${KUBECONFORM_VERSION}/kubeconform-linux-amd64.tar.gz"
+          echo "${KUBECONFORM_SHA256}  kubeconform.tar.gz" | sha256sum -c -
+          tar -xzf kubeconform.tar.gz kubeconform
+          install -m 0755 kubeconform "$RUNNER_TEMP/bin/kubeconform"
+          echo "$RUNNER_TEMP/bin" >> "$GITHUB_PATH"
+
+      - name: Validate the chart
+        run: |
+          python3 -c 'import yaml'
+          tests/helm/validate.sh
+
+      - name: Check how the end-to-end tests read the sinks
+        run: tests/e2e/sink-check-test.sh
+
+      - name: Check the pipelines of the scripts under pipefail
+        run: tests/e2e/pipefail-check.sh
+
+  e2e:
+    name: kind end-to-end test
+    runs-on: ubuntu-24.04
+    timeout-minutes: 300
+    env:
+      BUILDER_IMAGE: docker.io/openstreams/streams-builder-modern:7.x86_64
+      RUNTIME_IMAGE: docker.io/openstreams/streams-runtime:7.x86_64.release
+      BUILD_TYPE: Release
+      DOCKER_RUN_ARGS: >-
+        -e "MAVEN_OPTS=-Dmaven.wagon.http.retryHandler.count=3"
+      MIN_FREE_GB: 40
+      LOG_DIR: build/ci-logs
+    steps:
+      - name: Free disk space
+        run: |
+          df -h /
+          avail_gb=$(df --output=avail -BG / | tail -n 1 | tr -dc '0-9')
+          if [ "$avail_gb" -lt "$MIN_FREE_GB" ]; then
+            echo "Only ${avail_gb} GB free, removing unused preinstalled toolchains"
+            sudo rm -rf \
+              /opt/ghc /usr/local/.ghcup \
+              /opt/hostedtoolcache/CodeQL \
+              /usr/local/lib/android \
+              /usr/local/share/boost \
+              /usr/local/share/chromium \
+              /usr/local/share/powershell \
+              /usr/share/dotnet \
+              /usr/share/swift
+            docker image prune --all --force > /dev/null
+            sudo apt-get clean
+            df -h /
+          fi
+
+      - name: Check out sources
+        uses: actions/checkout@v7
+
+      - name: Cache Maven repository
+        uses: actions/cache@v6
+        with:
+          path: ~/.m2/repository
+          key: m2-${{ runner.os }}-${{ hashFiles('**/pom.xml') }}
+          restore-keys: |
+            m2-${{ runner.os }}-
+
+      # A separate builder for the cached image build, so that the plain
+      # `docker build` of the runtime image below still uses the Docker
+      # engine, which sees the builder image loaded into it.
+      - name: Set up Docker Buildx
+        id: buildx
+        uses: docker/setup-buildx-action@v4
+        with:
+          use: false
+
+      - name: Build builder image
+        id: builder
+        continue-on-error: true
+        timeout-minutes: 150
+        uses: docker/build-push-action@v7
+        with:
+          builder: ${{ steps.buildx.outputs.name }}
+          context: docker
+          file: docker/images/builder-modern/Dockerfile
+          build-args: |
+            NPROC=4
+          tags: ${{ env.BUILDER_IMAGE }}
+          load: true
+          push: false
+          cache-from: type=gha,scope=builder-modern
+          cache-to: type=gha,scope=builder-modern,mode=max
+
+      - name: Build builder image (retry)
+        if: steps.builder.outcome == 'failure'
+        timeout-minutes: 150
+        uses: docker/build-push-action@v7
+        with:
+          builder: ${{ steps.buildx.outputs.name }}
+          context: docker
+          file: docker/images/builder-modern/Dockerfile
+          build-args: |
+            NPROC=4
+          tags: ${{ env.BUILDER_IMAGE }}
+          load: true
+          push: false
+          cache-from: type=gha,scope=builder-modern
+          cache-to: type=gha,scope=builder-modern,mode=max
+
+      # Maven Central answers shared CI runners with HTTP 429 at times; read it
+      # through Google's mirror (the container sees ~/.m2 through M2_DIR).
+      - name: Configure Maven mirror
+        run: |
+          mkdir -p ~/.m2
+          cp .github/maven-settings.xml ~/.m2/settings.xml
+
+      - name: Build platform, runtime and Python toolkit
+        timeout-minutes: 200
+        run: |
+          mkdir -p "$LOG_DIR"
+          docker image inspect "$BUILDER_IMAGE" > /dev/null
+          make platform 2>&1 | tee "$LOG_DIR/platform.log"
+          make runtime 2>&1 | tee "$LOG_DIR/runtime.log"
+          make python-toolkit 2>&1 | tee "$LOG_DIR/python-toolkit.log"
+
+      # The image build fetches from outside: Ubuntu's archives, which briefly
+      # serve indexes that do not match their files while they sync or
+      # publish (apt: "File has unexpected size ... Mirror sync in
+      # progress?", runs 49574726762 and 49889140750; "404 Not Found" for a
+      # package the index lists, run 49851084320), and Docker Hub, for the
+      # base image (no token, run 49893457350). On those failures only, build
+      # the image again, after 1, 2 and 4 minutes (49889140750 still saw the
+      # same index a minute later); any other failure fails the step at once.
+      - name: Build runtime image
+        timeout-minutes: 30
+        run: |
+          log="$LOG_DIR/runtime-image.log"
+          outside='E: Failed to fetch http://[^ /]*ubuntu\.com/|failed to resolve source metadata for docker\.io/|failed to fetch oauth token|toomanyrequests'
+          for wait in 60 120 240 last; do
+            make runtime-image-build 2>&1 | tee "$log" && break
+            grep -qE "$outside" "$log" || exit 1
+            [ "$wait" != last ] || exit 1
+            echo "::warning::fetching from an Ubuntu archive or Docker Hub failed; building the runtime image again in ${wait} s"
+            mv "$log" "$LOG_DIR/runtime-image-failed-$(date +%s).log"
+            sleep "$wait"
+          done
+          docker image ls "${RUNTIME_IMAGE%:*}"
+
+      # Pinned and checked downloads, tried again after a transient HTTP error.
+      - name: Install kind, kubectl, helm and oras
+        run: |
+          mkdir -p "$RUNNER_TEMP/bin" "$RUNNER_TEMP/dl"
+          cd "$RUNNER_TEMP/dl"
+          curl() { command curl --retry 3 --retry-delay 5 "$@"; }
+          curl -fsSLo kind \
+            "https://github.com/kubernetes-sigs/kind/releases/download/${KIND_VERSION}/kind-linux-amd64"
+          echo "${KIND_SHA256}  kind" | sha256sum -c -
+          curl -fsSLo kubectl "https://dl.k8s.io/release/${KUBECTL_VERSION}/bin/linux/amd64/kubectl"
+          echo "${KUBECTL_SHA256}  kubectl" | sha256sum -c -
+          curl -fsSLo helm.tar.gz "https://get.helm.sh/helm-${HELM_VERSION}-linux-amd64.tar.gz"
+          echo "${HELM_SHA256}  helm.tar.gz" | sha256sum -c -
+          tar -xzf helm.tar.gz linux-amd64/helm
+          curl -fsSLo oras.tar.gz \
+            "https://github.com/oras-project/oras/releases/download/v${ORAS_VERSION}/oras_${ORAS_VERSION}_linux_amd64.tar.gz"
+          echo "${ORAS_SHA256}  oras.tar.gz" | sha256sum -c -
+          tar -xzf oras.tar.gz oras
+          install -m 0755 kind kubectl linux-amd64/helm oras "$RUNNER_TEMP/bin/"
+          echo "$RUNNER_TEMP/bin" >> "$GITHUB_PATH"
+
+      - name: End-to-end test, current Kubernetes
+        id: e2e-current
+        timeout-minutes: 30
+        env:
+          KIND_NODE_IMAGE: ${{ env.NODE_IMAGE_CURRENT }}
+          CLUSTER: e2e-current
+          ARTIFACTS: build/e2e/current
+          # The chart's default (tls.dataPlane.enabled false): the PEs talk
+          # in clear. The other scenarios run with data-plane TLS on, but
+          # the controller restarts below.
+          DATA_TLS: "false"
+        run: tests/e2e/kind.sh
+
+      - name: End-to-end test, oldest supported Kubernetes
+        if: ${{ !cancelled() && steps.e2e-current.conclusion != 'skipped' }}
+        timeout-minutes: 30
+        env:
+          KIND_NODE_IMAGE: ${{ env.NODE_IMAGE_OLDEST }}
+          CLUSTER: e2e-oldest
+          ARTIFACTS: build/e2e/oldest
+          # The bundle the first run compiled.
+          SAB: build/e2e/app/output/e2e.Main.sab
+        run: |
+          [ -f "$SAB" ] || unset SAB
+          tests/e2e/kind.sh
+
+      - name: End-to-end test, Python application
+        if: ${{ !cancelled() && steps.e2e-current.conclusion != 'skipped' }}
+        timeout-minutes: 30
+        env:
+          KIND_NODE_IMAGE: ${{ env.NODE_IMAGE_CURRENT }}
+          CLUSTER: e2e-python
+          ARTIFACTS: build/e2e/python
+        run: tests/e2e/python.sh
+
+      - name: End-to-end test, bundles in OCI registries
+        if: ${{ !cancelled() && steps.e2e-current.conclusion != 'skipped' }}
+        timeout-minutes: 30
+        env:
+          KIND_NODE_IMAGE: ${{ env.NODE_IMAGE_CURRENT }}
+          CLUSTER: e2e-oci
+          ARTIFACTS: build/e2e/oci
+          # The bundle the first run compiled.
+          SAB: build/e2e/app/output/e2e.Main.sab
+        run: |
+          [ -f "$SAB" ] || unset SAB
+          tests/e2e/oci.sh
+
+      - name: End-to-end test, parallel region widths
+        if: ${{ !cancelled() && steps.e2e-current.conclusion != 'skipped' }}
+        timeout-minutes: 30
+        env:
+          KIND_NODE_IMAGE: ${{ env.NODE_IMAGE_CURRENT }}
+          CLUSTER: e2e-parallel
+          ARTIFACTS: build/e2e/parallel
+        run: tests/e2e/parallel.sh
+
+      - name: End-to-end test, autoscaling on Prometheus metrics
+        if: ${{ !cancelled() && steps.e2e-current.conclusion != 'skipped' }}
+        timeout-minutes: 30
+        env:
+          KIND_NODE_IMAGE: ${{ env.NODE_IMAGE_CURRENT }}
+          CLUSTER: e2e-autoscale
+          ARTIFACTS: build/e2e/autoscale
+        run: tests/e2e/autoscale.sh
+
+      - name: End-to-end test, bundles pinned in an OCI registry
+        if: ${{ !cancelled() && steps.e2e-current.conclusion != 'skipped' }}
+        timeout-minutes: 30
+        env:
+          KIND_NODE_IMAGE: ${{ env.NODE_IMAGE_CURRENT }}
+          CLUSTER: e2e-oci-pin
+          ARTIFACTS: build/e2e/oci-pin
+          # The bundle the parallel region step compiled.
+          SAB: build/e2e/parallel-app/output/e2e.parallel.Main.sab
+        run: |
+          [ -f "$SAB" ] || unset SAB
+          tests/e2e/oci-pin.sh
+
+      - name: End-to-end test, controller restarts
+        if: ${{ !cancelled() && steps.e2e-current.conclusion != 'skipped' }}
+        timeout-minutes: 30
+        env:
+          KIND_NODE_IMAGE: ${{ env.NODE_IMAGE_CURRENT }}
+          CLUSTER: e2e-restart
+          ARTIFACTS: build/e2e/restart
+          # The chart's default, as the current Kubernetes above.
+          DATA_TLS: "false"
+          # The bundle the parallel region step compiled.
+          SAB: build/e2e/parallel-app/output/e2e.parallel.Main.sab
+        run: |
+          [ -f "$SAB" ] || unset SAB
+          tests/e2e/restart.sh
+
+      - name: End-to-end test, placement in tagged host pools
+        if: ${{ !cancelled() && steps.e2e-current.conclusion != 'skipped' }}
+        timeout-minutes: 30
+        env:
+          KIND_NODE_IMAGE: ${{ env.NODE_IMAGE_CURRENT }}
+          CLUSTER: e2e-placement
+          ARTIFACTS: build/e2e/placement
+        run: tests/e2e/placement.sh
+
+      - name: End-to-end test, import and export
+        if: ${{ !cancelled() && steps.e2e-current.conclusion != 'skipped' }}
+        timeout-minutes: 30
+        env:
+          KIND_NODE_IMAGE: ${{ env.NODE_IMAGE_CURRENT }}
+          CLUSTER: e2e-importexport
+          ARTIFACTS: build/e2e/importexport
+        run: tests/e2e/importexport.sh
+
+      - name: End-to-end test, consistent regions
+        if: ${{ !cancelled() && steps.e2e-current.conclusion != 'skipped' }}
+        timeout-minutes: 30
+        env:
+          KIND_NODE_IMAGE: ${{ env.NODE_IMAGE_CURRENT }}
+          CLUSTER: e2e-consistent
+          ARTIFACTS: build/e2e/consistent
+        run: tests/e2e/consistent.sh
+
+      - name: End-to-end test, TLS upgrades, renewal and CA rotation, data plane included
+        if: ${{ !cancelled() && steps.e2e-current.conclusion != 'skipped' }}
+        timeout-minutes: 90
+        env:
+          KIND_NODE_IMAGE: ${{ env.NODE_IMAGE_CURRENT }}
+          CLUSTER: e2e-tls
+          ARTIFACTS: build/e2e/tls
+          # The bundle that the consistent region test compiled.
+          SAB: build/e2e/consistent-app/output/e2e.consistent.Main.sab
+        run: |
+          [ -f "$SAB" ] || unset SAB
+          tests/e2e/tls.sh
+
+      - name: End-to-end test, telemetry (OpenTelemetry)
+        if: ${{ !cancelled() && steps.e2e-current.conclusion != 'skipped' }}
+        timeout-minutes: 30
+        env:
+          KIND_NODE_IMAGE: ${{ env.NODE_IMAGE_CURRENT }}
+          CLUSTER: e2e-otel
+          ARTIFACTS: build/e2e/otel
+          # The bundles the first run and the consistent region test compiled.
+          SAB: build/e2e/app/output/e2e.Main.sab
+          CR_SAB: build/e2e/consistent-app/output/e2e.consistent.Main.sab
+        run: |
+          [ -f "$SAB" ] || unset SAB
+          [ -f "$CR_SAB" ] || unset CR_SAB
+          tests/e2e/otel.sh
+
+      - name: Upload logs and diagnostics
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@v7
+        with:
+          name: e2e-kind
+          overwrite: true
+          if-no-files-found: warn
+          retention-days: 14
+          path: |
+            build/ci-logs/
+            build/e2e/

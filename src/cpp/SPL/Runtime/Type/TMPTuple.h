@@ -228,7 +228,7 @@ class tuple
 
     TupleIterator findAttribute(const std::string& attrb)
     {
-        std::tr1::unordered_map<std::string, uint32_t>::const_iterator it =
+        std::unordered_map<std::string, uint32_t>::const_iterator it =
           mappings_->nameToIndex_.find(attrb);
         if (it == mappings_->nameToIndex_.end()) {
             return this->getEndIterator();
@@ -351,7 +351,7 @@ class tuple
         return mappings_->indexToName_[index];
     }
 
-    const std::tr1::unordered_map<std::string, uint32_t>& getAttributeNames() const
+    const std::unordered_map<std::string, uint32_t>& getAttributeNames() const
     {
         return mappings_->nameToIndex_;
     }
@@ -454,7 +454,7 @@ class tuple
     template<class H, class T>
     size_t computeHash(const boost::tuples::cons<H, T>& t) const
     {
-        return std::tr1::hash<H>()(t.get_head()) + 37 * computeHash(t.get_tail());
+        return SPL::hash<H>()(t.get_head()) + 37 * computeHash(t.get_tail());
     }
     size_t computeHash(const null_type&) const { return 17; }
     template<class H, class T>
@@ -479,7 +479,7 @@ class tuple
     static TupleMappings* initMappings()
     {
         tuple_type tp;
-        // assigned to a auto_ptr after return of this call
+        // assigned to a unique_ptr after return of this call
         // see static member initialization for mappings_
         TupleMappings* tm = new TupleMappings();
         addMapping<0>(tp, &tp, tm);
@@ -492,11 +492,11 @@ class tuple
     {}
 
   private:
-    static std::auto_ptr<TupleMappings> mappings_;
+    static std::unique_ptr<TupleMappings> mappings_;
 };
 
 template<SPL_TUPLE_TEMPLATE_DEFS>
-std::auto_ptr<TupleMappings> tuple<SPL_TUPLE_TEMPLATES>::mappings_(
+std::unique_ptr<TupleMappings> tuple<SPL_TUPLE_TEMPLATES>::mappings_(
   tuple<SPL_TUPLE_TEMPLATES>::initMappings());
 
 template<SPL_TUPLE_TEMPLATE_DEFS>
@@ -508,7 +508,7 @@ inline void tuple<SPL_TUPLE_TEMPLATES>::addMapping(const boost::tuples::cons<H, 
     int status = 0;
     size_t length = 0;
     std::string prefix = "__spl_";
-    typedef typename boost::mpl::at<name_vector, boost::mpl::int_<index> >::type atbr_type;
+    typedef typename boost::mpl::at<name_vector, boost::mpl::int_<index>>::type atbr_type;
     std::string typestr = typeid(atbr_type).name();
     char* result = __cxxabiv1::__cxa_demangle(typestr.c_str(), NULL, &length, &status);
     if (status != 0 || result == NULL) {
@@ -817,16 +817,14 @@ inline void swap(const SPL::tuple<SPL_TUPLE_TEMPLATES>& a, const SPL::tuple<SPL_
 
 // Hashability requirements
 namespace std {
-namespace tr1 {
 template<SPL_TUPLE_TEMPLATE_DEFS>
-struct hash<SPL::tuple<SPL_TUPLE_TEMPLATES> >
+struct hash<SPL::tuple<SPL_TUPLE_TEMPLATES>>
 {
     inline size_t operator()(const SPL::tuple<SPL_TUPLE_TEMPLATES>& t) const
     {
         return t.hashCode();
     }
 };
-}
 }
 
 #endif /* SPL_RUNTIME_TYPE_TMP_TUPLE_H */

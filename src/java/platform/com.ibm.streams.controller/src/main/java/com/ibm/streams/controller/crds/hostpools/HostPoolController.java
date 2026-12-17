@@ -40,15 +40,9 @@ public class HostPoolController extends GenericEventQueueConsumer<HostPool> {
      * Create the controller.
      */
     controller =
-        new Controller<>(
-            client
-                .customResources(
-                    factory.getContext(),
-                    HostPool.class,
-                    HostPoolList.class,
-                    DoneableHostPool.class)
-                .inNamespace(ns),
-            this);
+        fedBy(
+            new Controller<>(
+                client.resources(HostPool.class, HostPoolList.class).inNamespace(ns), this));
   }
 
   /*

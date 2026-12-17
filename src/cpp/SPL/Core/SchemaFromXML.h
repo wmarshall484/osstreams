@@ -94,10 +94,10 @@ class Element;
 class ElementType;
 class Node;
 
-typedef std::tr1::unordered_map<std::string, ElementType*> TypeMap;
+typedef std::unordered_map<std::string, ElementType*> TypeMap;
 typedef std::vector<ElementType*> TypeList;
 typedef std::vector<const ElementType*> CTypeList;
-typedef std::tr1::unordered_set<std::string> Attributes;
+typedef std::unordered_set<std::string> Attributes;
 typedef std::vector<Element*> Elements;
 typedef std::vector<const Element*> CElements;
 typedef std::vector<std::string> StringList;

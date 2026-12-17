@@ -1,0 +1,23 @@
+# SPDX-License-Identifier: Apache-2.0
+#
+# The Streams job of the consistent region end-to-end test
+# (tests/e2e/consistent.sh): the bundle of tests/e2e/consistent with legacy
+# fusion, every operator in its own processing element. Its operators keep
+# their checkpoints on the persistent volume claim cr-checkpoints, which the
+# test creates: a PE launched again, in a new pod, finds them there. A PE
+# whose pod is deleted is launched again (restartDeletedPod).
+apiVersion: streams.ibm.com/v1
+kind: Job
+metadata:
+  name: cr
+spec:
+  bundle:
+    name: e2e.consistent.Main.sab
+  fusion:
+    legacy: true
+  processingElement:
+    restartDeletedPod: true
+    checkpointDataStore:
+      fileSystem:
+        volumeClaim:
+          name: cr-checkpoints

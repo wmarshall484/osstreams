@@ -268,8 +268,7 @@ UTILS_NAMESPACE_END
     } while (0)
 
 #define SPCDBG_S(lvl, msg, aspect, args...)                                                        \
-    SPCDBG_TST(                                                                                    \
-      lvl, do { SPCDBG_NT((lvl), (msg), (aspect), ##args); } while (0))
+    SPCDBG_TST(lvl, do { SPCDBG_NT((lvl), (msg), (aspect), ##args); } while (0))
 
 // Because backward compatibility, SPCDBG macro behavior can not be changed.
 // No like SPCLOG, APPTRC, etc new introduced macros for v2.1 release,
@@ -325,7 +324,11 @@ UTILS_NAMESPACE_END
         }                                                                                          \
     } while (0)
 
-#define APPTRC(lvl, stmt, aspect)                                                                  \
+#define APPTRC(lvl, stmt, aspect) APPTRC_AT(lvl, stmt, aspect, __FUNCTION__, __FILE__, __LINE__)
+
+// APPTRC with the function, file and line given: for a trace statement moved out of a hot
+// function into a helper of its own, which reports the place of the original statement.
+#define APPTRC_AT(lvl, stmt, aspect, function, file, line)                                         \
     do {                                                                                           \
         assert(lvl <= L_WARN);                                                                     \
         assert(lvl >= L_ERROR);                                                                    \
@@ -333,8 +336,7 @@ UTILS_NAMESPACE_END
         if (__builtin_expect((ilvl <= Distillery::debug::app_trace_level), 0)) {                   \
             std::stringstream __my_strm;                                                           \
             __my_strm << stmt;                                                                     \
-            Distillery::debug::write_appmsg(ilvl, aspect, __FUNCTION__, __FILE__, __LINE__,        \
-                                            __my_strm.str());                                      \
+            Distillery::debug::write_appmsg(ilvl, aspect, function, file, line, __my_strm.str());  \
         }                                                                                          \
     } while (0)
 

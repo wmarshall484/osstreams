@@ -1,0 +1,19 @@
+# SPDX-License-Identifier: Apache-2.0
+#
+# The Streams job of the autoscaling end-to-end test (tests/e2e/autoscale.sh):
+# the bundle of tests/e2e/autoscale with legacy fusion, so that every channel
+# of its parallel region runs in its own processing element. Every PE mounts
+# the persistent volume claim autoscale-load, which the test creates, on
+# /data: the source reads its rate from /data/rate.
+apiVersion: streams.ibm.com/v1
+kind: Job
+metadata:
+  name: autoscale
+spec:
+  bundle:
+    name: e2e.autoscale.Main.sab
+  fusion:
+    legacy: true
+  processingElement:
+    dataVolumeClaim:
+      name: autoscale-load

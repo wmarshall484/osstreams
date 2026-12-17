@@ -17,7 +17,7 @@
 file(GLOB SOURCES RELATIVE ${CMAKE_CURRENT_SOURCE_DIR} *.cpp *.h)
 
 add_format_target(spl_testsrc_utility_format SOURCES)
-add_lint_target(spl_testsrc_utility_lint gnu++03 SOURCES)
+add_lint_target(spl_testsrc_utility_lint gnu++17 SOURCES)
 
 list(FILTER SOURCES EXCLUDE REGEX "^[^.]+\.h$")
 list(REMOVE_ITEM SOURCES ProcessLauncherTest.cpp)

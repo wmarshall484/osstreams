@@ -23,7 +23,6 @@
 
 using namespace SPL;
 using namespace std;
-using namespace std::tr1;
 using namespace Distillery;
 
 ConstraintChecker::ConstraintChecker()
@@ -44,7 +43,7 @@ ConstraintChecker::ConstraintChecker()
 void ConstraintChecker::populateConstraints(OperatorGraph& graph)
 {
     uint32_t i, j, kind, sz;
-    unordered_map<string, unordered_set<uint32_t> >::iterator mIter;
+    unordered_map<string, unordered_set<uint32_t>>::iterator mIter;
     string h;
     unordered_set<string> hosts;
 
@@ -318,7 +317,7 @@ void ConstraintChecker::populateConstraints(OperatorGraph& graph)
 ostream& ConstraintChecker::print(ostream& str, OperatorGraph& graph) const
 {
     uint32_t i, kind;
-    unordered_map<string, unordered_set<uint32_t> >::const_iterator mIter;
+    unordered_map<string, unordered_set<uint32_t>>::const_iterator mIter;
     unordered_set<uint32_t>::const_iterator sIter;
 
     str << "Printing constraints...\n";
@@ -409,7 +408,7 @@ void ConstraintChecker::processPCL_PEX_HEX_PIS(OperatorGraph& graph)
 {
     int32_t j = -1;
     uint32_t i;
-    unordered_map<string, unordered_set<uint32_t> >::iterator mIter;
+    unordered_map<string, unordered_set<uint32_t>>::iterator mIter;
     unordered_set<uint32_t>::iterator sIter1, sIter2;
 
     for (mIter = _location[PlacementConstraint::PartitionColocation].begin();
@@ -571,7 +570,7 @@ void ConstraintChecker::processHCL_HEX_HIS(OperatorGraph& graph)
     int32_t new_i, i, j;
     uint32_t k, bid, x, y;
 
-    unordered_map<string, unordered_set<uint32_t> >::iterator mIter;
+    unordered_map<string, unordered_set<uint32_t>>::iterator mIter;
     unordered_set<uint32_t>::iterator sIter1, sIter2;
     unordered_set<int>::iterator sIter;
 
@@ -1325,7 +1324,7 @@ void ConstraintChecker::processHEX_HIS(OperatorGraph& graph, BipartiteGraph& G)
 {
     uint32_t i, j = 0, sz, iter = 0;
 
-    unordered_map<string, unordered_set<uint32_t> >::iterator mIter;
+    unordered_map<string, unordered_set<uint32_t>>::iterator mIter;
     unordered_set<uint32_t>::iterator sIter;
     unordered_set<int>::iterator sIter2;
     unordered_set<int>::iterator sIter3;
@@ -1340,7 +1339,7 @@ void ConstraintChecker::processHEX_HIS(OperatorGraph& graph, BipartiteGraph& G)
     // The following map contains all entries b -> S such that
     // 1. b is a host bucket with at least one operator assigned to a sized pool
     // 2. S is the set of all poolIndex(s) corresponding to sized pools above
-    unordered_map<int, unordered_set<int> > bucketToSetOfPools;
+    unordered_map<int, unordered_set<int>> bucketToSetOfPools;
     int32_t pi;
 
     PoolCollection& p = graph.getPoolCollection();
@@ -1601,7 +1600,7 @@ void ConstraintChecker::processHEX_HIS(OperatorGraph& graph, BipartiteGraph& G)
                     }
                 }
             } // END if (!s.empty())
-        }     // END for (i=0; i < a.size(); i++)
+        } // END for (i=0; i < a.size(); i++)
 
         if (!iterFailed) {
             // Check if all host level constraints are satisfied
@@ -1632,7 +1631,7 @@ void ConstraintChecker::processHEX_HIS(OperatorGraph& graph, BipartiteGraph& G)
 bool ConstraintChecker::sanityCheck(OperatorGraph& graph, bool b)
 {
     uint32_t i, j;
-    unordered_map<string, unordered_set<uint32_t> >::const_iterator mIter;
+    unordered_map<string, unordered_set<uint32_t>>::const_iterator mIter;
     unordered_set<uint32_t>::const_iterator sIter1, sIter2;
 
     SPLDBG("Overall sanity check ...", Debug::COLA);

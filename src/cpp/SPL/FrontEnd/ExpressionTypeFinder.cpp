@@ -697,6 +697,7 @@ static RootTyp const& infixExprHelper(ParserContext const& pCtx,
                     result = res;
                     constrained = &ExpressionTypeFinder::elementType(type0);
                 }
+                [[fallthrough]];
             case T0_ELEMOF_T1:
                 if (ExpressionTypeFinder::isMappableContainer(type1) &&
                     ExpressionTypeFinder::isElementOf(type0, type1)) {
@@ -1223,7 +1224,7 @@ void ExpressionTypeFinder::visitOpInvokeOutput(AstNode& ast)
     OpInvokeOutputSym& sym = astSymbol(ast).as<OpInvokeOutputSym>();
     AstNode& labelAst = AST::opInvokeOutput::id(ast);
     RootTyp const& labelTyp = astSymbol(labelAst).type();
-    std::tr1::unordered_set<std::string> attributeNames;
+    std::unordered_set<std::string> attributeNames;
     for (int i = 0, n = AST::opInvokeOutput::exprCount(ast); i < n; i++) {
         AstNode& exprAst = AST::opInvokeOutput::expr(ast, i);
         AstNode& lhsAst = AST::infixExpr::lhs(exprAst);
@@ -2181,8 +2182,8 @@ void ExpressionTypeFinder::visitAnnotationT(AstNode& ast)
     SymbolTableEntry& sym = astSymbol(ast);
     if (sym.is<SimpleAnnotationSym>()) {
         SimpleAnnotationSym& simpleSym = sym.as<SimpleAnnotationSym>();
-        const std::vector<std::pair<AstNode*, AstNode*> >& kvPairs = simpleSym.keyValuePairs();
-        for (std::vector<std::pair<AstNode*, AstNode*> >::const_iterator it = kvPairs.begin();
+        const std::vector<std::pair<AstNode*, AstNode*>>& kvPairs = simpleSym.keyValuePairs();
+        for (std::vector<std::pair<AstNode*, AstNode*>>::const_iterator it = kvPairs.begin();
              it != kvPairs.end(); ++it) {
             const std::pair<AstNode*, AstNode*> p = *it;
             AstNode& key = *p.first;

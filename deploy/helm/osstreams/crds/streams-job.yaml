@@ -1,0 +1,87 @@
+#
+# Copyright 2021 IBM Corporation
+#
+# Licensed under the Apache License, Version 2.0 (the "License");
+# you may not use this file except in compliance with the License.
+# You may obtain a copy of the License at
+#
+#     http://www.apache.org/licenses/LICENSE-2.0
+#
+# Unless required by applicable law or agreed to in writing, software
+# distributed under the License is distributed on an "AS IS" BASIS,
+# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+# See the License for the specific language governing permissions and
+# limitations under the License.
+#
+
+apiVersion: apiextensions.k8s.io/v1
+kind: CustomResourceDefinition
+metadata:
+  name: streamsjobs.streams.ibm.com
+spec:
+  group: streams.ibm.com
+  versions:
+    - name: v1
+      served: true
+      storage: true
+      schema:
+        openAPIV3Schema:
+          type: object
+          properties:
+            spec:
+              type: object
+              x-kubernetes-preserve-unknown-fields: true
+              properties:
+                bundle:
+                  type: object
+                  description: >-
+                    The application bundle (.sab). Without url, the bundle named
+                    name in the bundle repository. With an oci:// url, a bundle
+                    artifact in an OCI registry; with another url, a download
+                    (GitHub API). The controller stores what it pulls in the
+                    bundle repository under name, which the processing elements
+                    fetch it by.
+                  properties:
+                    name:
+                      type: string
+                      description: >-
+                        Name of the bundle in the bundle repository. Optional
+                        with an oci:// url (derived from the reference).
+                    url:
+                      type: string
+                      description: >-
+                        oci://<registry>/<repository>:<tag> or
+                        oci://<registry>/<repository>@sha256:<digest>, or a
+                        GitHub API contents URL.
+                    secret:
+                      type: string
+                      description: >-
+                        Secret in the job's namespace with the credentials: of
+                        type kubernetes.io/dockerconfigjson for an oci:// url, with
+                        a token key for GitHub.
+                    pullPolicy:
+                      type: string
+                      enum: ["Always", "IfNotPresent"]
+                      description: >-
+                        IfNotPresent (default): reuse the bundle the controller
+                        already pulled from the same reference. Always: check the
+                        registry (or download) every time the bundle is loaded.
+                  x-kubernetes-validations:
+                    - rule: "has(self.name) || has(self.url)"
+                      message: "spec.bundle needs a name or a url"
+      additionalPrinterColumns:
+        - name: Status
+          type: string
+          description: The job submission status
+          jsonPath: .spec.status
+        - name: Generation
+          type: integer
+          description: The job generation ID
+          jsonPath: .spec.generationId
+  names:
+    kind: Job
+    singular: streamsjob
+    plural: streamsjobs
+    shortNames:
+      - stj
+  scope: Namespaced

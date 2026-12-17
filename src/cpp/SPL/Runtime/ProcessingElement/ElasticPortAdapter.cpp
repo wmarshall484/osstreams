@@ -19,8 +19,6 @@
 #include <SPL/Runtime/ProcessingElement/PEImpl.h>
 #include <TRC/DistilleryDebug.h>
 
-#include <boost/thread/thread.hpp>
-
 #include <cmath>
 #include <fstream>
 

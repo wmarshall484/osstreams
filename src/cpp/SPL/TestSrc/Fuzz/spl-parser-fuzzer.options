@@ -1,0 +1,4 @@
+# The AST pool keeps every parsed tree until the process exits: let
+# libFuzzer restart the process (and ignore running out of memory).
+-fork=1
+-ignore_ooms=1

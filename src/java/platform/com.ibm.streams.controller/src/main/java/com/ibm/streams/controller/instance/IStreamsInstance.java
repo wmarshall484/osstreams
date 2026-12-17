@@ -25,6 +25,7 @@ import com.ibm.streams.controller.crds.pes.ProcessingElementStore;
 import com.ibm.streams.controller.crds.pes.instance.IProcessingElementCoordinator;
 import com.ibm.streams.controller.crds.prs.IParallelRegionCoordinator;
 import com.ibm.streams.controller.crds.prs.ParallelRegionStore;
+import com.ibm.streams.controller.instance.rest.JobTokenRegistry;
 import com.ibm.streams.controller.k8s.services.IServiceCoordinator;
 import com.ibm.streams.controller.k8s.services.ServiceStore;
 import com.ibm.streams.controller.state.capture.CaptureConverter;
@@ -43,6 +44,9 @@ public interface IStreamsInstance {
   ImportStore getImportStore();
 
   JobStore getJobStore();
+
+  /** The tokens of the jobs, which the REST API accepts for their own job. */
+  JobTokenRegistry getJobTokenRegistry();
 
   IParallelRegionCoordinator getParallelRegionCoordinator();
 

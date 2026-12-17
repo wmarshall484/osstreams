@@ -23,23 +23,31 @@
 
 UTILS_NAMESPACE_BEGIN
 
+/**
+ * The security of the transport between PEs (transportSecurityType): none, or the mutual TLS
+ * 1.3 of the data plane (TlsContext).
+ */
 class Security
 {
   public:
     enum Type
     {
         None,
-        SSLv3,
-        TLSv1,
-        TLSv1_1,
-        TLSv1_2
+        TLS
     };
 
+    /**
+     * "none" (or empty) is None; anything else is TLS: the values of Streams (TLSv1.2 and older,
+     * SSLv3) ask for the transport's security, which is TLS 1.3 now, as does an unknown value
+     * (a PE without the files of TLS then fails to start, rather than sending in clear).
+     */
     static Security::Type parseType(std::string const& value);
 
+    /** The errors of OpenSSL of this thread, and clear them. */
     static std::string getError();
 
-    static std::string getError(SSL* ssl, int code);
+    /** The name of an SSL_get_error() code. */
+    static const char* getErrorName(int code);
 };
 
 UTILS_NAMESPACE_END

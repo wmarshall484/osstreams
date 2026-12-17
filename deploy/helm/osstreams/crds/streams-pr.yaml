@@ -1,0 +1,91 @@
+#
+# Copyright 2021 IBM Corporation
+#
+# Licensed under the Apache License, Version 2.0 (the "License");
+# you may not use this file except in compliance with the License.
+# You may obtain a copy of the License at
+#
+#     http://www.apache.org/licenses/LICENSE-2.0
+#
+# Unless required by applicable law or agreed to in writing, software
+# distributed under the License is distributed on an "AS IS" BASIS,
+# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+# See the License for the specific language governing permissions and
+# limitations under the License.
+#
+
+apiVersion: apiextensions.k8s.io/v1
+kind: CustomResourceDefinition
+metadata:
+  name: streamsprs.streams.ibm.com
+spec:
+  group: streams.ibm.com
+  versions:
+    - name: v1
+      served: true
+      storage: true
+      schema:
+        openAPIV3Schema:
+          type: object
+          properties:
+            spec:
+              type: object
+              x-kubernetes-preserve-unknown-fields: true
+              properties:
+                index:
+                  type: integer
+                  description: Index of the parallel region in the application.
+                alias:
+                  type: string
+                  description: Name of the parallel region in the application.
+                width:
+                  type: integer
+                  minimum: 1
+                  description: >-
+                    Number of channels asked for. The controller resubmits the
+                    job with it; the scale subresource (kubectl scale,
+                    HorizontalPodAutoscaler, KEDA) sets it.
+            status:
+              type: object
+              properties:
+                width:
+                  type: integer
+                  description: Number of channels the running job has.
+                selector:
+                  type: string
+                  description: >-
+                    Label selector of the pods of the processing elements that
+                    run the channels.
+                observedGeneration:
+                  type: integer
+                  format: int64
+                  description: The metadata.generation whose spec.width the job runs with.
+                message:
+                  type: string
+                  description: Why the width asked for could not be applied, if it could not.
+      subresources:
+        status: {}
+        scale:
+          specReplicasPath: .spec.width
+          statusReplicasPath: .status.width
+          labelSelectorPath: .status.selector
+      additionalPrinterColumns:
+        - name: Alias
+          type: string
+          description: Original name from the application
+          jsonPath: .spec.alias
+        - name: Width
+          type: integer
+          description: Width asked for
+          jsonPath: .spec.width
+        - name: Current
+          type: integer
+          description: Width the running job has
+          jsonPath: .status.width
+  names:
+    kind: ParallelRegion
+    singular: streamspr
+    plural: streamsprs
+    shortNames:
+      - stpr
+  scope: Namespaced

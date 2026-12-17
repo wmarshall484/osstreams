@@ -26,7 +26,6 @@
 #include <SPL/Runtime/Operator/State/DataStoreUpdateBatchImpl.h>
 #include <UTILS/HostToNetwork.h>
 #include <assert.h>
-#include <boost/scoped_ptr.hpp>
 #include <exception>
 #include <memory>
 #include <string>
@@ -45,18 +44,18 @@ DataStoreEntryImpl::DataStoreEntryImpl(const std::string& name)
 
 DataStoreEntryImpl::~DataStoreEntryImpl() {}
 
-void DataStoreEntryImpl::remove(const std::tr1::unordered_set<std::string>& keys,
+void DataStoreEntryImpl::remove(const std::unordered_set<std::string>& keys,
                                 DataStoreUpdateBatchImpl* batch)
 {
-    for (std::tr1::unordered_set<std::string>::const_iterator iter = keys.begin();
-         iter != keys.end(); ++iter) {
+    for (std::unordered_set<std::string>::const_iterator iter = keys.begin(); iter != keys.end();
+         ++iter) {
         remove(*iter, batch);
     }
 }
 
 void DataStoreEntryImpl::removeByteBuffer(const std::string& key, DataStoreUpdateBatchImpl* batch)
 {
-    boost::scoped_ptr<DataStoreChunkHeader> header(NULL);
+    std::unique_ptr<DataStoreChunkHeader> header;
     if (batch == NULL) {
         try {
             header.reset(DataStoreChunking::getChunkHeader(key, this));
@@ -75,7 +74,7 @@ void DataStoreEntryImpl::removeByteBuffer(const std::string& key, DataStoreUpdat
     try {
         // remove the chunks if there is any
         uint64_t maxChunkNum = header->getLastChunkNum();
-        std::tr1::unordered_set<std::string> keys;
+        std::unordered_set<std::string> keys;
         if (maxChunkNum != 0 || header->getLastChunkSize() != 0) { // skip empty byte buffer
             for (uint64_t i = 0; i <= maxChunkNum; i++) {
                 keys.insert(DataStoreChunking::getChunkKey(key, i));

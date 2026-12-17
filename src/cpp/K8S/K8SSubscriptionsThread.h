@@ -23,16 +23,16 @@
 #include <UTILS/Thread.h>
 #include <atomic>
 #include <boost/property_tree/ptree.hpp>
-#include <boost/shared_ptr.hpp>
 #include <curl/curl.h>
 #include <map>
+#include <memory>
 
 K8S_NAMESPACE_BEGIN
 
 class K8SSubscriptionsThread : public UTILS_NAMESPACE::Thread
 {
   public:
-    using PE = boost::shared_ptr<SPL::BasePE>;
+    using PE = std::shared_ptr<SPL::BasePE>;
 
     K8SSubscriptionsThread(PE const& pe,
                            std::string const& jobName,
@@ -136,6 +136,7 @@ class K8SSubscriptionsThread : public UTILS_NAMESPACE::Thread
     std::atomic<bool> m_running;
     std::string m_service;
     CURL* m_curl;
+    curl_slist* m_headers;
     int m_shutdown_pipe[2];
     ExportSubscriptions m_exportSubscriptions;
     ImportSubscriptions m_importSubscriptions;

@@ -10,6 +10,37 @@
 ._*
 .nfs*
 
+#
+# Build outputs. Only the top-level build/ is generated (src/java/build is
+# source): it holds the Maven module targets (build/targets), the CMake/ninja
+# tree (build/objects), the install tree (build/install), pkg-config files
+# (build/pkgconfig), docs (build/doc) and CI logs (build/ci-logs).
+#
 /build
+# Default build directory of the root reactor POM.
+/gen/
+# Maven's default when a module is built outside the reactor or by an IDE.
+target/
+# CMake run outside build/objects.
+CMakeCache.txt
+CMakeFiles/
+/compile_commands.json
+# Temporary Perl modules generated next to .cgt code templates.
+*_cpp.pm
+*_h.pm
+# SPL compiler (sc) default output directory and toolkit index.
+output/
+.toolkitList
+# mkdocs
 /site
 /velocity.log*
+
+#
+# Local caches
+#
+.cache/
+__pycache__/
+/.m2/
+
+# Benchmark run outputs (benchmarks/run.sh)
+/benchmarks/results/

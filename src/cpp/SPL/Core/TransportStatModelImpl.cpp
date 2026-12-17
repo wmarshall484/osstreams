@@ -17,10 +17,9 @@
 #include <SPL/Core/TransportStatModelImpl.h>
 
 using namespace std;
-using namespace std::tr1;
 using namespace SPL;
 using namespace SPL::TransportStat;
-using boost::shared_ptr;
+using std::shared_ptr;
 
 TransportStatModel::TransportStatModel(const transportStatModelType& xml)
   : productVersion_(xml.productVersion())

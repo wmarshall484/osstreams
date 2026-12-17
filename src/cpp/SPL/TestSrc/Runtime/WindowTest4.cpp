@@ -39,7 +39,7 @@ class WindowTest4 : public WindowTestBase
   private:
     void runTests()
     {
-        Operator& oper = *((Operator*)NULL);
+        Operator& oper = BaseWindow::noOperator();
 
         // Window policies - Delta based
         DeltaWindowPolicy<TType,           // tuple type
@@ -70,7 +70,7 @@ class WindowTest4 : public WindowTestBase
         TumblingWindow<TType> win(oper, 0, evict);
 #else
         TumblingWindow<TType, int32_t, SPL::IncrDeque<TType>,
-                       SPL::IncrUnorderedMap<int32_t, SPL::IncrDeque<TType> > >
+                       SPL::IncrUnorderedMap<int32_t, SPL::IncrDeque<TType>>>
           win(oper, 0, evict);
 #endif
         TumblingDeltaHandler handler(winSize);
@@ -125,7 +125,7 @@ class WindowTest4 : public WindowTestBase
         TumblingWindow<TType> win(oper, 0, evict);
 #else
         TumblingWindow<TType, int32_t, SPL::IncrDeque<TType>,
-                       SPL::IncrUnorderedMap<int32_t, SPL::IncrDeque<TType> > >
+                       SPL::IncrUnorderedMap<int32_t, SPL::IncrDeque<TType>>>
           win(oper, 0, evict);
 #endif
         TumblingDeltaHandler handler(winSize);
@@ -194,7 +194,7 @@ class WindowTest4 : public WindowTestBase
         TumblingWindow<TType> win(oper, 0, evict);
 #else
         TumblingWindow<TType, int32_t, SPL::IncrDeque<TType>,
-                       SPL::IncrUnorderedMap<int32_t, SPL::IncrDeque<TType> > >
+                       SPL::IncrUnorderedMap<int32_t, SPL::IncrDeque<TType>>>
           win(oper, 0, evict);
 #endif
         TumblingDeltaSumHandler handler(winSize);
@@ -237,7 +237,7 @@ class WindowTest4 : public WindowTestBase
         TumblingWindow<TType> win(oper, 0, evict);
 #else
         TumblingWindow<TType, int32_t, SPL::IncrDeque<TType>,
-                       SPL::IncrUnorderedMap<int32_t, SPL::IncrDeque<TType> > >
+                       SPL::IncrUnorderedMap<int32_t, SPL::IncrDeque<TType>>>
           win(oper, 0, evict);
 #endif
         TumblingDeltaSumHandler handler(winSize);

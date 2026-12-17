@@ -41,7 +41,6 @@
 
 using namespace SPL;
 using namespace std;
-using namespace std::tr1;
 
 typedef PEModel::tupleTypes_type::tupleType_type AADLTupleType;
 typedef PEModel::tupleTypes_type::tupleType_sequence AADLTupleTypes;
@@ -241,7 +240,7 @@ void OperatorImpl::notifyScheduledQueuePortClosed()
 void OperatorImpl::joinWindowThreads()
 {
     APPTRC(L_DEBUG, "Joining window threads...", SPL_OPER_DBG);
-    unordered_map<uint32_t, vector<BaseWindow*> >::iterator it;
+    unordered_map<uint32_t, vector<BaseWindow*>>::iterator it;
     for (it = windows_.begin(); it != windows_.end(); ++it) {
         vector<BaseWindow*>& pwins = it->second;
         for (size_t i = 0, iu = pwins.size(); i < iu; ++i) {
@@ -255,7 +254,7 @@ void OperatorImpl::joinActiveQueueThreads()
 {
     int dummy;
     APPTRC(L_DEBUG, "Joining active queue threads...", SPL_OPER_DBG);
-    unordered_map<uint32_t, vector<ActiveQueue*> >::iterator it;
+    unordered_map<uint32_t, vector<ActiveQueue*>>::iterator it;
     for (it = activeQueues_.begin(); it != activeQueues_.end(); ++it) {
         vector<ActiveQueue*>& pqueues = it->second;
         for (size_t i = 0, iu = pqueues.size(); i < iu; ++i) {
@@ -280,7 +279,7 @@ void OperatorImpl::allPortsReadyRaw()
     APPTRC(L_DEBUG, "Starting window threads...", SPL_OPER_DBG);
     OperatorTracker::setCurrentOperator(context_->getIndex());
     Distillery::AutoMutex am(windowMutex_);
-    unordered_map<uint32_t, vector<BaseWindow*> >::iterator it;
+    unordered_map<uint32_t, vector<BaseWindow*>>::iterator it;
     for (it = windows_.begin(); it != windows_.end(); ++it) {
         vector<BaseWindow*>& pwins = it->second;
         for (size_t i = 0, iu = pwins.size(); i < iu; ++i) {
@@ -302,7 +301,7 @@ void OperatorImpl::prepareToShutdownRaw()
         APPTRC(L_DEBUG, "Calling shutdown on windows...", SPL_OPER_DBG);
         OperatorTracker::setCurrentOperator(context_->getIndex());
         Distillery::AutoMutex am(windowMutex_);
-        unordered_map<uint32_t, vector<BaseWindow*> >::iterator it;
+        unordered_map<uint32_t, vector<BaseWindow*>>::iterator it;
         for (it = windows_.begin(); it != windows_.end(); ++it) {
             vector<BaseWindow*>& pwins = it->second;
             for (size_t i = 0, iu = pwins.size(); i < iu; ++i) {
@@ -315,7 +314,7 @@ void OperatorImpl::prepareToShutdownRaw()
     {
         APPTRC(L_DEBUG, "Calling shutdown on active queues...", SPL_OPER_DBG);
         Distillery::AutoMutex am(activeQueueMutex_);
-        unordered_map<uint32_t, vector<ActiveQueue*> >::iterator it;
+        unordered_map<uint32_t, vector<ActiveQueue*>>::iterator it;
         for (it = activeQueues_.begin(); it != activeQueues_.end(); ++it) {
             vector<ActiveQueue*>& pqueues = it->second;
             for (size_t i = 0, iu = pqueues.size(); i < iu; ++i) {
@@ -326,7 +325,7 @@ void OperatorImpl::prepareToShutdownRaw()
     }
     {
         APPTRC(L_DEBUG, "Calling shutdown handlers for the operator...", SPL_OPER_DBG);
-        typedef vector<pair<ShutdownFunction, void*> >::iterator iter;
+        typedef vector<pair<ShutdownFunction, void*>>::iterator iter;
         Distillery::AutoMutex am(shutdownFuncMutex_);
         for (iter it = shutdownFunc_.begin(); it != shutdownFunc_.end(); ++it) {
             (*it->first)(it->second);
@@ -531,6 +530,18 @@ void OperatorImpl::initializeEventTimeContext()
         watermarkFromOutputEventTime_ =
           (EventTimeContext::outputEventTime == eventTimeContext_->getMode());
     }
+}
+
+void OperatorImpl::submitWithOutputEventTime(SubmitSignal& signal, Tuple& tuple, uint32_t port)
+{
+    timestamp ts = eventTimeContext_->getEventTimeForOutput(tuple, port);
+
+    signal.submit(tuple);
+
+    // Determine the watermark value which corresponds to the specified timestamp
+    // Takes into account the current watermark, the lag, etc.
+    Watermark wm = eventTimeContext_->getWatermarkFor(ts);
+    eventTimeContext_->setWatermark(wm);
 }
 
 void OperatorImpl::handleSubmitException()

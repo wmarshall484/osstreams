@@ -114,7 +114,9 @@ namespace SPL
     inline void ListSerializer<SPL::TYPE,NativeByteBuffer>::serialize(ByteBuffer<NativeByteBuffer> & buf,          \
             const std::vector<SPL::TYPE>& data, uint32_t numElems)                                                 \
     {                                                                                                              \
-        buf.addCharSequence(reinterpret_cast<const char *>(&*data.begin()), sizeof (SPL::TYPE) * numElems);        \
+        if (numElems != 0) {                                                                                       \
+            buf.addCharSequence(reinterpret_cast<const char *>(data.data()), sizeof (SPL::TYPE) * numElems);       \
+        }                                                                                                          \
     }                                                                                                              \
                                                                                                                    \
     template <>                                                                                                    \
@@ -129,10 +131,13 @@ namespace SPL
     inline void ListSerializer<SPL::TYPE, NativeByteBuffer>::deserialize (ByteBuffer<NativeByteBuffer> & buf,      \
             std::vector<SPL::TYPE>& data, uint32_t numElems)                                                       \
     {                                                                                                              \
-        data.clear();                                                                                              \
-        data.reserve(numElems);                                                                                    \
-        SPL::TYPE *d = reinterpret_cast<SPL::TYPE*>(buf.getFixedCharSequence(sizeof (SPL::TYPE) * numElems));      \
-        data.assign (d, d+numElems);                                                                               \
+        /* The elements need not be aligned in the buffer: copy their bytes. */                                    \
+        /* The SPL integer classes wrap one scalar: their bytes are the value. */                                  \
+        const char *d = buf.getFixedCharSequence(sizeof (SPL::TYPE) * numElems);                                   \
+        data.resize(numElems);                                                                                     \
+        if (numElems != 0) {                                                                                       \
+            memcpy(static_cast<void *>(data.data()), d, sizeof (SPL::TYPE) * numElems);                            \
+        }                                                                                                          \
     }
 
 BLIST_SPECIALIZATION(int8)
@@ -788,7 +793,15 @@ BLIST_SPECIALIZATION(boolean)
         /// @param buf serialization buffer to use
         void deserialize(VirtualByteBuffer & buf)
         {
-            buf >> *usedsz_;
+            size_type usedsz;
+            buf >> usedsz;
+            // Unlike the byte buffers below, which carry tuples between PEs, a
+            // VirtualByteBuffer may read untrusted bytes (StreamByteBuffer reads
+            // files and sockets): the used size must be within the bound.
+            if (static_cast<uint32_t>(usedsz) > static_cast<uint32_t>(msize)) {
+                THROW_CHAR(SPLRuntimeDeserialization, "bounded list longer than its bound");
+            }
+            *usedsz_ = usedsz;
             for (size_type i = 0; i < msize; ++i) {
                 buf >> data_[i];
             }
@@ -858,7 +871,7 @@ BLIST_SPECIALIZATION(boolean)
         size_t hashCode() const
         {
             size_t r = 17;
-            std::tr1::hash<T> hs;
+            SPL::hash<T> hs;
             for (size_type i = 0; i < *usedsz_; ++i) {
                 r = 37 * r + hs(this->operator[](i));
             }
@@ -1253,7 +1266,6 @@ namespace std
 
 // Hashability requirements
 namespace std {
-    namespace tr1 {
         template <class T, int32_t n>
         struct hash<SPL::blist<T,n> >
         {
@@ -1262,7 +1274,6 @@ namespace std {
                 return l.hashCode();
             }
         };
-    }
 }
 #endif /* DOXYGEN_SKIP_FOR_USERS */
 POP_DLL_PUBLIC

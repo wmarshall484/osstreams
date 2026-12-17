@@ -548,7 +548,7 @@ class EventTimeRegionPorts
 
 void EventTimeRegionBuilder::synthesizeAnnotations()
 {
-    typedef std::map<std::string, boost::shared_ptr<EventTimeRegionPorts> > EventTimeContextMap;
+    typedef std::map<std::string, std::shared_ptr<EventTimeRegionPorts>> EventTimeContextMap;
     EventTimeContextMap map;
 
     // input connections.
@@ -593,7 +593,7 @@ void EventTimeRegionBuilder::synthesizeAnnotations()
     for (EventTimeContextMap::iterator nodeIterator = map.begin(); nodeIterator != map.end();
          ++nodeIterator) {
         std::string const& nodeName = nodeIterator->first;
-        const boost::shared_ptr<EventTimeRegionPorts> ports = nodeIterator->second;
+        const std::shared_ptr<EventTimeRegionPorts> ports = nodeIterator->second;
 
         // Create the synthetic annotation
         assert(ports->info.resolution != Default);
@@ -606,19 +606,20 @@ void EventTimeRegionBuilder::synthesizeAnnotations()
 
         std::vector<SPLSimpleAnnotation::KeyValuePair*> values;
 
-        std::auto_ptr<SPLSimpleAnnotation::KeyValuePair> attribute(
+        std::unique_ptr<SPLSimpleAnnotation::KeyValuePair> attribute(
           new SPLSimpleAnnotation::KeyValuePair("attribute", ports->info.attribute,
                                                 TypeFactory::instance().primitiveT("rstring"),
                                                 SourceLocation::invalidSourceLocation));
 
-        std::auto_ptr<SPLSimpleAnnotation::KeyValuePair> resolution(
+        std::unique_ptr<SPLSimpleAnnotation::KeyValuePair> resolution(
           new SPLSimpleAnnotation::KeyValuePair("resolution", resolutionString.str(),
                                                 TypeFactory::instance().primitiveT("rstring"),
                                                 SourceLocation::invalidSourceLocation));
 
-        std::auto_ptr<SPLSimpleAnnotation::KeyValuePair> type(new SPLSimpleAnnotation::KeyValuePair(
-          "type", ports->info.type, TypeFactory::instance().primitiveT("rstring"),
-          SourceLocation::invalidSourceLocation));
+        std::unique_ptr<SPLSimpleAnnotation::KeyValuePair> type(
+          new SPLSimpleAnnotation::KeyValuePair("type", ports->info.type,
+                                                TypeFactory::instance().primitiveT("rstring"),
+                                                SourceLocation::invalidSourceLocation));
 
         // TODO make this properly exception safe.
         values.push_back(attribute.release());
@@ -795,9 +796,9 @@ std::string EventTimeRegionBuilder::InputConnectionIdentifier::toString() const
 size_t EventTimeRegionBuilder::EventTimeRegionInfo::hashCode() const
 {
     size_t s = 17;
-    s = 37 * s + std::tr1::hash<std::string>()(attribute);
-    s = 37 * s + std::tr1::hash<std::string>()(type);
-    s = 37 * s + std::tr1::hash<int>()(resolution);
+    s = 37 * s + std::hash<std::string>()(attribute);
+    s = 37 * s + std::hash<std::string>()(type);
+    s = 37 * s + std::hash<int>()(resolution);
     // lag and gap are intentionally excluded.
     return s;
 }
@@ -805,18 +806,18 @@ size_t EventTimeRegionBuilder::EventTimeRegionInfo::hashCode() const
 size_t EventTimeRegionBuilder::OutputPortIdentifier::hashCode() const
 {
     size_t s = 17;
-    s = 37 * s + std::tr1::hash<std::string>()(nodeName);
-    s = 37 * s + std::tr1::hash<uint32_t>()(portIndex);
+    s = 37 * s + std::hash<std::string>()(nodeName);
+    s = 37 * s + std::hash<uint32_t>()(portIndex);
     return s;
 }
 
 size_t EventTimeRegionBuilder::InputConnectionIdentifier::hashCode() const
 {
     size_t s = 17;
-    s = 37 * s + std::tr1::hash<std::string>()(nodeName);
-    s = 37 * s + std::tr1::hash<uint32_t>()(inputPortIndex);
-    s = 37 * s + std::tr1::hash<uint32_t>()(connectedOperatorIndex);
-    s = 37 * s + std::tr1::hash<uint32_t>()(connectedPortIndex);
+    s = 37 * s + std::hash<std::string>()(nodeName);
+    s = 37 * s + std::hash<uint32_t>()(inputPortIndex);
+    s = 37 * s + std::hash<uint32_t>()(connectedOperatorIndex);
+    s = 37 * s + std::hash<uint32_t>()(connectedPortIndex);
     return s;
 }
 

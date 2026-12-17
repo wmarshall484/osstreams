@@ -30,19 +30,16 @@ import static com.ibm.streams.controller.k8s.pods.EPodPhase.Succeeded;
 import com.ibm.streams.controller.crds.jobs.JobStore;
 import com.ibm.streams.controller.crds.pes.ProcessingElement;
 import com.ibm.streams.controller.crds.pes.ProcessingElementStore;
-import com.ibm.streams.controller.crds.pes.instance.IProcessingElementCoordinator;
 import com.ibm.streams.controller.events.GenericEventQueueConsumer;
 import com.ibm.streams.controller.instance.jobs.JobUtils;
 import com.ibm.streams.controller.k8s.pods.EPodPhase;
 import com.ibm.streams.controller.k8s.pods.PodFactory;
 import com.ibm.streams.controller.k8s.pods.PodStore;
 import com.ibm.streams.controller.k8s.utils.ResourceUtils;
-import com.ibm.streams.controller.k8s.utils.TimeUtils;
 import io.fabric8.kubernetes.api.model.Pod;
 import io.fabric8.kubernetes.client.KubernetesClient;
 import java.io.IOException;
 import java.time.Instant;
-import lombok.var;
 import org.microbean.kubernetes.controller.AbstractEvent;
 import org.microbean.kubernetes.controller.Controller;
 import org.slf4j.Logger;
@@ -55,7 +52,7 @@ public class PodController extends GenericEventQueueConsumer<Pod> {
   private final PodFactory factory;
   private final JobStore jobStore;
   private final ProcessingElementStore peStore;
-  private final IProcessingElementCoordinator peCoordinator;
+  private final ProcessingElementRelauncher relauncher;
   private final Controller<Pod> controller;
 
   /*
@@ -80,7 +77,7 @@ public class PodController extends GenericEventQueueConsumer<Pod> {
       PodStore podStore,
       JobStore jobStore,
       ProcessingElementStore peStore,
-      IProcessingElementCoordinator peCoordinator,
+      ProcessingElementRelauncher relauncher,
       String ns) {
     /*
      * Super constructor.
@@ -93,18 +90,19 @@ public class PodController extends GenericEventQueueConsumer<Pod> {
     this.factory = factory;
     this.jobStore = jobStore;
     this.peStore = peStore;
-    this.peCoordinator = peCoordinator;
+    this.relauncher = relauncher;
     /*
      * Create the controller.
      */
     controller =
-        new Controller<>(
-            client
-                .pods()
-                .inNamespace(ns)
-                .withLabel(STREAMS_APP_LABEL_KEY, STREAMS_APP_LABEL_VALUE)
-                .withLabel(STREAMS_SVC_LABEL_KEY, STREAMS_SVC_PE_LABEL_VALUE),
-            this);
+        fedBy(
+            new Controller<>(
+                client
+                    .pods()
+                    .inNamespace(ns)
+                    .withLabel(STREAMS_APP_LABEL_KEY, STREAMS_APP_LABEL_VALUE)
+                    .withLabel(STREAMS_SVC_LABEL_KEY, STREAMS_SVC_PE_LABEL_VALUE),
+                this));
   }
 
   private boolean peAndPodHashDiffer(ProcessingElement pe, Pod pod) {
@@ -116,7 +114,8 @@ public class PodController extends GenericEventQueueConsumer<Pod> {
   /*
    * NOTE: if any action is eventually taken here, the creation time much be checked
    * and compared with the creation time of the controller. Events that are anterior to
-   * the creation of the controller should be ignored.
+   * the creation of the controller should be ignored. The names of all pods are registered, so that
+   * a new pod never takes the name of one that exists.
    */
 
   @Override
@@ -130,9 +129,6 @@ public class PodController extends GenericEventQueueConsumer<Pod> {
             + pod.getMetadata().getName()
             + "/"
             + pod.getMetadata().getAnnotations().get(STREAMS_CONTENT_ID_ANNOTATION_KEY));
-    if (TimeUtils.happenedBefore(pod, this.creationTime)) {
-      return;
-    }
     factory.registerPodName(pod.getMetadata().getName());
   }
 
@@ -228,9 +224,13 @@ public class PodController extends GenericEventQueueConsumer<Pod> {
                    */
                 case Failed:
                   {
+                    /*
+                     * At once, or after a backoff if its launches keep failing (a pod that ends
+                     * as it is deleted is launched again at once).
+                     */
                     if (pe.getSpec().getRestartFailedPod()) {
                       LOGGER.debug("Restart failed Pod {}", cur.getMetadata().getName());
-                      peCoordinator.incrementPeLaunchCount(pe);
+                      relauncher.podEnded(pe, cur);
                     }
                     break;
                   }
@@ -251,7 +251,7 @@ public class PodController extends GenericEventQueueConsumer<Pod> {
                      */
                     if (pe.getSpec().isRestartCompletedPod()) {
                       LOGGER.debug("Restart deleted Pod {}", cur.getMetadata().getName());
-                      peCoordinator.incrementPeLaunchCount(pe);
+                      relauncher.podEnded(pe, cur);
                     }
                     break;
                   }
@@ -328,6 +328,14 @@ public class PodController extends GenericEventQueueConsumer<Pod> {
                 return;
               }
               /*
+               * A PE that waits to be launched again after its pod failed is launched at once when
+               * its failed pod is deleted, whatever restartDeletedPod says.
+               */
+              if (ProcessingElementRelauncher.isWaiting(pe)) {
+                relauncher.podDeleted(pe, pod, "the PE waited to be launched again");
+                return;
+              }
+              /*
                * Check if the pod has failed and if it was restarted.
                * The field getRestartFailedPod is always assigned a value by the Job launcher.
                */
@@ -347,7 +355,7 @@ public class PodController extends GenericEventQueueConsumer<Pod> {
                */
               if (pe.getSpec().isRestartDeletedPod()) {
                 LOGGER.debug("Increment PE {} launch count", pod.getMetadata().getName());
-                peCoordinator.incrementPeLaunchCount(pe);
+                relauncher.podDeleted(pe, pod, "restartDeletedPod");
               }
             });
   }

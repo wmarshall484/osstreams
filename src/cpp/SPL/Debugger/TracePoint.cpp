@@ -113,8 +113,7 @@ bool TracePoint::process(uint32_t hookId, Tuple* tuple, Punctuation* p)
                 }
                 _probePointServices.formatTupleCSV(tuple, logText);
             } else {
-                logText << "######### "
-                        << " --> punctuation marker at time " << SET_PREC << curTime
+                logText << "######### " << " --> punctuation marker at time " << SET_PREC << curTime
                         << " value=" << *p;
             }
 
@@ -250,7 +249,7 @@ void TracePoint::startLogging()
                       << ' ' << getPortIndex() << " to file " << logFileName.str() << std::endl
                       << std::flush;
         } else {
-            std::cerr << "Failed to properly create output file '" << logFileName << "'"
+            std::cerr << "Failed to properly create output file '" << logFileName.str() << "'"
                       << std::endl
                       << std::flush;
         }

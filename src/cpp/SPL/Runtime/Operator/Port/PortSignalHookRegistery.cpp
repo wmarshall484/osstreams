@@ -19,7 +19,6 @@
 #include <SPL/Runtime/Operator/Port/SubmitSignal.h>
 
 using namespace std;
-using namespace std::tr1;
 using namespace SPL;
 using namespace Distillery;
 
@@ -67,12 +66,12 @@ void PortSignalHookRegistery::removeHooks()
 
 bool PortSignalHookRegistery::executeHooks(Tuple& tuple)
 {
-    unordered_map<uint32_t, pair<DebugHookPtr, bool> > chooks;
+    unordered_map<uint32_t, pair<DebugHookPtr, bool>> chooks;
     {
         AutoMutex am(regMutex_);
         chooks = hooks_;
     }
-    unordered_map<uint32_t, pair<DebugHookPtr, bool> >::iterator it;
+    unordered_map<uint32_t, pair<DebugHookPtr, bool>>::iterator it;
     for (uint32_t i = 0; i < 2; ++i) {
         for (it = chooks.begin(); it != chooks.end(); ++it) {
             if (i == it->second.second) {
@@ -96,12 +95,12 @@ bool PortSignalHookRegistery::executeHooks(Tuple& tuple)
 
 bool PortSignalHookRegistery::executeHooks(Punctuation& punct)
 {
-    unordered_map<uint32_t, pair<DebugHookPtr, bool> > chooks;
+    unordered_map<uint32_t, pair<DebugHookPtr, bool>> chooks;
     {
         AutoMutex am(regMutex_);
         chooks = hooks_;
     }
-    unordered_map<uint32_t, pair<DebugHookPtr, bool> >::iterator it;
+    unordered_map<uint32_t, pair<DebugHookPtr, bool>>::iterator it;
     for (uint32_t i = 0; i < 2; ++i) {
         for (it = chooks.begin(); it != chooks.end(); ++it) {
             if (i == it->second.second) {

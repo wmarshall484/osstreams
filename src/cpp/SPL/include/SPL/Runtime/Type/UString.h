@@ -33,7 +33,9 @@ namespace SPL
     class ustringImpl;
     template <class T> inline std::ostream & serializeWithPrecision(std::ostream & s, T const & v);
 }
-typedef uint16_t UChar;
+// Same declaration as ICU 59+ (umachine.h) and Xerces-C 3.2 (XMLCh): UTF-16
+// code units are char16_t in C++11 and later.
+typedef char16_t UChar;
 typedef int32_t UChar32;
 #endif /* DOXYGEN_SKIP_FOR_USERS */
 

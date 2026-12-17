@@ -26,10 +26,10 @@
 #include <SPL/Runtime/Utility/Mutex.h>
 #include <SPL/Runtime/Utility/Visibility.h>
 #include <boost/noncopyable.hpp>
-#include <boost/scoped_ptr.hpp>
+#include <memory>
 #include <stdint.h>
 #include <string>
-#include <tr1/unordered_set>
+#include <unordered_set>
 
 namespace SPL {
 /// Forward declaration
@@ -54,7 +54,7 @@ class DLL_PUBLIC CheckpointCleaner : private boost::noncopyable
     /// @throws DataStoreException if the names cannot be obtained
     void getCkptStoreEntryNames(const std::string& domainID,
                                 const std::string& instanceID,
-                                std::tr1::unordered_set<std::string>& ckptStoreEntryNames);
+                                std::unordered_set<std::string>& ckptStoreEntryNames);
 
     /// Delete the given Checkpoint Data Store Entry
     /// @param ckptStoreEntryName name of the Checkpoint Data Store Entr to be deleted
@@ -101,8 +101,8 @@ class DLL_PUBLIC CheckpointCleaner : private boost::noncopyable
     /// @throws DataStoreException if a CheckpointCleaner instance cannot be created
     CheckpointCleaner(const std::string& backendType, const std::string& backendConfig);
 
-    boost::scoped_ptr<DataStoreAdapterFactory> storeAdapterFactory_; // factory for DataStoreAdapter
-    boost::scoped_ptr<DataStoreAdapter> storeAdapter_;               // Data Store Adapter instance
+    std::unique_ptr<DataStoreAdapterFactory> storeAdapterFactory_; // factory for DataStoreAdapter
+    std::unique_ptr<DataStoreAdapter> storeAdapter_;               // Data Store Adapter instance
 
     static CheckpointCleaner* instance_; // singleton instance
     static SPL::Mutex mutex_;            // for thread safety

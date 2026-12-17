@@ -42,7 +42,7 @@ class TupleTypeModel
     TupleTypeModel(const TupleTyp& tuple)
       : _tuple(tuple)
     {}
-    std::auto_ptr<tupletypemodel::tupleType> toXsdInstance() const;
+    std::unique_ptr<tupletypemodel::tupleType> toXsdInstance() const;
 
   private:
     const TupleTyp& _tuple;

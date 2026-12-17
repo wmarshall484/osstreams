@@ -35,7 +35,7 @@ list(REMOVE_ITEM SOURCES
   TupleManglerTest.cpp)
 
 add_format_target(spl_testsrc_core_format SOURCES)
-add_lint_target(spl_testsrc_core_lint gnu++03 SOURCES)
+add_lint_target(spl_testsrc_core_lint gnu++17 SOURCES)
 
 foreach(SOURCE ${SOURCES})
   get_filename_component(FILENAME ${SOURCE} NAME_WE)

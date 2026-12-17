@@ -50,17 +50,17 @@
 #include <UTILS/Mutex.h>
 #include <UTILS/ThreadPool.h>
 
-#include <boost/atomic/atomic.hpp>
-#include <boost/shared_ptr.hpp>
+#include <atomic>
 #include <cassert>
+#include <memory>
 
 #define PAYLOAD_BIT 0x80
 
 SAM_NAMESPACE_USE
 
 namespace SPL {
-typedef boost::shared_ptr<ProcessSignal> ProcessSignalPtr;
-typedef boost::shared_ptr<SubmitSignal> SubmitSignalPtr;
+typedef std::shared_ptr<ProcessSignal> ProcessSignalPtr;
+typedef std::shared_ptr<SubmitSignal> SubmitSignalPtr;
 
 class PEVisualizer;
 class ViewProperties;
@@ -75,7 +75,7 @@ class DLL_PUBLIC PEImpl
     // non-virtual thunk in receiveMessage call (perf. critical)
 
     // map of seen streams: <port, <peId, <operIndex, portIndex> > >
-    typedef std::pair<uint32_t, std::pair<uint32_t, std::pair<uint32_t, uint32_t> > > StreamType;
+    typedef std::pair<uint32_t, std::pair<uint32_t, std::pair<uint32_t, uint32_t>>> StreamType;
 
   public:
     /// Constructor for mockup tests
@@ -257,7 +257,7 @@ class DLL_PUBLIC PEImpl
     /// Get a reference to a hash map object, which maps an operator name to a
     /// pointer to the operator object with that name
     /// @return reference to a map from operator names to operator object pointers
-    std::tr1::unordered_map<std::string, OperatorImpl*> const& getOperatorMapping() const
+    std::unordered_map<std::string, OperatorImpl*> const& getOperatorMapping() const
     {
         return operatorMap_;
     }
@@ -288,7 +288,7 @@ class DLL_PUBLIC PEImpl
     /// are registered with the callFirst parameter set as false
     /// @return hook id
     /// @throws SPLRuntimeInvalidArgument if no debug hook point exist for the port
-    uint32_t registerProbePoint(boost::shared_ptr<DebugHook> cbHandle,
+    uint32_t registerProbePoint(std::shared_ptr<DebugHook> cbHandle,
                                 const std::string& opName,
                                 PortType pType,
                                 uint32_t pIdx,
@@ -360,7 +360,7 @@ class DLL_PUBLIC PEImpl
 
     /// Get a pointer to the SAM object
     /// @return a pointer to the SAM object
-    boost::shared_ptr<Streams::SAMClient> getSAM()
+    std::shared_ptr<Streams::SAMClient> getSAM()
     {
         assert(sam_);
         return sam_;
@@ -383,7 +383,7 @@ class DLL_PUBLIC PEImpl
     /// @return input port index
     uint32_t getInputPortIndex(Streams::PortID pid) const
     {
-        std::tr1::unordered_map<Streams::PortID, uint32_t>::const_iterator pi =
+        std::unordered_map<Streams::PortID, uint32_t>::const_iterator pi =
           iportIdToPortIndex_.find(pid);
         if (pi == iportIdToPortIndex_.end()) {
             THROW_STRING(SPLRuntimeInvalidArgument, SPL_RUNTIME_NO_PE_INPUT_PORT(pid));
@@ -396,7 +396,7 @@ class DLL_PUBLIC PEImpl
     /// @return output port index
     uint32_t getOutputPortIndex(Streams::PortID pid) const
     {
-        std::tr1::unordered_map<Streams::PortID, uint32_t>::const_iterator pi =
+        std::unordered_map<Streams::PortID, uint32_t>::const_iterator pi =
           oportIdToPortIndex_.find(pid);
         if (pi == oportIdToPortIndex_.end()) {
             THROW_STRING(SPLRuntimeInvalidArgument, SPL_RUNTIME_NO_PE_OUTPUT_PORT(pid));
@@ -409,7 +409,7 @@ class DLL_PUBLIC PEImpl
     /// @return input port index
     uint32_t getInputPortId(uint32_t pidx) const
     {
-        std::tr1::unordered_map<uint32_t, Streams::PortID>::const_iterator pi =
+        std::unordered_map<uint32_t, Streams::PortID>::const_iterator pi =
           portIndexToIportId_.find(pidx);
         if (pi == portIndexToIportId_.end()) {
             THROW_STRING(SPLRuntimeInvalidArgument, SPL_RUNTIME_NO_PE_INPUT_PORT_INDEX(pidx));
@@ -422,7 +422,7 @@ class DLL_PUBLIC PEImpl
     /// @return output port index
     uint32_t getOutputPortId(uint32_t pidx) const
     {
-        std::tr1::unordered_map<uint32_t, Streams::PortID>::const_iterator pi =
+        std::unordered_map<uint32_t, Streams::PortID>::const_iterator pi =
           portIndexToOportId_.find(pidx);
         if (pi == portIndexToOportId_.end()) {
             THROW_STRING(SPLRuntimeInvalidArgument, SPL_RUNTIME_NO_PE_OUTPUT_PORT_INDEX(pidx));
@@ -1339,7 +1339,7 @@ class DLL_PUBLIC PEImpl
     int numCROps_;
 
     volatile bool allPortsReady_;
-    boost::atomic<bool> operatorsCreated_;
+    std::atomic<bool> operatorsCreated_{};
     volatile bool shutdownRequested_;
 
     uint64_t peId_;
@@ -1352,35 +1352,35 @@ class DLL_PUBLIC PEImpl
     std::string profileDirectory_;
     std::string currentWorkingDirectory_;
 
-    std::auto_ptr<PEMetricsImpl> peMetric_;
+    std::unique_ptr<PEMetricsImpl> peMetric_;
     PEMetrics* peMetricHandle_;
-    std::auto_ptr<PEDebugService> debugService_;
-    std::auto_ptr<PECallbackRegistery> debugRegistery_;
-    std::auto_ptr<PECheckpointService> checkpointService_;
-    std::auto_ptr<PEConsistentRegionService> crService_;
+    std::unique_ptr<PEDebugService> debugService_;
+    std::unique_ptr<PECallbackRegistery> debugRegistery_;
+    std::unique_ptr<PECheckpointService> checkpointService_;
+    std::unique_ptr<PEConsistentRegionService> crService_;
 
     std::vector<OperatorImpl*> operators_;
     // note: we keep a separate copy of operator names, in case we need to
     // report error msgs that need it after operators are deallocated.
     std::vector<std::string> operatorNames_;
     std::vector<std::string> failedOperators_;
-    std::tr1::unordered_map<std::string, OperatorImpl*> operatorMap_;
-    std::tr1::unordered_map<uint32_t, uint32_t> modelOperIndexToOperIndex_;
+    std::unordered_map<std::string, OperatorImpl*> operatorMap_;
+    std::unordered_map<uint32_t, uint32_t> modelOperIndexToOperIndex_;
 
     // input port id to port index mapping
-    std::tr1::unordered_map<Streams::PortID, uint32_t> iportIdToPortIndex_;
+    std::unordered_map<Streams::PortID, uint32_t> iportIdToPortIndex_;
     // output port id to port index mapping
-    std::tr1::unordered_map<Streams::PortID, uint32_t> oportIdToPortIndex_;
+    std::unordered_map<Streams::PortID, uint32_t> oportIdToPortIndex_;
 
     // input port index to input port id mapping
-    std::tr1::unordered_map<uint32_t, Streams::PortID> portIndexToIportId_;
+    std::unordered_map<uint32_t, Streams::PortID> portIndexToIportId_;
     // output port index to output port id mapping
-    std::tr1::unordered_map<uint32_t, Streams::PortID> portIndexToOportId_;
+    std::unordered_map<uint32_t, Streams::PortID> portIndexToOportId_;
 
     // operator index, operator input port pair to pe input port mapping
-    std::tr1::unordered_map<std::pair<uint32_t, uint32_t>, uint32_t> operPortToIportIndex_;
+    std::unordered_map<std::pair<uint32_t, uint32_t>, uint32_t> operPortToIportIndex_;
     // operator index, operator output port pair to pe output port mapping
-    std::tr1::unordered_map<std::pair<uint32_t, uint32_t>, uint32_t> operPortToOportIndex_;
+    std::unordered_map<std::pair<uint32_t, uint32_t>, uint32_t> operPortToOportIndex_;
 
     // for each pe input port, the submit signal for the operator input port
     // or the active queue attached to the input port
@@ -1389,37 +1389,33 @@ class DLL_PUBLIC PEImpl
     std::vector<SubmitSignal*> outputPortToOperPort_;
 
     // operatorIndex -> (modelSplitterIndex -> splitterIndex)
-    std::tr1::unordered_map<uint32_t, std::tr1::unordered_map<uint32_t, uint32_t> >
+    std::unordered_map<uint32_t, std::unordered_map<uint32_t, uint32_t>>
       modelSplitterIndexToSplitterIndex_;
 
     // operatorIndex -> (splitterIndex -> (modelChannelIndex -> channelIndex)); note that that's the
     // PE's splitterIndex, not model
-    std::tr1::unordered_map<
-      uint32_t,
-      std::tr1::unordered_map<uint32_t, std::tr1::unordered_map<uint32_t, uint32_t> > >
+    std::unordered_map<uint32_t,
+                       std::unordered_map<uint32_t, std::unordered_map<uint32_t, uint32_t>>>
       modelChannelIndexToChannelIndex_;
 
     // operatorIndex -> (oPortIndex -> ( splitterIndex -> splitter) )
-    std::tr1::unordered_map<
-      uint32_t,
-      std::tr1::unordered_map<uint32_t, std::tr1::unordered_map<uint32_t, Splitter*> > >
+    std::unordered_map<uint32_t,
+                       std::unordered_map<uint32_t, std::unordered_map<uint32_t, Splitter*>>>
       splitterMap_;
 
     std::vector<bool> autoRetryAfterReconnect_;
 
-    std::tr1::unordered_map<uint32_t, std::string> toolkitNameMap_;
-    std::tr1::unordered_map<std::string, uint32_t> toolkitIndexMap_;
+    std::unordered_map<uint32_t, std::string> toolkitNameMap_;
+    std::unordered_map<std::string, uint32_t> toolkitIndexMap_;
 
     // Remember active queues
-    typedef std::tr1::unordered_map<std::pair<OperatorImpl*, uint32_t>, ActiveQueue*>
-      ActiveQueueMap;
+    typedef std::unordered_map<std::pair<OperatorImpl*, uint32_t>, ActiveQueue*> ActiveQueueMap;
     ActiveQueueMap activeQueues_;
 
     // for scheduled ports
-    typedef std::tr1::unordered_map<std::pair<OperatorImpl*, uint32_t>, ScheduledPort*>
-      ScheduledPortMap;
+    typedef std::unordered_map<std::pair<OperatorImpl*, uint32_t>, ScheduledPort*> ScheduledPortMap;
     ScheduledPortMap scheduledPorts_;
-    std::auto_ptr<ScheduledQueue> scheduledQueue_;
+    std::unique_ptr<ScheduledQueue> scheduledQueue_;
     ThreadingModelKind globalThreadingModel_;
 
     mutable Distillery::Mutex operMutex_;
@@ -1432,14 +1428,14 @@ class DLL_PUBLIC PEImpl
     // to talk to sam
     CORBA::ORB* orb_;
     Distillery::RPCRetryController* rc_;
-    boost::shared_ptr<Streams::SAMClient> sam_;
+    std::shared_ptr<Streams::SAMClient> sam_;
 
     // auto services
-    std::auto_ptr<AutoCheckpointServices> autoCheckpointServices_;
-    std::auto_ptr<AutoMetricsIntervalTimer> autoMetricsIntervalTimer_;
-    std::auto_ptr<AutoCreateOperators> autoCreateOperators_;
-    std::auto_ptr<AutoDebugServices> autoDebugServices_;
-    std::auto_ptr<AutoPePorts> autoPePorts_;
+    std::unique_ptr<AutoCheckpointServices> autoCheckpointServices_;
+    std::unique_ptr<AutoMetricsIntervalTimer> autoMetricsIntervalTimer_;
+    std::unique_ptr<AutoCreateOperators> autoCreateOperators_;
+    std::unique_ptr<AutoDebugServices> autoDebugServices_;
+    std::unique_ptr<AutoPePorts> autoPePorts_;
 
     // port related information
     // the ports that consume imported streams
@@ -1460,18 +1456,17 @@ class DLL_PUBLIC PEImpl
     std::vector<Tuple*> iportTuples_;
 
     // transport related port objects
-    std::auto_ptr<PETransportIPortCollection> inputPorts_;
-    std::auto_ptr<PETransportOPortCollection> outputPorts_;
+    std::unique_ptr<PETransportIPortCollection> inputPorts_;
+    std::unique_ptr<PETransportOPortCollection> outputPorts_;
 
     // operator definitions
-    typedef std::tr1::unordered_map<uint32_t,
-                                    const xmlns::prod::streams::application::operDefinitionType*>
+    typedef std::unordered_map<uint32_t,
+                               const xmlns::prod::streams::application::operDefinitionType*>
       OperDefinitionMapType;
     OperDefinitionMapType operDefinitionsMap_;
 
     // custom metrics
-    typedef std::tr1::unordered_map<uint32_t,
-                                    const xmlns::prod::streams::application::customMetricType*>
+    typedef std::unordered_map<uint32_t, const xmlns::prod::streams::application::customMetricType*>
       CustomMetricMapType;
     CustomMetricMapType customMetricMap_;
 
@@ -1487,16 +1482,16 @@ class DLL_PUBLIC PEImpl
     std::string extraAspectInfo_;
 
     // Tuple visualization
-    std::auto_ptr<PEVisualizer> visualizer_;
+    std::unique_ptr<PEVisualizer> visualizer_;
     typedef std::pair<uint64_t, uint32_t> ViewPropertiesMapKey; // pair<viewID, operatorIndex>
-    typedef std::tr1::unordered_map<ViewPropertiesMapKey, ViewProperties*> ViewPropertiesMap;
+    typedef std::unordered_map<ViewPropertiesMapKey, ViewProperties*> ViewPropertiesMap;
     friend std::ostream& operator<<(std::ostream& out, const ViewPropertiesMapKey& key);
     ViewPropertiesMap viewProperties_;
 
     // Java VM and SPL runtime
-    std::auto_ptr<std::vector<std::string> > javaVMArgs_;
-    std::auto_ptr<SPL::JNI::JVMFactory> javaVMFactory_;
-    std::auto_ptr<JavaSPLRuntime> javaSPLRuntime_;
+    std::unique_ptr<std::vector<std::string>> javaVMArgs_;
+    std::unique_ptr<SPL::JNI::JVMFactory> javaVMFactory_;
+    std::unique_ptr<JavaSPLRuntime> javaSPLRuntime_;
 
     // signal handling
     void (*oldSigPipeHandler_)(int);
@@ -1505,17 +1500,17 @@ class DLL_PUBLIC PEImpl
 
     // PE Thread Pool - For now, used to dispatch notifications directly to the
     // Consistent Region Controller
-    std::auto_ptr<UTILS_NAMESPACE::FixedThreadPool> threadPool_;
+    std::unique_ptr<UTILS_NAMESPACE::FixedThreadPool> threadPool_;
 
     // Indicates if the exception should be rethrown when it has
     // a @catch annotation
     bool mustRethrowException_;
 
     // thread registery
-    std::auto_ptr<ThreadRegistry> threadRegistry_;
+    std::unique_ptr<ThreadRegistry> threadRegistry_;
 
     // thread profiler
-    std::auto_ptr<ThreadProfiler> threadProfiler_;
+    std::unique_ptr<ThreadProfiler> threadProfiler_;
 
   private:
     // Notifies the Java SPL runtime when visualizing is turned on or off
@@ -1525,7 +1520,7 @@ class DLL_PUBLIC PEImpl
     PortSignal* outgoingConnectionToInputPort(
       const xmlns::prod::streams::application::operInstanceOutgoingConnectionType& conn);
 
-    std::tr1::unordered_set<StreamType> seen_;
+    std::unordered_set<StreamType> seen_;
 
     // whether the job is being cancelled
     volatile bool isJobCancellation_;
@@ -1546,10 +1541,11 @@ class DLL_PUBLIC PEImpl
 
 #undef PAYLOAD_BIT
 
-inline std::ostream& SPL::operator<<(std::ostream& out,
-                                     const SPL::PEImpl::ViewPropertiesMapKey& key)
+namespace SPL {
+inline std::ostream& operator<<(std::ostream& out, const PEImpl::ViewPropertiesMapKey& key)
 {
     return out << "viewID " << key.first << " opIndex " << key.second;
+}
 }
 
 #endif /* SPL_RUNTIME_PROCESSING_ELEMENT_PE_IMPL_H */

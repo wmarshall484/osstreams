@@ -131,20 +131,20 @@ class TypeGenerator : public SPL::Singleton<TypeGenerator>
     template<class T>
     std::string listOrSetType(RootTyp const& type,
                               const char* collectionName,
-                              std::tr1::unordered_set<std::string>& headers) const;
+                              std::unordered_set<std::string>& headers) const;
     template<class T>
     std::string blistOrSetType(RootTyp const& type,
                                const char* collectionName,
-                               std::tr1::unordered_set<std::string>& headers) const;
+                               std::unordered_set<std::string>& headers) const;
     template<class T>
     std::string mapType(RootTyp const& type,
                         const char* collectionName,
-                        std::tr1::unordered_set<std::string>& headers) const;
+                        std::unordered_set<std::string>& headers) const;
 
     template<class T>
     std::string bmapType(RootTyp const& type,
                          const char* collectionName,
-                         std::tr1::unordered_set<std::string>& headers) const;
+                         std::unordered_set<std::string>& headers) const;
 
     void launchGeneratorIfNeeded(TupleModel const& model);
     void launchGeneratorIfNeeded(EnumerationModel const& model);
@@ -154,16 +154,16 @@ class TypeGenerator : public SPL::Singleton<TypeGenerator>
                     std::string const& generator) const;
 
     // Returns the C++ name for a tuple's type.
-    std::string typeName(RootTyp const& type, std::tr1::unordered_set<std::string>& headers) const;
+    std::string typeName(RootTyp const& type, std::unordered_set<std::string>& headers) const;
 
     bool isFacadeScalarType(RootTyp const& tuple) const;
-    std::tr1::unordered_map<TupleTyp const*, TupleModel*> tuples_;
-    std::tr1::unordered_map<TupleModel const*, TupleTyp const*> reverseTupleMap_;
-    std::tr1::unordered_map<EnumTyp const*, EnumerationModel*> enums_;
-    std::tr1::unordered_map<EnumerationModel const*, EnumTyp const*> reverseEnumMap_;
-    std::tr1::unordered_map<XMLTyp const*, XMLModel*> xmls_;
-    std::tr1::unordered_map<XMLModel const*, XMLTyp const*> reverseXMLMap_;
-    mutable std::tr1::unordered_map<RootTyp const*, std::string> cppnames_;
+    std::unordered_map<TupleTyp const*, TupleModel*> tuples_;
+    std::unordered_map<TupleModel const*, TupleTyp const*> reverseTupleMap_;
+    std::unordered_map<EnumTyp const*, EnumerationModel*> enums_;
+    std::unordered_map<EnumerationModel const*, EnumTyp const*> reverseEnumMap_;
+    std::unordered_map<XMLTyp const*, XMLModel*> xmls_;
+    std::unordered_map<XMLModel const*, XMLTyp const*> reverseXMLMap_;
+    mutable std::unordered_map<RootTyp const*, std::string> cppnames_;
 
     std::string
       targetDirectory_; //!< Directory that will hold the generated code for tuples and enums

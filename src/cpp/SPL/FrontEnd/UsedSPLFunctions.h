@@ -40,7 +40,7 @@ class UsedSPLFunctions : public Singleton<UsedSPLFunctions>
     /// @param block    Function Body
     void addFunction(const FunctionHeadSym& fcnHead, BlockStatement& block);
 
-    typedef std::tr1::unordered_map<std::string, FunctionInformation> FunctionInfo;
+    typedef std::unordered_map<std::string, FunctionInformation> FunctionInfo;
 
     const FunctionInfo& getFunctionInformation() const { return _map; }
 
@@ -53,7 +53,7 @@ class UsedSPLFunctions : public Singleton<UsedSPLFunctions>
     FunctionInfo _map;
 
     // table mapping from fcnHead.toString() -> FunctionHeadSym*
-    typedef std::tr1::unordered_map<std::string, const FunctionHeadSym*> FunctionNameMap;
+    typedef std::unordered_map<std::string, const FunctionHeadSym*> FunctionNameMap;
     FunctionNameMap _nameMap;
 };
 };

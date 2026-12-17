@@ -84,13 +84,13 @@ class ProbePointExpressionPredicate : public ProbePointPredicate
     static BaseProbePointExpression::ContextDefinition _probeContext;
 
     std::string _expn;
-    std::auto_ptr<BaseProbePointExpression> _probePoint;
+    std::unique_ptr<BaseProbePointExpression> _probePoint;
     const OperatorPort* _port;
 
     void initialize();
 };
 
-typedef boost::shared_ptr<ProbePointExpressionPredicate> ProbePointExpressionPredicatePtr;
+typedef std::shared_ptr<ProbePointExpressionPredicate> ProbePointExpressionPredicatePtr;
 }
 
 #endif /* SPL_DEBUGGER_ProbePointExpressionPredicate_H */

@@ -16,25 +16,25 @@
 
 package com.ibm.streams.controller.crds.crs;
 
-import static com.ibm.streams.controller.crds.ICustomResourceCommons.STREAMS_API_VERSION;
 import static com.ibm.streams.controller.crds.ICustomResourceCommons.STREAMS_CRD_GROUP;
 import static com.ibm.streams.controller.crds.ICustomResourceCommons.STREAMS_CRD_VERSION;
 import static com.ibm.streams.controller.crds.ICustomResourceCommons.STREAMS_CR_LABEL_KEY;
 import static com.ibm.streams.controller.crds.ICustomResourceCommons.STREAMS_GENERATION_LABEL_KEY;
 import static com.ibm.streams.controller.crds.ICustomResourceCommons.STREAMS_JOB_LABEL_KEY;
 
+import com.ibm.streams.controller.crds.CustomResourceContexts;
 import com.ibm.streams.controller.crds.jobs.Job;
-import com.ibm.streams.controller.utils.ObjectUtils;
 import io.fabric8.kubernetes.api.model.DeletionPropagation;
 import io.fabric8.kubernetes.api.model.ObjectMeta;
 import io.fabric8.kubernetes.api.model.OwnerReference;
 import io.fabric8.kubernetes.client.KubernetesClient;
+import io.fabric8.kubernetes.client.dsl.NonDeletingOperation;
 import io.fabric8.kubernetes.client.dsl.base.CustomResourceDefinitionContext;
-import io.fabric8.kubernetes.internal.KubernetesDeserializer;
+import io.fabric8.kubernetes.client.dsl.base.PatchContext;
+import io.fabric8.kubernetes.client.dsl.base.PatchType;
 import java.util.Collections;
 import java.util.HashMap;
 import java.util.Map;
-import lombok.var;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
@@ -50,22 +50,31 @@ public class ConsistentRegionFactory {
 
   public ConsistentRegionFactory(KubernetesClient client) {
     /*
-     * Save the client handle.
+     * Save the client handle, and look for the ConsistentRegion CRD.
      */
+    this(client, CustomResourceContexts.lookup(client, STREAMS_CR_CRD_NAME));
+  }
+
+  private ConsistentRegionFactory(
+      KubernetesClient client, CustomResourceDefinitionContext context) {
     this.client = client;
+    this.context = context;
+  }
 
-    KubernetesDeserializer.registerCustomKind(
-        STREAMS_API_VERSION, "ConsistentRegion", ConsistentRegion.class);
+  /*
+   * The consistent region operator's: it does not look the CRD up, which needs the cluster-wide
+   * right to list CRDs that its service account does not have (the controller checked them).
+   */
+  public static ConsistentRegionFactory forOperator(KubernetesClient client) {
+    return new ConsistentRegionFactory(client, null);
+  }
 
-    /*
-     * Look for the ConsistentRegion CRD.
-     */
-    this.context =
-        client.customResourceDefinitions().list().getItems().stream()
-            .filter(e -> e.getMetadata().getName().equals(STREAMS_CR_CRD_NAME))
-            .findFirst()
-            .map(CustomResourceDefinitionContext::fromCrd)
-            .orElseThrow(RuntimeException::new);
+  /*
+   * A factory that writes nowhere by itself: for tests, which override what they use.
+   */
+  protected ConsistentRegionFactory() {
+    this.client = null;
+    this.context = null;
   }
 
   public CustomResourceDefinitionContext getContext() {
@@ -75,6 +84,22 @@ public class ConsistentRegionFactory {
   /*
    * Add ConsistentRegion, called from the Job launcher.
    */
+
+  private static String getName(Job job, Integer regionIndex) {
+    return job.getMetadata().getName() + "-cr" + regionIndex.toString();
+  }
+
+  /*
+   * True if the consistent region of the job exists.
+   */
+  public boolean hasConsistentRegion(Job job, Integer regionIndex) {
+    return client
+            .resources(ConsistentRegion.class, ConsistentRegionList.class)
+            .inNamespace(job.getMetadata().getNamespace())
+            .withName(getName(job, regionIndex))
+            .get()
+        != null;
+  }
 
   public void addConsistentRegion(
       Job job,
@@ -111,7 +136,7 @@ public class ConsistentRegionFactory {
     /*
      * Build the labels.
      */
-    String name = job.getMetadata().getName() + "-cr" + regionIndex.toString();
+    String name = getName(job, regionIndex);
     Map<String, String> labels = new HashMap<>();
     labels.put(STREAMS_JOB_LABEL_KEY, job.getMetadata().getName());
     labels.put(STREAMS_GENERATION_LABEL_KEY, job.getSpec().getGenerationId().toString());
@@ -121,6 +146,7 @@ public class ConsistentRegionFactory {
      */
     ObjectMeta meta = new ObjectMeta();
     meta.setName(name);
+    meta.setNamespace(job.getMetadata().getNamespace());
     meta.setOwnerReferences(Collections.singletonList(or));
     meta.setLabels(labels);
     /*
@@ -130,7 +156,7 @@ public class ConsistentRegionFactory {
     addConsistentRegion(meta, spec);
   }
 
-  private void addConsistentRegion(ObjectMeta meta, ConsistentRegionSpec spec) {
+  private ConsistentRegion addConsistentRegion(ObjectMeta meta, ConsistentRegionSpec spec) {
     /*
      * Build the consistent region custom resource.
      */
@@ -138,27 +164,20 @@ public class ConsistentRegionFactory {
     cr.setMetadata(meta);
     cr.setSpec(spec);
     /*
-     * Create the consistent region.
+     * Create the consistent region, or write its new state.
      */
-    client
-        .customResources(
-            this.context,
-            ConsistentRegion.class,
-            ConsistentRegionList.class,
-            DoneableConsistentRegion.class)
+    return client
+        .resources(ConsistentRegion.class, ConsistentRegionList.class)
         .inNamespace(meta.getNamespace())
-        .createOrReplace(cr);
+        .resource(cr)
+        .createOr(NonDeletingOperation::update);
   }
 
   public void deleteConsistentRegions(Job job) {
     /* FIXME(regression) https://github.com/fabric8io/kubernetes-client/issues/2745 */
     var list =
         client
-            .customResources(
-                this.context,
-                ConsistentRegion.class,
-                ConsistentRegionList.class,
-                DoneableConsistentRegion.class)
+            .resources(ConsistentRegion.class, ConsistentRegionList.class)
             .inNamespace(job.getMetadata().getNamespace())
             .withLabel(STREAMS_JOB_LABEL_KEY, job.getMetadata().getName())
             .list();
@@ -167,9 +186,10 @@ public class ConsistentRegionFactory {
 
   /*
    * Update ConsistentRegion, called from the ConsistentRegion controller and the ConsistentRegion state machine.
+   * Returns the resource as the API server has it then.
    */
 
-  public void addConsistentRegion(ConsistentRegion cr, ConsistentRegionSpec spec) {
+  public ConsistentRegion addConsistentRegion(ConsistentRegion cr, ConsistentRegionSpec spec) {
     /*
      * Build owner reference.
      */
@@ -196,36 +216,31 @@ public class ConsistentRegionFactory {
      */
     ObjectMeta meta = new ObjectMeta();
     meta.setName(name);
+    meta.setNamespace(cr.getMetadata().getNamespace());
     meta.setOwnerReferences(Collections.singletonList(or));
     meta.setLabels(labels);
-    addConsistentRegion(meta, spec);
+    return addConsistentRegion(meta, spec);
   }
 
-  public void updateConsistentRegion(
+  /*
+   * Set the state of region cr and whether it is healthy (a restarted operator: STARTED, not
+   * healthy), and nothing else, whatever the version of cr: a JSON patch of these two fields,
+   * without the resource version, so no conflict, and no other field of a stale cr written back.
+   * Returns the region as the API server has it then: a patch that changes nothing leaves its
+   * resource version as it was, and no modification comes back from the watch.
+   */
+  public ConsistentRegion updateConsistentRegion(
       ConsistentRegion cr, EConsistentRegionState state, boolean healthy) {
-    /*
-     * Duplicate the ConsistentRegion.
-     */
-    ObjectUtils.deepCopy(cr, ConsistentRegion.class)
-        .ifPresent(
-            target -> {
-              /*
-               * Update the width.
-               */
-              target.getSpec().setState(state);
-              target.getSpec().setRegionHealthy(healthy);
-              /*
-               * Update the consistent region.
-               */
-              client
-                  .customResources(
-                      this.context,
-                      ConsistentRegion.class,
-                      ConsistentRegionList.class,
-                      DoneableConsistentRegion.class)
-                  .inNamespace(cr.getMetadata().getNamespace())
-                  .withName(cr.getMetadata().getName())
-                  .patch(target);
-            });
+    var patch =
+        "[{\"op\":\"add\",\"path\":\"/spec/state\",\"value\":\""
+            + state.name()
+            + "\"},{\"op\":\"add\",\"path\":\"/spec/regionHealthy\",\"value\":"
+            + healthy
+            + "}]";
+    return client
+        .resources(ConsistentRegion.class, ConsistentRegionList.class)
+        .inNamespace(cr.getMetadata().getNamespace())
+        .withName(cr.getMetadata().getName())
+        .patch(PatchContext.of(PatchType.JSON), patch);
   }
 }

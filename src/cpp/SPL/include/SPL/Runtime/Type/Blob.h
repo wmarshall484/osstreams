@@ -253,7 +253,9 @@ namespace SPL
                 data += ms32;
                 size -= ms32;
             }
-            buf.addCharSequence((char *)(data), size);
+            if (size != 0) { // an empty blob may have no data: no memcpy from null
+                buf.addCharSequence((char *)(data), size);
+            }
         }
 
         /// Deserialize (binary)
@@ -290,7 +292,9 @@ namespace SPL
                 data += ms32;
                 size -= ms32;
             }
-            buf.addCharSequence((char *)(data), size);
+            if (size != 0) { // an empty blob may have no data: no memcpy from null
+                buf.addCharSequence((char *)(data), size);
+            }
         }
 
         /// Deserialize (binary)
@@ -410,7 +414,6 @@ namespace std
 
 // Hashability requirements
 namespace std {
-    namespace tr1 {
         template <>
         struct hash<SPL::blob>
         {
@@ -419,7 +422,6 @@ namespace std {
                 return b.hashCode();
             }
         };
-    }
 }
 #endif /* DOXYGEN_SKIP_FOR_USERS */
 PUSH_DLL_PUBLIC

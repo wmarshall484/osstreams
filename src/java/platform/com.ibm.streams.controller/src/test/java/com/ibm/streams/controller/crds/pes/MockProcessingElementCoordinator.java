@@ -20,7 +20,6 @@ import static com.ibm.streams.controller.crds.ICustomResourceCommons.STREAMS_GEN
 
 import com.ibm.streams.controller.crds.jobs.Job;
 import com.ibm.streams.controller.crds.pes.instance.IProcessingElementCoordinator;
-import lombok.var;
 import org.microbean.kubernetes.controller.AbstractEvent;
 
 public class MockProcessingElementCoordinator implements IProcessingElementCoordinator {
@@ -33,6 +32,39 @@ public class MockProcessingElementCoordinator implements IProcessingElementCoord
   @Override
   public void incrementPeLaunchCount(ProcessingElement pe) {
     pe.getSpec().setLaunchCount(pe.getSpec().getLaunchCount() + 1);
+    pe.getSpec().setRelaunchTime(null);
+  }
+
+  @Override
+  public void relaunchPe(ProcessingElement pe, int launchCount) {
+    if (pe.getSpec().getLaunchCount() == launchCount) {
+      incrementPeLaunchCount(pe);
+    }
+  }
+
+  @Override
+  public void relaunchPe(ProcessingElement pe, int launchCount, int consecutiveFailures) {
+    if (pe.getSpec().getLaunchCount() == launchCount) {
+      incrementPeLaunchCount(pe);
+      pe.getSpec().setConsecutiveFailures(consecutiveFailures);
+      pe.getSpec().setRelaunchTime(null);
+    }
+  }
+
+  @Override
+  public void delayPeRelaunch(
+      ProcessingElement pe, int launchCount, int consecutiveFailures, String relaunchTime) {
+    if (pe.getSpec().getLaunchCount() == launchCount && pe.getSpec().getRelaunchTime() == null) {
+      pe.getSpec().setConsecutiveFailures(consecutiveFailures);
+      pe.getSpec().setRelaunchTime(relaunchTime);
+    }
+  }
+
+  @Override
+  public void resetPeFailures(ProcessingElement pe, int launchCount) {
+    if (pe.getSpec().getLaunchCount() == launchCount && pe.getSpec().getRelaunchTime() == null) {
+      pe.getSpec().setConsecutiveFailures(0);
+    }
   }
 
   @Override

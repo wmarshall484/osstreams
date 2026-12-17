@@ -732,14 +732,14 @@ bool TCPServerExtended::confirmWireFormat(WireFormatIO& io)
         if (!success) {
             SPLTRACEMSG(L_ERROR, SPL_APPLICATION_RUNTIME_WIRE_FORMAT_READ_TIMEOUT("TCPServer", 4),
                         SPL_OPER_DBG);
-            delete buffer;
+            delete [] buffer;
             return failHandshake();
         }
     }
 
     // handle embedded NULs
     string msg(buffer, len);
-    delete buffer;
+    delete [] buffer;
 
     // We have the message.  Lets send it to the right place
     if (answer == 2) {

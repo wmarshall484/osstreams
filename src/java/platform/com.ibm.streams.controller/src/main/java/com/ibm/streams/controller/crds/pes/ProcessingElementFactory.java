@@ -16,7 +16,6 @@
 
 package com.ibm.streams.controller.crds.pes;
 
-import static com.ibm.streams.controller.crds.ICustomResourceCommons.STREAMS_API_VERSION;
 import static com.ibm.streams.controller.crds.ICustomResourceCommons.STREAMS_APP_LABEL_KEY;
 import static com.ibm.streams.controller.crds.ICustomResourceCommons.STREAMS_APP_LABEL_VALUE;
 import static com.ibm.streams.controller.crds.ICustomResourceCommons.STREAMS_APP_NAME_ANNOTATION_KEY;
@@ -30,17 +29,17 @@ import static com.ibm.streams.controller.crds.ICustomResourceCommons.STREAMS_PE_
 import static com.ibm.streams.controller.crds.ICustomResourceCommons.STREAMS_SVC_LABEL_KEY;
 import static com.ibm.streams.controller.crds.ICustomResourceCommons.STREAMS_SVC_PE_LABEL_VALUE;
 
+import com.ibm.streams.controller.crds.CustomResourceContexts;
 import com.ibm.streams.controller.crds.jobs.Job;
 import com.ibm.streams.controller.utils.ObjectUtils;
 import io.fabric8.kubernetes.api.model.DeletionPropagation;
 import io.fabric8.kubernetes.api.model.ObjectMeta;
 import io.fabric8.kubernetes.api.model.OwnerReference;
 import io.fabric8.kubernetes.client.KubernetesClient;
+import io.fabric8.kubernetes.client.dsl.NonDeletingOperation;
 import io.fabric8.kubernetes.client.dsl.base.CustomResourceDefinitionContext;
-import io.fabric8.kubernetes.internal.KubernetesDeserializer;
 import java.util.Collections;
 import java.util.HashMap;
-import lombok.var;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
@@ -60,39 +59,16 @@ public class ProcessingElementFactory {
      */
     this.client = client;
     /*
-     * Pre-register our CRD signature with the embedded JSON deserializer. This is a required step.
-     *
-     * See: fabric8io/kubernetes-client#1099
-     */
-    KubernetesDeserializer.registerCustomKind(
-        STREAMS_API_VERSION, "ProcessingElement", ProcessingElement.class);
-    /*
      * Look for the Pe CRD.
      */
-    this.context =
-        client.customResourceDefinitions().list().getItems().stream()
-            .filter(e -> e.getMetadata().getName().equals(STREAMS_PE_CRD_NAME))
-            .findFirst()
-            .map(CustomResourceDefinitionContext::fromCrd)
-            .orElseThrow(RuntimeException::new);
+    this.context = CustomResourceContexts.lookup(client, STREAMS_PE_CRD_NAME);
   }
 
   public static CustomResourceDefinitionContext getContext(KubernetesClient client) {
     /*
-     * Pre-register our CRD signature with the embedded JSON deserializer. This is a required step.
-     *
-     * See: fabric8io/kubernetes-client#1099
-     */
-    KubernetesDeserializer.registerCustomKind(
-        STREAMS_API_VERSION, "ProcessingElement", ProcessingElement.class);
-    /*
      * Look for the Pe CRD.
      */
-    return client.customResourceDefinitions().list().getItems().stream()
-        .filter(e -> e.getMetadata().getName().equals(STREAMS_PE_CRD_NAME))
-        .findFirst()
-        .map(CustomResourceDefinitionContext::fromCrd)
-        .orElseThrow(RuntimeException::new);
+    return CustomResourceContexts.lookup(client, STREAMS_PE_CRD_NAME);
   }
 
   public CustomResourceDefinitionContext getContext() {
@@ -154,13 +130,10 @@ public class ProcessingElementFactory {
      */
     LOGGER.debug("ADD {}", pe.getMetadata().getName());
     client
-        .customResources(
-            this.context,
-            ProcessingElement.class,
-            ProcessingElementList.class,
-            DoneableProcessingElement.class)
+        .resources(ProcessingElement.class, ProcessingElementList.class)
         .inNamespace(job.getMetadata().getNamespace())
-        .createOrReplace(pe);
+        .resource(pe)
+        .createOr(NonDeletingOperation::update);
   }
 
   public void deletePe(ProcessingElement pe) {
@@ -174,11 +147,7 @@ public class ProcessingElementFactory {
      * NOTE(xrg) It is possible, albeit not required, to use the Foreground propagation policy here.
      */
     client
-        .customResources(
-            this.context,
-            ProcessingElement.class,
-            ProcessingElementList.class,
-            DoneableProcessingElement.class)
+        .resources(ProcessingElement.class, ProcessingElementList.class)
         .inNamespace(pe.getMetadata().getNamespace())
         .withName(pe.getMetadata().getName())
         .withPropagationPolicy(DeletionPropagation.BACKGROUND)
@@ -189,11 +158,7 @@ public class ProcessingElementFactory {
     /* FIXME(regression) https://github.com/fabric8io/kubernetes-client/issues/2745 */
     var list =
         client
-            .customResources(
-                this.context,
-                ProcessingElement.class,
-                ProcessingElementList.class,
-                DoneableProcessingElement.class)
+            .resources(ProcessingElement.class, ProcessingElementList.class)
             .inNamespace(job.getMetadata().getNamespace())
             .withLabel(STREAMS_JOB_LABEL_KEY, job.getMetadata().getName())
             .list();
@@ -204,7 +169,12 @@ public class ProcessingElementFactory {
    * Update PEs, called by the PE coordinator.
    */
 
-  public void updatePe(ProcessingElement pe, int launchCount) {
+  /*
+   * Launch the PE again: its new launch has no connection yet, until its pod reports them (the
+   * consistent region operator sees the region of the PE unhealthy until then, and resets it), and
+   * it waits no more (relaunch backoff).
+   */
+  public void updatePe(ProcessingElement pe, int launchCount, int consecutiveFailures) {
     /*
      * Duplicate the PE.
      */
@@ -215,16 +185,43 @@ public class ProcessingElementFactory {
                * Update the spec.
                */
               target.getSpec().setLaunchCount(launchCount);
+              target.getSpec().setConnectivity(Connectivity.None);
+              target.getSpec().setConsecutiveFailures(consecutiveFailures);
+              target.getSpec().setRelaunchTime(null);
               /*
                * Patch the PE.
                */
               LOGGER.debug("UPD {}", pe.getMetadata().getName());
               client
-                  .customResources(
-                      this.context,
-                      ProcessingElement.class,
-                      ProcessingElementList.class,
-                      DoneableProcessingElement.class)
+                  .resources(ProcessingElement.class, ProcessingElementList.class)
+                  .inNamespace(pe.getMetadata().getNamespace())
+                  .withName(pe.getMetadata().getName())
+                  .patch(target);
+            });
+  }
+
+  /*
+   * The relaunch backoff of the PE: its failures in a row, and when it is launched again (null: it
+   * does not wait).
+   */
+  public void updatePeRelaunch(ProcessingElement pe, int consecutiveFailures, String relaunchTime) {
+    /*
+     * Duplicate the PE.
+     */
+    ObjectUtils.deepCopy(pe, ProcessingElement.class)
+        .ifPresent(
+            target -> {
+              /*
+               * Update the spec.
+               */
+              target.getSpec().setConsecutiveFailures(consecutiveFailures);
+              target.getSpec().setRelaunchTime(relaunchTime);
+              /*
+               * Patch the PE.
+               */
+              LOGGER.debug("UPD {}", pe.getMetadata().getName());
+              client
+                  .resources(ProcessingElement.class, ProcessingElementList.class)
                   .inNamespace(pe.getMetadata().getNamespace())
                   .withName(pe.getMetadata().getName())
                   .patch(target);
@@ -247,11 +244,7 @@ public class ProcessingElementFactory {
                */
               LOGGER.debug("UPD {}", pe.getMetadata().getName());
               client
-                  .customResources(
-                      this.context,
-                      ProcessingElement.class,
-                      ProcessingElementList.class,
-                      DoneableProcessingElement.class)
+                  .resources(ProcessingElement.class, ProcessingElementList.class)
                   .inNamespace(pe.getMetadata().getNamespace())
                   .withName(pe.getMetadata().getName())
                   .patch(target);
@@ -277,11 +270,7 @@ public class ProcessingElementFactory {
                */
               LOGGER.debug("UPD {}", pe.getMetadata().getName());
               client
-                  .customResources(
-                      this.context,
-                      ProcessingElement.class,
-                      ProcessingElementList.class,
-                      DoneableProcessingElement.class)
+                  .resources(ProcessingElement.class, ProcessingElementList.class)
                   .inNamespace(job.getMetadata().getNamespace())
                   .withName(pe.getMetadata().getName())
                   .patch(target);
@@ -303,20 +292,19 @@ public class ProcessingElementFactory {
                   .getLabels()
                   .put(STREAMS_GENERATION_LABEL_KEY, job.getSpec().getGenerationId().toString());
               /*
-               * Update the spec.
+               * Update the spec. The new content is launched at once, and its failures count
+               * from 0.
                */
               target.getSpec().setContentId(contentId);
               target.getSpec().setLaunchCount(launchCount);
+              target.getSpec().setConsecutiveFailures(0);
+              target.getSpec().setRelaunchTime(null);
               /*
                * Patch the PE.
                */
               LOGGER.debug("UPD {}", pe.getMetadata().getName());
               client
-                  .customResources(
-                      this.context,
-                      ProcessingElement.class,
-                      ProcessingElementList.class,
-                      DoneableProcessingElement.class)
+                  .resources(ProcessingElement.class, ProcessingElementList.class)
                   .inNamespace(job.getMetadata().getNamespace())
                   .withName(pe.getMetadata().getName())
                   .patch(target);

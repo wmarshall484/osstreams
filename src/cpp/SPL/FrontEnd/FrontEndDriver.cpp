@@ -66,7 +66,6 @@
 #include <iostream>
 
 using namespace std;
-using namespace std::tr1;
 using namespace SPL;
 
 // -------------------------------------------------------------------
@@ -179,7 +178,7 @@ class DriverCompilationUnit
 {
     bool _isMain;
     boost::filesystem::path _path;
-    auto_ptr<SPLAst> _splAst;
+    unique_ptr<SPLAst> _splAst;
     uint32_t _toolkitIndex;
 
   public:
@@ -209,8 +208,12 @@ class DriverCompilationUnit
             AstNode& ast1 = this->ast();
             _splAst->setAst(&ast1);
             astInitSourceFileIdx(AstPool::instance(), _splAst->ast(), pCtx1.fileNameIdx());
-            if (isMain && CompilerConfiguration::instance().getBooleanValue(
-                            CompilerConfiguration::PrintSource)) {
+            // After a syntax error, the parser's recovery can leave a tree
+            // without error nodes that is not a valid AST, which the printer
+            // asserts on; the compilation fails on the error anyway.
+            if (isMain && NULL == pCtx1._lastSyntaxError &&
+                CompilerConfiguration::instance().getBooleanValue(
+                  CompilerConfiguration::PrintSource)) {
                 prettyPrint(cout, ast1);
             }
             Diagnostician::run(pCtx1, ast1);
@@ -836,7 +839,7 @@ CompositeDefinition const* FrontEndDriver::getMainComposite() const
     return composites[cindex];
 }
 
-struct BaseTypeSorter : public std::binary_function<const RootTyp*, const RootTyp*, bool>
+struct BaseTypeSorter
 {
     bool operator()(const RootTyp* lhs, const RootTyp* rhs)
     {

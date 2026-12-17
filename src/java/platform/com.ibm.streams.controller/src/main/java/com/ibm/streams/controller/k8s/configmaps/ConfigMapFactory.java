@@ -34,13 +34,13 @@ import io.fabric8.kubernetes.api.model.DeletionPropagation;
 import io.fabric8.kubernetes.api.model.ObjectMeta;
 import io.fabric8.kubernetes.api.model.OwnerReference;
 import io.fabric8.kubernetes.client.KubernetesClient;
+import io.fabric8.kubernetes.client.dsl.NonDeletingOperation;
 import java.math.BigInteger;
 import java.util.Collections;
 import java.util.HashMap;
 import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
-import lombok.var;
-import org.apache.commons.lang.RandomStringUtils;
+import org.apache.commons.lang3.RandomStringUtils;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
@@ -65,7 +65,7 @@ public class ConfigMapFactory {
   private String getUniqueConfigMapName(String peName) {
     String podName;
     do {
-      var suffix = RandomStringUtils.random(5, true, true).toLowerCase();
+      var suffix = RandomStringUtils.insecure().next(5, true, true).toLowerCase();
       podName = peName + "-" + suffix;
     } while (allocateUniqueName(podName));
     return podName;
@@ -77,6 +77,25 @@ public class ConfigMapFactory {
 
   void unregisterConfigMapName(String name) {
     this.names.remove(name);
+  }
+
+  /*
+   * True if the job's own config map (operator port labels, transport certificate) exists for its
+   * generation.
+   */
+  public boolean hasConfigMap(Job job) {
+    var cm =
+        client
+            .configMaps()
+            .inNamespace(job.getMetadata().getNamespace())
+            .withName(job.getMetadata().getName())
+            .get();
+    return cm != null
+        && cm.getMetadata().getLabels() != null
+        && job.getSpec()
+            .getGenerationId()
+            .toString()
+            .equals(cm.getMetadata().getLabels().get(STREAMS_GENERATION_LABEL_KEY));
   }
 
   public void addConfigMap(Job job, Map<String, String> data) {
@@ -178,7 +197,7 @@ public class ConfigMapFactory {
      * Create the configmap.
      */
     LOGGER.debug("ADD {}", meta.getName());
-    client.configMaps().inNamespace(ns).createOrReplace(map);
+    client.configMaps().inNamespace(ns).resource(map).createOr(NonDeletingOperation::update);
   }
 
   public void deleteConfigMap(ConfigMap cm) {

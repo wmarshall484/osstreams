@@ -61,7 +61,7 @@ private:
 
   bool hasTupleLogic;
 
-  std::tr1::shared_ptr<SPL::StateHandler> _stateHandler;
+  std::shared_ptr<SPL::StateHandler> _stateHandler;
 
 public:
   virtual void javaopInternalAction(Punctuation const & punct, uint32_t port)

@@ -29,7 +29,7 @@
 #include <utility>
 #include <vector>
 
-#include <boost/atomic/atomic.hpp>
+#include <atomic>
 
 namespace SPL {
 
@@ -59,7 +59,7 @@ class ThreadProfiler : public Distillery::Thread
     long tick_sec;
     Distillery::Mutex _mutex;
     Distillery::CV _cv;
-    boost::atomic<bool> isShutDown;
+    std::atomic<bool> isShutDown;
 
     static const int NUM_WINDOWS = 2;
     static const int TIME_TO_FLIP = 5; // flip every 5 seconds

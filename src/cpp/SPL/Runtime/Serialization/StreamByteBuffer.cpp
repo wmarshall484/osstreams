@@ -20,17 +20,39 @@
 #include <SPL/Runtime/Type/TypeHelper.h>
 #include <UTILS/SupportFunctions.h>
 
+#include <algorithm>
 #include <cstdlib>
 #include <cstring>
 #include <sstream>
 #include <unistd.h>
 
-#include <boost/scoped_array.hpp>
+#include <memory>
 
 using namespace std;
 using namespace SPL;
 using namespace Distillery;
 using namespace Streams;
+
+namespace {
+// Reads a string of the given length. The length comes from the input, so the
+// string grows as its bytes arrive, a chunk at a time: a short input that claims
+// a length of up to 4 GiB must not make it allocate, and zero, that much first.
+template<class String>
+void readString(std::istream& stream, String& str, uint32_t length)
+{
+    const uint32_t chunk = 64 * 1024;
+    str.clear();
+    for (uint32_t done = 0; done < length;) {
+        const uint32_t n = std::min(length - done, chunk);
+        str.resize(done + n);
+        stream.read(&str[done], n);
+        if (!stream) {
+            THROW_CHAR(SPLRuntimeSerialization, "get failed in getSTLStr");
+        }
+        done += n;
+    }
+}
+} // namespace
 
 void StreamByteBuffer::addChar(const char ch)
 {
@@ -60,12 +82,14 @@ void StreamByteBuffer::addBool(const bool b)
 
 bool StreamByteBuffer::getBool()
 {
-    bool ch;
+    // Read the byte as a byte: a bool may only hold 0 or 1, and the input
+    // may hold anything.
+    unsigned char ch;
     _stream.read((char*)&ch, sizeof(ch));
     if (!_stream) {
         THROW_CHAR(SPLRuntimeSerialization, "get failed in getBool");
     }
-    return ch;
+    return ch != 0;
 }
 
 void StreamByteBuffer::addUInt8(const uint8_t i)
@@ -285,7 +309,7 @@ char* StreamByteBuffer::getNTStr(char* buffer, uint32_t bsize)
         malloced = true;
     }
     uint32_t size = 0;
-    while (!_stream && !_stream.eof()) {
+    for (;;) {
         // will the next character fit?
         if (size == bsize) {
             // grow it
@@ -293,13 +317,21 @@ char* StreamByteBuffer::getNTStr(char* buffer, uint32_t bsize)
                 buffer = (char*)realloc(buffer, bsize * 2);
                 bsize *= 2;
             } else {
+                // Move out of the caller's buffer, keeping what was read.
                 bsize = bsize > 1024 ? (2 * bsize) : 2048;
                 malloced = true;
-                buffer = (char*)malloc(bsize);
+                char* grown = (char*)malloc(bsize);
+                memcpy(grown, buffer, size);
+                buffer = grown;
             }
         }
         char ch;
-        _stream >> ch;
+        if (!_stream.get(ch)) {
+            if (malloced) {
+                free(buffer);
+            }
+            THROW_CHAR(SPLRuntimeSerialization, "get failed in getNTStr");
+        }
         buffer[size++] = ch;
         if (ch == '\0') {
             break; // aha! end of string
@@ -324,7 +356,7 @@ std::string StreamByteBuffer::getSTLString()
     char buffer[2 * 1048];
     if (stlen > sizeof(buffer)) {
         char* x = new char[stlen];
-        std::auto_ptr<char> p(x);
+        std::unique_ptr<char[]> p(x);
         _stream.read(x, stlen);
         if (!_stream) {
             THROW_CHAR(SPLRuntimeSerialization, "get failed in getSTLStr");
@@ -340,12 +372,7 @@ std::string StreamByteBuffer::getSTLString()
 
 void StreamByteBuffer::getSTLString(std::string& str)
 {
-    uint32_t stlen = deserializeLength(*this);
-    str.resize(stlen);
-    _stream.read(&str[0], stlen);
-    if (!_stream) {
-        THROW_CHAR(SPLRuntimeSerialization, "get failed in getSTLStr");
-    }
+    readString(_stream, str, deserializeLength(*this));
 }
 
 void StreamByteBuffer::addSPLString(const RSTRING_BB_TYPE& str)
@@ -365,7 +392,7 @@ StreamByteBuffer::getSPLString()
     char buffer[2 * 1048];
     if (stlen > sizeof(buffer)) {
         char* x = new char[stlen];
-        std::auto_ptr<char> p(x);
+        std::unique_ptr<char[]> p(x);
         _stream.read(x, stlen);
         if (!_stream) {
             THROW_CHAR(SPLRuntimeSerialization, "get failed in getSTLStr");
@@ -381,12 +408,7 @@ StreamByteBuffer::getSPLString()
 
 void StreamByteBuffer::getSPLString(RSTRING_BB_TYPE& str)
 {
-    uint32_t stlen = deserializeLength(*this);
-    str.resize(stlen);
-    _stream.read(&str[0], stlen);
-    if (!_stream) {
-        THROW_CHAR(SPLRuntimeSerialization, "get failed in getSTLStr");
-    }
+    readString(_stream, str, deserializeLength(*this));
 }
 
 void StreamByteBuffer::addUnicodeString(const USTRING_BB_TYPE& ustr)
@@ -403,7 +425,7 @@ USTRING_BB_TYPE
 StreamByteBuffer::getUnicodeString()
 {
     uint32_t stlen = deserializeLength(*this);
-    boost::scoped_array<UChar> uch(new UChar[stlen]);
+    std::unique_ptr<UChar[]> uch(new UChar[stlen]);
     for (uint32_t i = 0; i < stlen; ++i) {
         uch[i] = getUInt16();
     }

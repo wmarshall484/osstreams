@@ -16,8 +16,6 @@
 
 package com.ibm.streams.tools.doc.utilities;
 
-import org.eclipse.core.runtime.Path;
-
 /**
  * Useful constants for spl-make-doc.
  *
@@ -25,12 +23,15 @@ import org.eclipse.core.runtime.Path;
  */
 public class Constants {
 
+  /** Separator of the paths that SPLDOC builds, on every OS (as Eclipse IPath.SEPARATOR). */
+  public static final char PATH_SEPARATOR = '/';
+
   // support SPLDOC development on Windows OS
   public static final boolean isWindowsOS = System.getProperty("os.name").contains("Windows");
 
-  public static final String DefaultSplDocDirectory = "doc" + Path.SEPARATOR + "spldoc";
+  public static final String DefaultSplDocDirectory = "doc" + PATH_SEPARATOR + "spldoc";
   public static final String DefaultSplDocDitaDirectory =
-      DefaultSplDocDirectory + Path.SEPARATOR + "dita";
+      DefaultSplDocDirectory + PATH_SEPARATOR + "dita";
 
   static String ditaHomePath = null;
 

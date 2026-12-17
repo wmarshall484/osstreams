@@ -22,10 +22,9 @@
 #include <SPL/Utility/SysOut.h>
 
 #include <iostream>
-#include <tr1/unordered_set>
+#include <unordered_set>
 
 using namespace std;
-using namespace tr1;
 
 namespace SPL {
 typedef const vector<OperatorGraphNode::ConnectionInfo> Connections;
@@ -41,7 +40,7 @@ void MultipleConnectionChecker::checkForSingleStaticConnection()
         for (uint32_t j = 0; j < numInputPorts; ++j) {
             const Connections& connections = node.getUpstreamConnections(j);
             if (connections.size() > 1) {
-                unordered_set<pair<const OperatorGraphNode*, uint32_t> > nodesSeen;
+                unordered_set<pair<const OperatorGraphNode*, uint32_t>> nodesSeen;
                 for (Connections::const_iterator it = connections.begin(),
                                                  itEnd = connections.end();
                      it != itEnd; ++it) {

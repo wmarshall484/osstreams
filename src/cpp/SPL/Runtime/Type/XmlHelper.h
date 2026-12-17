@@ -39,7 +39,7 @@
 #endif
 
 #include <string>
-#include <tr1/unordered_map>
+#include <unordered_map>
 #include <vector>
 #ifndef DOXYGEN_SKIP_FOR_USERS
 
@@ -59,8 +59,8 @@ class XMLHelperImpl : public xercesc::HandlerBase
     void fatalError(const xercesc::SAXParseException& e);
     std::string _schema;
     Mutex _mutex;
-    std::auto_ptr<xercesc::SAXParser> _saxParser;
-    std::auto_ptr<xercesc::XercesDOMParser> _domParser;
+    std::unique_ptr<xercesc::SAXParser> _saxParser;
+    std::unique_ptr<xercesc::XercesDOMParser> _domParser;
     std::vector<std::string>* _errors;
 };
 
@@ -101,7 +101,7 @@ class XMLHelper : public Singleton<XMLHelper>
     typedef uint64_t TimeType;
     typedef std::pair<XMLHelperImpl*, TimeType> TimestampedXMLHelper;
     typedef std::list<TimestampedXMLHelper> UseOrderedXMLHelpers;
-    typedef std::tr1::unordered_map<std::string, UseOrderedXMLHelpers::iterator> HelperMap;
+    typedef std::unordered_map<std::string, UseOrderedXMLHelpers::iterator> HelperMap;
     XMLHelperImpl* getHelper(const std::string& schema, std::vector<std::string>& errors);
 
     UseOrderedXMLHelpers _helperList;

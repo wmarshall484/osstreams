@@ -25,13 +25,14 @@
 #include <SPL/Runtime/ProcessingElement/ProcessingElement.h>
 #include <SPL/Runtime/ProcessingElement/ScheduledData.h>
 #include <SPL/Runtime/Type/Tuple.h>
+#include <SPL/Runtime/Utility/CacheLine.h>
 #include <SPL/Runtime/Utility/Thread.h>
 #include <SPL/Runtime/Utility/Visibility.h>
 #include <SPL/Toolkit/CircularQueue.h>
 #include <UTILS/CV.h>
 #include <UTILS/Mutex.h>
 
-#include <boost/atomic/atomic.hpp>
+#include <atomic>
 #include <boost/lockfree/queue.hpp>
 #include <boost/lockfree/spsc_queue.hpp>
 #include <boost/thread/tss.hpp>
@@ -48,12 +49,24 @@ class ScheduledQueue
   private:
     class ScheduleThread;
 
+    // What remains to do after SPSCEnforcer::push.
+    enum PushResult
+    {
+        Pushed,     // nothing: the item is queued and no thread is idle, or the port's queue is
+                    // off and the item went to the operator directly
+        PushedIdle, // the item is queued and a scheduler thread is idle: wake it
+        Refused     // the producer lock is taken, the queue is full, or it is draining
+    };
+
   public:
+    // cpuBudget: the CPUs the PE may keep busy (processCPUBudget: its affinity, at most its
+    // cgroup's CPU quota, at least 1), for thread elasticity's limit
     ScheduledQueue(uint32_t minThreads,
                    uint32_t maxThreads,
                    uint32_t activeThreads,
                    bool adaptOn,
-                   uint32_t allInputPorts);
+                   uint32_t allInputPorts,
+                   double cpuBudget);
     ~ScheduledQueue();
     void start();
     void registerOperatorPort(ProcessSignal* sig, OperatorMetricsImpl& opm, uint32_t port);
@@ -62,18 +75,28 @@ class ScheduledQueue
     void shutdown();
     void portClosed();
     void joinThreads();
-    void schedule(const boost::atomic<bool>& suspended,
-                  const boost::atomic<bool>& shutdown,
-                  const boost::atomic<bool>& allPortsClosed,
-                  boost::atomic<bool>& active);
+    void schedule(const std::atomic<bool>& suspended,
+                  const std::atomic<bool>& shutdown,
+                  const std::atomic<bool>& allPortsClosed,
+                  std::atomic<bool>& active);
     void adapt();
 
     void push(ScheduledData& data)
     {
         SPSCEnforcer* mq = _queues[data.port()->getQueueIndex()];
 
-        if (!mq->push(data)) {
-            reSchedule(mq, data);
+        // Wake a scheduler thread that found no work and sleeps (waitForWork) if the item went
+        // into the queue; not if the port was called directly (elasticity turned its queue off),
+        // which leaves no work for the threads. The push checks the idle list's size while it
+        // holds the producer lock (SPSCEnforcer::push).
+        PushResult result = mq->push(data, _idleCount);
+        if (UNLIKELY(result != Pushed)) {
+            if (result == Refused) {
+                result = reSchedule(mq, data);
+            }
+            if (result == PushedIdle) {
+                wakeIdleThread();
+            }
         }
     }
 
@@ -91,6 +114,10 @@ class ScheduledQueue
   private:
     void createNewThread();
     void createNewThreads(uint32_t toCreate);
+    void waitForWork();
+    bool queuesMayHaveWork();
+    __attribute__((noinline)) void wakeIdleThread();
+    void wakeAllIdleThreads();
     void suspendThreads(uint32_t toSuspend);
     void wakeupThreads(uint32_t toWakeup);
     void increaseMinThreads(uint32_t newMin);
@@ -105,8 +132,8 @@ class ScheduledQueue
         if (_thisThread.get() != NULL) {
             return _thisThread->isFinished();
         }
-        return _globalIsShutdown.load(boost::memory_order_acquire) ||
-               _globalAllPortsClosed.load(boost::memory_order_acquire);
+        return _globalIsShutdown.load(std::memory_order_acquire) ||
+               _globalAllPortsClosed.load(std::memory_order_acquire);
     }
 
     bool isSuspended()
@@ -119,7 +146,8 @@ class ScheduledQueue
 
     class SPSCEnforcer;
 
-    void reSchedule(SPSCEnforcer* mq, ScheduledData& data)
+    // Returns how the item was finally pushed (Refused if the PE finished first).
+    PushResult reSchedule(SPSCEnforcer* mq, ScheduledData& data)
     {
         // We're blocked from proceeding because mq->queue is full. So we will loop on trying to
         // push into it, and in the body, we will try to get exclusive consume access to that very
@@ -130,7 +158,8 @@ class ScheduledQueue
         // Also note that even after we drain mq->queue, we have to check the result of pushing into
         // it. This is a multi-producer queue, so it's possible that the queue re-fills back up
         // after we partially drain it.
-        while (!mq->push(data) && !isFinished()) {
+        PushResult result;
+        while ((result = mq->push(data, _idleCount)) == Refused && !isFinished()) {
             if (mq->tryLockConsumer()) {
                 ProcessSignal* port = data.port();
                 if (port->shouldSkipScheduledPort() && port->tryDrain()) {
@@ -159,6 +188,7 @@ class ScheduledQueue
                 mq->unLockConsumer();
             }
         }
+        return result;
     }
 
     void execute(ScheduledData& schedData)
@@ -238,26 +268,31 @@ class ScheduledQueue
     }
 
     bool findWorkBlocking(ScheduledData& data,
-                          const boost::atomic<bool>& suspended,
-                          const boost::atomic<bool>& localShutdown,
-                          const boost::atomic<bool>& localAllPortsClosed,
-                          boost::atomic<bool>& active)
+                          const std::atomic<bool>& suspended,
+                          const std::atomic<bool>& localShutdown,
+                          const std::atomic<bool>& localAllPortsClosed,
+                          std::atomic<bool>& active)
     {
         long nsDelay = 1;
-        while (!localShutdown.load(boost::memory_order_acquire) &&
-               !localAllPortsClosed.load(boost::memory_order_acquire)) {
-            if (suspended.load(boost::memory_order_acquire)) {
+        while (!localShutdown.load(std::memory_order_acquire) &&
+               !localAllPortsClosed.load(std::memory_order_acquire)) {
+            if (suspended.load(std::memory_order_acquire)) {
                 _thisThread->suspend();
             }
-            active.store(true, boost::memory_order_release);
+            active.store(true, std::memory_order_release);
 
             if (findWorkNonBlocking(data)) {
                 return true;
             }
 
-            _thisThread->block(nsDelay);
-            if (nsDelay < 100 * ONE_MILLISECOND) {
+            // Short sleeps first, growing tenfold: work that arrives meanwhile waits for the
+            // thread and is then run in a batch, and producers pay nothing. Then a sleep that
+            // the next push ends.
+            if (nsDelay < WAKEABLE_SLEEP) {
+                _thisThread->waitForWork(nsDelay);
                 nsDelay *= 10;
+            } else {
+                waitForWork();
             }
         }
 
@@ -267,6 +302,8 @@ class ScheduledQueue
 
     void queueElasticity(double& throughput);
     void threadElasticity(double& throughput);
+    void sampleCPUUsage();
+    uint32_t threadLimit();
     void validatePerformance(double& throughput);
     void shouldTriggerQueueElasticity(uint32_t& lastAdjThreadNum, uint32_t& _activeThread);
 
@@ -336,14 +373,17 @@ class ScheduledQueue
         std::set<uint32_t> threadsExplored_;
     };
 
-    class ScheduleThread : public Thread
+    // A scheduler thread's state. The thread writes it whenever it looks for work or sleeps; the
+    // object has cache lines of its own, apart from those of the other threads.
+    class alignas(cacheLineSize) ScheduleThread : public Thread
     {
       public:
         ScheduleThread();
         ~ScheduleThread();
         void* run(void* threadArgs);
         void suspend();
-        void block(long nsDelay);
+        void waitForWork(long nsTimeout);
+        void notifyWork();
         void notifySuspended();
         void notifyWakeup();
         void notifyShutdown();
@@ -359,44 +399,43 @@ class ScheduledQueue
 
         bool isInSuspension() const { return _inSuspension; }
 
-        bool isActive() const { return _active.load(boost::memory_order_acquire); }
+        bool isActive() const { return _active.load(std::memory_order_acquire); }
 
-        void resetActive() { _active.store(false, boost::memory_order_release); }
+        void resetActive() { _active.store(false, std::memory_order_release); }
 
       private:
-        // for graceful thread suspension
+        // for graceful thread suspension, and for waiting for work
         Distillery::Mutex _mutex;
         Distillery::CV _cv;
+        bool _workNotified; // guarded by _mutex
 
         // for lock-free notifications
-        boost::atomic<bool> _suspended;
-        boost::atomic<bool> _suspendable;
-        boost::atomic<bool> _inSuspension;
-        boost::atomic<bool> _shutdown;
-        boost::atomic<bool> _allPortsClosed;
-        boost::atomic<bool> _active;
+        std::atomic<bool> _suspended;
+        std::atomic<bool> _suspendable;
+        std::atomic<bool> _inSuspension;
+        std::atomic<bool> _shutdown;
+        std::atomic<bool> _allPortsClosed;
+        std::atomic<bool> _active;
     };
 
+    // A queue's producer lock and consumer lock. Producers take the producer lock for every push,
+    // the consumer the consumer lock for every batch, and each side reads the queue's address for
+    // every item. Each side's lock and its copy of the address have a cache line of their own, so
+    // that neither side's lock invalidates the line that the other side reads.
     class SPSCEnforcer
     {
       public:
-        SPSCEnforcer()
-          : _queue(NULL)
-          , _producerLocked(false)
-          , _consumerLocked(false)
+        explicit SPSCEnforcer(CircularQueue<ScheduledData>* q)
+          : _producer(q)
+          , _consumer(q)
         {}
-        SPSCEnforcer(CircularQueue<ScheduledData>* q)
-          : _queue(q)
-          , _producerLocked(false)
-          , _consumerLocked(false)
-        {}
-        SPSCEnforcer(const SPSCEnforcer& other)
-          : _queue(other._queue)
-          , _producerLocked(other._producerLocked.load())
-          , _consumerLocked(other._consumerLocked.load())
-        {}
+        SPSCEnforcer(const SPSCEnforcer&) = delete;
+        SPSCEnforcer& operator=(const SPSCEnforcer&) = delete;
 
-        bool push(ScheduledData& data)
+        // A scheduler thread that found no work puts itself on the idle list (idleCount) before
+        // it examines the queue under the producer lock, so after taking the lock this push
+        // either sees the thread on the list or the thread sees the item.
+        PushResult push(ScheduledData& data, const std::atomic<uint32_t>& idleCount)
         {
             if (tryLockProducer()) {
                 ProcessSignal* port = data.port();
@@ -409,68 +448,102 @@ class ScheduledQueue
                             port->submit(actualData.getPunctuation());
                         }
                         unLockProducer();
-                        return true;
+                        return Pushed;
                     } else {
                         unLockProducer();
-                        return false;
+                        return Refused;
                     }
                 } else {
                     size_t queueLength;
-                    if (_queue->full(&queueLength)) {
+                    if (_producer.queue->full(&queueLength)) {
                         data.incrementWaitCounter();
                         unLockProducer();
-                        return false;
+                        return Refused;
                     }
-                    _queue->rear().copy(data);
-                    _queue->push_back();
+                    _producer.queue->rear().copy(data);
+                    _producer.queue->push_back();
                     data.incrementQueueCounter((int64_t)queueLength + 1);
                     unLockProducer();
-                    return true;
+                    return idleCount.load(std::memory_order_relaxed) != 0 ? PushedIdle : Pushed;
                 }
             }
-            return false;
+            return Refused;
         }
 
         bool front(ScheduledData& data)
         {
-            assert(_consumerLocked == true);
-            if (_queue->empty()) {
+            assert(_consumer.locked == true);
+            if (_consumer.queue->empty()) {
                 return false;
             }
-            data = _queue->front();
-            data.setQueue(_queue);
+            data = _consumer.queue->front();
+            data.setQueue(_consumer.queue);
             return true;
         }
 
         bool tryLockConsumer()
         {
             bool expected = false;
-            return _consumerLocked.compare_exchange_strong(expected, true,
-                                                           boost::memory_order_acquire);
+            return _consumer.locked.compare_exchange_strong(expected, true,
+                                                            std::memory_order_acquire);
         }
 
         bool tryLockProducer()
         {
             bool expected = false;
-            return _producerLocked.compare_exchange_strong(expected, true,
-                                                           boost::memory_order_acquire);
+            return _producer.locked.compare_exchange_strong(expected, true,
+                                                            std::memory_order_acquire);
         }
 
-        void unLockConsumer() { _consumerLocked.store(false, boost::memory_order_release); }
+        void unLockConsumer() { _consumer.locked.store(false, std::memory_order_release); }
 
-        void unLockProducer() { _producerLocked.store(false, boost::memory_order_release); }
+        void unLockProducer() { _producer.locked.store(false, std::memory_order_release); }
 
-        // We can't make this the destructor because we copy these objects into vectors
-        void freeQueue() { delete _queue; }
+        bool isProducerLocked() const { return _producer.locked.load(std::memory_order_relaxed); }
+
+        // True if the queue holds items and no thread holds its consumer lock (a thread that
+        // holds it looks at the queue again before it goes idle). Call with the producer lock.
+        bool hasUnclaimedWork()
+        {
+            assert(_producer.locked == true);
+            return !_producer.queue->empty() && !_consumer.locked.load(std::memory_order_acquire);
+        }
+
+        ~SPSCEnforcer() { delete _producer.queue; }
 
       private:
-        CircularQueue<ScheduledData>* _queue;
-        boost::atomic<bool> _producerLocked;
-        boost::atomic<bool> _consumerLocked;
+        struct alignas(cacheLineSize) Side
+        {
+            explicit Side(CircularQueue<ScheduledData>* q)
+              : queue(q)
+              , locked(false)
+            {}
+            CircularQueue<ScheduledData>* const queue;
+            std::atomic<bool> locked;
+        };
+        Side _producer;
+        Side _consumer;
     };
 
-    std::vector<SPSCEnforcer*> _queues;
-    boost::lockfree::queue<ProcessSignal*, boost::lockfree::fixed_sized<true> >* _freePorts;
+    // Read by every push, and by the scheduler threads for every batch; written before start(),
+    // and once at shutdown (_globalIsShutdown, _globalAllPortsClosed). The queues' addresses are
+    // in blocks of their own (CacheLineAllocator).
+    alignas(cacheLineSize) std::vector<SPSCEnforcer*, CacheLineAllocator<SPSCEnforcer*>> _queues;
+    boost::lockfree::queue<ProcessSignal*, boost::lockfree::fixed_sized<true>>* _freePorts;
+    boost::thread_specific_ptr<ScheduleThread> _thisThread;
+    std::atomic<bool> _globalIsShutdown;
+    std::atomic<bool> _globalAllPortsClosed;
+
+    // Scheduler threads that found no work and wait for a producer to wake them (waitForWork),
+    // most recently idle last. _idleCount is the size of _idleThreads, for the producers' check.
+    // Written when a thread goes idle or is woken.
+    alignas(cacheLineSize) Distillery::Mutex _idleMutex;
+    std::vector<ScheduleThread*> _idleThreads; // guarded by _idleMutex
+    std::atomic<uint32_t> _idleCount;
+
+    // Start-up, shutdown and elasticity (the adaptation thread, every ADAPT_PERIOD). _queuePorts:
+    // the port of each queue, same index as _queues.
+    alignas(cacheLineSize) std::vector<ProcessSignal*> _queuePorts;
     std::vector<ProcessSignal*> _startupFreePorts;
     std::vector<ScheduleThread*> _threads;
     std::list<ScheduleThread*> _suspended;
@@ -479,7 +552,6 @@ class ScheduledQueue
     uint32_t _activeThreads;
     uint32_t _prevThreadLevel; // thread level after the previous thread count adaptation
     uint32_t _unSuspendableThreads;
-    boost::thread_specific_ptr<ScheduleThread> _thisThread;
 
     ElasticThreadAdapter _adapter;
     AdaptThread* _adaptThread;
@@ -489,27 +561,34 @@ class ScheduledQueue
 
     volatile size_t _portsClosed; // only accessed when _cvMutex is acquired
     uint32_t _allInputPorts;
-    boost::atomic<bool> _globalIsShutdown;
-    boost::atomic<bool> _globalAllPortsClosed;
     uint64_t _prevNTuples;
     double _prevThroughput;
 
+    // CPU time of the whole PE in the last adaptation period (sampleCPUUsage), for the most threads
+    // that thread elasticity may run (threadLimit)
+    double _cpuBudget;
+    int64_t _prevCPUTime;  // ns, CLOCK_PROCESS_CPUTIME_ID
+    int64_t _prevWallTime; // ns, CLOCK_MONOTONIC
+    double _idleCPUs;      // _cpuBudget minus the CPUs that the PE's threads kept busy
+
     static const long ONE_MILLISECOND;
+    static const long IDLE_TIMEOUT;
+    static const long WAKEABLE_SLEEP;
     static const uint32_t queueSize;
 
     // for adjusting scheduler queues
     ElasticPortAdapter* _portAdapter;
     bool _adjustingQueueInProgress;
     bool _shouldValidatePerformance;
-    std::tr1::unordered_map<int32_t, std::vector<ProcessSignal*> > operatorSigMap;
+    std::unordered_map<int32_t, std::vector<ProcessSignal*>> operatorSigMap;
     AdjustRec* _lastQueueAdjustment;
     std::map<uint32_t, double> _threadPerfInfo;
     std::map<uint32_t, bool> _threadQueueAdjustInfo;
     int _adaptCount;
     double efficiencyFactor;
 
-    boost::atomic<int> queueClosureRequested;
-    boost::atomic<int> queueClosureProcessed;
+    std::atomic<int> queueClosureRequested{};
+    std::atomic<int> queueClosureProcessed{};
 };
 }
 

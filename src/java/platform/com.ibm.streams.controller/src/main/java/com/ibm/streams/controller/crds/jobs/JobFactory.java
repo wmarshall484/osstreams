@@ -16,7 +16,6 @@
 
 package com.ibm.streams.controller.crds.jobs;
 
-import static com.ibm.streams.controller.crds.ICustomResourceCommons.STREAMS_API_VERSION;
 import static com.ibm.streams.controller.crds.ICustomResourceCommons.STREAMS_APP_LABEL_KEY;
 import static com.ibm.streams.controller.crds.ICustomResourceCommons.STREAMS_APP_LABEL_VALUE;
 import static com.ibm.streams.controller.crds.ICustomResourceCommons.STREAMS_APP_NAME_ANNOTATION_KEY;
@@ -28,22 +27,34 @@ import static com.ibm.streams.controller.crds.ICustomResourceCommons.STREAMS_RED
 import static com.ibm.streams.controller.crds.ICustomResourceCommons.STREAMS_SVC_JOB_LABEL_VALUE;
 import static com.ibm.streams.controller.crds.ICustomResourceCommons.STREAMS_SVC_LABEL_KEY;
 
+import com.fasterxml.jackson.core.JsonProcessingException;
+import com.fasterxml.jackson.databind.ObjectMapper;
+import com.ibm.streams.controller.crds.CustomResourceContexts;
 import com.ibm.streams.controller.instance.utils.RedisServiceConfigurator;
+import com.ibm.streams.controller.k8s.utils.EventUtils;
 import com.ibm.streams.controller.utils.ObjectUtils;
-import io.fabric8.kubernetes.api.model.DeletionPropagation;
 import io.fabric8.kubernetes.client.KubernetesClient;
+import io.fabric8.kubernetes.client.KubernetesClientException;
 import io.fabric8.kubernetes.client.dsl.base.CustomResourceDefinitionContext;
-import io.fabric8.kubernetes.internal.KubernetesDeserializer;
+import io.fabric8.kubernetes.client.dsl.base.PatchContext;
+import io.fabric8.kubernetes.client.dsl.base.PatchType;
 import java.math.BigInteger;
+import java.net.HttpURLConnection;
+import java.util.ArrayList;
 import java.util.HashMap;
+import java.util.Map;
+import java.util.Objects;
 import java.util.Optional;
-import lombok.var;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
 public class JobFactory {
 
   private static final Logger LOGGER = LoggerFactory.getLogger(JobFactory.class);
+  private static final ObjectMapper MAPPER = new ObjectMapper();
+  private static final String COMPONENT_NAME = "streams-job-controller";
+  private static final int MAX_REPLACE_ATTEMPTS = 10;
+  private static final int HTTP_UNPROCESSABLE_ENTITY = 422;
 
   private static final String STREAMS_JOB_PLURAL_NAME = "streamsjobs";
   public static final String STREAMS_JOB_CRD_NAME =
@@ -58,20 +69,9 @@ public class JobFactory {
      */
     this.client = client;
     /*
-     * Pre-register our CRD signature with the embedded JSON deserializer. This is a required step.
-     *
-     * See: fabric8io/kubernetes-client#1099
-     */
-    KubernetesDeserializer.registerCustomKind(STREAMS_API_VERSION, "Job", Job.class);
-    /*
      * Look for the Job CRD.
      */
-    this.context =
-        client.customResourceDefinitions().list().getItems().stream()
-            .filter(e -> e.getMetadata().getName().equals(STREAMS_JOB_CRD_NAME))
-            .findFirst()
-            .map(CustomResourceDefinitionContext::fromCrd)
-            .orElseThrow(RuntimeException::new);
+    this.context = CustomResourceContexts.lookup(client, STREAMS_JOB_CRD_NAME);
   }
 
   public CustomResourceDefinitionContext getContext() {
@@ -79,57 +79,123 @@ public class JobFactory {
   }
 
   /*
-   * Add/delete job, called from the Job launcher.
-   */
-
-  public void deleteJob(Job job) {
-    LOGGER.debug("DEL {}", job.getMetadata().getName());
-    /*
-     * Execute a Foreground deletion request.
-     *
-     * We need to make sure that the deletion uses cascading garbage collection.
-     *
-     * See https://kubernetes.io/docs/concepts/workloads/controllers/garbage-collection/#controlling-how-the-garbage-collector-deletes-dependents
-     * for more information about garbage collection.
-     *
-     * FIXME(regression) https://github.com/fabric8io/kubernetes-client/issues/2745
-     */
-    var rsrc =
-        client
-            .customResources(context, Job.class, JobList.class, DoneableJob.class)
-            .inNamespace(job.getMetadata().getNamespace())
-            .withName(job.getMetadata().getName())
-            .get();
-    client.resource(rsrc).withPropagationPolicy(DeletionPropagation.FOREGROUND).delete();
-  }
-
-  /*
    * Update Job, called from the Job launcher and the Job state machine.
    */
 
+  /*
+   * Set the status of the Job's generation. A JSON patch of that one field, applied only if the Job
+   * still has the generation: a patch of a copy of the whole Job carries its resource version, and
+   * fails with a conflict whenever the Job changed since the copy was taken.
+   */
   public void updateJob(Job job, EJobSubmissionStatus status) {
-    /*
-     * Duplicate the Job.
-     */
-    ObjectUtils.deepCopy(job, Job.class)
-        .ifPresent(
-            target -> {
-              /*
-               * Update the width.
-               */
-              target.getSpec().setStatus(status);
-              /*
-               * Patch the Job.
-               */
-              LOGGER.debug("UPD {}", job.getMetadata().getName());
-              client
-                  .customResources(context, Job.class, JobList.class, DoneableJob.class)
-                  .inNamespace(job.getMetadata().getNamespace())
-                  .withName(job.getMetadata().getName())
-                  .patch(target);
-            });
+    LOGGER.debug("UPD {} {}", job.getMetadata().getName(), status);
+    var patch =
+        "[{\"op\":\"test\",\"path\":\"/spec/generationId\",\"value\":"
+            + job.getSpec().getGenerationId()
+            + "},{\"op\":\"add\",\"path\":\"/spec/status\",\"value\":\""
+            + status.name()
+            + "\"}]";
+    try {
+      client
+          .resources(Job.class, JobList.class)
+          .inNamespace(job.getMetadata().getNamespace())
+          .withName(job.getMetadata().getName())
+          .patch(PatchContext.of(PatchType.JSON), patch);
+    } catch (KubernetesClientException e) {
+      if (e.getCode() == HTTP_UNPROCESSABLE_ENTITY) {
+        LOGGER.info(
+            "Job {} has a generation other than {}: status {} not set",
+            job.getMetadata().getName(),
+            job.getSpec().getGenerationId(),
+            status);
+        return;
+      }
+      throw e;
+    }
   }
 
+  /*
+   * Set an annotation of the job's generation and leave the others: a JSON patch of that one key,
+   * applied only if the job still has the generation. A job without annotations gets the map, only
+   * if it did not change since it was read (a test of its resource version): never a patch that
+   * replaces annotations the job has. Returns false if the job is gone or has another generation.
+   */
+  public boolean annotate(Job job, String key, String value) {
+    LOGGER.debug("UPD {} {}", job.getMetadata().getName(), key);
+    var resource =
+        client
+            .resources(Job.class, JobList.class)
+            .inNamespace(job.getMetadata().getNamespace())
+            .withName(job.getMetadata().getName());
+    for (int attempt = 1; ; attempt++) {
+      var current = resource.get();
+      if (current == null
+          || !Objects.equals(
+              current.getSpec().getGenerationId(), job.getSpec().getGenerationId())) {
+        return false;
+      }
+      var ops = new ArrayList<Map<String, Object>>();
+      ops.add(
+          Map.of(
+              "op",
+              "test",
+              "path",
+              "/spec/generationId",
+              "value",
+              job.getSpec().getGenerationId()));
+      /*
+       * A job without annotations reads with an empty map: the patch adds one.
+       */
+      if (current.getMetadata().getAnnotations() == null
+          || current.getMetadata().getAnnotations().isEmpty()) {
+        ops.add(
+            Map.of(
+                "op",
+                "test",
+                "path",
+                "/metadata/resourceVersion",
+                "value",
+                current.getMetadata().getResourceVersion()));
+        ops.add(Map.of("op", "add", "path", "/metadata/annotations", "value", Map.of(key, value)));
+      } else {
+        ops.add(
+            Map.of(
+                "op",
+                "add",
+                "path",
+                "/metadata/annotations/" + key.replace("~", "~0").replace("/", "~1"),
+                "value",
+                value));
+      }
+      String patch;
+      try {
+        patch = MAPPER.writeValueAsString(ops);
+      } catch (JsonProcessingException e) {
+        throw new IllegalStateException(e);
+      }
+      try {
+        resource.patch(PatchContext.of(PatchType.JSON), patch);
+        return true;
+      } catch (KubernetesClientException e) {
+        if (e.getCode() != HTTP_UNPROCESSABLE_ENTITY || attempt == MAX_REPLACE_ATTEMPTS) {
+          throw e;
+        }
+      }
+    }
+  }
+
+  /*
+   * A warning event on the job.
+   */
+  public void warn(Job job, String reason, String message) {
+    EventUtils.sendEvent(
+        client, COMPONENT_NAME, job.getMetadata().getNamespace(), job, reason, "Warning", message);
+  }
+
+  /*
+   * Set the job's ID, generation, status and statistics, and annotations: those of the given map
+   * with a null value are removed.
+   */
   public void updateJob(
       Job job,
       BigInteger id,
@@ -137,7 +203,8 @@ public class JobFactory {
       EJobSubmissionStatus status,
       JobStatisticsSpec stats,
       String appName,
-      String appScope) {
+      String appScope,
+      Map<String, String> extraAnnotations) {
     /*
      * Duplicate the Job.
      */
@@ -152,6 +219,14 @@ public class JobFactory {
                       .orElse(new HashMap<>());
               annotations.put(STREAMS_APP_NAME_ANNOTATION_KEY, appName);
               annotations.put(STREAMS_APP_SCOPE_ANNOTATION_KEY, appScope);
+              extraAnnotations.forEach(
+                  (key, value) -> {
+                    if (value == null) {
+                      annotations.remove(key);
+                    } else {
+                      annotations.put(key, value);
+                    }
+                  });
               /*
                * If we are using a Redis cluster for checkpointing, make sure it's valid.
                */
@@ -200,38 +275,28 @@ public class JobFactory {
                * Replace the Job. Not sure why but patching fails on Kubernetes.
                */
               LOGGER.debug("UPD {}", job.getMetadata().getName());
-              client
-                  .customResources(context, Job.class, JobList.class, DoneableJob.class)
-                  .inNamespace(job.getMetadata().getNamespace())
-                  .withName(job.getMetadata().getName())
-                  .replace(target);
+              replace(target);
             });
   }
 
   /*
-   * Reset Job, called from the Job controller.
+   * Overwrite the Job with the given state, whatever its current resource version. This is what
+   * replace() did in kubernetes-client 4.x: update() with no resource version uses the latest one
+   * from the server; retry if the Job changed in between.
    */
-
-  void resetJob(Job job) {
-    /*
-     * Duplicate the Job.
-     */
-    ObjectUtils.deepCopy(job, Job.class)
-        .ifPresent(
-            target -> {
-              /*
-               * Update the width.
-               */
-              target.getSpec().setId(null);
-              /*
-               * Patch the Job.
-               */
-              LOGGER.debug("RST {}", job.getMetadata().getName());
-              client
-                  .customResources(context, Job.class, JobList.class, DoneableJob.class)
-                  .inNamespace(job.getMetadata().getNamespace())
-                  .withName(job.getMetadata().getName())
-                  .create(target);
-            });
+  private void replace(Job target) {
+    var op =
+        client.resources(Job.class, JobList.class).inNamespace(target.getMetadata().getNamespace());
+    for (int attempt = 1; ; attempt++) {
+      target.getMetadata().setResourceVersion(null);
+      try {
+        op.resource(target).update();
+        return;
+      } catch (KubernetesClientException e) {
+        if (e.getCode() != HttpURLConnection.HTTP_CONFLICT || attempt == MAX_REPLACE_ATTEMPTS) {
+          throw e;
+        }
+      }
+    }
   }
 }

@@ -4222,7 +4222,7 @@
             <source xml:lang="en">The unknown value {0} was specified for the c++std compiler option.</source>
             <!-- <MSGDOC>
               <REPLACEMENT arg="{0}" value="option value"/>
-              <EXPLANATION>An invalid value was specified for the c++std compiler option.  It must be one of c++98 or c++11.</EXPLANATION>
+              <EXPLANATION>An invalid value was specified for the c++std compiler option.  It must be c++17 (c++98 and c++11 are accepted and ignored).</EXPLANATION>
               <USER_RESPONSE>Recompile with a valid option value.</USER_RESPONSE>
             </MSGDOC> -->
           </trans-unit>

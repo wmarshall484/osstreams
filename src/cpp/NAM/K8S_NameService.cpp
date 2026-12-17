@@ -14,6 +14,9 @@
  * limitations under the License.
  */
 
+#include <K8S/K8SRestAuth.h>
+#include <K8S/K8SRestTls.h>
+#include <K8S/K8SRestTrace.h>
 #include <NAM/K8S_NameService.h>
 #include <NAM/NAM_Exceptions.h>
 #include <arpa/inet.h>
@@ -79,7 +82,7 @@ PePortCache::PePortCache(std::string const& instanceId)
   , m_svc()
 {
     std::ostringstream svc;
-    svc << "streams-api." << instanceId << ":" << 10000 << "/api/state";
+    svc << K8S::restScheme() << "streams-api." << instanceId << ":" << 10000 << "/api/state";
     m_svc = svc.str();
 }
 
@@ -165,10 +168,17 @@ bool PePortCache::getJobName(std::string const& jobId, std::string& jobName)
     std::stringstream response;
     std::string url = m_svc + "/job/by-id/" + jobId + "/name";
     /*
+     * Set the token of the REST API (a lookup: no trace context, K8SRestTrace.h).
+     */
+    struct curl_slist* hs =
+      K8S::appendRestTraceContext(K8S::appendRestAuthorization(NULL), K8S::RestRequest::Lookup);
+    curl_easy_setopt(curl, CURLOPT_HTTPHEADER, hs);
+    /*
      * Set CURL options.
      */
     curl_easy_setopt(curl, CURLOPT_TIMEOUT, 1L);
     curl_easy_setopt(curl, CURLOPT_URL, url.c_str());
+    K8S::setRestTls(curl);
     curl_easy_setopt(curl, CURLOPT_USERAGENT, "libcurl-agent/1.0");
     curl_easy_setopt(curl, CURLOPT_WRITEDATA, (void*)&response);
     curl_easy_setopt(curl, CURLOPT_WRITEFUNCTION, PePortCache::onWrite);
@@ -178,14 +188,16 @@ bool PePortCache::getJobName(std::string const& jobId, std::string& jobName)
     CURLcode res = curl_easy_perform(curl);
     if (res == CURLE_OK) {
         curl_easy_getinfo(curl, CURLINFO_RESPONSE_CODE, &status);
-    } else {
-        SPCDBG(L_ERROR, curl_easy_strerror(res), K8S_GENERAL);
-        return false;
     }
     /*
      * Clean-up.
      */
     curl_easy_cleanup(curl);
+    curl_slist_free_all(hs);
+    if (res != CURLE_OK) {
+        SPCDBG(L_ERROR, curl_easy_strerror(res), K8S_GENERAL);
+        return false;
+    }
     jobName = response.str();
     return status == 200;
 }
@@ -200,7 +212,7 @@ EndpointCache::EndpointCache(std::string const& instanceId, std::string const& j
   , m_svc()
 {
     std::ostringstream svc;
-    svc << "streams-api." << instanceId << ":" << 10000;
+    svc << K8S::restScheme() << "streams-api." << instanceId << ":" << 10000;
     svc << "/api/endpoints/job/" << jobName << "/endpoint/";
     m_svc = svc.str();
 }
@@ -227,10 +239,17 @@ bool EndpointCache::update(std::string const& key, std::string& value)
     std::string url = m_svc + key.substr(6, std::string::npos);
     SPCDBG(L_DEBUG, "GET " << url, K8S_GENERAL);
     /*
+     * Set the token of the REST API (a lookup: no trace context, K8SRestTrace.h).
+     */
+    struct curl_slist* hs =
+      K8S::appendRestTraceContext(K8S::appendRestAuthorization(NULL), K8S::RestRequest::Lookup);
+    curl_easy_setopt(curl, CURLOPT_HTTPHEADER, hs);
+    /*
      * Set CURL options.
      */
     curl_easy_setopt(curl, CURLOPT_TIMEOUT, 1L);
     curl_easy_setopt(curl, CURLOPT_URL, url.c_str());
+    K8S::setRestTls(curl);
     curl_easy_setopt(curl, CURLOPT_USERAGENT, "libcurl-agent/1.0");
     curl_easy_setopt(curl, CURLOPT_WRITEDATA, (void*)&response);
     curl_easy_setopt(curl, CURLOPT_WRITEFUNCTION, EndpointCache::onWrite);
@@ -240,14 +259,16 @@ bool EndpointCache::update(std::string const& key, std::string& value)
     CURLcode res = curl_easy_perform(curl);
     if (res == CURLE_OK) {
         curl_easy_getinfo(curl, CURLINFO_RESPONSE_CODE, &status);
-    } else {
-        SPCDBG(L_ERROR, curl_easy_strerror(res), K8S_GENERAL);
-        return false;
     }
     /*
      * Clean-up.
      */
     curl_easy_cleanup(curl);
+    curl_slist_free_all(hs);
+    if (res != CURLE_OK) {
+        SPCDBG(L_ERROR, curl_easy_strerror(res), K8S_GENERAL);
+        return false;
+    }
     if (status != 200) {
         SPCDBG(L_INFO, "Endpoint named " << key << " not found", NAM_LOOKUP_ENTRY);
         return false;
@@ -284,7 +305,7 @@ K8S_NameService::K8S_NameService(std::string const& ns, std::string const& domai
   , m_epPortCache(m_instanceId, m_jobName)
 {
     std::ostringstream svc;
-    svc << "streams-api." << m_instanceId << ":" << 10000 << "/api/endpoints";
+    svc << K8S::restScheme() << "streams-api." << m_instanceId << ":" << 10000 << "/api/endpoints";
     m_svc = svc.str();
 }
 
@@ -302,7 +323,7 @@ K8S_NameService::K8S_NameService(std::string const& ns,
   , m_epPortCache(m_instanceId, m_jobName)
 {
     std::ostringstream svc;
-    svc << "streams-api." << m_instanceId << ":" << 10000 << "/api/endpoints";
+    svc << K8S::restScheme() << "streams-api." << m_instanceId << ":" << 10000 << "/api/endpoints";
     m_svc = svc.str();
 }
 
@@ -332,10 +353,12 @@ void K8S_NameService::registerObject(const std::string& name, const NameRecord& 
      */
     std::string content = nr.toString();
     /*
-     * Set the content type.
+     * Set the content type, the token of the REST API, and the trace context of the PE's launch.
      */
     struct curl_slist* hs = NULL;
     hs = curl_slist_append(hs, "Content-Type: application/json");
+    hs =
+      K8S::appendRestTraceContext(K8S::appendRestAuthorization(hs), K8S::RestRequest::Registration);
     curl_easy_setopt(curl, CURLOPT_HTTPHEADER, hs);
     /*
      * Set CURL options.
@@ -345,6 +368,7 @@ void K8S_NameService::registerObject(const std::string& name, const NameRecord& 
     curl_easy_setopt(curl, CURLOPT_POSTFIELDSIZE, content.length());
     curl_easy_setopt(curl, CURLOPT_TIMEOUT, 1L);
     curl_easy_setopt(curl, CURLOPT_URL, url.c_str());
+    K8S::setRestTls(curl);
     curl_easy_setopt(curl, CURLOPT_USERAGENT, "libcurl-agent/1.0");
     /*
      * Perform PUT.
@@ -352,7 +376,13 @@ void K8S_NameService::registerObject(const std::string& name, const NameRecord& 
     CURLcode res = curl_easy_perform(curl);
     if (res == CURLE_OK) {
         curl_easy_getinfo(curl, CURLINFO_RESPONSE_CODE, &status);
-    } else {
+    }
+    /*
+     * Clean-up.
+     */
+    curl_easy_cleanup(curl);
+    curl_slist_free_all(hs);
+    if (res != CURLE_OK) {
         SPCDBG(L_ERROR, curl_easy_strerror(res), K8S_GENERAL);
         THROW(NSLocation, "PUT " << url << " failed");
     }
@@ -361,11 +391,6 @@ void K8S_NameService::registerObject(const std::string& name, const NameRecord& 
                K8S_GENERAL);
         THROW(NAM, "Registering endpoint " << epName << " failed");
     }
-    /*
-     * Clean-up.
-     */
-    curl_easy_cleanup(curl);
-    curl_slist_free_all(hs);
 }
 
 void K8S_NameService::unregisterObject(const std::string& name, int numRetries)

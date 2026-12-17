@@ -38,7 +38,7 @@ class WindowTest2 : public WindowTestBase
         test_CheckpointStream();
 
         // window policies: count based
-        Operator& oper = *((Operator*)NULL);
+        Operator& oper = BaseWindow::noOperator();
         CountWindowPolicy policy_C5(5);
         { // without partition eviction, tumbling windows, tumbling on count
             test_winTumblingCount_resetInitial(oper, policy_C5);
@@ -66,7 +66,7 @@ class WindowTest2 : public WindowTestBase
         TumblingWindow<TType> win(oper, 0, evict);
 #else
         TumblingWindow<TType, int32_t, SPL::IncrDeque<TType>,
-                       SPL::IncrUnorderedMap<int32_t, SPL::IncrDeque<TType> > >
+                       SPL::IncrUnorderedMap<int32_t, SPL::IncrDeque<TType>>>
           win(oper, 0, evict);
 #endif
         TumblingCountHandler handler(n);
@@ -126,7 +126,7 @@ class WindowTest2 : public WindowTestBase
         TumblingWindow<TType> win(oper, 0, evict); // summarized variant
 #else
         TumblingWindow<TType, int32_t, SPL::IncrDeque<TType>,
-                       SPL::IncrUnorderedMap<int32_t, SPL::IncrDeque<TType> > >
+                       SPL::IncrUnorderedMap<int32_t, SPL::IncrDeque<TType>>>
           win(oper, 0, evict);
 #endif
         TumblingSumHandler handler(n);
@@ -179,7 +179,7 @@ class WindowTest2 : public WindowTestBase
         TumblingWindow<TType> win(oper, 0, evict);
 #else
         TumblingWindow<TType, int32_t, SPL::IncrDeque<TType>,
-                       SPL::IncrUnorderedMap<int32_t, SPL::IncrDeque<TType> > >
+                       SPL::IncrUnorderedMap<int32_t, SPL::IncrDeque<TType>>>
           win(oper, 0, evict);
 #endif
         TumblingCountHandler handler(n);
@@ -256,7 +256,7 @@ class WindowTest2 : public WindowTestBase
         TumblingWindow<TType> win(oper, 0, evict); // summarized variant
 #else
         TumblingWindow<TType, int32_t, SPL::IncrDeque<TType>,
-                       SPL::IncrUnorderedMap<int32_t, SPL::IncrDeque<TType> > >
+                       SPL::IncrUnorderedMap<int32_t, SPL::IncrDeque<TType>>>
           win(oper, 0, evict);
 #endif
         TumblingSumHandler handler(n);

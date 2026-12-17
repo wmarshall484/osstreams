@@ -24,7 +24,6 @@
 #include <xsd/cxx/xml/error-handler.hxx>
 
 using namespace std;
-using namespace std::tr1;
 using namespace SPL;
 using namespace xmlns::prod::streams::spl::tuple;
 
@@ -773,7 +772,7 @@ static void fromXML(const attributeType& attr, ValueHandle& v)
 
 void Tuple::fromXML(istream& istr)
 {
-    auto_ptr<tupleType> tupleModel;
+    unique_ptr<tupleType> tupleModel;
     try {
         RuntimeXMLDiagPrinter errorPrinter;
         ::xml_schema::properties props;

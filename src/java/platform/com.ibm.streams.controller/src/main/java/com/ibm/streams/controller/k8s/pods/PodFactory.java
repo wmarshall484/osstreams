@@ -25,16 +25,20 @@ import static com.ibm.streams.controller.crds.ICustomResourceCommons.STREAMS_SVC
 import static com.ibm.streams.controller.crds.ICustomResourceCommons.STREAMS_SVC_ZOMBIE_LABEL_VALUE;
 
 import com.ibm.streams.controller.crds.pes.ProcessingElement;
+import com.ibm.streams.controller.instance.jobs.JobTokens;
+import com.ibm.streams.controller.tls.ClusterTls;
+import com.ibm.streams.controller.tls.DataPlaneTls;
+import com.ibm.streams.controller.utils.CommonEnvironment;
 import io.fabric8.kubernetes.api.model.ObjectMeta;
 import io.fabric8.kubernetes.api.model.OwnerReference;
 import io.fabric8.kubernetes.api.model.Pod;
 import io.fabric8.kubernetes.api.model.PodSpec;
 import io.fabric8.kubernetes.client.KubernetesClient;
+import io.fabric8.kubernetes.client.dsl.NonDeletingOperation;
 import java.util.Collections;
 import java.util.HashMap;
 import java.util.concurrent.ConcurrentHashMap;
-import lombok.var;
-import org.apache.commons.lang.RandomStringUtils;
+import org.apache.commons.lang3.RandomStringUtils;
 
 public class PodFactory {
 
@@ -59,7 +63,7 @@ public class PodFactory {
   private String getUniquePodName(ProcessingElement pe) {
     String podName;
     do {
-      var suffix = RandomStringUtils.random(5, true, true).toLowerCase();
+      var suffix = RandomStringUtils.insecure().next(5, true, true).toLowerCase();
       podName = pe.getMetadata().getName() + "-" + suffix;
     } while (allocateUniquePodName(podName));
     return podName;
@@ -83,7 +87,36 @@ public class PodFactory {
     this.names.remove(name);
   }
 
-  public void addPod(ProcessingElement pe, PodSpec spec) {
+  /*
+   * The TLS of a PE pod's spec: "on" if its PE container trusts a CA (STREAMS_TLS_CA_FILE), "off"
+   * otherwise.
+   */
+  public static String tlsStamp(PodSpec spec) {
+    var containers = spec == null ? null : spec.getContainers();
+    var on =
+        containers != null
+            && containers.stream()
+                .filter(c -> c.getEnv() != null)
+                .flatMap(c -> c.getEnv().stream())
+                .anyMatch(e -> ClusterTls.CA_FILE_ENV.equals(e.getName()));
+    return on ? "on" : "off";
+  }
+
+  /* The TLS of a PE pod: its annotation, or else (a pod of an earlier controller) its spec's. */
+  public static String tlsStamp(Pod pod) {
+    var annotations = pod.getMetadata().getAnnotations();
+    var stamp =
+        annotations == null ? null : annotations.get(CommonEnvironment.TLS_STAMP_ANNOTATION);
+    return stamp != null ? stamp : tlsStamp(pod.getSpec());
+  }
+
+  /**
+   * @param apiTokenStamp what token of the REST API the pod gets (JobTokens.STAMP_ANNOTATION)
+   * @param dataTlsStamp the pod's data-plane TLS (DataPlaneTls.STAMP_ANNOTATION)
+   * @return the pod's name
+   */
+  public String addPod(
+      ProcessingElement pe, PodSpec spec, String apiTokenStamp, String dataTlsStamp) {
     /*
      * Allocate a unique pod name.
      */
@@ -103,6 +136,23 @@ public class PodFactory {
      */
     var annotations = new HashMap<String, String>();
     annotations.put(STREAMS_CONTENT_ID_ANNOTATION_KEY, pe.getSpec().getContentId());
+    /*
+     * Whether the PE calls the REST APIs and the repository with TLS (it trusts the CA bundle):
+     * after an upgrade that turned TLS on or off, the controller launches again the PEs whose pod
+     * says otherwise (JobRecovery).
+     */
+    annotations.put(CommonEnvironment.TLS_STAMP_ANNOTATION, tlsStamp(spec));
+    /*
+     * The token the PE sends to the REST APIs: after an upgrade to job tokens, or when its job got
+     * another token, the controller launches again the PEs whose pod says otherwise (JobRecovery).
+     */
+    annotations.put(JobTokens.STAMP_ANNOTATION, apiTokenStamp);
+    /*
+     * Whether the PE's connections to other PEs use TLS, and with which secret of its job: after
+     * an upgrade that turned data-plane TLS on or off, or when its job got another secret, the
+     * controller launches again the PEs whose pod says otherwise (JobRecovery).
+     */
+    annotations.put(DataPlaneTls.STAMP_ANNOTATION, dataTlsStamp);
     /*
      * Build the labels.
      */
@@ -126,7 +176,12 @@ public class PodFactory {
     /*
      * Create the pod.
      */
-    client.pods().inNamespace(pe.getMetadata().getNamespace()).createOrReplace(pod);
+    client
+        .pods()
+        .inNamespace(pe.getMetadata().getNamespace())
+        .resource(pod)
+        .createOr(NonDeletingOperation::update);
+    return name;
   }
 
   public void markFailedPodAsZombie(ProcessingElement pe, Pod pod) {
@@ -153,7 +208,11 @@ public class PodFactory {
     /*
      * Create the pod.
      */
-    client.pods().inNamespace(pe.getMetadata().getNamespace()).createOrReplace(newPod);
+    client
+        .pods()
+        .inNamespace(pe.getMetadata().getNamespace())
+        .resource(newPod)
+        .createOr(NonDeletingOperation::update);
   }
 
   public void updatePodGenerationId(ProcessingElement pe, Pod pod) {
@@ -182,6 +241,10 @@ public class PodFactory {
     /*
      * Create the pod.
      */
-    client.pods().inNamespace(pe.getMetadata().getNamespace()).createOrReplace(newPod);
+    client
+        .pods()
+        .inNamespace(pe.getMetadata().getNamespace())
+        .resource(newPod)
+        .createOr(NonDeletingOperation::update);
   }
 }

@@ -27,7 +27,6 @@ import com.ibm.streams.controller.sync.Coordinator;
 import com.ibm.streams.instance.sam.model.topology.ImportedStreams;
 import com.ibm.streams.platform.services.ImportedStreamsType;
 import java.math.BigInteger;
-import lombok.var;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 

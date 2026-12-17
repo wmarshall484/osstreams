@@ -24,7 +24,6 @@
 #include <UTILS/HashMapHelpers.h>
 
 using namespace std;
-using namespace std::tr1;
 using namespace SPL;
 
 static bool isVariable(RootTyp const& type)

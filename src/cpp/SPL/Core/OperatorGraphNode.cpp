@@ -22,7 +22,6 @@
 #include <SPL/Core/ImportSpec.h>
 
 using namespace std;
-using namespace std::tr1;
 using namespace SPL;
 
 OperatorGraphNode::OperatorGraphNode(uint32_t node,

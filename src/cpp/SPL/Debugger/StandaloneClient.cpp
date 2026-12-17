@@ -31,6 +31,7 @@
 #include <SPL/Runtime/Operator/Port/PortSignal.h>
 #include <SPL/Runtime/Operator/Port/ProcessSignal.h>
 #include <TRC/DistilleryDebugLogger.h>
+#include <UTILS/SupportFunctions.h>
 
 #include <cstdio>
 #include <iomanip>
@@ -42,7 +43,6 @@
 
 using namespace SPL;
 using namespace std;
-using namespace std::tr1;
 
 UTILS_NAMESPACE_USE
 DEBUG_NAMESPACE_USE
@@ -377,9 +377,12 @@ GL_FD_EVENT_FN(outputHandler)
     // reset the terminal to a raw mode when this method returns.
     gl_normal_io(gl);
 
-    // read the byte that activated this callback, and throw it away.
+    // read the byte that activated this callback, and throw it away. If there
+    // is none (an interrupted read), the queued lines are printed all the same.
     char buffer[1];
-    read(fd, buffer, sizeof(buffer));
+    if (read(fd, buffer, sizeof(buffer)) != 1) {
+        SPCDBG(L_DEBUG, "No event byte on the output pipe", SPL_APP_DBG);
+    }
 
     while (!_outputLines.empty()) {
         string* outputLine = _outputLines.front();
@@ -565,7 +568,9 @@ void StandaloneClient::asyncPrintTuple(uint32_t hookId, ProbePoint* probePoint, 
     asyncPrintTuple(tuple);
 
     // activate the gl_get_line() callback with a read event
-    write(_outputEventPipe[1], "r", 1);
+    if (!writeAll(_outputEventPipe[1], "r", 1)) {
+        cerr << "Error writing to the output event pipe" << endl;
+    }
 }
 
 void StandaloneClient::asyncPrintPunctuation(uint32_t hookId,
@@ -579,7 +584,9 @@ void StandaloneClient::asyncPrintPunctuation(uint32_t hookId,
     asyncPrintPunctuation(p);
 
     // activate the gl_get_line() callback with a read event
-    write(_outputEventPipe[1], "r", 1);
+    if (!writeAll(_outputEventPipe[1], "r", 1)) {
+        cerr << "Error writing to the output event pipe" << endl;
+    }
 }
 
 /*
@@ -709,8 +716,7 @@ string StandaloneClient::getDatatypeString(const Meta::BaseType& dataType)
 void StandaloneClient::formatPunctuation(Punctuation& p, string* outputString)
 {
     stringstream outputLine;
-    outputLine << "   "
-               << "[ punctuation: " << p << "]" << endl;
+    outputLine << "   " << "[ punctuation: " << p << "]" << endl;
     *outputString = outputLine.str();
 }
 
@@ -814,9 +820,7 @@ void StandaloneClient::printProbePoints()
     stringstream headerLine;
     headerLine.setf(ios::left);
     headerLine << setw(3) << "On" << setw(4) << "Id" << setw(12) << "Type" << setw(46) << "Operator"
-               << setw(4) << "i|o" << setw(6) << "Port#"
-               << "Properties"
-               << "\n";
+               << setw(4) << "i|o" << setw(6) << "Port#" << "Properties" << "\n";
 
     gl_display_and_flush_text(_gl, GL_INDENT_L2, NULL, NULL, ' ', 132, 0, headerLine.str().c_str());
 
@@ -857,8 +861,7 @@ void StandaloneClient::printOperators()
     stringstream headerLine;
     headerLine.setf(ios::left);
     headerLine << setw(5) << "#in" << setw(5) << "#out" << setw(46) << "Operator" << setw(46)
-               << "Class"
-               << "\n";
+               << "Class" << "\n";
     gl_display_and_flush_text(_gl, GL_INDENT_L1, NULL, NULL, ' ', 132, 0, headerLine.str().c_str());
     unordered_map<string, OperatorImpl*>::const_iterator iter_p;
     for (iter_p = opPropMap.begin(); iter_p != opPropMap.end(); iter_p++) {
@@ -1049,8 +1052,7 @@ int StandaloneClient::createGdbCommands(ProbePointPtr probePoint, string& output
 
     fileName << _probePointServices.getPeHandle().getDataDirectory() << "/"
              << probePoint->getOperationName() << "." << portTypeString << "."
-             << probePoint->getPortIndex() << "."
-             << "gdb";
+             << probePoint->getPortIndex() << "." << "gdb";
 
     outputFileName = fileName.str();
     ofstream of;
@@ -1097,8 +1099,8 @@ int StandaloneClient::createGdbCommands(const string& opName, string& outputFile
 
     // Source operator has a single process() method
     if (opProp->getNumberOfInputPorts() == 0) {
-        breakpointCmd << GDB_BREAK_CMD << " SPL::" << context.getClassName() << "::"
-                      << "process(unsigned int)\n";
+        breakpointCmd << GDB_BREAK_CMD << " SPL::" << context.getClassName()
+                      << "::" << "process(unsigned int)\n";
     } else {
         // We have to figure out if this is a mutating port or not
 
@@ -1192,12 +1194,13 @@ bool StandaloneClient::queryUser()
      */
     cout << flush;
     char* inputLine;
+    static char quitCommand[] = "q";
     if ((inputLine = gl_get_line(_gl, "(sdb) ", NULL, -1)) == NULL) {
         GlReturnStatus rc = gl_return_status(_gl);
         if (rc == GLR_SIGNAL) {
             if (_probePointServices.isStandaloneApplication()) {
                 cout << "quitting SDB" << endl << flush;
-                strcpy(inputLine, "q");
+                inputLine = quitCommand; // was strcpy() through the NULL pointer
             } else {
                 return false; // Stop running debugger
             }
@@ -2287,7 +2290,9 @@ void StandaloneClient::executeCommand(istringstream& inputCommand)
                      << gdbCommandFileName << ' ' << fqPathExeFileName << ' ' << getpid() << " &";
 
         SPCDBG(L_DEBUG, "launching: " + debugCommand.str(), SPL_APP_DBG);
-        system(debugCommand.str().c_str());
+        if (system(debugCommand.str().c_str()) != 0) {
+            cerr << "command failed: " << debugCommand.str() << endl << flush;
+        }
     } else {
         cerr << "command - " << commandName << " not recognized" << endl << flush;
         cerr << "enter \"h\" for help" << endl << flush;

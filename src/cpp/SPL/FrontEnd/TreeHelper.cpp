@@ -55,7 +55,7 @@
 #include <iostream>
 #include <sstream>
 #include <string>
-#include <tr1/unordered_set>
+#include <unordered_set>
 #include <vector>
 
 namespace SPL {
@@ -545,7 +545,7 @@ static std::string tokenToString(int expected, pANTLR3_UINT8* tokenNames)
             return SPL_FRONT_END_TOKEN_WHITE_SPACE;
 
             // other
-        case ANTLR3_TOKEN_EOF:
+        case static_cast<int>(ANTLR3_TOKEN_EOF): // 0xFFFFFFFF, i.e. -1 as an int
             return SPL_FRONT_END_TOKEN_EOF;
         default: {
             if (NULL == tokenNames) {
@@ -824,7 +824,7 @@ struct InverseAstState
           , _parentAst(&parentAst)
         {}
     };
-    typedef std::tr1::unordered_map<AstNode*, Val, astHash, astEquals> Map;
+    typedef std::unordered_map<AstNode*, Val, astHash, astEquals> Map;
     Map _map;
     AstNode& _root;
     InverseAstState(AstNode& root)
@@ -1744,7 +1744,7 @@ AstNode& createTupleLiteral(AstPool& pool,
                             ParserContext const& ctx)
 {
     std::vector<SPL::AstNode*> assigns;
-    std::tr1::unordered_set<std::string> attrNames;
+    std::unordered_set<std::string> attrNames;
     // Make sure all the sub-expressions are assignments
     // While we're at it, make attributeAssign from them
     for (int i = 0, size = v.size(); i < size; ++i) {

@@ -22,6 +22,7 @@
 #include <UTILS/SerializationBuffer.h>
 #include <UTILS/SupportFunctions.h>
 
+#include <atomic>
 #include <string>
 
 UTILS_NAMESPACE_USE
@@ -31,15 +32,20 @@ DEBUG_NAMESPACE_USE
 #define TIMEOUT_USEC_SECURED 5000000 // 5 second
 static const std::string TIMEOUT_USEC_ENV_VAR("STREAMS_CONN_HANDSHAKE_TIMEOUT_USEC");
 
-// Get the connection handshake timeout value
+// Get the connection handshake timeout value, of a connection in clear or with TLS
 long ConnectionHandshake::getTimeoutUsec(const bool secure)
 {
-    static long timeoutUsec = 0;
-    double defv = secure ? TIMEOUT_USEC_SECURED : TIMEOUT_USEC_DEFAULT;
-    if (!timeoutUsec) {
-        timeoutUsec = get_environment_variable(TIMEOUT_USEC_ENV_VAR, defv);
+    // The acceptors of several receivers may ask at once; one value of each kind (their defaults
+    // differ: a process may have receivers of both)
+    static std::atomic<long> timeoutUsec[2] = { { 0 }, { 0 } };
+    std::atomic<long>& cached = timeoutUsec[secure ? 1 : 0];
+    long timeout = cached.load(std::memory_order_relaxed);
+    if (!timeout) {
+        double defv = secure ? TIMEOUT_USEC_SECURED : TIMEOUT_USEC_DEFAULT;
+        timeout = get_environment_variable(TIMEOUT_USEC_ENV_VAR, defv);
+        cached.store(timeout, std::memory_order_relaxed);
     }
-    return timeoutUsec;
+    return timeout;
 }
 
 // Constructor
@@ -73,10 +79,9 @@ ConnectionHandshake::ConnectionHandshake(SerializationBuffer& s, const std::stri
     if (instanceId_ != Distillery::getInstanceId()) {
         // This trace statement used by test handshake3.exp
         SPCDBG(L_INFO,
-               "Throwing Exception: Distillery"
-                 << " Msg: "
-                 << "Unexpected Instance ID (" << instanceId_
-                 << " != " << Distillery::getInstanceId() << ")",
+               "Throwing Exception: Distillery" << " Msg: " << "Unexpected Instance ID ("
+                                                << instanceId_
+                                                << " != " << Distillery::getInstanceId() << ")",
                CORE_UTILS);
 
         // Unexpected instance ID received while establishing connection:
@@ -88,9 +93,8 @@ ConnectionHandshake::ConnectionHandshake(SerializationBuffer& s, const std::stri
     if (nsLabel_ != label) {
         // This trace statement used by tests handshake2.exp, receiverImposter.pl
         SPCDBG(L_INFO,
-               "Throwing Exception: Distillery"
-                 << " Msg: "
-                 << "Unexpected input port label (" << nsLabel_ << " != " << label << ")",
+               "Throwing Exception: Distillery" << " Msg: " << "Unexpected input port label ("
+                                                << nsLabel_ << " != " << label << ")",
                CORE_UTILS);
 
         // Unexpected input port label {0} received while establishing connection; expected {1}

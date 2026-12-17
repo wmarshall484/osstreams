@@ -16,11 +16,23 @@
 
 package com.ibm.streams.controller.crds.exports;
 
+import static com.ibm.streams.controller.crds.ICustomResourceCommons.STREAMS_CRD_GROUP;
+import static com.ibm.streams.controller.crds.ICustomResourceCommons.STREAMS_CRD_VERSION;
+
+import io.fabric8.kubernetes.api.model.Namespaced;
 import io.fabric8.kubernetes.client.CustomResource;
+import io.fabric8.kubernetes.model.annotation.Group;
+import io.fabric8.kubernetes.model.annotation.Kind;
+import io.fabric8.kubernetes.model.annotation.Plural;
+import io.fabric8.kubernetes.model.annotation.Singular;
+import io.fabric8.kubernetes.model.annotation.Version;
 
-public class Export extends CustomResource {
-
-  private ExportSpec spec;
+@Group(STREAMS_CRD_GROUP)
+@Version(STREAMS_CRD_VERSION)
+@Kind("Export")
+@Singular("streamsexport")
+@Plural("streamsexports")
+public class Export extends CustomResource<ExportSpec, Void> implements Namespaced {
 
   @Override
   public String toString() {
@@ -30,15 +42,7 @@ public class Export extends CustomResource {
         + ", metadata="
         + getMetadata()
         + ", spec="
-        + spec
+        + getSpec()
         + '}';
-  }
-
-  public ExportSpec getSpec() {
-    return spec;
-  }
-
-  public void setSpec(ExportSpec spec) {
-    this.spec = spec;
   }
 }

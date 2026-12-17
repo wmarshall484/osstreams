@@ -22,7 +22,7 @@ include_directories(${XercesC_INCLUDE_DIR})
 file(GLOB SOURCES RELATIVE ${CMAKE_CURRENT_SOURCE_DIR} *.cpp)
 
 add_format_target(misc_tools_adl_adl2dot_format SOURCES)
-add_lint_target(misc_tools_adl2dot_lint c++11 SOURCES)
+add_lint_target(misc_tools_adl2dot_lint gnu++17 SOURCES)
 
 add_executable(adl2dot ${SOURCES})
 add_dependencies(adl2dot streams_messages)

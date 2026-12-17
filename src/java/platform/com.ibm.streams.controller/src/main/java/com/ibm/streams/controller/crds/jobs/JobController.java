@@ -18,20 +18,24 @@ package com.ibm.streams.controller.crds.jobs;
 
 import static com.ibm.streams.controller.crds.ICustomResourceEvents.JOB_SUBMISSION_FAILURE;
 import static com.ibm.streams.controller.crds.ICustomResourceEvents.JOB_SUBMISSION_SUCCESS;
-import static com.ibm.streams.controller.crds.jobs.EJobSubmissionStatus.Submitting;
 
+import com.ibm.streams.controller.crds.prs.ParallelRegionReconciler;
 import com.ibm.streams.controller.events.GenericEventQueueConsumer;
+import com.ibm.streams.controller.instance.jobs.CheckpointCleanup;
+import com.ibm.streams.controller.instance.jobs.JobIds;
 import com.ibm.streams.controller.instance.jobs.JobLauncher;
+import com.ibm.streams.controller.instance.jobs.JobRecovery;
+import com.ibm.streams.controller.instance.jobs.JobTokens;
 import com.ibm.streams.controller.k8s.utils.EventUtils;
-import com.ibm.streams.controller.k8s.utils.ResourceUtils;
-import com.ibm.streams.controller.k8s.utils.TimeUtils;
+import com.ibm.streams.controller.telemetry.JobTraces;
+import com.ibm.streams.controller.telemetry.Telemetry;
+import com.ibm.streams.controller.tls.DataPlaneTls;
 import com.ibm.streams.controller.utils.CommonEnvironment;
 import io.fabric8.kubernetes.client.KubernetesClient;
 import java.io.IOException;
 import java.math.BigInteger;
 import java.text.MessageFormat;
 import java.time.Instant;
-import lombok.var;
 import org.microbean.kubernetes.controller.AbstractEvent;
 import org.microbean.kubernetes.controller.Controller;
 import org.slf4j.Logger;
@@ -46,6 +50,12 @@ public class JobController extends GenericEventQueueConsumer<Job> {
   private final KubernetesClient client;
   private final JobFactory jobFactory;
   private final JobLauncher jobLauncher;
+  private final JobRecovery jobRecovery;
+  private final CheckpointCleanup checkpointCleanup;
+  private final JobIds jobIds;
+  private final JobTokens jobTokens;
+  private final DataPlaneTls dataPlaneTls;
+  private final ParallelRegionReconciler prReconciler;
   private final String ns;
   private final CommonEnvironment env;
   private final Controller<Job> controller;
@@ -58,6 +68,12 @@ public class JobController extends GenericEventQueueConsumer<Job> {
       JobFactory jobFactory,
       JobStore jobStore,
       JobLauncher jobLauncher,
+      JobRecovery jobRecovery,
+      CheckpointCleanup checkpointCleanup,
+      JobIds jobIds,
+      JobTokens jobTokens,
+      DataPlaneTls dataPlaneTls,
+      ParallelRegionReconciler prReconciler,
       String ns,
       CommonEnvironment env) {
     /*
@@ -71,18 +87,19 @@ public class JobController extends GenericEventQueueConsumer<Job> {
     this.client = client;
     this.jobFactory = jobFactory;
     this.jobLauncher = jobLauncher;
+    this.jobRecovery = jobRecovery;
+    this.checkpointCleanup = checkpointCleanup;
+    this.jobIds = jobIds;
+    this.jobTokens = jobTokens;
+    this.dataPlaneTls = dataPlaneTls;
+    this.prReconciler = prReconciler;
     this.ns = ns;
     this.env = env;
     /*
      * Create the controller.
      */
     this.controller =
-        new Controller<>(
-            client
-                .customResources(
-                    jobFactory.getContext(), Job.class, JobList.class, DoneableJob.class)
-                .inNamespace(ns),
-            this);
+        fedBy(new Controller<>(client.resources(Job.class, JobList.class).inNamespace(ns), this));
     this.currentJobId = BigInteger.ZERO;
   }
 
@@ -90,31 +107,37 @@ public class JobController extends GenericEventQueueConsumer<Job> {
   public void onAddition(AbstractEvent<? extends Job> event) {
     var job = event.getResource();
     /*
-     * If the event happenened before our creation time, skip it but catch-up with the job ID.
+     * A job of the first list that has an ID was launched by an earlier controller. Catch up with
+     * the job ID, and resume the job once the controllers have their first list of the resources:
+     * it may be running, being submitted or being deleted. A job created since then is launched,
+     * with an ID of this controller's.
      */
     var id = job.getSpec().getId();
-    if (id != null && TimeUtils.happenedBefore(job, this.creationTime)) {
-      currentJobId = currentJobId.compareTo(id) < 0 ? id.add(BigInteger.ONE) : currentJobId;
-      /*
-       * Ignore already submitted jobs.
-       */
-      var status = job.getSpec().getStatus();
-      if (status == EJobSubmissionStatus.Submitted) {
-        return;
-      }
-      /*
-       * Delete partially-submitted jobs.
-       */
-      jobLauncher.delete(job);
+    if (id != null && !hasInitialList()) {
+      currentJobId = currentJobId.compareTo(id) <= 0 ? id.add(BigInteger.ONE) : currentJobId;
+      jobRecovery.recover(job.getMetadata().getName());
       return;
     }
     /*
-     * Process the new job.
+     * Process the new job. Its ID is past those of the jobs and of the checkpoint records, and past
+     * every ID given in the namespace (JobIds, written before the job gets it): a job never gets
+     * the checkpoint directory of another.
      */
-    try {
-      jobLauncher.launch(job, currentJobId);
-      currentJobId = currentJobId.add(BigInteger.ONE);
+    /*
+     * The span of the job's submission (telemetry on): until its status is Submitted; the work done
+     * meanwhile on its behalf is its child.
+     */
+    var traces = Telemetry.get().jobs();
+    var jobName = job.getMetadata().getName();
+    var jobUid = job.getMetadata().getUid();
+    traces.start(JobTraces.SUBMIT, jobName, jobUid, ns, null, 0);
+    try (var scope = traces.makeCurrent(jobName)) {
+      var jobId = jobIds.reserve(currentJobId.max(checkpointCleanup.nextJobId()));
+      currentJobId = jobId.add(BigInteger.ONE);
+      traces.jobId(jobName, jobId);
+      jobLauncher.launch(job, jobId);
     } catch (Exception e) {
+      traces.failed(jobName, jobUid, e);
       /*
        * Print the stack trace.
        */
@@ -140,13 +163,42 @@ public class JobController extends GenericEventQueueConsumer<Job> {
      */
     if (JobStatusTransitions.gainedId(pre, cur)
         || JobStatusTransitions.revertedToSubmitting(pre, cur)) {
-      jobLauncher.addResources(cur);
+      try (var scope = Telemetry.get().jobs().makeCurrent(cur.getMetadata().getName())) {
+        jobLauncher.addResources(cur);
+      }
+    }
+    /*
+     * With its ID, the job has a checkpoint directory: record it, to delete it once the job is
+     * deleted.
+     */
+    if (JobStatusTransitions.gainedId(pre, cur)) {
+      checkpointCleanup.record(cur);
     }
     /*
      * Send a notification if the status of the job has become subnitted.
      */
     if (JobStatusTransitions.becameSubmitted(pre, cur)) {
-      jobLauncher.removeJobFromTransitionalContext(cur.getMetadata().getName());
+      Telemetry.get().jobs().submitted(cur.getMetadata().getName(), cur.getMetadata().getUid());
+      var context = jobLauncher.removeJobFromTransitionalContext(cur.getMetadata().getName());
+      /*
+       * Report the widths of the parallel regions, and apply those asked for meanwhile.
+       */
+      try {
+        prReconciler.jobSubmitted(cur, context);
+      } catch (RuntimeException e) {
+        LOGGER.error(
+            "Cannot update the parallel regions of job {}", cur.getMetadata().getName(), e);
+      }
+      /*
+       * The PEs that a submission resumed at start kept from an earlier controller, with another
+       * TLS or token: launched again now that the submission is done.
+       */
+      try {
+        jobRecovery.relaunchPesOfOtherSettings(cur);
+      } catch (RuntimeException e) {
+        LOGGER.error(
+            "Cannot check the settings of the PEs of job {}", cur.getMetadata().getName(), e);
+      }
       if (env.enableNotifications()) {
         var message = MessageFormat.format("Running job {0}", cur.getMetadata().getName());
         EventUtils.sendEvent(
@@ -158,17 +210,20 @@ public class JobController extends GenericEventQueueConsumer<Job> {
   @Override
   public void onDeletion(AbstractEvent<? extends Job> event) {
     /*
-     * We differentiate between voluntary deletion and deletion in order to handle failures during job submission
-     * by looking at the finalizer.
+     * The job's resources are owned by it and garbage-collected; delete them all the same, then
+     * forget the job. Its checkpoints are deleted once its pods are gone.
      */
     Job job = event.getResource();
-    if (job.getSpec().getStatus() == Submitting
-        && ResourceUtils.resourceIsBeingGarbageCollected(job)) {
-      LOGGER.debug("Recreate job that failed during submission");
-      jobFactory.resetJob(job);
-    } else {
-      jobLauncher.deleteResources(job);
-    }
+    Telemetry.get().jobs().deleted(job.getMetadata().getName(), job.getMetadata().getUid());
+    jobLauncher.deleteResources(job);
+    jobLauncher.forget(job.getMetadata().getName());
+    prReconciler.forget(job.getMetadata().getName());
+    checkpointCleanup.jobDeleted(job);
+    /*
+     * Its token goes with it (its secret is owned by the job): the REST API refuses it from now on.
+     */
+    jobTokens.forget(job);
+    dataPlaneTls.forget(job);
   }
 
   public void start() throws IOException {

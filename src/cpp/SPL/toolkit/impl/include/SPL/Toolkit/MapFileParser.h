@@ -66,12 +66,12 @@ namespace SPL
     void parseMapFile(const std::string & opClass,
                       const SPL::ProcessingElement & pe,
                       const std::string & mapFile,
-                      std::tr1::unordered_map<T, std::vector<int64_t> > & map,
+                      std::unordered_map<T, std::vector<int64_t> > & map,
                       std::vector<int64_t> & defaultValue,
                       bool & hasDefault)
     {
         T key;
-        typedef std::tr1::unordered_map<T, std::vector<int64_t> > MapType;
+        typedef std::unordered_map<T, std::vector<int64_t> > MapType;
 
         SPLAPPTRC(L_DEBUG, opClass << ": process map file '" << mapFile << '\'', SPL_OPER_DBG);
         hasDefault = false;

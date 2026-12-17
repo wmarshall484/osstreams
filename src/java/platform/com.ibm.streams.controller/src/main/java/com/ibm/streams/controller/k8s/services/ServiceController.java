@@ -29,7 +29,6 @@ import io.fabric8.kubernetes.api.model.Service;
 import io.fabric8.kubernetes.client.KubernetesClient;
 import java.io.IOException;
 import java.math.BigInteger;
-import lombok.var;
 import org.microbean.kubernetes.controller.AbstractEvent;
 import org.microbean.kubernetes.controller.Controller;
 import org.slf4j.Logger;
@@ -62,13 +61,14 @@ public class ServiceController extends GenericEventQueueConsumer<Service> {
      * Create the controller.
      */
     controller =
-        new Controller<>(
-            client
-                .services()
-                .inNamespace(ns)
-                .withLabel(STREAMS_APP_LABEL_KEY, STREAMS_APP_LABEL_VALUE)
-                .withLabel(STREAMS_JOB_LABEL_KEY),
-            this);
+        fedBy(
+            new Controller<>(
+                client
+                    .services()
+                    .inNamespace(ns)
+                    .withLabel(STREAMS_APP_LABEL_KEY, STREAMS_APP_LABEL_VALUE)
+                    .withLabel(STREAMS_JOB_LABEL_KEY),
+                this));
   }
 
   @Override

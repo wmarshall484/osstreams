@@ -129,7 +129,7 @@ Java_com_ibm_streams_operator_internal_jni_JNIBridge_submitTuple(JNIEnv* env,
     NativeByteBuffer buf((unsigned char*)rawTupleData, tupleSize);
     try {
         op->submit(buf, port);
-    } catch (SPLRuntimeInvalidIndexException e) {
+    } catch (SPLRuntimeInvalidIndexException const& e) {
         jclass expClass = env->FindClass("java/lang/IllegalStateException");
         env->ThrowNew(expClass, e.getExplanation().c_str());
     } catch (Distillery::DistilleryException const& e) {
@@ -158,7 +158,7 @@ JNIEXPORT void JNICALL Java_com_ibm_streams_operator_internal_jni_JNIBridge_punc
     Operator* op = reinterpret_cast<Operator*>(ptr);
     try {
         op->submit((Punctuation::Value)mark, (uint32_t)port);
-    } catch (SPLRuntimeInvalidIndexException e) {
+    } catch (SPLRuntimeInvalidIndexException const& e) {
         jclass expClass = env->FindClass("java/lang/IllegalStateException");
         env->ThrowNew(expClass, e.getExplanation().c_str());
     }
@@ -334,7 +334,7 @@ Java_com_ibm_streams_operator_internal_jni_JNIBridge_getCustomMetric(JNIEnv* env
     string name((char*)(env->GetDirectBufferAddress(nb)));
     try {
         return (jlong) & (op->getContext().getMetrics().getCustomMetricByName(name));
-    } catch (SPLRuntimeInvalidMetricException e) {
+    } catch (SPLRuntimeInvalidMetricException const& e) {
         jclass expClass = env->FindClass("java/lang/IllegalArgumentException");
         env->ThrowNew(expClass, e.getExplanation().c_str());
         return 0;
@@ -623,7 +623,7 @@ Java_com_ibm_streams_operator_internal_jni_JNIBridge_setStreamProperties(JNIEnv*
             op->getOutputPortAt(port).addStreamProperties(props);
         }
 
-    } catch (SPLRuntimeStreamPropertyException e) {
+    } catch (SPLRuntimeStreamPropertyException const& e) {
         jclass expClass = env->FindClass("java/lang/IllegalArgumentException");
         env->ThrowNew(expClass, e.getExplanation().c_str());
     }
@@ -653,7 +653,7 @@ Java_com_ibm_streams_operator_internal_jni_JNIBridge_removeStreamProperties(JNIE
     }
     try {
         op->getOutputPortAt(port).removeStreamProperties(cnames);
-    } catch (SPLRuntimeStreamPropertyException e) {
+    } catch (SPLRuntimeStreamPropertyException const& e) {
         jclass expClass = env->FindClass("java/lang/IllegalArgumentException");
         env->ThrowNew(expClass, e.getExplanation().c_str());
     }
@@ -1588,7 +1588,7 @@ jstring JVMControl::javaString(JNIEnv* env, const std::string& value)
  */
 jstring JVMControl::javaString(JNIEnv* env, const char* value)
 {
-    UnicodeString us = icu::UnicodeString(value, "UTF-8");
+    icu::UnicodeString us = icu::UnicodeString(value, "UTF-8");
     jstring lref = env->NewString((jchar*)us.getBuffer(), (jsize)us.length());
     jstring gref = (jstring)env->NewGlobalRef(lref);
     env->DeleteLocalRef(lref);

@@ -71,7 +71,7 @@ namespace SPL
     /// - \c onWindowPartitionEvictionSelection
     /// - \c onWindowPartitionEviction
     template <class T, class G=int32_t, class D=std::deque<T>,
-              class S=std::tr1::unordered_map<G,D> >
+              class S=std::unordered_map<G,D> >
     class TumblingWindow : public Window<T,G,D,S>
     {
         typedef Window<T,G,D,S> BaseClass;
@@ -208,8 +208,8 @@ namespace SPL
         void print(std::ostream& ostream) const;
 
     protected:
-        std::auto_ptr<WindowImpl<T,G,D,S> > impl_;
-        std::auto_ptr<WindowPolicy> evict_;
+        std::unique_ptr<WindowImpl<T,G,D,S> > impl_;
+        std::unique_ptr<WindowPolicy> evict_;
         WindowEventType * afterWindowFlush_;
         WindowEventType * beforeWindowFlush_;
         WindowEventType * onEmptyWindowPunct_;
@@ -307,7 +307,7 @@ namespace SPL {
     {
         typedef TumblingWindowSummarizer<T,G> BaseSummarizerType;
         typedef TumblingWindowSummarizerFactory<T,G> FactoryType;
-        BOOST_STATIC_ASSERT((std::tr1::is_base_of<BaseSummarizerType,Summarizer>::value)
+        BOOST_STATIC_ASSERT((std::is_base_of<BaseSummarizerType,Summarizer>::value)
                                     && "Summarizer must derive from TumblingWindowSummarizer<T,G>");
         Summarizer * dummy = NULL;
         summarizerFactory_ = FactoryType::createFactory(dummy);

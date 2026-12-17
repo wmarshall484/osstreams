@@ -51,7 +51,7 @@ namespace SPL
  * time intervals.  For more details see the TimeIntervalWindowOptions class.
  *
  * @tparam T  type of the tuples stored in the window.  The %SPL operators
- *            which use event time windows use <tt>std::tr1:shared_ptr<Tuple></tt>,
+ *            which use event time windows use <tt>std::shared_ptr<Tuple></tt>,
  *            so the system does not have to create separate copies for tuples
  *            which are assigned to overlapping window time intervals.
  * @tparam G  type of the window partition specifier - the default value is
@@ -108,7 +108,7 @@ namespace SPL
  * @since IBM Streams Version 4.3.0
  */
 template<typename T, typename G=int32_t, typename D=std::deque<T>,
-    typename S=std::tr1::unordered_map<G,D> >
+    typename S=std::unordered_map<G,D> >
 class TimeIntervalWindowPane : public Window<T,G,D,S>, public TriggerInfoProvider {
 public:
   /**
@@ -282,7 +282,7 @@ private:
   WindowEventType * onWindowInitialFull_;
   WindowEventType * beforeWindowClose_;
   ParentWindowType const & parent_;
-  std::auto_ptr<TimeIntervalWindowPaneImpl<T,G,D,S> > impl_;
+  std::unique_ptr<TimeIntervalWindowPaneImpl<T,G,D,S> > impl_;
 
   friend class TimeIntervalWindowPaneImpl<T,G,D,S>;
 #endif  // DOXYGEN_SKIP_FOR_USERS
@@ -321,7 +321,7 @@ template <typename T, typename G, typename D, typename S>
 TimeIntervalWindowPane<T,G,D,S>* TimeIntervalWindowPane<T,G,D,S>::
 newInstance(TimeIntervalWindow<T,G,D,S> const & parent, time_point left, time_point right)
 {
-  std::auto_ptr<TimeIntervalWindowPane<T,G,D,S> > win(new TimeIntervalWindowPane<T,G,D,S>(parent, left, right));
+  std::unique_ptr<TimeIntervalWindowPane<T,G,D,S> > win(new TimeIntervalWindowPane<T,G,D,S>(parent, left, right));
   win->registerBeforeTupleInsertionHandler(parent.getBeforeTupleInsertionHandler());
   win->registerAfterTupleInsertionHandler(parent.getAfterTupleInsertionHandler());
   win->registerOnWindowTriggerHandler(parent.getOnWindowTriggerHandler());

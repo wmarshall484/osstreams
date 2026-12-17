@@ -1,0 +1,490 @@
+# SPDX-License-Identifier: Apache-2.0
+#
+# Default values of the osstreams chart. See docs/modernization/KUBERNETES.md.
+#
+# One release per namespace: the controller manages the Streams jobs of its own
+# namespace, and the processing elements reach it through the fixed service
+# name `streams-api`.
+
+# Runtime image: the controller, the bundle repository (redis-server), the
+# processing elements and the consistent region operators all run it unless
+# overridden below. Build it with `make runtime-image-build` (see
+# docs/modernization/KUBERNETES.md); no public registry has it.
+image:
+  registry: docker.io
+  repository: openstreams/streams-runtime
+  tag: "7.x86_64.release"
+  # Pull policy of the controller and repository containers.
+  pullPolicy: IfNotPresent
+
+# Secrets to pull the images from a private registry (names of
+# kubernetes.io/dockerconfigjson secrets in the release namespace). Jobs set
+# their own with spec.imagePullSecret.
+imagePullSecrets: []
+
+nameOverride: ""
+fullnameOverride: ""
+
+controller:
+  # Overrides of `image` for the controller container (registry, repository,
+  # tag, pullPolicy).
+  image: {}
+  # log4j level of the controller (and of the consistent region operators):
+  # TRACE, DEBUG, INFO, WARN, ERROR.
+  logLevel: INFO
+  # Extra JVM options (JDK_JAVA_OPTIONS). No -Dotel.* system properties (the
+  # chart refuses them: see telemetry.extraEnv); an OpenTelemetry agent of
+  # your own takes OTEL_* variables in extraEnv instead.
+  javaOptions: "-XX:MaxRAMPercentage=75"
+  # Host paths mounted into every processing element at /checkpoint and /data
+  # unless the job names its own volumes. Empty: none. hostPath volumes are
+  # not allowed by the baseline and restricted Pod Security Standards. The
+  # checkpoints of deleted jobs are deleted from a job's claim
+  # (checkpointDataStore.fileSystem.volumeClaim), not from a host path.
+  checkpointHostPath: ""
+  dataHostPath: ""
+  # OCI registries that the controller, and the init containers of the PE
+  # pods, pull job bundles (spec.bundle.url oci://...) from over plain HTTP,
+  # as host[:port] exactly as in the URL, e.g. ["kind-registry:5000"]. Every
+  # other registry is reached with HTTPS.
+  # Credentials and bundles cross the network unprotected: only for test
+  # registries on a trusted network.
+  insecureRegistries: []
+  # Certificate authorities (PEM) of registries whose TLS certificates do
+  # not chain to the runtime image's trust store: the key `key` of a config
+  # map, or of a secret, in the release namespace (set one of the two). The
+  # controller and the init containers of the PE pods trust them besides
+  # the default ones (STREAMS_REGISTRY_CA_FILE).
+  registryCA:
+    configMap: ""
+    secret: ""
+    key: ca.crt
+  # HTTP proxy of the requests to registries, http://host:port (HTTPS goes
+  # through CONNECT), for the controller and the init containers of the PE
+  # pods; noProxy: the hosts reached without it, comma-separated host,
+  # host:port or .domain. Empty: no proxy (the controller's own JVM options
+  # may still set one for itself).
+  registryProxy:
+    httpsProxy: ""
+    noProxy: ""
+  resources:
+    requests:
+      cpu: 250m
+      memory: 384Mi
+    limits:
+      memory: 1Gi
+  # Extra environment variables of the controller container.
+  extraEnv: []
+  podAnnotations: {}
+  podLabels: {}
+  podSecurityContext:
+    runAsNonRoot: true
+    runAsUser: 2098
+    runAsGroup: 2015
+    fsGroup: 2015
+    seccompProfile:
+      type: RuntimeDefault
+  securityContext:
+    allowPrivilegeEscalation: false
+    readOnlyRootFilesystem: true
+    capabilities:
+      drop: ["ALL"]
+  nodeSelector: {}
+  tolerations: []
+  affinity: {}
+  priorityClassName: ""
+
+# REST API of the controller (the service streams-api, port 10000): the
+# processing elements call it (name resolution, connectivity, import/export
+# subscriptions), and so can users, e.g. to change the width of a parallel
+# region. It refuses every request without `Authorization: Bearer <token>`
+# (401). The instance's token, which may do anything, is the key `token` of a
+# Secret: by default <fullname>-api, which the chart creates with a random
+# token on install and keeps on upgrade. The controller and the consistent
+# region operators get it from the Secret; users and tools use it.
+api:
+  auth:
+    # Name of an existing Secret in the release namespace with the token
+    # under the key `token`, instead: letters, digits and -._~+/ (then =
+    # signs). Use one where the chart is rendered without access to the
+    # cluster (helm template, GitOps tools): there the chart cannot read the
+    # token back and would make a new one each time.
+    existingSecret: ""
+    # Each job gets a token of its own when it is submitted, in a Secret that
+    # the job owns (<job>-api-token-<random>, made by the controller), and
+    # its processing elements get that token instead of the instance's: the
+    # code of an application can act on its own job only (403 for the
+    # others). false: the processing elements get the instance's token, as
+    # before, and can act on every job of the namespace. Changing it at an
+    # upgrade: the controller launches the running PEs again, and replaces
+    # the consistent region operators, with the token of the new setting
+    # (the bundles of the repository must still be there:
+    # repository.persistence). After an upgrade that turns it on, rotate
+    # the instance's token (every PE had it before); to roll back to a chart
+    # without job tokens, upgrade with false first. See KUBERNETES.md, REST
+    # API. The controller's role may create secrets only when this is true.
+    jobTokens: true
+
+# TLS of the REST APIs (the controller's, streams-api:10000, and those of the
+# consistent region operators) and of the bundle repository
+# (streams-api:6379): every connection uses TLS, and every client checks the
+# server's certificate and that it names the host it dials. Plain HTTP and
+# plain Redis are refused. The certificate and its key are the tls.crt and
+# tls.key of a kubernetes.io/tls Secret, and the certificate of its CA the
+# ca.crt: the controller and the repository mount the three, the consistent
+# region operators the first two, the processing elements ca.crt alone.
+# The servers read a renewed certificate without restarting.
+tls:
+  # false: plain HTTP and plain Redis, as before TLS: tokens, passwords and
+  # bundles cross the pod network in clear. Turning TLS on or off at an
+  # upgrade needs no other step: the controller launches the running PEs
+  # again, and replaces the consistent region operators, with the new
+  # setting (the bundles of the repository must still be there:
+  # repository.persistence).
+  enabled: true
+  #
+  # Where the certificates come from: the chart's own (below, the default),
+  # an existing secret, or cert-manager.
+  #
+  # GitOps (Argo CD, Flux, `helm template`): the chart cannot read its CA
+  # back without the cluster and would make a new CA and certificates at
+  # every rendering, a rotation each time. Use existingSecret or cert-manager
+  # there.
+  #
+  # Name of an existing kubernetes.io/tls Secret in the release namespace
+  # with tls.crt, tls.key and ca.crt, for the controller's REST API and the
+  # bundle repository: DNS names streams-api, streams-api.<namespace>,
+  # streams-api.<namespace>.svc and streams-api.<namespace>.svc.<clusterDomain>.
+  existingSecret: ""
+  # The consistent region operators' certificate, which needs only
+  # *.<namespace>.svc and *.<namespace>.svc.<clusterDomain>: with
+  # existingSecret, the Secret of operators.existingSecret (tls.crt, tls.key,
+  # ca.crt), or else existingSecret's, which must then have these names too
+  # (and an operator's pod could then pose as the controller); with the
+  # chart's own or cert-manager's, a second certificate.
+  operators:
+    existingSecret: ""
+  # cert-manager Certificates instead (needs cert-manager): set the issuer's
+  # name. cert-manager renews them, into <fullname>-tls-cm and
+  # <fullname>-tls-operators-cm; the issuer must put the CA's certificate in
+  # ca.crt (CA, self-signed and Vault issuers do).
+  certManager:
+    issuerRef:
+      name: ""
+      # Issuer or ClusterIssuer.
+      kind: Issuer
+      group: cert-manager.io
+    duration: 2160h
+    renewBefore: 720h
+  # The chart's own CA and certificates, when neither of the above is set.
+  # The CA (caDays) is kept in the Secret <fullname>-tls-ca, which no pod
+  # mounts (but Helm's release secrets have it too: prefer cert-manager or
+  # an existing secret in production). The certificates, in <fullname>-tls
+  # and <fullname>-tls-operators, are renewed by a `helm upgrade` once they
+  # expire within renewBeforeDays: run one at least every certDays -
+  # renewBeforeDays days. A CA that would expire before a new certificate is
+  # replaced at that upgrade; the previous CA stays trusted (in ca.crt) for
+  # caOverlapDays.
+  generated:
+    caDays: 3650
+    certDays: 730
+    renewBeforeDays: 365
+    caOverlapDays: 30
+  # How long the servers keep their certificate when the secret gets one of
+  # another CA (a rotation), so that every client trusts the new CA first
+  # (the controller publishes it to the PEs within seconds; the kubelet
+  # updates their files within a minute or two).
+  caSwitchDelaySeconds: 300
+  # The cluster's DNS domain, for the names of the certificates.
+  clusterDomain: cluster.local
+  # The connections between PEs (the data plane): mutual TLS 1.3. Each PE
+  # presents the certificate of its job and checks the other end's: that it
+  # chains to the installation's data-plane CA and names the job it must be
+  # (the job of the port a sender dials; for an input port, the PE's own job,
+  # or any job of the installation if the port imports streams). A plain
+  # connection to a PE's data port gets nothing, and a process without a
+  # certificate of the installation can neither read the tuples nor send any.
+  #
+  # Off by default: it costs about 40% of the throughput of the transport
+  # between two PEs for small tuples, a fifth to a quarter for large ones, and
+  # 4-7 us of latency per hop (see docs/modernization/BENCHMARKS.md). Turn
+  # it on when the pod network is not encrypted otherwise. Turning it on or
+  # off at an upgrade needs no other step: the controller launches the
+  # running PEs again with the new setting (their regions reset to their last
+  # checkpoint; the bundles must still be there: repository.persistence).
+  # Except: with it off, the PEs of a job that asks for the transport's
+  # security (transportSecurityType) get no pod rather than run in clear
+  # (a DataTlsRequired event says so): turn it on, or submit the job again
+  # without that field.
+  #
+  # The controller makes the CA (ECDSA P-256, valid caDuration) and keeps it
+  # in the Secret <fullname>-data-plane-ca, which no pod mounts; each job's
+  # certificate (valid certDuration) is in a Secret the job owns, mounted by
+  # its PEs only, and issued again in place once it expires within
+  # renewBefore (no PE restarts). Deleting the CA's Secret rotates the CA:
+  # the new one is trusted at once, issues the jobs' certificates after
+  # caSwitchDelaySeconds, and the previous one stays trusted for caOverlap
+  # more (0s and caSwitchDelaySeconds 0 for an emergency rotation, see
+  # docs/modernization/KUBERNETES.md). The Secret stays when this is turned
+  # off and at helm uninstall: delete it then. Whoever may write the
+  # namespace's Secrets controls the data plane (see admissionPolicy).
+  #
+  # Revocation: the controller keeps a CRL of the CA (valid crlDuration,
+  # signed again whenever it changes and once a quarter of crlDuration has
+  # passed) in the ConfigMap <fullname>-data-plane-crl, which every PE pod
+  # mounts (a CRL is public). It lists the certificates of deleted jobs at
+  # once, and those the controller replaced (renewals, repairs, a job's
+  # Secret deleted) after caSwitchDelaySeconds, until they expire. A PE refuses a peer whose
+  # certificate it lists, closes its open connections to such peers when
+  # its files change, and makes no connection at all with a CRL past its
+  # nextUpdate: a controller stopped for more than three quarters of
+  # crlDuration stops new connections between PEs (fail closed). The
+  # ConfigMap stays at helm uninstall, as the CA's Secret.
+  #
+  # caRotation: any value; each new value rotates the CA once at the next
+  # upgrade, as deleting its Secret does (the way to rotate when
+  # admissionPolicy is on).
+  #
+  # Durations: a number and h, m or s; caDuration must be at least twice
+  # certDuration + renewBefore + caSwitchDelaySeconds, renewBefore less than
+  # certDuration, crlDuration at least 10m.
+  dataPlane:
+    enabled: false
+    certDuration: 720h
+    renewBefore: 240h
+    caDuration: 87600h
+    caOverlap: 24h
+    caSwitchDelaySeconds: 300
+    crlDuration: 168h
+    caRotation: ""
+    # A ValidatingAdmissionPolicy (cluster-scoped, bound to the release's
+    # namespace) that lets only the controller's service account create,
+    # update or delete the Secrets of the types streams.ibm.com/data-tls and
+    # streams.ibm.com/data-tls-ca and the ConfigMap of the CRLs (and the
+    # garbage collector and the namespace controller delete them, the
+    # garbage collector takes their owner references off: as the service
+    # accounts of kube-system that kube-controller-manager uses with
+    # --use-service-account-credentials, as kubeadm and kind set it). It keeps
+    # whoever else may write the namespace's Secrets from forging or
+    # deleting the data plane's certificates and CA. It does not protect
+    # against whoever may edit the policy or its binding, use the
+    # controller's service account (pods or tokens of it, impersonation),
+    # or edit the controller's Deployment. Off by default: it needs
+    # Kubernetes 1.30 or later (the chart fails on clusters without the
+    # API), and installing it needs the right to create cluster-scoped
+    # admission policies. With it on, rotate the CA with caRotation.
+    admissionPolicy:
+      enabled: false
+
+# Bundle repository: a redis-server container next to the controller that
+# holds the application bundles (.sab) by name. The controller stores the
+# bundles it downloads from a job's spec.bundle.url there, and processing
+# elements fetch their bundle from it. Required: both reach it as
+# streams-api.<namespace>:6379.
+repository:
+  # Overrides of `image`; the image needs redis-server.
+  image: {}
+  # Redis requires a password (requirepass) of every client: the controller,
+  # the processing elements, and redis-cli in the repository container (it
+  # finds the password in REDISCLI_AUTH; with TLS, give it `--tls --cacert
+  # /etc/streams/tls/ca.crt`). The password is the key `password` of a
+  # Secret: by default <fullname>-repository, which the chart creates with a
+  # random password on install and keeps on upgrade.
+  auth:
+    # Name of an existing Secret in the release namespace with the password
+    # under the key `password`, instead. Use one where the chart is rendered
+    # without access to the cluster (helm template, GitOps tools): there the
+    # chart cannot read the password back and would make a new one each time.
+    existingSecret: ""
+  resources:
+    requests:
+      cpu: 50m
+      memory: 64Mi
+    limits:
+      memory: 512Mi
+  securityContext:
+    allowPrivilegeEscalation: false
+    readOnlyRootFilesystem: true
+    capabilities:
+      drop: ["ALL"]
+  # Keep the bundles across restarts of the controller pod (redis
+  # append-only file on a persistent volume). Without it, bundles uploaded
+  # straight to the repository are lost when the pod restarts.
+  persistence:
+    enabled: false
+    # Use this PersistentVolumeClaim instead of creating one.
+    existingClaim: ""
+    storageClassName: ""
+    accessModes: ["ReadWriteOnce"]
+    size: 1Gi
+
+processingElements:
+  # Image of the processing element and consistent region operator pods
+  # (STREAMS_RUNTIME_IMAGE). Empty values default to `image`. A job can name
+  # its own with spec.processingElement.image.
+  image: {}
+  # Pull policy of those pods when the job sets none
+  # (spec.processingElement.imagePullPolicy, then spec.imagePullPolicy).
+  imagePullPolicy: IfNotPresent
+  # The PE pods of a job pinned to a bundle of an OCI registry pull it
+  # themselves, by digest, in an init container that runs the controller's
+  # image (STREAMS_PE_PULL_BUNDLES). false: they fetch it from the bundle
+  # repository by name, as the PEs of other bundles do (the jobs are still
+  # pinned, so width changes and resumed submissions load the same bundle).
+  # Turn it off where the PE pods cannot reach the registries (egress
+  # rules, a CA or proxy that only the controller has); the PEs then depend
+  # on the repository again.
+  pullBundles: true
+  # Heap allocator of the processing elements (STREAMS_ALLOCATOR of their
+  # containers): mimalloc or glibc. Empty: the runtime image's default,
+  # mimalloc (Ubuntu's libmimalloc2.0, preloaded by the PE bootstrap), which
+  # is faster where tuples allocate (strings, lists, windows) and takes a few
+  # percent more memory. See docs/modernization/KUBERNETES.md.
+  allocator: ""
+
+service:
+  # Annotations of the streams-api service.
+  annotations: {}
+
+serviceAccount:
+  # Create the controller's service account.
+  create: true
+  # Name of the service account; generated from the release name if empty.
+  name: ""
+  annotations: {}
+
+# The consistent region operators (one per job with consistent regions) run
+# as their own service account, which may watch their job's resources and
+# write its consistent regions, and nothing else (no secrets).
+consistentRegionOperators:
+  serviceAccount:
+    create: true
+    # Generated from the release name if empty.
+    name: ""
+    annotations: {}
+
+rbac:
+  # Create the Role (release namespace) and ClusterRole (read-only: nodes and
+  # the Streams custom resource definitions) of the controller.
+  create: true
+
+# Restrict ingress to the controller pod (REST API and bundle repository) to
+# pods of the release namespace, on top of their token and password. Needs a
+# network plugin that enforces NetworkPolicy.
+networkPolicy:
+  enabled: false
+
+# OpenTelemetry (see docs/modernization/KUBERNETES.md, Telemetry): the
+# controller and the consistent region operators send traces and metrics to
+# an OpenTelemetry Collector over OTLP (HTTP): the spans of the submissions of
+# jobs, of the launches and relaunches of PEs, of the requests to the REST
+# APIs, of the transitions of consistent regions and of the Kubernetes API
+# calls made for them, with the jobs' names and IDs, the PEs' IDs and the
+# regions; the durations of these. The PEs send the trace context of their
+# launch with their requests to the controller, which joins it; their own
+# metrics stay Prometheus metrics (port 9696) that the collector scrapes, and
+# the logs are the pods' logs, which the collector reads on the nodes. Never
+# exported: a token, an Authorization header, a password, a key, a
+# submission-time value, a job's secrets.
+#
+# Off by default: nothing is instrumented then, nothing costs. The settings
+# are the standard OTEL_* variables of the controller's container (the SDK's
+# autoconfiguration), which the consistent region operators get too (a
+# variable from a secret stays a reference to the secret): extraEnv sets any
+# other. The PEs export nothing themselves, and per-tuple code is unchanged.
+telemetry:
+  enabled: false
+  otlp:
+    # The collector's OTLP/HTTP endpoint (OTEL_EXPORTER_OTLP_ENDPOINT), to
+    # which /v1/traces and /v1/metrics are appended, e.g.
+    # http://otel-collector.observability:4318; https:// for TLS. Required.
+    # No user information, query or fragment: credentials go in the headers.
+    # No $(NAME) either (a collector on the node: telemetry.extraEnv, with
+    # HOST_IP from status.hostIP and OTEL_EXPORTER_OTLP_*_ENDPOINT).
+    endpoint: ""
+    # OTEL_EXPORTER_OTLP_PROTOCOL. Only http/protobuf: OTLP over gRPC needs
+    # OkHttp (and Kotlin) in the controller, which it does without.
+    protocol: http/protobuf
+    # The headers of every export (OTEL_EXPORTER_OTLP_HEADERS, e.g. an API key
+    # of a vendor: "api-key=abc,x-tenant=t1", values percent-encoded:
+    # "Authorization=Bearer%20abc"), from the key `key` of a Secret of the
+    # release namespace: the pods refer to the Secret, never to the value.
+    headers:
+      secret: ""
+      key: headers
+    # The CA certificate (PEM) of the collector's TLS certificate, if it does
+    # not chain to the runtime image's trust store: the key `key` of a config
+    # map, or of a secret (set one of the two)
+    # (OTEL_EXPORTER_OTLP_CERTIFICATE).
+    ca:
+      configMap: ""
+      secret: ""
+      key: ca.crt
+    # A client certificate for a collector that wants mutual TLS: a
+    # kubernetes.io/tls Secret with tls.crt and tls.key
+    # (OTEL_EXPORTER_OTLP_CLIENT_CERTIFICATE, _CLIENT_KEY).
+    clientCertificate:
+      secret: ""
+    # gzip or none (OTEL_EXPORTER_OTLP_COMPRESSION); empty: the SDK's default,
+    # none.
+    compression: ""
+  traces:
+    # false: metrics only (OTEL_TRACES_EXPORTER none).
+    enabled: true
+    # OTEL_TRACES_SAMPLER and OTEL_TRACES_SAMPLER_ARG, e.g.
+    # parentbased_traceidratio and "0.1". The PEs' requests follow their
+    # launch's decision.
+    sampler: parentbased_always_on
+    samplerArg: ""
+    # Which Kubernetes API calls get a span (their durations are measured
+    # whatever this says): parented, those made within a span of the
+    # controller (a submission, a launch, a transition, a REST request);
+    # all, the informers' lists and watches and the periodic work too; none.
+    kubernetesApiSpans: parented
+  metrics:
+    # false: traces only (OTEL_METRICS_EXPORTER none).
+    enabled: true
+    # How often the metrics are exported (OTEL_METRIC_EXPORT_INTERVAL): a
+    # number and ms, s or m.
+    exportInterval: 60s
+  # Resource attributes of the controller's and the operators' telemetry,
+  # besides service.name (osstreams-controller,
+  # osstreams-consistent-region-operator), service.version and the k8s.*
+  # ones of their pods, e.g. {deployment.environment.name: prod}. Values
+  # without commas.
+  resourceAttributes: {}
+  # Other variables of the controller and the operators, as in a container's
+  # env (name and value or valueFrom), e.g. OTEL_BSP_SCHEDULE_DELAY or
+  # OTEL_EXPORTER_OTLP_TIMEOUT: only OTEL_* and STREAMS_TELEMETRY* names
+  # reach the operators. Not a variable that the values above set (a
+  # container may not have one twice: the chart refuses it). The chart
+  # refuses credentials as literal values here and in controller.extraEnv,
+  # whatever the case of the names: OTLP headers neither from a secret
+  # (valueFrom.secretKeyRef) nor with every header referring to a variable
+  # from one defined before it (Authorization=Bearer%20$(OTEL_TOKEN)), an
+  # endpoint with user information, a query or a variable from a secret, a
+  # reference to the controller's credentials ($(STREAMS_API_TOKEN), any
+  # variable from the installation's secrets...) in an OTEL_*,
+  # STREAMS_TELEMETRY* or JVM options value, and -Dotel.* system properties
+  # in any case (in controller.javaOptions too), which would bypass this;
+  # whether telemetry is on or not. $(HOST_IP) (status.hostIP) and other
+  # fields of the pod are fine.
+  extraEnv: []
+
+metrics:
+  # Processing elements and consistent region operators serve Prometheus
+  # metrics on port 9696 (service port sys-metrics). A ServiceMonitor for
+  # the Prometheus Operator (monitoring.coreos.com/v1); needs its CRDs.
+  serviceMonitor:
+    enabled: false
+    interval: 30s
+    scrapeTimeout: ""
+    # Extra labels, e.g. the release label your Prometheus selects.
+    labels: {}
+  # ConfigMap with Grafana dashboards of the PE and operator metrics, for the
+  # Grafana dashboard sidecar (kube-prometheus-stack watches the label below).
+  grafanaDashboards:
+    enabled: false
+    labels:
+      grafana_dashboard: "1"
+    annotations: {}

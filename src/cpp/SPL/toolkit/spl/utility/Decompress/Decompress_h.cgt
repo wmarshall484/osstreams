@@ -56,8 +56,8 @@ class MY_OPERATOR : public MY_BASE_OPERATOR<%if ($isInConsistentRegion or $ckptK
     <%}%>
 
   private:
-    std::auto_ptr<boost::iostreams::filtering_streambuf<boost::iostreams::input> > _filt_str;
-    std::auto_ptr<std::istream> _fs;
+    std::unique_ptr<boost::iostreams::filtering_streambuf<boost::iostreams::input> > _filt_str;
+    std::unique_ptr<std::istream> _fs;
     SPL::BlobSourceV2* _blobSource;
     SPL::Mutex _mutex;
     SPL::CV _open, _flushPending, _flush;

@@ -15,6 +15,8 @@
  */
 
 #include <K8S/K8SConsistentRegionThread.h>
+#include <K8S/K8SRestAuth.h>
+#include <K8S/K8SRestTls.h>
 #include <SPL/Runtime/ProcessingElement/BasePEImpl.h>
 #include <UTILS/SupportFunctions.h>
 #include <boost/property_tree/json_parser.hpp>
@@ -38,16 +40,21 @@ K8SConsistentRegionThread::K8SConsistentRegionThread(PE const& pe,
   , connected(false)
   , m_service()
   , m_curl(curl_easy_init())
+  , m_headers(appendRestAuthorization(NULL))
   , m_shutdown_pipe()
   , m_body()
 {
     /*
      * Initialize the service address.
      */
-    const std::string svc_base = "streams-" + jobName + "-consistentregion-api." + ns;
+    /*
+     * <service>.<namespace>.svc: the name that the wildcard of the API's certificate,
+     * *.<namespace>.svc, covers.
+     */
+    const std::string svc_base = "streams-" + jobName + "-consistentregion-api." + ns + ".svc";
     const std::string svc_port = std::to_string(10000);
     const std::string peid_str = std::to_string(peId);
-    m_service = svc_base + ":" + svc_port + "/api/consistentregion/pe/" + peid_str;
+    m_service = restScheme() + svc_base + ":" + svc_port + "/api/consistentregion/pe/" + peid_str;
     /*
      * Initialize CURL.
      */
@@ -56,15 +63,21 @@ K8SConsistentRegionThread::K8SConsistentRegionThread(PE const& pe,
     curl_easy_setopt(m_curl, CURLOPT_WRITEFUNCTION, K8SConsistentRegionThread::callback);
     curl_easy_setopt(m_curl, CURLOPT_WRITEDATA, (void*)this);
     curl_easy_setopt(m_curl, CURLOPT_USERAGENT, "libcurl-agent/1.0");
+    curl_easy_setopt(m_curl, CURLOPT_HTTPHEADER, m_headers);
+    setRestTls(m_curl);
     /*
      * Create the shutdown pipe.
      */
-    pipe(m_shutdown_pipe);
+    if (pipe(m_shutdown_pipe) != 0) {
+        const int err = errno;
+        THROW(K8SPlatform, "Cannot create the shutdown pipe: " << strerror(err));
+    }
 }
 
 K8SConsistentRegionThread::~K8SConsistentRegionThread()
 {
     curl_easy_cleanup(m_curl);
+    curl_slist_free_all(m_headers);
     close(m_shutdown_pipe[0]);
     close(m_shutdown_pipe[1]);
 }
@@ -196,7 +209,10 @@ void K8SConsistentRegionThread::stop()
 {
     int data = 0;
     m_running = false;
-    write(m_shutdown_pipe[1], &data, sizeof(data));
+    if (!writeAll(m_shutdown_pipe[1], &data, sizeof(data))) {
+        const int err = errno;
+        SPCDBG(L_ERROR, "Cannot wake up the thread: " << strerror(err), K8S_GENERAL);
+    }
 }
 
 size_t K8SConsistentRegionThread::callback(void* content, size_t size, size_t nmemb, void* userp)

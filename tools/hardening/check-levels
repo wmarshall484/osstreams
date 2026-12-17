@@ -1,0 +1,73 @@
+#!/usr/bin/env bash
+# SPDX-License-Identifier: Apache-2.0
+#
+# Configures the runtime (CMake only, nothing is compiled) once per hardening
+# level and checks the flags each level sets for the runtime and passes on to
+# the applications sc compiles (docs/modernization/HARDENING.md). Cheap enough
+# for CI, where only the default level is built.
+#
+# Usage: tools/hardening/check-levels [WORKDIR]   (default: build/hardening-levels)
+# Run it in the builder image, e.g. make shell CMD=tools/hardening/check-levels
+#
+
+set -euo pipefail
+
+HERE=$(cd "$(dirname "$0")" && pwd)
+SRC=$(cd "$HERE/../../src" && pwd)
+WORK=$(realpath -m "${1:-$HERE/../../build/hardening-levels}")
+
+declare -A WANT=(
+  [OFF]="-U_FORTIFY_SOURCE -fno-stack-protector -fno-stack-clash-protection -fcf-protection=none"
+  [ON]="-fno-stack-protector -fno-stack-clash-protection -fcf-protection=none -Wl,-z,relro -Wl,-z,now -Wl,-z,noexecstack"
+  [FULL]="-fstack-protector-strong -fstack-clash-protection -fcf-protection=full -Wl,-z,relro -Wl,-z,now -Wl,-z,noexecstack"
+)
+declare -A FORTIFY=([OFF]=OFF [ON]=ON [FULL]=ON)
+declare -A APP=([OFF]=0 [ON]=1 [FULL]=1)
+
+fail() { echo "FAIL: $*" >&2; exit 1; }
+
+configure() { # LEVEL DIR
+  rm -rf "$2"
+  mkdir -p "$2"
+  (cd "$2" && cmake -GNinja -DCMAKE_BUILD_TYPE=Release -DCMAKE_EXPORT_COMPILE_COMMANDS=ON \
+    -DHARDENING="$1" "$SRC") > "$2.log" 2>&1
+}
+
+for level in OFF ON full; do
+  LEVEL=${level^^}
+  dir=$WORK/$LEVEL
+  configure "$level" "$dir" || { tail -20 "$dir.log"; fail "configure with HARDENING=$level failed"; }
+  status=$(grep -- '-- Hardening: ' "$dir.log" || true)
+  echo "HARDENING=$level: ${status#-- }"
+  grep -q -- "-- Hardening: $LEVEL (fortify: ${FORTIFY[$LEVEL]}," <<< "$status" ||
+    fail "HARDENING=$level: expected level $LEVEL, fortify ${FORTIFY[$LEVEL]}"
+  for flag in ${WANT[$LEVEL]}; do
+    grep -qe " $flag" <<< "$status" || fail "HARDENING=$level: $flag missing"
+  done
+  if [ "$LEVEL" != FULL ]; then
+    ! grep -qe '-fstack-protector-strong\|-fcf-protection=full' <<< "$status" ||
+      fail "HARDENING=$level: FULL flags set"
+  fi
+  # What sc passes to the applications it compiles.
+  defs=$(grep -m1 -e '"command": .*MakefileGenerator\.cpp' "$dir/compile_commands.json" || true)
+  [ -n "$defs" ] || fail "HARDENING=$level: no compile command for MakefileGenerator.cpp"
+  grep -q -- "-DSTREAMS_HARDENING=${APP[$LEVEL]} " <<< "$defs" ||
+    fail "HARDENING=$level: sc does not get STREAMS_HARDENING=${APP[$LEVEL]}"
+  for flag in ${WANT[$LEVEL]}; do
+    case "$flag" in -Wl,*) continue ;; esac
+    grep -qe "STREAMS_HARDENING_CXXFLAGS=.*$flag" <<< "$defs" ||
+      fail "HARDENING=$level: sc does not pass $flag to applications"
+  done
+  if [ "$LEVEL" != OFF ]; then
+    grep -qe "STREAMS_HARDENING_LDFLAGS=.*-Wl,-z,now" <<< "$defs" ||
+      fail "HARDENING=$level: sc does not link applications with -z now"
+  fi
+done
+
+if configure bogus "$WORK/BOGUS"; then
+  fail "HARDENING=bogus was accepted"
+fi
+grep -q "HARDENING must be OFF, ON or FULL" "$WORK/BOGUS.log" || fail "HARDENING=bogus: no error message"
+echo "HARDENING=bogus: rejected"
+rm -rf "$WORK"
+echo "PASS: hardening levels OFF, ON and FULL configure with their flags"

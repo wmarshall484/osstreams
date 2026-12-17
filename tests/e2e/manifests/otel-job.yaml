@@ -1,0 +1,20 @@
+# SPDX-License-Identifier: Apache-2.0
+#
+# The Streams job of the telemetry end-to-end test (tests/e2e/otel.sh): the
+# bundle of tests/e2e/app in two processing elements, as the job of kind.sh,
+# with a submission-time value and a secret of restricted properties, which
+# its PEs mount: neither may reach what the installation exports
+# (OpenTelemetry). The test creates the secret, with a random value.
+apiVersion: streams.ibm.com/v1
+kind: Job
+metadata:
+  name: otel
+spec:
+  bundle:
+    name: e2e.Main.sab
+  fusion:
+    manual: 2
+  submissionTimeValues:
+    otelMarker: otel-e2e-submission-time-value-5f0c2b9e
+  processingElement:
+    restrictedPropertiesSecret: otel-restricted

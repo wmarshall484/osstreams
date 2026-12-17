@@ -21,6 +21,7 @@ import io.fabric8.kubernetes.api.model.KubernetesResource;
 import io.fabric8.kubernetes.api.model.Quantity;
 import io.fabric8.kubernetes.api.model.ResourceRequirements;
 import java.math.BigInteger;
+import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.Map;
@@ -87,6 +88,13 @@ public class ProcessingElementSpec implements KubernetesResource {
    */
   @Getter @Setter private Connectivity connectivity;
   @Getter @Setter private int launchCount;
+  /*
+   * Relaunch backoff (ProcessingElementRelauncher): the launches in a row that ended by themselves
+   * (failed, or completed with restartCompletedPod) before running for RelaunchBackoff's reset
+   * time, and when the PE is launched again if it waits (RFC 3339, UTC; null if it does not).
+   */
+  @Getter @Setter private int consecutiveFailures;
+  @Getter @Setter private String relaunchTime;
   @Getter @Setter private Set<String> operators;
   @Getter @Setter private Set<Integer> regions;
 
@@ -102,10 +110,12 @@ public class ProcessingElementSpec implements KubernetesResource {
     /*
      * Misc.
      */
-    this.imagePullPolicy = "Always";
+    this.imagePullPolicy = null; // inherited from the job, then the instance default
     this.runtimeTraceLevel = "INFO";
     this.transportSecurityType = "none";
-    this.resources = new ResourceRequirements(new HashMap<String, Quantity>(), defaultRequests);
+    this.resources =
+        new ResourceRequirements(
+            new ArrayList<>(), new HashMap<String, Quantity>(), defaultRequests);
     /*
      * Debug.
      */
@@ -133,6 +143,8 @@ public class ProcessingElementSpec implements KubernetesResource {
      */
     this.connectivity = Connectivity.None;
     this.launchCount = 0;
+    this.consecutiveFailures = 0;
+    this.relaunchTime = null;
     this.operators = new HashSet<>();
   }
 
@@ -150,7 +162,8 @@ public class ProcessingElementSpec implements KubernetesResource {
     this.bundleName = spec.bundleName;
     this.transportSecurityType = spec.transportSecurityType;
     this.resources =
-        new ResourceRequirements(spec.resources.getLimits(), spec.resources.getRequests());
+        new ResourceRequirements(
+            new ArrayList<>(), spec.resources.getLimits(), spec.resources.getRequests());
     /*
      * Debug.
      */
@@ -197,6 +210,8 @@ public class ProcessingElementSpec implements KubernetesResource {
      */
     this.connectivity = spec.connectivity;
     this.launchCount = spec.launchCount;
+    this.consecutiveFailures = spec.consecutiveFailures;
+    this.relaunchTime = spec.relaunchTime;
     this.operators = new HashSet<>(spec.getOperators());
     this.regions = spec.regions != null ? new HashSet<>(spec.regions) : null;
   }
@@ -205,8 +220,14 @@ public class ProcessingElementSpec implements KubernetesResource {
     return Optional.ofNullable(this.restartFailedPod);
   }
 
+  /*
+   * Whether the job asks for the transport's security (Streams' transportSecurityType: TLSv1.2 and
+   * the like): the installation's data-plane TLS then, or the job is refused (JobLauncher).
+   */
   public boolean hasTransportSecurity() {
-    return !this.transportSecurityType.equals("none");
+    return this.transportSecurityType != null
+        && !this.transportSecurityType.isBlank()
+        && !this.transportSecurityType.equals("none");
   }
 
   public Optional<String> buildType() {

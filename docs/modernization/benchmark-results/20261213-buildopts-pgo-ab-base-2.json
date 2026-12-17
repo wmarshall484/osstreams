@@ -1,0 +1,781 @@
+{
+  "schema": "osstreams-bench/1",
+  "label": "bo-pgo-A2",
+  "env": {
+    "streams_install": "/home/user/wt/bo-base-00/build/install/Streams/6.0.0.0",
+    "streams_product": "Version=6.0.0.0 ProductName=Streams Build=20261212222307 Architecture=x86_64 OS=Unsupported OS: deb24 OS.VERSION=Unsupported OS: deb24 OS.PATCH=Unsupported OS: deb24 Edition=Open-source EditionName=Streams Open-source Edition",
+    "streams_version": "",
+    "runtime_lib_sha256": "dfec0b63cd713c4688e6bb33b5dac80afb419a9c7d7fe5e880ca654db896660f",
+    "cxx": "g++ (Ubuntu 13.3.0-6ubuntu2~24.04.1) 13.3.0",
+    "java": "openjdk version \"17.0.21.1\" 2026-11-17",
+    "glibc": "ldd (Ubuntu GLIBC 2.39-0ubuntu8.12) 2.39",
+    "os": "Ubuntu 24.04.5 LTS",
+    "kernel": "6.18.44-fc-v1607",
+    "cpu_model": "Intel(R) Xeon(R) Processor @ 2.30GHz",
+    "nproc": "4",
+    "cpus_allowed": "0-3",
+    "scaling_governor": "",
+    "loadavg_inner_start": "1.49 1.67 2.31",
+    "taskset_cpus": "1-3",
+    "profile": "default",
+    "scale": "1",
+    "reps": "5",
+    "extra_sc_flags": "",
+    "xsd_shim": "no",
+    "selected_benchmarks": "fused_pipeline,fused_pipeline_nofacade,fused_pipeline_strings,threaded_port,threaded_dynamic,windowed_aggregate,latency_fused,latency_threaded,tcp_hop,latency_tcp",
+    "generated_cxx_std": "-std=gnu++17",
+    "loadavg_inner_end": "1.73 1.69 2.15",
+    "label": "bo-pgo-A2",
+    "date_utc": "2026-12-13T02:10:11Z",
+    "hostname": "vm",
+    "harness_commit": "850bb0b1ad908d1b5bbc2c62ab5dc7f27f3aad3c",
+    "harness_branch": "modernization",
+    "harness_dirty": "no",
+    "install_commit": "96b197b",
+    "image": "openstreams/streams-builder-modern:7.x86_64",
+    "image_id": "sha256:382dc7e2ee122d4de201c7b36648edbff42ad6e40797b0cb36527435fa640459",
+    "image_digest": "openstreams/streams-builder-modern@sha256:382dc7e2ee122d4de201c7b36648edbff42ad6e40797b0cb36527435fa640459",
+    "streams_install_arg": "/home/user/wt/bo-base-00/build/install/Streams/6.0.0.0",
+    "host_cpu_model": "Intel(R) Xeon(R) Processor @ 2.30GHz",
+    "host_nproc": "4",
+    "host_kernel": "6.18.44-fc-v1607",
+    "loadavg_start": "1.49 1.67 2.31",
+    "load_high_at_start": "1",
+    "max_load": "0.5",
+    "command": "benchmarks/run.sh --image openstreams/streams-builder-modern:7.x86_64 --cpus 1-3 --reps 5 --streams-install /home/user/wt/bo-base-00/build/install/Streams/6.0.0.0 --install-commit 96b197b --label bo-pgo-A2 --out /home/user/osstreams/benchmarks/results/bo-pgo-A2 --skip-build --compare /home/user/osstreams/benchmarks/results/bo-pgo-A",
+    "loadavg_end": "1.73 1.69 2.15"
+  },
+  "benchmarks": {
+    "fused_pipeline": {
+      "kind": "throughput",
+      "runs": 5,
+      "errors": 0,
+      "error_messages": [],
+      "workload": {
+        "count": 30000000,
+        "warmup": 3000000
+      },
+      "metrics": {
+        "tuples_per_sec": {
+          "n": 5,
+          "values": [
+            9146973.0,
+            9033213.0,
+            9144198.0,
+            9401869.0,
+            9453110.0
+          ],
+          "median": 9146973.0,
+          "min": 9033213.0,
+          "max": 9453110.0,
+          "mean": 9235872.6,
+          "stdev": 181745.13570464548,
+          "cv": 0.019678176992680204,
+          "unit": "tuples/s",
+          "better": "higher",
+          "gated": true
+        },
+        "cpu_ns_per_tuple": {
+          "n": 5,
+          "values": [
+            109.71909437037037,
+            110.98341618518519,
+            109.76794607407408,
+            106.42248044444445,
+            105.95428440740741
+          ],
+          "median": 109.71909437037037,
+          "min": 105.95428440740741,
+          "max": 110.98341618518519,
+          "mean": 108.5694442962963,
+          "stdev": 2.237960964254777,
+          "cv": 0.020613175085866423,
+          "unit": "ns",
+          "better": "lower",
+          "gated": false
+        }
+      }
+    },
+    "fused_pipeline_nofacade": {
+      "kind": "throughput",
+      "runs": 5,
+      "errors": 0,
+      "error_messages": [],
+      "workload": {
+        "count": 30000000,
+        "warmup": 3000000
+      },
+      "metrics": {
+        "tuples_per_sec": {
+          "n": 5,
+          "values": [
+            11414487.0,
+            11075806.0,
+            11159008.0,
+            11098591.0,
+            11075287.0
+          ],
+          "median": 11098591.0,
+          "min": 11075287.0,
+          "max": 11414487.0,
+          "mean": 11164635.8,
+          "stdev": 143782.0845157699,
+          "cv": 0.012878349736743755,
+          "unit": "tuples/s",
+          "better": "higher",
+          "gated": true
+        },
+        "cpu_ns_per_tuple": {
+          "n": 5,
+          "values": [
+            87.78178111111112,
+            90.31457537037036,
+            89.95815755555556,
+            90.37452333333333,
+            90.35842159259259
+          ],
+          "median": 90.31457537037036,
+          "min": 87.78178111111112,
+          "max": 90.37452333333333,
+          "mean": 89.75749179259259,
+          "stdev": 1.1175739466330763,
+          "cv": 0.012451038061708697,
+          "unit": "ns",
+          "better": "lower",
+          "gated": false
+        }
+      }
+    },
+    "fused_pipeline_strings": {
+      "kind": "throughput",
+      "runs": 5,
+      "errors": 0,
+      "error_messages": [],
+      "workload": {
+        "count": 8000000,
+        "warmup": 800000
+      },
+      "metrics": {
+        "tuples_per_sec": {
+          "n": 5,
+          "values": [
+            4507673.0,
+            4337291.0,
+            4649889.0,
+            4342135.0,
+            4424674.0
+          ],
+          "median": 4424674.0,
+          "min": 4337291.0,
+          "max": 4649889.0,
+          "mean": 4452332.4,
+          "stdev": 130608.35538280083,
+          "cv": 0.029334816821583405,
+          "unit": "tuples/s",
+          "better": "higher",
+          "gated": true
+        },
+        "cpu_ns_per_tuple": {
+          "n": 5,
+          "values": [
+            222.49182819444445,
+            230.96502958333335,
+            215.87242847222223,
+            230.4555275,
+            223.41431583333335
+          ],
+          "median": 223.41431583333335,
+          "min": 215.87242847222223,
+          "max": 230.96502958333335,
+          "mean": 224.63982591666667,
+          "stdev": 6.261262122349489,
+          "cv": 0.02787244913852539,
+          "unit": "ns",
+          "better": "lower",
+          "gated": false
+        }
+      }
+    },
+    "threaded_port": {
+      "kind": "throughput",
+      "runs": 5,
+      "errors": 0,
+      "error_messages": [],
+      "workload": {
+        "count": 20000000,
+        "warmup": 2000000
+      },
+      "metrics": {
+        "tuples_per_sec": {
+          "n": 5,
+          "values": [
+            4632220.0,
+            5094646.0,
+            4157529.0,
+            7101304.0,
+            6468426.0
+          ],
+          "median": 5094646.0,
+          "min": 4157529.0,
+          "max": 7101304.0,
+          "mean": 5490825.0,
+          "stdev": 1247115.1605128534,
+          "cv": 0.22712710030147626,
+          "unit": "tuples/s",
+          "better": "higher",
+          "gated": true
+        },
+        "cpu_ns_per_tuple": {
+          "n": 5,
+          "values": [
+            362.395471,
+            350.77651144444445,
+            415.4409651666667,
+            254.16766916666666,
+            256.68368366666664
+          ],
+          "median": 350.77651144444445,
+          "min": 254.16766916666666,
+          "max": 415.4409651666667,
+          "mean": 327.8928600888889,
+          "stdev": 70.50693750441344,
+          "cv": 0.21503041415814797,
+          "unit": "ns",
+          "better": "lower",
+          "gated": false
+        }
+      }
+    },
+    "threaded_dynamic": {
+      "kind": "throughput",
+      "runs": 5,
+      "errors": 0,
+      "error_messages": [],
+      "workload": {
+        "count": 10000000,
+        "warmup": 1000000
+      },
+      "metrics": {
+        "tuples_per_sec": {
+          "n": 5,
+          "values": [
+            1951099.0,
+            2014284.0,
+            2044295.0,
+            1914277.0,
+            3119760.0
+          ],
+          "median": 2014284.0,
+          "min": 1914277.0,
+          "max": 3119760.0,
+          "mean": 2208743.0,
+          "stdev": 511834.95327253686,
+          "cv": 0.23173133011515457,
+          "unit": "tuples/s",
+          "better": "higher",
+          "gated": true
+        },
+        "cpu_ns_per_tuple": {
+          "n": 5,
+          "values": [
+            1340.4443234444445,
+            1310.6128606666666,
+            1272.7812652222221,
+            1419.940466888889,
+            860.9354353333333
+          ],
+          "median": 1310.6128606666666,
+          "min": 860.9354353333333,
+          "max": 1419.940466888889,
+          "mean": 1240.9428703111112,
+          "stdev": 219.21104006260435,
+          "cv": 0.17664877675444232,
+          "unit": "ns",
+          "better": "lower",
+          "gated": false
+        }
+      }
+    },
+    "windowed_aggregate": {
+      "kind": "throughput",
+      "runs": 5,
+      "errors": 0,
+      "error_messages": [],
+      "workload": {
+        "count": 10000000,
+        "warmup": 1000000
+      },
+      "metrics": {
+        "tuples_per_sec": {
+          "n": 5,
+          "values": [
+            4749176.0,
+            4550842.0,
+            4444758.0,
+            4526599.0,
+            5064339.0
+          ],
+          "median": 4550842.0,
+          "min": 4444758.0,
+          "max": 5064339.0,
+          "mean": 4667142.8,
+          "stdev": 248609.98686034317,
+          "cv": 0.053268133741342386,
+          "unit": "tuples/s",
+          "better": "higher",
+          "gated": true
+        },
+        "cpu_ns_per_tuple": {
+          "n": 5,
+          "values": [
+            210.877324,
+            220.42348777777778,
+            225.4853547777778,
+            221.9422918888889,
+            197.890932
+          ],
+          "median": 220.42348777777778,
+          "min": 197.890932,
+          "max": 225.4853547777778,
+          "mean": 215.32387808888888,
+          "stdev": 11.143882641492077,
+          "cv": 0.05175404948303837,
+          "unit": "ns",
+          "better": "lower",
+          "gated": false
+        }
+      }
+    },
+    "latency_fused": {
+      "kind": "latency",
+      "runs": 5,
+      "errors": 0,
+      "error_messages": [],
+      "workload": {
+        "count": 250000,
+        "warmup": 25000,
+        "rate": 50000
+      },
+      "metrics": {
+        "p50_ns": {
+          "n": 5,
+          "values": [
+            118.0,
+            118.0,
+            113.0,
+            118.0,
+            112.0
+          ],
+          "median": 118.0,
+          "min": 112.0,
+          "max": 118.0,
+          "mean": 115.8,
+          "stdev": 3.03315017762062,
+          "cv": 0.026193006715203974,
+          "unit": "ns",
+          "better": "lower",
+          "gated": false
+        },
+        "p90_ns": {
+          "n": 5,
+          "values": [
+            269.0,
+            291.0,
+            260.0,
+            265.0,
+            216.0
+          ],
+          "median": 265.0,
+          "min": 216.0,
+          "max": 291.0,
+          "mean": 260.2,
+          "stdev": 27.398905087612533,
+          "cv": 0.10529940464109352,
+          "unit": "ns",
+          "better": "lower",
+          "gated": true
+        },
+        "p99_ns": {
+          "n": 5,
+          "values": [
+            4160.0,
+            10108.0,
+            11850.0,
+            595.0,
+            3787.0
+          ],
+          "median": 4160.0,
+          "min": 595.0,
+          "max": 11850.0,
+          "mean": 6100.0,
+          "stdev": 4704.921837820475,
+          "cv": 0.7712986619377828,
+          "unit": "ns",
+          "better": "lower",
+          "gated": false
+        },
+        "p999_ns": {
+          "n": 5,
+          "values": [
+            33698.0,
+            125283.0,
+            182952.0,
+            183737.0,
+            11425.0
+          ],
+          "median": 125283.0,
+          "min": 11425.0,
+          "max": 183737.0,
+          "mean": 107419.0,
+          "stdev": 81391.68812907126,
+          "cv": 0.7577029029228652,
+          "unit": "ns",
+          "better": "lower",
+          "gated": false
+        },
+        "max_ns": {
+          "n": 5,
+          "values": [
+            718420.0,
+            643953.0,
+            2085820.0,
+            1083674.0,
+            193664.0
+          ],
+          "median": 718420.0,
+          "min": 193664.0,
+          "max": 2085820.0,
+          "mean": 945106.2,
+          "stdev": 711894.351675303,
+          "cv": 0.7532427061374721,
+          "unit": "ns",
+          "better": "lower",
+          "gated": false
+        },
+        "mean_ns": {
+          "n": 5,
+          "values": [
+            446.0,
+            719.0,
+            1243.0,
+            774.0,
+            247.0
+          ],
+          "median": 719.0,
+          "min": 247.0,
+          "max": 1243.0,
+          "mean": 685.8,
+          "stdev": 377.2939172581504,
+          "cv": 0.5501515270605868,
+          "unit": "ns",
+          "better": "lower",
+          "gated": false
+        }
+      }
+    },
+    "latency_threaded": {
+      "kind": "latency",
+      "runs": 5,
+      "errors": 0,
+      "error_messages": [],
+      "workload": {
+        "count": 250000,
+        "warmup": 25000,
+        "rate": 50000
+      },
+      "metrics": {
+        "p50_ns": {
+          "n": 5,
+          "values": [
+            18815.0,
+            15810.0,
+            15600.0,
+            16025.0,
+            16255.0
+          ],
+          "median": 16025.0,
+          "min": 15600.0,
+          "max": 18815.0,
+          "mean": 16501.0,
+          "stdev": 1316.3367730182122,
+          "cv": 0.07977315150707304,
+          "unit": "ns",
+          "better": "lower",
+          "gated": false
+        },
+        "p90_ns": {
+          "n": 5,
+          "values": [
+            21792.0,
+            19980.0,
+            21564.0,
+            20953.0,
+            20486.0
+          ],
+          "median": 20953.0,
+          "min": 19980.0,
+          "max": 21792.0,
+          "mean": 20955.0,
+          "stdev": 748.672157890221,
+          "cv": 0.03572761431115347,
+          "unit": "ns",
+          "better": "lower",
+          "gated": false
+        },
+        "p99_ns": {
+          "n": 5,
+          "values": [
+            41071.0,
+            33686.0,
+            34330.0,
+            41312.0,
+            37956.0
+          ],
+          "median": 37956.0,
+          "min": 33686.0,
+          "max": 41312.0,
+          "mean": 37671.0,
+          "stdev": 3603.491778816763,
+          "cv": 0.09565691855317786,
+          "unit": "ns",
+          "better": "lower",
+          "gated": true
+        },
+        "p999_ns": {
+          "n": 5,
+          "values": [
+            674603.0,
+            64659.0,
+            499049.0,
+            326180.0,
+            67809.0
+          ],
+          "median": 326180.0,
+          "min": 64659.0,
+          "max": 674603.0,
+          "mean": 326460.0,
+          "stdev": 267596.1010422237,
+          "cv": 0.8196903174729636,
+          "unit": "ns",
+          "better": "lower",
+          "gated": false
+        },
+        "max_ns": {
+          "n": 5,
+          "values": [
+            1588537.0,
+            278765.0,
+            2499556.0,
+            2078420.0,
+            913531.0
+          ],
+          "median": 1588537.0,
+          "min": 278765.0,
+          "max": 2499556.0,
+          "mean": 1471761.8,
+          "stdev": 890631.0301402597,
+          "cv": 0.6051461793207703,
+          "unit": "ns",
+          "better": "lower",
+          "gated": false
+        },
+        "mean_ns": {
+          "n": 5,
+          "values": [
+            15179.0,
+            15328.0,
+            14958.0,
+            15631.0,
+            15142.0
+          ],
+          "median": 15179.0,
+          "min": 14958.0,
+          "max": 15631.0,
+          "mean": 15247.6,
+          "stdev": 251.58755931086895,
+          "cv": 0.016500141616442518,
+          "unit": "ns",
+          "better": "lower",
+          "gated": false
+        }
+      }
+    },
+    "tcp_hop": {
+      "kind": "throughput",
+      "runs": 5,
+      "errors": 0,
+      "error_messages": [],
+      "workload": {
+        "count": 20000000,
+        "warmup": 2000000
+      },
+      "metrics": {
+        "tuples_per_sec": {
+          "n": 5,
+          "values": [
+            8260899.0,
+            7460812.0,
+            8295865.0,
+            8696335.0,
+            8593988.0
+          ],
+          "median": 8295865.0,
+          "min": 7460812.0,
+          "max": 8696335.0,
+          "mean": 8261579.8,
+          "stdev": 485260.8327741896,
+          "cv": 0.05873705084518939,
+          "unit": "tuples/s",
+          "better": "higher",
+          "gated": true
+        },
+        "cpu_ns_per_tuple": {
+          "n": 5,
+          "values": [
+            89.08555038888889,
+            90.36502194444445,
+            88.84045611111111,
+            91.05790455555555,
+            89.94719638888888
+          ],
+          "median": 89.94719638888888,
+          "min": 88.84045611111111,
+          "max": 91.05790455555555,
+          "mean": 89.85922587777777,
+          "stdev": 0.9133543458074223,
+          "cv": 0.010164280149149328,
+          "unit": "ns",
+          "better": "lower",
+          "gated": false
+        }
+      }
+    },
+    "latency_tcp": {
+      "kind": "latency",
+      "runs": 5,
+      "errors": 0,
+      "error_messages": [],
+      "workload": {
+        "count": 250000,
+        "warmup": 25000,
+        "rate": 50000
+      },
+      "metrics": {
+        "p50_ns": {
+          "n": 5,
+          "values": [
+            20973.0,
+            18959.0,
+            17762.0,
+            18175.0,
+            17534.0
+          ],
+          "median": 18175.0,
+          "min": 17534.0,
+          "max": 20973.0,
+          "mean": 18680.6,
+          "stdev": 1391.649488915941,
+          "cv": 0.07449704446944644,
+          "unit": "ns",
+          "better": "lower",
+          "gated": false
+        },
+        "p90_ns": {
+          "n": 5,
+          "values": [
+            23544.0,
+            21494.0,
+            20667.0,
+            19848.0,
+            19567.0
+          ],
+          "median": 20667.0,
+          "min": 19567.0,
+          "max": 23544.0,
+          "mean": 21024.0,
+          "stdev": 1597.2299458750454,
+          "cv": 0.07597174400090588,
+          "unit": "ns",
+          "better": "lower",
+          "gated": true
+        },
+        "p99_ns": {
+          "n": 5,
+          "values": [
+            51571.0,
+            2035215.0,
+            45816.0,
+            599617.0,
+            54631.0
+          ],
+          "median": 54631.0,
+          "min": 45816.0,
+          "max": 2035215.0,
+          "mean": 557370.0,
+          "stdev": 859662.3288349909,
+          "cv": 1.5423548609271953,
+          "unit": "ns",
+          "better": "lower",
+          "gated": false
+        },
+        "p999_ns": {
+          "n": 5,
+          "values": [
+            1261591.0,
+            4049119.0,
+            1829385.0,
+            3235963.0,
+            3265754.0
+          ],
+          "median": 3235963.0,
+          "min": 1261591.0,
+          "max": 4049119.0,
+          "mean": 2728362.4,
+          "stdev": 1145690.2725958705,
+          "cv": 0.4199186561858024,
+          "unit": "ns",
+          "better": "lower",
+          "gated": false
+        },
+        "max_ns": {
+          "n": 5,
+          "values": [
+            3242572.0,
+            4978797.0,
+            3809673.0,
+            4386235.0,
+            5428131.0
+          ],
+          "median": 4386235.0,
+          "min": 3242572.0,
+          "max": 5428131.0,
+          "mean": 4369081.6,
+          "stdev": 876868.661832432,
+          "cv": 0.20069862321464357,
+          "unit": "ns",
+          "better": "lower",
+          "gated": false
+        },
+        "mean_ns": {
+          "n": 5,
+          "values": [
+            24881.0,
+            67310.0,
+            23607.0,
+            37526.0,
+            31454.0
+          ],
+          "median": 31454.0,
+          "min": 23607.0,
+          "max": 67310.0,
+          "mean": 36955.6,
+          "stdev": 17860.31666292622,
+          "cv": 0.4832912106129036,
+          "unit": "ns",
+          "better": "lower",
+          "gated": false
+        }
+      }
+    }
+  }
+}

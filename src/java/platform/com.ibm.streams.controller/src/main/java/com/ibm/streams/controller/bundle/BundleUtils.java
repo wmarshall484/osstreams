@@ -16,122 +16,58 @@
 
 package com.ibm.streams.controller.bundle;
 
-import java.io.ByteArrayOutputStream;
 import java.io.IOException;
+import java.net.URI;
+import java.net.http.HttpClient;
+import java.net.http.HttpRequest;
+import java.net.http.HttpResponse;
+import java.time.Duration;
 import java.util.Optional;
-import lombok.var;
-import okhttp3.OkHttpClient;
-import okhttp3.Request;
-import okio.Okio;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
-import redis.clients.jedis.Jedis;
-import redis.clients.jedis.exceptions.JedisConnectionException;
 
 public class BundleUtils {
 
   private static final Logger LOGGER = LoggerFactory.getLogger(BundleUtils.class);
 
-  public static Optional<byte[]> loadBundleFromRedis(String name, String ns) {
-    Optional<byte[]> result = Optional.empty();
-    var host = "streams-api." + ns;
-    /*
-     * Try to fetch the SAB from redis. Retries for 30 seconds.
-     */
-    for (int i = 0; i < 30; i += 1) {
-      try {
-        Jedis jedis = new Jedis(host);
-        /*
-         * Connect to the repository and check if the file exists.
-         */
-        if (!jedis.hexists("apps", name)) {
-          throw new RuntimeException("SAB file not present in the repository");
-        }
-        /*
-         * Get the SAB data.
-         */
-        result = Optional.of(jedis.hget("apps".getBytes(), name.getBytes()));
-        break;
-      } catch (JedisConnectionException e) {
-        LOGGER.error("Jedis connection exception: {}", e.getMessage());
-      }
-      try {
-        Thread.sleep(1000);
-      } catch (InterruptedException ignored) {
-      }
-    }
-    /*
-     * Throw an exception if the connection failed.
-     */
-    return result;
+  /*
+   * Same as the defaults of the OkHttp client this used before: follow redirects, 10 s to connect
+   * and to receive the response.
+   */
+  private static final Duration TIMEOUT = Duration.ofSeconds(10);
+
+  private static HttpRequest.Builder newRequest(String url) {
+    return HttpRequest.newBuilder(URI.create(url))
+        .timeout(TIMEOUT)
+        .header("Accept", "application/vnd.github.v3.raw");
   }
 
-  private static boolean isBundleInRedis(String name, String ns) {
-    var host = "streams-api." + ns;
-    /*
-     * Try to store the SAB to redis. Retries for 30 seconds.
-     */
-    for (int i = 0; i < 30; i += 1) {
-      try {
-        var jedis = new Jedis(host);
-        return jedis.hexists("apps", name);
-      } catch (JedisConnectionException e) {
-        LOGGER.error("Jedis connection exception: {}", e.getMessage());
-      }
-      try {
-        Thread.sleep(1000);
-      } catch (InterruptedException ignored) {
-      }
-    }
-    return false;
-  }
-
-  private static void storeBundleToRedis(String name, byte[] content, String ns) {
-    var host = "streams-api." + ns;
-    /*
-     * Try to store the SAB to redis. Retries for 30 seconds.
-     */
-    for (int i = 0; i < 30; i += 1) {
-      try {
-        var jedis = new Jedis(host);
-        var status = jedis.hset("apps".getBytes(), name.getBytes(), content);
-        LOGGER.info(
-            "Bundle {} has been {} in the repository", name, status == 0 ? "updated" : "stored");
-        break;
-      } catch (JedisConnectionException e) {
-        LOGGER.error("Jedis connection exception: {}", e.getMessage());
-      }
-      try {
-        Thread.sleep(1000);
-      } catch (InterruptedException ignored) {
-      }
-    }
-  }
-
-  private static Optional<byte[]> loadBundleFromGithub(Request request) {
+  private static Optional<byte[]> loadBundleFromGithub(HttpRequest request) {
     Optional<byte[]> result = Optional.empty();
     /*
      * Try to fetch the bundle.
      */
     try {
-      var client = new OkHttpClient().newBuilder().build();
-      var response = client.newCall(request).execute();
+      var client =
+          HttpClient.newBuilder()
+              .followRedirects(HttpClient.Redirect.NORMAL)
+              .connectTimeout(TIMEOUT)
+              .build();
+      var response = client.send(request, HttpResponse.BodyHandlers.ofByteArray());
       /*
        * Load the bundle.
        */
-      if (response.isSuccessful() && response.body() != null) {
-        var outputStream = new ByteArrayOutputStream();
-        var sink = Okio.buffer(Okio.sink(outputStream));
-        sink.writeAll(response.body().source());
-        sink.close();
-        var bytes = outputStream.toByteArray();
-        result = Optional.of(bytes);
+      if (response.statusCode() >= 200 && response.statusCode() < 300) {
+        result = Optional.of(response.body());
       } else {
-        LOGGER.error("GET {} failed ({})", request.url(), response.code());
+        LOGGER.error("GET {} failed ({})", request.uri(), response.statusCode());
       }
     } catch (IOException e) {
-      LOGGER.error("GET {} failed", request.url());
+      LOGGER.error("GET {} failed", request.uri());
       e.printStackTrace();
+    } catch (InterruptedException e) {
+      LOGGER.error("GET {} interrupted", request.uri());
+      Thread.currentThread().interrupt();
     }
     /*
      * Return the result.
@@ -139,52 +75,39 @@ public class BundleUtils {
     return result;
   }
 
+  /*
+   * The bundle of a GitHub URL (a token, if not null, authenticates the request), stored in the
+   * repository under its name; with IfNotPresent, the bundle the repository holds under that name,
+   * if any.
+   */
   public static Optional<byte[]> loadBundleFromGithub(
-      String name, String url, EBundlePullPolicy pullPolicy, String ns) {
+      String name,
+      String url,
+      String token,
+      EBundlePullPolicy pullPolicy,
+      IBundleRepository repository) {
     /*
      * Evaluate the pull policy.
      */
-    if (pullPolicy == EBundlePullPolicy.IfNotPresent && isBundleInRedis(name, ns)) {
-      LOGGER.info("Bundle {} already present in the repository", name);
-      return loadBundleFromRedis(name, ns);
+    if (pullPolicy == EBundlePullPolicy.IfNotPresent) {
+      var present = repository.get(name);
+      if (present.isPresent()) {
+        LOGGER.info("Bundle {} already present in the repository", name);
+        return present;
+      }
     }
     /*
      * Perform the request.
      */
-    var request =
-        new Request.Builder().url(url).addHeader("Accept", "application/vnd.github.v3.raw").build();
-    var result = loadBundleFromGithub(request);
-    result.ifPresent(
-        v -> {
-          LOGGER.info("Bundle {} successfully loaded from {}", name, url);
-          storeBundleToRedis(name, v, ns);
-        });
-    return result;
-  }
-
-  public static Optional<byte[]> loadBundleFromGithub(
-      String name, String url, String secret, EBundlePullPolicy pullPolicy, String ns) {
-    /*
-     * Evaluate the pull policy.
-     */
-    if (pullPolicy == EBundlePullPolicy.IfNotPresent && isBundleInRedis(name, ns)) {
-      LOGGER.info("Bundle {} already present in the repository", name);
-      return loadBundleFromRedis(name, ns);
+    var builder = newRequest(url);
+    if (token != null) {
+      builder.header("Authorization", "token " + token);
     }
-    /*
-     * Perform the request.
-     */
-    var request =
-        new Request.Builder()
-            .url(url)
-            .addHeader("Authorization", "token " + secret)
-            .addHeader("Accept", "application/vnd.github.v3.raw")
-            .build();
-    var result = loadBundleFromGithub(request);
+    var result = loadBundleFromGithub(builder.build());
     result.ifPresent(
         v -> {
           LOGGER.info("Bundle {} successfully loaded from {}", name, url);
-          storeBundleToRedis(name, v, ns);
+          repository.put(name, v);
         });
     return result;
   }

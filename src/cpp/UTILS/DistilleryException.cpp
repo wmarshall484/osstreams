@@ -391,16 +391,14 @@ void DistilleryException::throwWithContext(const char* msg,
 {
     SPCDBG_TST(L_INFO, {
         std::stringstream __my_ex_strmx;
-        __my_ex_strmx << "Throwing Exception: Distillery"
-                      << " (Msg: " << msg << ")";
+        __my_ex_strmx << "Throwing Exception: Distillery" << " (Msg: " << msg << ")";
         Distillery::debug::write_msg(L_INFO, CORE_UTILS, "", funcName, fileName, lineNum,
                                      __my_ex_strmx.str());
     });
     std::stringstream __my_ex_strm;
     __my_ex_strm << msg;
     std::stringstream __my_ex_location;
-    __my_ex_location << "'" << funcName << "'"
-                     << " [" << fileName << ":" << lineNum << "]";
+    __my_ex_location << "'" << funcName << "'" << " [" << fileName << ":" << lineNum << "]";
     DistilleryException __my_ex(__my_ex_location.str().c_str(), __my_ex_strm.str().c_str());
     va_list __my_args;
     va_start(__my_args, lineNum);
@@ -418,16 +416,14 @@ void DistilleryException::throwWithContextAndMsgs(const char* msg,
 {
     SPCDBG_TST(L_INFO, {
         std::stringstream __my_ex_strmx;
-        __my_ex_strmx << "Throwing Exception: Distillery"
-                      << " (Msg: " << msg << ")";
+        __my_ex_strmx << "Throwing Exception: Distillery" << " (Msg: " << msg << ")";
         Distillery::debug::write_msg(L_INFO, CORE_UTILS, "", funcName, fileName, lineNum,
                                      __my_ex_strmx.str());
     });
     std::stringstream __my_ex_strm;
     __my_ex_strm << msg;
     std::stringstream __my_ex_location;
-    __my_ex_location << "'" << funcName << "'"
-                     << " [" << fileName << ":" << lineNum << "]";
+    __my_ex_location << "'" << funcName << "'" << " [" << fileName << ":" << lineNum << "]";
     DistilleryException __my_ex(__my_ex_location.str().c_str(), __my_ex_strm.str().c_str());
     __my_ex.setMessageID(msgKey);
     __my_ex.setSubstitutionText(replacements);
@@ -493,7 +489,7 @@ void fromString(EXCEPTION_XMLNS::additionalExceptionDataType& additionalData, co
 {
 
     SPCDBG(L_INFO, "additional data XML is-- " << s, CORE_UTILS);
-    auto_ptr<EXCEPTION_XMLNS::additionalExceptionDataType> adt(NULL);
+    unique_ptr<EXCEPTION_XMLNS::additionalExceptionDataType> adt;
     try {
         stringstream ss(s);
         adt = EXCEPTION_XMLNS::additionalExceptionData(ss, xml_schema::flags::dont_validate |
@@ -628,7 +624,7 @@ void DistilleryExceptionInstantiator::instantiateAndThrow(const string& xmlStrin
 {
     if (xmlString != DistilleryException::NO_EXCEPTION) {
         SPCDBG(L_INFO, "exception is " << xmlString, CORE_UTILS);
-        auto_ptr<EXCEPTION_XMLNS::exceptionType> eap(NULL);
+        unique_ptr<EXCEPTION_XMLNS::exceptionType> eap;
         try {
             stringstream ss(xmlString);
             eap = EXCEPTION_XMLNS::exception(ss, xml_schema::flags::dont_validate |

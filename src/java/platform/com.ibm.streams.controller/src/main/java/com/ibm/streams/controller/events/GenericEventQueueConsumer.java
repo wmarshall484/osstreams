@@ -21,8 +21,9 @@ import io.fabric8.kubernetes.api.model.HasMetadata;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
-import lombok.var;
+import java.util.concurrent.TimeUnit;
 import org.microbean.kubernetes.controller.AbstractEvent;
+import org.microbean.kubernetes.controller.Controller;
 import org.microbean.kubernetes.controller.ResourceTrackingEventQueueConsumer;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -35,6 +36,7 @@ public abstract class GenericEventQueueConsumer<T extends HasMetadata>
   private final List<IEventConsumerDelegate<HasMetadata>> genericListeners;
   private final List<IEventConsumerDelegate<T>> listeners;
   private final String className;
+  private Controller<T> controller;
 
   public GenericEventQueueConsumer(Map<Object, T> knownObjects) {
     super(knownObjects);
@@ -71,6 +73,40 @@ public abstract class GenericEventQueueConsumer<T extends HasMetadata>
         this.onDeletion(event);
         break;
     }
+  }
+
+  /*
+   * Set the controller that feeds this consumer: a subclass calls it with the controller it
+   * creates.
+   */
+  protected final Controller<T> fedBy(Controller<T> controller) {
+    this.controller = controller;
+    return controller;
+  }
+
+  /*
+   * Wait until this consumer has processed the resources of the first list of its controller: its
+   * store then holds all of them, and its listeners have seen them.
+   */
+  public boolean awaitInitialList(long timeout, TimeUnit unit) throws InterruptedException {
+    return controller == null || controller.awaitInitialConsumption(timeout, unit);
+  }
+
+  /*
+   * True once this consumer has processed the first list of its controller: an addition is then a
+   * resource created since, or one the controller did not know.
+   */
+  protected boolean hasInitialList() {
+    try {
+      return awaitInitialList(0, TimeUnit.MILLISECONDS);
+    } catch (InterruptedException e) {
+      Thread.currentThread().interrupt();
+      return true;
+    }
+  }
+
+  public String getName() {
+    return className;
   }
 
   public void addGenericListener(IEventConsumerDelegate<HasMetadata> listener) {

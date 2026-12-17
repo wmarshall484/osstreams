@@ -41,7 +41,6 @@ using namespace SPL;
 using namespace Distillery;
 using namespace Streams;
 using namespace std;
-using namespace std::tr1;
 namespace bf = boost::filesystem;
 
 PECheckpointService::PECheckpointService(PEImpl& pe)
@@ -75,9 +74,8 @@ void PECheckpointService::saveState(OperatorImpl& oper, NetworkByteBuffer const&
         ckpt.saveState(ckptFile);
     } catch (DistilleryException const& e) {
         APPTRC(L_ERROR,
-               "Error saving operator state to file '" << filenm << "', "
-                                                       << "reason: '" << e.getExplanation()
-                                                       << "'. Skipping...",
+               "Error saving operator state to file '" << filenm << "', " << "reason: '"
+                                                       << e.getExplanation() << "'. Skipping...",
                SPL_PE_DBG);
         return;
     }
@@ -247,8 +245,8 @@ void PECheckpointService::restorePEState()
                 ckpt.restoreState(ckptFile);
             } catch (DistilleryException const& e) {
                 APPTRC(L_DEBUG,
-                       "Error recovering state from file '" << filenm << "', "
-                                                            << "reason: '" << e.getExplanation()
+                       "Error recovering state from file '" << filenm << "', " << "reason: '"
+                                                            << e.getExplanation()
                                                             << "'. Skipping restoration...",
                        SPL_PE_DBG);
                 throw;
@@ -323,8 +321,8 @@ void PECheckpointService::createCheckpointingDirectory()
         ckptDirCreated_ = true;
     } catch (bf::filesystem_error const& e) {
         APPTRC(L_ERROR,
-               "Creation of checkpoint directory '" << ckptDirName_ << "' failed, "
-                                                    << "reason: '" << e.what() << "'.",
+               "Creation of checkpoint directory '" << ckptDirName_ << "' failed, " << "reason: '"
+                                                    << e.what() << "'.",
                SPL_PE_DBG);
         THROW(SPLRuntime, e.what());
     }

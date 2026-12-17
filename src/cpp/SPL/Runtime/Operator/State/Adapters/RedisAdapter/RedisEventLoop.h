@@ -26,10 +26,10 @@
 #endif
 
 #include <boost/noncopyable.hpp>
-#include <boost/scoped_array.hpp>
+#include <memory>
 #include <stdint.h>
 #include <sys/epoll.h>
-#include <tr1/unordered_map>
+#include <unordered_map>
 
 namespace SPL {
 /// Callback function for I/O Event
@@ -109,8 +109,8 @@ class DLL_PUBLIC RedisEventLoop : private boost::noncopyable
     uint32_t numEvents_;          // total number of events registered
     uint32_t numEventsProcessed_; // number of events processed
     uint32_t maxNumEvents_;       // maximum number of events for epoll_wait() (size of events_)
-    std::tr1::unordered_map<int, RedisIOEvent*> IOEvents_; // registered events
-    boost::scoped_array<struct epoll_event> events_;       // save returned events from epoll_wait()
+    std::unordered_map<int, RedisIOEvent*> IOEvents_; // registered events
+    std::unique_ptr<struct epoll_event[]> events_;    // save returned events from epoll_wait()
 };
 } // namespace SPL
 

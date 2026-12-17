@@ -25,8 +25,9 @@
 #include <UTILS/Mutex.h>
 #include <UTILS/Security.h>
 
+#include <atomic>
 #include <boost/noncopyable.hpp>
-#include <boost/shared_ptr.hpp>
+#include <memory>
 
 #include <limits>
 #include <vector>
@@ -45,7 +46,7 @@ class TCPSender;
 class TCPInstance : private boost::noncopyable
 {
   public:
-    typedef boost::shared_ptr<TCPInstance> shared_ptr;
+    typedef std::shared_ptr<TCPInstance> shared_ptr;
 
     /**
      * The instance Id
@@ -110,22 +111,25 @@ class TCPInstance : private boost::noncopyable
     const TCPInstance::Id& id() const { return id_; }
 
     /**
-     * TLS/SSL Enablement
+     * Whether the connections use the mutual TLS of the data plane (TlsContext).
      */
-    bool isSecure() const { return secure_; };
+    bool isSecure() const { return secure_.load(std::memory_order_acquire); };
     bool hasSecurityDirectory() const { return securityDirectorySet_; };
 
     /**
-     * Set & Get the SSL/TLS preference
+     * Set the transport's security (transportSecurityType, see Security::parseType). With TLS,
+     * the files of the security directory are read now, for the installation of this process
+     * (STREAMS_INSTANCE_ID).
+     * @throws SecureLocationError if they cannot be read: no connection is made in clear instead
      */
-    void setSecureMethod(const std::string& method)
-    {
-        securityType_ = Security::parseType(method);
-        secure_ = securityType_ != Security::None;
-    }
+    void setSecureMethod(const std::string& method);
 
     Security::Type getSecureMethod() { return securityType_; }
 
+    /**
+     * The directory of tls.crt, tls.key and ca.crt; call before setSecureMethod(). Otherwise
+     * TransportUtils::getTransportSecurityDirectory().
+     */
     void setSecurityDirectory(const std::string& dir)
     {
         securityDirectory_ = dir;
@@ -133,6 +137,16 @@ class TCPInstance : private boost::noncopyable
     }
 
     std::string getSecurityDirectory() { return securityDirectory_; }
+
+    /**
+     * The file of the CRLs (PEM); call before setSecureMethod(). Otherwise, in a PE,
+     * TransportUtils::getTransportCrlFile(), and none (no revocation) in the transport's tools.
+     */
+    void setCrlFile(const std::string& file)
+    {
+        crlFile_ = file;
+        crlFileSet_ = true;
+    }
 
     /**
      * Returns a new DataSender instance.
@@ -176,12 +190,21 @@ class TCPInstance : private boost::noncopyable
     DataSender* newSender(const std::string& address, uint16_t port, const SenderType type);
 
     /**
-     * Return a new InetSocket dependening on the security settings.
+     * Return a new InetSocket dependening on the security settings: a SecureInetSocket with TLS.
      *
-     * @param server the socket is a server socket
+     * @param server the socket is the server end of a connection (attach())
      * @return a new socket
      */
     InetSocket* newSocket(const bool server);
+
+    /**
+     * Return a new InetSocket: a SecureInetSocket if secure.
+     *
+     * @param server the socket is the server end of a connection (attach())
+     * @param secure whether it uses TLS
+     * @return a new socket
+     */
+    InetSocket* newSocket(const bool server, const bool secure);
 
     /**
      * Registers the specified sender to this instance.
@@ -211,10 +234,15 @@ class TCPInstance : private boost::noncopyable
     typedef LinkedList<TCPSender*> TCPSenderList;
     mutable Mutex sendersMutex_;
     TCPSenderList senders_;
-    bool secure_;
+    // Set by setSecureMethod(), read by the heartbeat thread too
+    std::atomic<bool> secure_;
     Security::Type securityType_;
     bool securityDirectorySet_;
     std::string securityDirectory_;
+    bool crlFileSet_;
+    std::string crlFile_;
+    // The generation of the TLS files that the senders' connections were last checked with
+    uint64_t checkedGeneration_;
 
     /*
      * Controlling the heartbeat mechanism.  Turning heartbeat off
@@ -235,6 +263,11 @@ class TCPInstance : private boost::noncopyable
                      streams_time_t beforeTime,
                      streams_time_t curTime);
 
+    // With TLS, by the same thread: when the TLS files changed (a new CRL, a CA that left
+    // ca.crt), the receivers of the senders' connections are checked again, and the connections
+    // to those that no longer verify are made again
+    void recheckPeers();
+
     TCPInstance();
     void init();
     void start();
@@ -249,7 +282,7 @@ class TCPInstance : private boost::noncopyable
     };
 
     static Mutex& getMutex();
-    static boost::shared_ptr<TCPInstance>& getInstancePtr();
+    static std::shared_ptr<TCPInstance>& getInstancePtr();
 };
 
 std::ostream& operator<<(std::ostream& s, const TCPInstance::Id& id);

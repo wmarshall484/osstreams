@@ -22,7 +22,7 @@ import static org.junit.Assert.assertTrue;
 
 import com.ibm.streams.controller.instance.utils.JobUtils;
 import com.ibm.streams.mock.instance.MockResource;
-import lombok.var;
+import io.fabric8.kubernetes.client.dsl.NonDeletingOperation;
 import org.junit.Rule;
 import org.junit.Test;
 import org.slf4j.Logger;
@@ -42,7 +42,7 @@ public class CausalChainsTest {
      */
     var job = JobUtils.makeJob("job", JobUtils.parallelSab, 1);
     job.getSpec().getProcessingElement().setRestartDeletedPod(true);
-    mock.getJobClient().createOrReplace(job);
+    mock.getJobClient().resource(job).createOr(NonDeletingOperation::update);
     mock.assertJobSubmitted("job", DELAY_IN_SEC);
     mock.assertPeSize(1);
     mock.assertPodSize(1);
@@ -66,7 +66,7 @@ public class CausalChainsTest {
      * Create the new job.
      */
     var job = JobUtils.makeJob("job", JobUtils.parallelSab, 1);
-    mock.getJobClient().createOrReplace(job);
+    mock.getJobClient().resource(job).createOr(NonDeletingOperation::update);
     mock.assertJobSubmitted("job", DELAY_IN_SEC);
     mock.assertPeSize(1);
     mock.assertPodSize(1);

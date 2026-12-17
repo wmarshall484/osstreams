@@ -1091,7 +1091,7 @@ void TypePromoter::visitCallExpr(AstNode& ast)
     SymbolTableEntry* tgt = call.resolvedTgt();
     if (NULL != tgt) {
         FunctionHeadSym& fun = tgt->as<FunctionHeadSym>();
-        auto_ptr<GenericsUnifier const> gu(&GenericsUnifier::unify(call, fun));
+        unique_ptr<GenericsUnifier const> gu(&GenericsUnifier::unify(call, fun));
         assert(!gu->isFailure());
         for (int i = 0, n = call.actualTypes().size(); i < n; i++) {
             FunctionFormalSym* formal = fun.formals().at(i);
@@ -2578,7 +2578,10 @@ void TypePromoter::visitTupleExtend(AstNode& ast)
 }
 
 #define TYPE_PROMOTER_DEFAULT(x)                                                                   \
-    void TypePromoter::x(AstNode& ast) { AstVisitorPushPop::x(ast); }
+    void TypePromoter::x(AstNode& ast)                                                             \
+    {                                                                                              \
+        AstVisitorPushPop::x(ast);                                                                 \
+    }
 
 TYPE_PROMOTER_DEFAULT(visitTupleT)
 TYPE_PROMOTER_DEFAULT(visitPublicT)

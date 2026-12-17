@@ -36,8 +36,8 @@
 #include <unistd.h>
 
 #include <UTILS/DistilleryException.h>
-#include <UTILS/Security.h>
 #include <UTILS/UTILSTypes.h>
+#include <memory>
 #include <string>
 
 UTILS_NAMESPACE_BEGIN
@@ -104,36 +104,128 @@ class InetSocket : public Socket
     virtual void attach(int fd);
     virtual void print(std::ostream& strm) const;
 
+    /**
+     * Whether data that read() returns is already buffered by the socket (TLS: a decrypted record
+     * or more), where epoll and select do not see it. Never for a plain socket.
+     */
+    virtual bool hasPendingData() const { return false; }
+
+    /** Whether the socket uses TLS. */
+    virtual bool isSecure() const { return false; }
+
+    /** What the server's handshake of an accepted connection waits for (acceptStep()). */
+    enum AcceptStatus
+    {
+        ACCEPTED,
+        WANTS_READ,
+        WANTS_WRITE
+    };
+
+    /**
+     * Server end, without blocking: take an accepted connection, made non-blocking; then
+     * acceptStep() until it is accepted, readNonBlocking(), and setBlocking().
+     */
+    virtual void attachNonBlocking(int fd);
+
+    /**
+     * Go on with the server's handshake of the connection (TLS), without blocking: call it
+     * again once the socket is ready for what it waits for. Nothing to do for a plain socket.
+     * @return ACCEPTED once the handshake is done (the peer verified), else what it waits for
+     * @throws SocketException if it fails or the peer is refused
+     */
+    virtual AcceptStatus acceptStep() { return ACCEPTED; }
+
+    /**
+     * Read what there is, up to count, without blocking.
+     * @return the bytes read; 0 at the end of the connection (or an error); -1 with errno EAGAIN
+     * when there is nothing yet
+     */
+    virtual ssize_t readNonBlocking(void* buf, size_t count);
+
+    /** Make the socket blocking. */
+    void setBlocking() { setflag(O_NONBLOCK, true); }
+
+    /**
+     * The job whose certificate the server must present (TLS); call before connect(). Nothing
+     * for a plain socket.
+     */
+    virtual void expectPeerJob(uint64_t jobId) {}
+
+    /**
+     * The job the peer's verified certificate names (TLS), once connected or attached.
+     * @return false for a plain socket
+     */
+    virtual bool getPeerJob(uint64_t& jobId) const { return false; }
+
+    /**
+     * Whether the peer's certificate, verified at the handshake, still verifies with the TLS
+     * files of now (TlsContext::stillTrusted()), if they changed since: a CA that left ca.crt,
+     * a certificate expired or revoked does not. Call it from the thread that owns the socket.
+     * Always true for a plain socket.
+     * @param why why not, otherwise
+     */
+    virtual bool peerStillTrusted(std::string& why) { return true; }
+
   private:
     void updateTCPTimeout();
 };
 
+/**
+ * A TLS connection of the data plane (see TlsContext): mutual TLS 1.3, both ends verified.
+ *
+ * A client (the sender of a connection) connects as a plain InetSocket would, then makes the TLS
+ * handshake: connect() throws SecureHandshakeWantRead until the handshake is done (call it again
+ * once the socket is ready, as for ConnectionInProgress), and CertificateValidationFailed if the
+ * server's certificate does not name the job expectPeerJob() gave. A server (the receiver) makes
+ * the handshake without blocking (attachNonBlocking(), acceptStep()), or in attach(), within the
+ * handshake timeout.
+ *
+ * The writes are those of a non-blocking socket: they return what was sent, -1 with EWOULDBLOCK
+ * when nothing was, and must then be called again with the same bytes. A write of several
+ * buffers sends at most one TLS record (16 KiB) at a time, copied into a buffer of the socket,
+ * except a single buffer of a record or more, sent as it is: no allocation per write. The
+ * socket sends with MSG_NOSIGNAL: a peer gone raises no SIGPIPE.
+ */
 class SecureInetSocket : public InetSocket
 {
   private:
-    static const int IOV_BUFFER_LEN = 16384;
-    /**
-     * A retry count of 60 means a final wait time of 30 seconds as each
-     * try waits for 500ms.
-     */
-    static const int HANDSHAKE_RETRY_COUNT = 60;
+    /** The most a TLS record carries: a write of several buffers is copied up to that. */
+    static const size_t RECORD_LEN = 16384;
 
-    SSL_CTX* _ctx;
-    SSL* _ssl;
+    struct SslFree
+    {
+        void operator()(SSL* ssl) const { SSL_free(ssl); }
+    };
+
+    std::unique_ptr<SSL, SslFree> _ssl;
+    const bool _server;
     bool _isInetConnected;
-    char* _staticIovBuffer;
-    char* _currentIovBuffer;
-    bool _iovRetry;
-    int _handshakeRetry;
+    bool _handshakeDone;
+    /** When the client's handshake must be done (CLOCK_MONOTONIC, ns), once started. */
+    int64_t _handshakeDeadline;
+    bool _hasExpectedJob;
+    uint64_t _expectedJob;
+    bool _hasPeerJob;
+    uint64_t _peerJob;
+    std::unique_ptr<char[]> _record;
+    struct X509Free
+    {
+        void operator()(X509* x) const { X509_free(x); }
+    };
+    /** The peer's certificate, once verified (for peerStillTrusted()). */
+    std::unique_ptr<X509, X509Free> _peerCert;
+    /** The generation of the TLS files that the peer was last verified with. */
+    uint64_t _generation;
 
-    void createContext(const Security::Type sec, const bool server);
-    void createHandle(const bool server);
-    void setContextFiles(const std::string& cert);
-    void setContextFiles(const std::string& cert, const std::string& key);
+    void checkPeer();
+    /** Whether the peer verifies with the current TLS files, if they changed since it did. */
+    bool verifiedWithCurrentFiles(std::string& why);
+    /** The connection's I/O on fd (-1: none), without SIGPIPE. */
+    void setFd(int fd);
 
   public:
-    SecureInetSocket(const Security::Type sec, const std::string& cert);
-    SecureInetSocket(const Security::Type sec, const std::string& cert, const std::string& key);
+    /** @param server whether the socket is the server end of a connection (attach()) */
+    explicit SecureInetSocket(bool server);
 
     virtual ~SecureInetSocket();
 
@@ -150,7 +242,21 @@ class SecureInetSocket : public InetSocket
 
     virtual void block(const long sec, const long usec, timeval& time);
 
+    /** Attach an accepted connection and make the TLS handshake (server), blocking. */
     virtual void attach(int fd);
+
+    virtual void attachNonBlocking(int fd);
+    virtual AcceptStatus acceptStep();
+    virtual ssize_t readNonBlocking(void* buf, size_t count);
+
+    virtual bool isSecure() const { return true; }
+    virtual bool hasPendingData() const;
+    virtual void expectPeerJob(uint64_t jobId);
+    virtual bool getPeerJob(uint64_t& jobId) const;
+    virtual bool peerStillTrusted(std::string& why);
+
+    /** How long a TLS handshake may take (microseconds). */
+    static long getHandshakeTimeoutUsec();
 };
 
 class UnixSocket : public Socket

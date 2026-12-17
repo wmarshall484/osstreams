@@ -28,7 +28,6 @@ import javax.xml.transform.OutputKeys;
 import javax.xml.transform.TransformerFactory;
 import javax.xml.transform.dom.DOMSource;
 import javax.xml.transform.stream.StreamResult;
-import lombok.var;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.w3c.dom.Element;
@@ -76,6 +75,29 @@ public class ADLUtils {
     } catch (Exception e) {
       e.printStackTrace();
       return Optional.empty();
+    }
+  }
+
+  /*
+   * The build ID of a bundle (bundleInfo.xml: the SHA-224 of its bundle.tar, so it changes with any
+   * change of the application's code), which the ADL and the AADLs built from the bundle carry.
+   */
+  public static Optional<String> getBuildId(byte[] content) {
+    File file = null;
+    try {
+      file = File.createTempFile("bundle-", ".sab");
+      try (var out = new FileOutputStream(file)) {
+        out.write(content);
+      }
+      var id = new BundleInfo(file.getPath(), null).getBuildID();
+      return id == null || id.isEmpty() ? Optional.empty() : Optional.of(id);
+    } catch (Exception e) {
+      LOGGER.warn("Cannot read the build ID of a bundle: {}", e.getMessage());
+      return Optional.empty();
+    } finally {
+      if (file != null) {
+        file.delete();
+      }
     }
   }
 

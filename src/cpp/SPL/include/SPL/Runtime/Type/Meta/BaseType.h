@@ -503,7 +503,7 @@ namespace SPL
     class TupleType : public virtual CompositeType
     {
     public:
-        typedef std::tr1::unordered_map<std::string,uint32_t> Name2Index;
+        typedef std::unordered_map<std::string,uint32_t> Name2Index;
 
         /// Get the number of attributes
         /// @return number of attributes

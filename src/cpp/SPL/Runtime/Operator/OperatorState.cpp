@@ -47,7 +47,7 @@ void OperatorState::clear()
     if (own_) {
         for (uint32_t i = 0; i < numOfOperators_; ++i) {
             if (operatorStateSizes_[i] != 0) {
-                delete[](char*) operatorStates_[i];
+                delete[] (char*)operatorStates_[i];
                 operatorStates_[i] = NULL;
             }
         }

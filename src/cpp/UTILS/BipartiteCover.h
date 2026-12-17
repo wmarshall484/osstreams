@@ -22,7 +22,7 @@
 #ifndef BIPARTITECOVER_H
 #define BIPARTITECOVER_H
 
-#include <tr1/unordered_set>
+#include <unordered_set>
 
 #include <UTILS/BipartiteGraph.h>
 #include <UTILS/UTILSTypes.h>
@@ -42,7 +42,7 @@ class BipartiteCover : public BipartiteGraph
     BipartiteCover();
 
     // getCover - returns cover.
-    const std::tr1::unordered_set<int>& getCover() const;
+    const std::unordered_set<int>& getCover() const;
 
     // getStatus - returns status
     bool getStatus();
@@ -65,7 +65,7 @@ class BipartiteCover : public BipartiteGraph
     double solCost;
 
     // cover is a set, which includes all the rhs elements in the cover.
-    std::tr1::unordered_set<int> cover;
+    std::unordered_set<int> cover;
 };
 
 UTILS_NAMESPACE_END

@@ -1,0 +1,14 @@
+# SPDX-License-Identifier: Apache-2.0
+#
+# The Streams job of the Python end-to-end test: the bundle of
+# contrib/streamsx.topology/samples/pipeline.py that tests/e2e/python.sh put
+# in the repository, in two processing elements.
+apiVersion: streams.ibm.com/v1
+kind: Job
+metadata:
+  name: python
+spec:
+  bundle:
+    name: osstreams.sample.Pipeline.sab
+  fusion:
+    manual: 2

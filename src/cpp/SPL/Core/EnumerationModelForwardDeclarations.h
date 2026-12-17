@@ -16,4 +16,4 @@
 
 class Enumerator;
 
-typedef boost::shared_ptr<Enumerator> EnumeratorPtr;
+typedef std::shared_ptr<Enumerator> EnumeratorPtr;

@@ -30,10 +30,9 @@
 #include <SPL/Runtime/Serialization/NetworkByteBuffer.h>
 #include <SPL/Runtime/Utility/Visibility.h>
 #include <boost/noncopyable.hpp>
-#include <boost/scoped_array.hpp>
-#include <boost/scoped_ptr.hpp>
+#include <memory>
 #include <stdint.h>
-#include <tr1/unordered_set>
+#include <unordered_set>
 #include <utility>
 #include <vector>
 
@@ -136,7 +135,7 @@ class DLL_PUBLIC DataStoreEntry : private boost::noncopyable
             uint64_t size;
             getInternal(key, buffer, size, isExisting);
             if (isExisting == true) {
-                boost::scoped_array<char> ptr(buffer);
+                std::unique_ptr<char[]> ptr(buffer);
                 NetworkByteBuffer nbuf(reinterpret_cast<unsigned char*>(buffer), size);
                 nbuf >> value;
             }
@@ -187,7 +186,7 @@ class DLL_PUBLIC DataStoreEntry : private boost::noncopyable
     /// @throws DataStoreException if the value referenced by the key cannot be retrieved from the
     /// Data Store Entry
     void get(const std::string& key,
-             std::vector<std::pair<char*, uint64_t> >& values,
+             std::vector<std::pair<char*, uint64_t>>& values,
              bool& isExisting);
 
     /// Remove the given key and its associated value from this Data Store Entry
@@ -248,15 +247,15 @@ class DLL_PUBLIC DataStoreEntry : private boost::noncopyable
     /// Get all the keys to short key-value pairs
     /// @param keys return a set of keys to short key-value pairs
     /// @throws DataStoreException if any error happens during operation
-    void getUniqueShortKeys(std::tr1::unordered_set<std::string>& keys);
+    void getUniqueShortKeys(std::unordered_set<std::string>& keys);
 
     /// Get the keys to Data Store Byte Buffers' header and chunks
     /// @param headerKeys if not NULL, return a set of header keys of Data Store Byte Buffers
     /// @param chunkKeys if not NULL, return a set of chunk keys of Data Store Byte Buffers
     /// @throws DataStoreException if any error happens during operation
     typedef std::pair<std::string, uint32_t> ChunkKey;
-    void getByteBufferKeys(std::tr1::unordered_set<std::string>* headerKeys,
-                           std::tr1::unordered_set<ChunkKey>* chunkKeys);
+    void getByteBufferKeys(std::unordered_set<std::string>* headerKeys,
+                           std::unordered_set<ChunkKey>* chunkKeys);
 
     /// Remove the given keys
     /// @param headerKeys a set of Data Store Byte Buffer header keys
@@ -265,9 +264,9 @@ class DLL_PUBLIC DataStoreEntry : private boost::noncopyable
     /// @param batch the DataStoreUpdateBatch to which this operation belongs; set to NULL if
     /// this operation is all by its own
     /// @throws DataStoreException if any error happens during operation
-    void remove(const std::tr1::unordered_set<std::string>* headerKeys,
-                const std::tr1::unordered_set<ChunkKey>* chunkKeys,
-                const std::tr1::unordered_set<std::string>* shortKeys,
+    void remove(const std::unordered_set<std::string>* headerKeys,
+                const std::unordered_set<ChunkKey>* chunkKeys,
+                const std::unordered_set<std::string>* shortKeys,
                 DataStoreUpdateBatch* batch = NULL);
 
 #ifndef DOXYGEN_SKIP_FOR_USERS
@@ -298,7 +297,7 @@ class DLL_PUBLIC DataStoreEntry : private boost::noncopyable
     /// Data Store Entry
     void getInternal(const std::string& key, char*& value, uint64_t& size, bool& isExisting);
 
-    boost::scoped_ptr<DataStoreEntryImpl> impl_; // internal implementation handle
+    std::unique_ptr<DataStoreEntryImpl> impl_; // internal implementation handle
 
   public:
     virtual void compactDatabaseIfNeeded();

@@ -1,0 +1,306 @@
+{{- /* SPDX-License-Identifier: Apache-2.0 */ -}}
+{{- include "osstreams.telemetryGuards" . -}}
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ include "osstreams.fullname" . }}
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "osstreams.labels" . | nindent 4 }}
+    app.kubernetes.io/component: controller
+spec:
+  # The controller is a singleton: two instances would both act on every job.
+  replicas: 1
+  strategy:
+    type: Recreate
+  selector:
+    matchLabels:
+      {{- include "osstreams.controllerSelectorLabels" . | nindent 6 }}
+  template:
+    metadata:
+      labels:
+        {{- include "osstreams.controllerSelectorLabels" . | nindent 8 }}
+        {{- with .Values.controller.podLabels }}
+        {{- toYaml . | nindent 8 }}
+        {{- end }}
+      {{- with .Values.controller.podAnnotations }}
+      annotations:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+    spec:
+      serviceAccountName: {{ include "osstreams.serviceAccountName" . }}
+      # The service account's token goes to the controller's container only
+      # (the volume serviceaccount-token): the bundle repository's container
+      # gets none, so a Redis compromised does not act as the controller (its
+      # RBAC, and the exemption of tls.dataPlane.admissionPolicy).
+      automountServiceAccountToken: false
+      {{- with .Values.imagePullSecrets }}
+      imagePullSecrets:
+        {{- range . }}
+        - name: {{ . }}
+        {{- end }}
+      {{- end }}
+      {{- with .Values.controller.priorityClassName }}
+      priorityClassName: {{ . }}
+      {{- end }}
+      securityContext:
+        {{- toYaml .Values.controller.podSecurityContext | nindent 8 }}
+      containers:
+        # The controller finds its own start time from the status of the
+        # container named "controller".
+        - name: controller
+          image: {{ include "osstreams.image" (dict "root" . "override" .Values.controller.image) | quote }}
+          imagePullPolicy: {{ include "osstreams.pullPolicy" (dict "root" . "override" .Values.controller.image) }}
+          command:
+            - java
+            - -cp
+            - /usr/local/streams/system/impl/lib/com.ibm.streams.controller.jar
+            - com.ibm.streams.controller.instance.Main
+          env:
+            {{- include "osstreams.controllerEnv" . | nindent 12 }}
+            {{- if .Values.telemetry.enabled }}
+            # OpenTelemetry: the controller's, and its consistent region
+            # operators' (see telemetry in values.yaml).
+            {{- include "osstreams.telemetryEnv" . | nindent 12 }}
+            {{- end }}
+            {{- with .Values.controller.javaOptions }}
+            - name: JDK_JAVA_OPTIONS
+              value: {{ . | quote }}
+            {{- end }}
+            {{- with .Values.controller.extraEnv }}
+            {{- toYaml . | nindent 12 }}
+            {{- end }}
+          ports:
+            - name: api
+              containerPort: 10000
+              protocol: TCP
+          # TCP probes: they need no token, and no TLS.
+          startupProbe:
+            tcpSocket:
+              port: api
+            periodSeconds: 5
+            failureThreshold: 60
+          readinessProbe:
+            tcpSocket:
+              port: api
+            periodSeconds: 10
+          livenessProbe:
+            tcpSocket:
+              port: api
+            periodSeconds: 20
+            failureThreshold: 3
+          resources:
+            {{- toYaml .Values.controller.resources | nindent 12 }}
+          securityContext:
+            {{- toYaml .Values.controller.securityContext | nindent 12 }}
+          volumeMounts:
+            # Bundles are unpacked here to read their ADL; the JVM keeps its
+            # performance data files here too.
+            - name: tmp
+              mountPath: /tmp
+            # Where the Kubernetes client finds the token, as with an
+            # automounted one.
+            - name: serviceaccount-token
+              mountPath: /var/run/secrets/kubernetes.io/serviceaccount
+              readOnly: true
+            {{- if or .Values.controller.registryCA.configMap .Values.controller.registryCA.secret }}
+            - name: registry-ca
+              mountPath: /etc/streams/registry-ca
+              readOnly: true
+            {{- end }}
+            {{- if .Values.tls.enabled }}
+            - name: tls
+              mountPath: /etc/streams/tls
+              readOnly: true
+            {{- if ne (include "osstreams.tlsOperatorSecretName" .) (include "osstreams.tlsSecretName" .) }}
+            - name: tls-operators-ca
+              mountPath: /etc/streams/tls-operators
+              readOnly: true
+            {{- end }}
+            {{- end }}
+            {{- if .Values.telemetry.enabled }}
+            {{- with (include "osstreams.telemetryMounts" . | trim) }}
+            {{- . | nindent 12 }}
+            {{- end }}
+            {{- end }}
+        # The bundle repository; see `repository` in values.yaml.
+        - name: repository
+          image: {{ include "osstreams.image" (dict "root" . "override" .Values.repository.image) | quote }}
+          imagePullPolicy: {{ include "osstreams.pullPolicy" (dict "root" . "override" .Values.repository.image) }}
+          # redis-server gets its password (requirepass) on its standard
+          # input, as configuration, never on a command line; hex escapes
+          # keep every byte of it. The other options follow "-".
+          command:
+            - sh
+            - -c
+            - |
+              set -eu
+              hex=$(printf '%s' "$REDISCLI_AUTH" | od -An -v -tx1 | tr -d ' \n' | sed 's/../\\x&/g')
+              if [ -z "$hex" ]; then
+                echo "the bundle repository has no password" >&2
+                exit 1
+              fi
+              exec redis-server - "$@" <<EOF
+              requirepass "$hex"
+              EOF
+            - redis-server
+          args:
+            {{- if .Values.tls.enabled }}
+            # TLS only: no plain port. The controller has redis-server read
+            # a renewed certificate (CONFIG SET of the same files).
+            - --port
+            - "0"
+            - --tls-port
+            - "6379"
+            - --tls-cert-file
+            - /etc/streams/tls/tls.crt
+            - --tls-key-file
+            - /etc/streams/tls/tls.key
+            - --tls-auth-clients
+            - "no"
+            {{- else }}
+            - --port
+            - "6379"
+            {{- end }}
+            - --protected-mode
+            - "no"
+            - --dir
+            - /data
+            - --save
+            - ""
+            - --appendonly
+            - {{ ternary "yes" "no" .Values.repository.persistence.enabled | quote }}
+          env:
+            # The password, for redis-server and for every redis-cli in this
+            # container: the probe's, and those of `kubectl exec` (with TLS:
+            # redis-cli --tls --cacert /etc/streams/tls/ca.crt ...).
+            - name: REDISCLI_AUTH
+              valueFrom:
+                secretKeyRef:
+                  name: {{ include "osstreams.repositorySecretName" . }}
+                  key: password
+          ports:
+            - name: redis
+              containerPort: 6379
+              protocol: TCP
+          readinessProbe:
+            exec:
+              {{- if .Values.tls.enabled }}
+              # It checks that Redis answers, not its certificate: over the
+              # loopback interface, whatever CA its certificate has (during a
+              # CA's rotation too).
+              command: ["redis-cli", "--tls", "--insecure", "-h", "127.0.0.1", "ping"]
+              {{- else }}
+              command: ["redis-cli", "ping"]
+              {{- end }}
+            periodSeconds: 10
+          livenessProbe:
+            tcpSocket:
+              port: redis
+            periodSeconds: 20
+          resources:
+            {{- toYaml .Values.repository.resources | nindent 12 }}
+          securityContext:
+            {{- toYaml .Values.repository.securityContext | nindent 12 }}
+          volumeMounts:
+            - name: repository
+              mountPath: /data
+            {{- if .Values.tls.enabled }}
+            # The same volume as the controller's, at the same path.
+            - name: tls
+              mountPath: /etc/streams/tls
+              readOnly: true
+            {{- end }}
+      volumes:
+        - name: tmp
+          emptyDir: {}
+        # What Kubernetes would mount in every container (a bound token,
+        # renewed by the kubelet, the cluster's CA and the namespace), for
+        # the controller's container alone.
+        - name: serviceaccount-token
+          projected:
+            defaultMode: 0444
+            sources:
+              - serviceAccountToken:
+                  path: token
+                  expirationSeconds: 3607
+              - configMap:
+                  name: kube-root-ca.crt
+                  items:
+                    - key: ca.crt
+                      path: ca.crt
+              - downwardAPI:
+                  items:
+                    - path: namespace
+                      fieldRef:
+                        apiVersion: v1
+                        fieldPath: metadata.namespace
+        {{- with .Values.controller.registryCA }}
+        {{- if .configMap }}
+        - name: registry-ca
+          configMap:
+            name: {{ .configMap }}
+            items:
+              - key: {{ .key }}
+                path: ca.crt
+        {{- else if .secret }}
+        - name: registry-ca
+          secret:
+            secretName: {{ .secret }}
+            items:
+              - key: {{ .key }}
+                path: ca.crt
+        {{- end }}
+        {{- end }}
+        {{- if .Values.tls.enabled }}
+        {{- if ne (include "osstreams.tlsOperatorSecretName" .) (include "osstreams.tlsSecretName" .) }}
+        # The CA of the operators' certificate (its ca.crt alone): the
+        # controller publishes it to the PEs with its own.
+        - name: tls-operators-ca
+          secret:
+            secretName: {{ include "osstreams.tlsOperatorSecretName" . }}
+            items:
+              - key: ca.crt
+                path: ca.crt
+        {{- end }}
+        # The server certificate, its key and the CA's certificate, readable
+        # by the pod's group only. Never the CA's key: these items only.
+        - name: tls
+          secret:
+            secretName: {{ include "osstreams.tlsSecretName" . }}
+            defaultMode: 0440
+            items:
+              - key: tls.crt
+                path: tls.crt
+              - key: tls.key
+                path: tls.key
+              - key: ca.crt
+                path: ca.crt
+        {{- end }}
+        {{- if .Values.telemetry.enabled }}
+        {{- with (include "osstreams.telemetryVolumes" . | trim) }}
+        # The collector's CA and a client certificate (telemetry.otlp), which
+        # the controller's container mounts, and so do the consistent region
+        # operators.
+        {{- . | nindent 8 }}
+        {{- end }}
+        {{- end }}
+        - name: repository
+          {{- if .Values.repository.persistence.enabled }}
+          persistentVolumeClaim:
+            claimName: {{ default (printf "%s-repository" (include "osstreams.fullname" .)) .Values.repository.persistence.existingClaim }}
+          {{- else }}
+          emptyDir: {}
+          {{- end }}
+      {{- with .Values.controller.nodeSelector }}
+      nodeSelector:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with .Values.controller.affinity }}
+      affinity:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with .Values.controller.tolerations }}
+      tolerations:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}

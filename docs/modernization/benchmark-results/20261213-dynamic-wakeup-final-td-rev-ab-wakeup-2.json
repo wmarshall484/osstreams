@@ -1,0 +1,110 @@
+{
+  "schema": "osstreams-bench/1",
+  "label": "dw2-tdr-A2",
+  "env": {
+    "streams_install": "/home/user/wt/dwkB/build/install/Streams/6.0.0.0",
+    "streams_product": "Version=6.0.0.0 ProductName=Streams Build=20261213100056 Architecture=x86_64 OS=Unsupported OS: deb24 OS.VERSION=Unsupported OS: deb24 OS.PATCH=Unsupported OS: deb24 Edition=Open-source EditionName=Streams Open-source Edition",
+    "streams_version": "",
+    "runtime_lib_sha256": "fa50d613de915b8c0564a414aa27beb3e45954ebde8c2d4cde0a125ecd5fd63d",
+    "cxx": "g++ (Ubuntu 13.3.0-6ubuntu2~24.04.1) 13.3.0",
+    "java": "openjdk version \"17.0.21.1\" 2026-11-17",
+    "glibc": "ldd (Ubuntu GLIBC 2.39-0ubuntu8.12) 2.39",
+    "os": "Ubuntu 24.04.5 LTS",
+    "kernel": "6.18.44-fc-v1607",
+    "cpu_model": "Intel(R) Xeon(R) Processor @ 2.30GHz",
+    "nproc": "4",
+    "cpus_allowed": "0-3",
+    "scaling_governor": "",
+    "loadavg_inner_start": "2.45 1.77 1.53",
+    "taskset_cpus": "1-3",
+    "profile": "default",
+    "scale": "1",
+    "reps": "10",
+    "extra_sc_flags": "",
+    "xsd_shim": "no",
+    "selected_benchmarks": "threaded_dynamic",
+    "generated_cxx_std": "-std=gnu++17",
+    "loadavg_inner_end": "2.62 1.97 1.61",
+    "label": "dw2-tdr-A2",
+    "date_utc": "2026-12-13T13:54:11Z",
+    "hostname": "vm",
+    "harness_commit": "cc27daf41beb1b3535446ff8c0da4bcbca04c00d",
+    "harness_branch": "modernization",
+    "harness_dirty": "no",
+    "install_commit": "778e107",
+    "image": "openstreams/streams-builder-modern:7.x86_64",
+    "image_id": "sha256:382dc7e2ee122d4de201c7b36648edbff42ad6e40797b0cb36527435fa640459",
+    "image_digest": "openstreams/streams-builder-modern@sha256:382dc7e2ee122d4de201c7b36648edbff42ad6e40797b0cb36527435fa640459",
+    "streams_install_arg": "/home/user/wt/dwkB/build/install/Streams/6.0.0.0",
+    "host_cpu_model": "Intel(R) Xeon(R) Processor @ 2.30GHz",
+    "host_nproc": "4",
+    "host_kernel": "6.18.44-fc-v1607",
+    "loadavg_start": "2.45 1.77 1.53",
+    "load_high_at_start": "1",
+    "max_load": "0.5",
+    "command": "benchmarks/run.sh --image openstreams/streams-builder-modern:7.x86_64 --cpus 1-3 --reps 10 --bench threaded_dynamic --streams-install /home/user/wt/dwkB/build/install/Streams/6.0.0.0 --install-commit 778e107 --label dw2-tdr-A2 --out /home/user/osstreams/benchmarks/results/dw2-tdr-A2 --skip-build --compare /home/user/osstreams/benchmarks/results/dw2-tdr-A",
+    "loadavg_end": "2.62 1.97 1.61"
+  },
+  "benchmarks": {
+    "threaded_dynamic": {
+      "kind": "throughput",
+      "runs": 10,
+      "errors": 0,
+      "error_messages": [],
+      "workload": {
+        "count": 10000000,
+        "warmup": 1000000
+      },
+      "metrics": {
+        "tuples_per_sec": {
+          "n": 10,
+          "values": [
+            3036863.0,
+            2306150.0,
+            1936734.0,
+            1509307.0,
+            1806140.0,
+            1786253.0,
+            1834950.0,
+            1634408.0,
+            2357082.0,
+            1978351.0
+          ],
+          "median": 1885842.0,
+          "min": 1509307.0,
+          "max": 3036863.0,
+          "mean": 2018623.8,
+          "stdev": 445005.76494488,
+          "cv": 0.22045007343363332,
+          "unit": "tuples/s",
+          "better": "higher",
+          "gated": true
+        },
+        "cpu_ns_per_tuple": {
+          "n": 10,
+          "values": [
+            845.6157906666666,
+            1151.640917888889,
+            1271.1002863333333,
+            1637.0015787777777,
+            1339.122987888889,
+            1547.1668845555555,
+            1449.97186,
+            1567.3003686666666,
+            1107.443679888889,
+            1322.0462442222222
+          ],
+          "median": 1330.5846160555557,
+          "min": 845.6157906666666,
+          "max": 1637.0015787777777,
+          "mean": 1323.841059888889,
+          "stdev": 242.97320823985046,
+          "cv": 0.1835365404516486,
+          "unit": "ns",
+          "better": "lower",
+          "gated": false
+        }
+      }
+    }
+  }
+}

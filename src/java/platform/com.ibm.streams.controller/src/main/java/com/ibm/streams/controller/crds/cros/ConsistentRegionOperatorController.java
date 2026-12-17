@@ -16,19 +16,14 @@
 
 package com.ibm.streams.controller.crds.cros;
 
-import static com.ibm.streams.controller.crds.ICustomResourceCommons.STREAMS_CRD_GROUP;
-import static com.ibm.streams.controller.crds.ICustomResourceCommons.STREAMS_CRD_VERSION;
-
 import com.ibm.streams.controller.events.GenericEventQueueConsumer;
 import com.ibm.streams.controller.k8s.deployments.DeploymentFactory;
 import com.ibm.streams.controller.k8s.services.ServiceFactory;
 import com.ibm.streams.controller.k8s.utils.TimeUtils;
 import com.ibm.streams.controller.utils.CommonEnvironment;
 import io.fabric8.kubernetes.client.KubernetesClient;
-import io.fabric8.kubernetes.internal.KubernetesDeserializer;
 import java.io.IOException;
 import java.time.Instant;
-import lombok.var;
 import org.microbean.kubernetes.controller.AbstractEvent;
 import org.microbean.kubernetes.controller.Controller;
 import org.slf4j.Logger;
@@ -71,24 +66,15 @@ public class ConsistentRegionOperatorController
     this.namespace = ns;
     this.env = env;
     /*
-     * Register the custom kind with the deserializer.
-     */
-    KubernetesDeserializer.registerCustomKind(
-        STREAMS_CRD_GROUP + "/" + STREAMS_CRD_VERSION + "#ConsistentRegionOperator",
-        ConsistentRegionOperator.class);
-    /*
      * Create the controller.
      */
     controller =
-        new Controller<>(
-            client
-                .customResources(
-                    factory.getContext(),
-                    ConsistentRegionOperator.class,
-                    ConsistentRegionOperatorList.class,
-                    DoneableConsistentRegionOperator.class)
-                .inNamespace(ns),
-            this);
+        fedBy(
+            new Controller<>(
+                client
+                    .resources(ConsistentRegionOperator.class, ConsistentRegionOperatorList.class)
+                    .inNamespace(ns),
+                this));
   }
 
   @Override
@@ -98,9 +84,33 @@ public class ConsistentRegionOperatorController
      */
     var cro = event.getResource();
     /*
-     * If the event happenend before our creation time, skip.
+     * An operator created before this controller started: the controller that created it may have
+     * stopped before it created the operator's deployment or service. Create what is missing.
      */
     if (TimeUtils.happenedBefore(cro, this.creationTime)) {
+      if (cro.getMetadata().getDeletionTimestamp() == null) {
+        if (!depFactory.hasDeployment(cro)) {
+          LOGGER.info("Creating the missing deployment of {}", cro.getMetadata().getName());
+          depFactory.addDeployment(cro);
+        } else {
+          /*
+           * A deployment of an earlier controller with other settings (an upgrade turned TLS on
+           * or off, or gave the operators a secret or a service account of their own): the PEs
+           * of the job, launched again with this controller's settings (JobRecovery), could not
+           * reach the operator. Replace it first.
+           */
+          var mismatch = depFactory.mismatch(cro);
+          if (mismatch.isPresent()) {
+            LOGGER.info(
+                "Replacing the deployment of {}: {}", cro.getMetadata().getName(), mismatch.get());
+            depFactory.replaceDeployment(cro);
+          }
+        }
+        if (!svcFactory.hasService(cro)) {
+          LOGGER.info("Creating the missing service of {}", cro.getMetadata().getName());
+          svcFactory.addService(cro);
+        }
+      }
       return;
     }
     LOGGER.debug("ADD {}", cro.getMetadata().getName());

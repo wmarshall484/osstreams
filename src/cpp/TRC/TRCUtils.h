@@ -58,6 +58,13 @@ const std::string formatMessage(int level,
                                 const std::string& message,
                                 const bool forTrace = true);
 
+/// Write a line, its text then a newline, to std::cout (toStdout) or std::cerr, and flush it,
+/// holding the lock of stdout or stderr meanwhile: the line of another thread (a sink's
+/// printStringLn, another tracer) cannot come between the text and the newline.
+/// @param toStdout to std::cout, else std::cerr
+/// @param line the text of the line, without its newline
+void writeConsoleLine(bool toStdout, const std::string& line);
+
 /// Convert log/trace level from string to predefined integer
 /// @param levelStr log/trace level in string type.
 const int levelFromStr2Int(const std::string& levelStr);

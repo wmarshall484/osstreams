@@ -26,8 +26,8 @@ public class VMPathDetect {
 
   /** Enumeration of VM types. */
   enum VMType {
-    /** IBM's SDK (J9). */
-    IBM {
+    /** Eclipse OpenJ9 (IBM Semeru, IBM SDK). */
+    J9 {
 
       @Override
       String getVMType() {
@@ -35,8 +35,8 @@ public class VMPathDetect {
       }
     },
 
-    /** Sun's (now Oracle's) original Hotspot Server VM. */
-    ORACLE_SUN {
+    /** OpenJDK HotSpot Server VM, whatever the vendor of the build. */
+    HOTSPOT {
 
       @Override
       String getVMType() {
@@ -53,28 +53,25 @@ public class VMPathDetect {
     };
 
     /**
-     * Get the vmType which is typically used as the name of the directory that contains the 'jvm'
-     * library. For IBM's and ORACLE_SUN VMs it defines the "style" of the JVM.
+     * Get the vmType which is the name of the directory under {@code $JAVA_HOME/lib} that contains
+     * the 'jvm' library.
      */
     abstract String getVMType();
 
     /**
-     * From the current environment determine the type of the VM.
+     * From the current environment determine the type of the VM. The VM name is used rather than
+     * the vendor, as OpenJDK builds are provided by many vendors.
      *
      * @param vpmd VMPathDetect object containing system information.
      */
     static VMType whichVM(VMPathDetect vmpd) {
-      if (vmpd.javaVendor.startsWith("IBM")) return IBM;
+      if (vmpd.javaVmName.contains("J9")) return J9;
 
-      if (vmpd.javaVendor.startsWith("Sun ") || vmpd.javaVendor.startsWith("Oracle "))
-        return ORACLE_SUN;
+      if (vmpd.javaVmName.contains("Server VM")) return HOTSPOT;
 
       return UNKNOWN;
     }
   }
-
-  /** Typically lead in for the jvm lib path relative to java.home for the JRE. */
-  private static final String JRE_LIB = "/lib".replace('/', File.separatorChar);
 
   /** Enumeration of commands requested by the SPL compiler. */
   enum Command {
@@ -109,8 +106,8 @@ public class VMPathDetect {
 
   /** Value of system property java.home. */
   final String javaHome;
-  /** Value of system property java.vendor. */
-  final String javaVendor;
+  /** Value of system property java.vm.name. */
+  final String javaVmName;
 
   /** The VMType enumeration type we have identified. */
   final VMType vmType;
@@ -133,7 +130,8 @@ public class VMPathDetect {
 
   private VMPathDetect() {
     javaHome = getSystemProperty("java.home");
-    javaVendor = getSystemProperty("java.vendor");
+    getSystemProperty("java.vendor");
+    javaVmName = getSystemProperty("java.vm.name");
     vmType = VMType.whichVM(this);
     System.out.println("# VMType=" + vmType);
     libraryName = System.mapLibraryName("jvm");
@@ -155,27 +153,15 @@ public class VMPathDetect {
   /**
    * Look for a path of the form:
    *
-   * <p>$JAVA_HOME/lib/?arch?/vmtype/jvm_lib
+   * <p>$JAVA_HOME/lib/vmtype/jvm_lib
    *
-   * <p>where ?arch? is the unknown portion and jvm_lib is the platform specific mapped name of the
-   * 'jvm' library
+   * <p>where jvm_lib is the platform specific mapped name of the 'jvm' library. This is the layout
+   * of every JDK since Java 9 (there is no separate JRE directory nor architecture directory).
    */
   private void emitLibjvmPath() {
-    File base = new File(javaHome + JRE_LIB);
-
-    File[] contents = base.listFiles();
-
-    if (contents == null) return;
-
-    for (File archDir : contents) {
-      if (!archDir.isDirectory()) continue;
-
-      File libPath = new File(archDir, vmType.getVMType());
-      if (libPath.isDirectory()) {
-        File lib = new File(libPath, libraryName);
-        if (lib.exists()) System.out.println(libPath.getAbsolutePath());
-      }
-    }
+    File libPath = new File(new File(javaHome, "lib"), vmType.getVMType());
+    if (libPath.isDirectory() && new File(libPath, libraryName).exists())
+      System.out.println(libPath.getAbsolutePath());
   }
 
   /**

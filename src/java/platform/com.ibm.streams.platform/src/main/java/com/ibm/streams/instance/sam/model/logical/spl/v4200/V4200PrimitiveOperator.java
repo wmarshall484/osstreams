@@ -73,7 +73,7 @@ public class V4200PrimitiveOperator extends PrimitiveOperator {
       } else {
         Double period = null;
         if (checkpointing.getPeriod() != null) {
-          period = new Double(checkpointing.getPeriod());
+          period = Double.valueOf(checkpointing.getPeriod());
         }
         return new Checkpointing(
             CheckpointPolicy.valueOf(checkpointing.getPolicy().name()), period);

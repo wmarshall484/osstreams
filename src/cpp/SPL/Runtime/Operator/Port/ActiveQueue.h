@@ -23,6 +23,7 @@
 #include <SPL/Runtime/Operator/Port/ProcessSignal.h>
 #include <SPL/Runtime/Operator/Port/Punctuation.h>
 #include <SPL/Runtime/Type/Tuple.h>
+#include <SPL/Runtime/Utility/CacheLine.h>
 #include <SPL/Runtime/Utility/Thread.h>
 #include <SPL/Toolkit/CircularQueue.h>
 #include <UTILS/CV.h>
@@ -72,8 +73,12 @@ class ActiveQueue
     /// @param tuple tuple to submit
     void submit(Tuple& tuple)
     {
-        Data item(tuple);
-        submit(item);
+        if (UNLIKELY(congestionMode_ == DropFirst)) {
+            pushOneForDropFirst(tuple);
+        } else {
+            Data item(tuple);
+            pushOneForNonFirst(item);
+        }
     }
 
     /// Submit a punctuation on this port
@@ -125,23 +130,14 @@ class ActiveQueue
         if (LIKELY(congestionMode_ == Wait) || UNLIKELY(!item.isTuple())) {
             // Always have to wait for punctuations
             if (queueLF_->full(&queueLength)) {
-                operMetric_.incrementQueueCounterNoLock(index_, OperatorMetrics::nEnqueueWaits);
-                timespec delay = { 0, 100000000 }; // 0.1 sec timeout
-                Distillery::AutoMutex am(mutexProd_);
-                prodWait_.store(true, boost::memory_order_relaxed);
-                while (queueLF_->full(&queueLength)) {
-                    if (UNLIKELY(isShutdown_.load(boost::memory_order_acquire))) {
-                        prodWait_.store(false, boost::memory_order_relaxed);
-                        return;
-                    }
-                    prodCV_.waitFor(mutexProd_, delay);
+                queueLength = waitWhileFull();
+                if (UNLIKELY(queueLength == shutDownWhileWaiting)) {
+                    return;
                 }
-                prodWait_.store(false, boost::memory_order_relaxed);
             }
         } else if (queueLF_->full(&queueLength)) { // DropLast and full (and isTuple())
             operMetric_.incrementQueueCounterNoLock(index_, OperatorMetrics::nTuplesDropped);
-            APPTRC(L_DEBUG, "Dropping a tuple due to a full active queue and DropFirst/Last policy",
-                   SPL_DATA_DBG);
+            traceDroppedTuple(__FUNCTION__, __FILE__, __LINE__);
             return;
         }
 
@@ -156,13 +152,55 @@ class ActiveQueue
         }
 
         updateMetricsInPush(item, (int64_t)queueLength + 1);
+        // Wake the consumer if the queue held at most one item when this push began, or is empty
+        // now: the consumer pops an item after processing it, so it may be processing the one
+        // item, pop it and find the queue empty before this push is visible to it. Taking
+        // mutexCons_ after the push orders the two: the consumer checks the queue again under
+        // the mutex before it waits. With two items or more, it must process another one
+        // before it can find the queue empty.
         bool wasEmpty = queueLF_->empty();
         queueLF_->push_back();
 
-        if (wasEmpty) {
-            Distillery::AutoMutex am(mutexCons_);
-            consCV_.signal();
+        if (wasEmpty || queueLength <= 1) {
+            signalConsumer();
         }
+    }
+
+    __attribute__((noinline)) void signalConsumer()
+    {
+        Distillery::AutoMutex am(mutexCons_);
+        consCV_.signal();
+    }
+
+    static constexpr size_t shutDownWhileWaiting = ~size_t(0);
+
+    /// Wait until the queue is no longer full (the producer side of pushOneForNonFirstCore).
+    /// Out of line, like traceDroppedTuple, so that the push itself needs no stack protector.
+    /// @return the length of the queue, or shutDownWhileWaiting if it shut down meanwhile
+    __attribute__((noinline)) size_t waitWhileFull()
+    {
+        size_t queueLength;
+        operMetric_.incrementQueueCounterNoLock(index_, OperatorMetrics::nEnqueueWaits);
+        timespec delay = { 0, 100000000 }; // 0.1 sec timeout
+        Distillery::AutoMutex am(mutexProd_);
+        prodWait_.store(true, std::memory_order_relaxed);
+        while (queueLF_->full(&queueLength)) {
+            if (UNLIKELY(isShutdown_.load(std::memory_order_acquire))) {
+                prodWait_.store(false, std::memory_order_relaxed);
+                return shutDownWhileWaiting;
+            }
+            prodCV_.waitFor(mutexProd_, delay);
+        }
+        prodWait_.store(false, std::memory_order_relaxed);
+        return queueLength;
+    }
+
+    __attribute__((noinline, cold)) static void traceDroppedTuple(char const* function,
+                                                                  char const* file,
+                                                                  int line)
+    {
+        APPTRC_AT(L_DEBUG, "Dropping a tuple due to a full active queue and DropFirst/Last policy",
+                  SPL_DATA_DBG, function, file, line);
     }
 
     inline void updateMetricsInPush(Data& item, int64_t queueLength) ALWAYS_INLINE
@@ -206,8 +244,8 @@ class ActiveQueue
                 if (ns < 10000000) {
                     ns *= 10;
                 }
-                if (UNLIKELY(isShutdown_.load(boost::memory_order_acquire) ||
-                             isDraining_.load(boost::memory_order_acquire))) {
+                if (UNLIKELY(isShutdown_.load(std::memory_order_acquire) ||
+                             isDraining_.load(std::memory_order_acquire))) {
                     return false;
                 }
             }
@@ -227,7 +265,7 @@ class ActiveQueue
 
         size_t len;
         if (queueLF_->empty(&len) ||
-            (prodWait_.load(boost::memory_order_relaxed) && len < maxSize_ / 2)) {
+            (prodWait_.load(std::memory_order_relaxed) && len < maxSize_ / 2)) {
             Distillery::AutoMutex am(mutexProd_);
             prodCV_.signal();
         }
@@ -264,25 +302,45 @@ class ActiveQueue
 
     void popOneForDropFirst();
     void pushOneForDropFirst(Data& item);
+
+    // The DropFirst policy passes the item to functions that are not inlined. Here, in a function
+    // of its own, so that the push of the other policies needs no stack protector.
+    __attribute__((noinline)) void pushOneForDropFirst(Tuple& tuple)
+    {
+        Data item(tuple);
+        pushOneForDropFirst(item);
+    }
+
     bool dropTupleFromQueue();
 
-    Distillery::CV prodCV_;
-    Distillery::CV consCV_;
-    Distillery::Mutex mutex_;
-    Distillery::Mutex mutexProd_;
-    Distillery::Mutex mutexCons_;
+    // The members are grouped by the threads that write them, each group on cache lines of its
+    // own, so that one thread's writes do not invalidate what the other reads for every item.
 
+    // Read by the producer for every push and by the consumer for every item; written by the
+    // constructor, and isShutdown_ and isDraining_ once more at the end.
     CongestionPolicy const congestionMode_;
     uint32_t const maxSize_;
     bool const singleThreadedOnInput_;
-    uint32_t currentSize_;
-    boost::atomic<bool> prodWait_;
-    boost::atomic<bool> isShutdown_;
-    boost::atomic<bool> isDraining_;
-    std::list<Data> queue_;
+    std::atomic<bool> isShutdown_;
+    std::atomic<bool> isDraining_;
     CircularQueue<Data>* queueLF_; // lock-free
     ProcessSignal* signal_;
     OperatorMetricsImpl& operMetric_;
+
+    // The consumer waits for work, the producer signals it.
+    alignas(cacheLineSize) Distillery::Mutex mutexCons_;
+    Distillery::CV consCV_;
+
+    // The producer waits for room (prodWait_), the consumer signals it.
+    alignas(cacheLineSize) Distillery::Mutex mutexProd_;
+    Distillery::CV prodCV_;
+    std::atomic<bool> prodWait_;
+
+    // Pushes take mutex_ if the port has more than one upstream thread; the DropFirst policy keeps
+    // its queue (queue_, currentSize_) under it.
+    alignas(cacheLineSize) Distillery::Mutex mutex_;
+    uint32_t currentSize_;
+    std::list<Data> queue_;
 };
 }
 

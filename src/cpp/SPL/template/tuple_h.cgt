@@ -132,7 +132,7 @@ public:
     size_t hashCode() const
     {
         size_t s = 17;<%foreach (@{$model->getAttributes()}) {%>
-        s = 37 * s + std::tr1::hash<<%=$_->getName()%>_type >()(<%=$_->getName()%>_);<%}%>
+        s = 37 * s + SPL::hash<<%=$_->getName()%>_type >()(<%=$_->getName()%>_);<%}%>
         return s;
     }
 
@@ -164,7 +164,7 @@ public:
 
     TupleIterator findAttribute(const std::string & attrb)
     {
-        std::tr1::unordered_map<std::string, uint32_t>::const_iterator it = mappings_->nameToIndex_.find(attrb);
+        std::unordered_map<std::string, uint32_t>::const_iterator it = mappings_->nameToIndex_.find(attrb);
         if ( it == mappings_->nameToIndex_.end() ) {
             return this->getEndIterator();
         }
@@ -248,7 +248,7 @@ public:
         return mappings_->indexToName_[index];
     }
 
-    const std::tr1::unordered_map<std::string, uint32_t> & getAttributeNames() const
+    const std::unordered_map<std::string, uint32_t> & getAttributeNames() const
         { return mappings_->nameToIndex_; }
 
 
@@ -334,25 +334,37 @@ namespace std
 }
 
 namespace std {
-    namespace tr1 {
-        template <>
-        struct hash<SPL::SELF> {
-            inline size_t operator()(const SPL::SELF & self) const
-                { return self.hashCode(); }
-        };
-    }
+    template <>
+    struct hash<SPL::SELF> {
+        inline size_t operator()(const SPL::SELF & self) const
+            { return self.hashCode(); }
+    };
 }
 
 #undef SELF
 #endif // <%=uc($class);%>_H_
 
 <%
+# Attributes whose C++ type owns heap memory and moves cheaply (rstring, list) are taken by
+# value and moved into the tuple, so that a temporary argument (a concatenation, a list
+# literal) is moved instead of copied; other attributes are taken by constant reference.
+sub isMovedIn($)
+{
+   my ($attr) = @_;
+   my $type = $attr->getSPLType();
+   return SPL::CodeGen::Type::isRString($type) || SPL::CodeGen::Type::isList($type);
+}
+
 sub attribCtorInitList($)
 {
    my ($model) = @_;
    for (my $i = 0, my $count = $model->getNumberOfAttributes(); $i < $count; ++$i) {
       my $attr = $model->getAttributeAt($i);
-      print $attr->getName(), "_(_", $attr->getName(), ")";
+      if (isMovedIn($attr)) {
+         print $attr->getName(), "_(std::move(_", $attr->getName(), "))";
+      } else {
+         print $attr->getName(), "_(_", $attr->getName(), ")";
+      }
       print ", " if $i != $count-1;
    }
 }
@@ -363,9 +375,13 @@ sub attribCtorParms($$)
 
    for (my $i = 0, my $count = $model->getNumberOfAttributes(); $i < $count; ++$i) {
       my $attr = $model->getAttributeAt($i);
-      print "const ", $attr->getName(), "_type";
-      print "::value_type" if ($useOptionalUnderlyingType and SPL::CodeGen::Type::isOptional($attr->getSPLType()));
-      print " & _", $attr->getName();
+      if (isMovedIn($attr)) {
+         print $attr->getName(), "_type _", $attr->getName();
+      } else {
+         print "const ", $attr->getName(), "_type";
+         print "::value_type" if ($useOptionalUnderlyingType and SPL::CodeGen::Type::isOptional($attr->getSPLType()));
+         print " & _", $attr->getName();
+      }
       print ", " if $i != $count-1;
    }
 }

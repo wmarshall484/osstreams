@@ -247,7 +247,7 @@ namespace SPL
         void adopt(void *buffer)
         {
             if (deallocate_) {
-                delete [] info_;
+                delete info_; // allocated by initialize() with new Data
             }
             info_ = reinterpret_cast<Data*>(buffer);
             deallocate_ = false;
@@ -313,7 +313,7 @@ namespace SPL
         ~bstring()
         {
             if (deallocate_) {
-                delete [] info_;
+                delete info_; // allocated by initialize() with new Data
             }
         }
 
@@ -1126,8 +1126,16 @@ namespace SPL
         /// @param buf serialization buffer to use
         void deserialize(VirtualByteBuffer & buf)
         {
-            buf >> info_->usedsz_;
+            size_type usedsz;
+            buf >> usedsz;
+            // Unlike the byte buffers below, which carry tuples between PEs, a
+            // VirtualByteBuffer may read untrusted bytes (StreamByteBuffer reads
+            // files and sockets): the used size must be within the bound.
+            if (static_cast<uint32_t>(usedsz) > static_cast<uint32_t>(msize)) {
+                THROW_CHAR(SPLRuntimeDeserialization, "bounded string longer than its bound");
+            }
             buf.getFixedCharSequence(info_->data_, msize+1);
+            info_->usedsz_ = usedsz;
             info_->data_[info_->usedsz_] = '\0';
         }
 
@@ -1325,13 +1333,11 @@ namespace std {
 
 // Hashability requirements
 namespace std {
-    namespace tr1 {
         template<int32_t n>
         struct hash<SPL::bstring<n> > {
             inline size_t operator()(const SPL::bstring<n> & s) const
             { return s.hashCode(); }
         };
-    }
 }
 #endif /* DOXYGEN_SKIP_FOR_USERS */
 

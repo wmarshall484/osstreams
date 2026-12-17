@@ -41,7 +41,7 @@ class WindowTest6 : public WindowTestBase
   private:
     void runTests()
     {
-        Operator& oper = *((Operator*)NULL);
+        Operator& oper = BaseWindow::noOperator();
 
         CountWindowPolicy policy_C5(winSize);
         DeltaWindowPolicy<TType,           // tuple type
@@ -70,7 +70,7 @@ class WindowTest6 : public WindowTestBase
         SlidingWindow<TType> win(oper, 0, evict, trigger);
 #else
         SlidingWindow<TType, int32_t, SPL::IncrDeque<TType>,
-                      SPL::IncrUnorderedMap<int32_t, SPL::IncrDeque<TType> > >
+                      SPL::IncrUnorderedMap<int32_t, SPL::IncrDeque<TType>>>
           win(oper, 0, evict, trigger);
 #endif
         SlidingCountDeltaHandler handler(this->winSize, this->trigSize);
@@ -164,7 +164,7 @@ class WindowTest6 : public WindowTestBase
         SlidingWindow<TType> win(oper, 0, evict, trigger);
 #else
         SlidingWindow<TType, int32_t, SPL::IncrDeque<TType>,
-                      SPL::IncrUnorderedMap<int32_t, SPL::IncrDeque<TType> > >
+                      SPL::IncrUnorderedMap<int32_t, SPL::IncrDeque<TType>>>
           win(oper, 0, evict, trigger);
 #endif
         SlidingCountDeltaHandler handler(this->winSize, this->trigSize);

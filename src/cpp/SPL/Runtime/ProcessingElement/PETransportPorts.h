@@ -27,8 +27,8 @@
 #include <UTILS/Mutex.h>
 #include <UTILS/UTILSTypes.h>
 
-#include <boost/shared_ptr.hpp>
 #include <cassert>
+#include <memory>
 #include <vector>
 
 namespace SPL {
@@ -73,7 +73,7 @@ class PETransportIPort
   private:
     Distillery::DataReceiver* receiver_;
     std::vector<Distillery::DataReceiver::port_data_t> pdata_;
-    boost::shared_ptr<SPL::Thread> waiter_;
+    std::shared_ptr<SPL::Thread> waiter_;
     std::vector<std::string> staticConnectionLabels_;
 };
 
@@ -230,7 +230,7 @@ class PETransportOPort
         uint64_t _peId, _portId;
     };
 
-    typedef std::tr1::unordered_map<std::string, FilterInfo> FilterMap;
+    typedef std::unordered_map<std::string, FilterInfo> FilterMap;
     typedef std::vector<Distillery::DataSender::ConnectionId> ConnectionIdVector;
 
     FilterMap filters_;

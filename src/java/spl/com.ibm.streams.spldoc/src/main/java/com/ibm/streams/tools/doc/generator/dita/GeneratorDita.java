@@ -16,6 +16,8 @@
 
 package com.ibm.streams.tools.doc.generator.dita;
 
+import static com.ibm.streams.tools.doc.utilities.Constants.PATH_SEPARATOR;
+
 import com.ibm.streams.spl.messages.Message;
 import com.ibm.streams.spl.messages.doc.StreamsSPLDOCMessagesKey.Key;
 import com.ibm.streams.tools.doc.generator.compositeviz.CompositeOperatorGraphImageGenerator;
@@ -136,7 +138,6 @@ import java.util.Map;
 import java.util.Set;
 import java.util.TreeMap;
 import java.util.TreeSet;
-import org.eclipse.core.runtime.Path;
 import org.eclipse.emf.common.util.EList;
 import org.eclipse.emf.ecore.EObject;
 
@@ -485,7 +486,7 @@ public class GeneratorDita {
             Key.CDISP7020E,
             toolkitPath,
             ToolkitManager.ArtifactString(null, namespace, name, type),
-            toolkitPath + Path.SEPARATOR + FileOutput.ToolkitModelFileName);
+            toolkitPath + PATH_SEPARATOR + FileOutput.ToolkitModelFileName);
     logger.printException(new Exception(message.getLocalizedMessageAndPrefix()));
     return;
   }

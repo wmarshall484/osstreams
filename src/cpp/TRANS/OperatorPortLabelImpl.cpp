@@ -44,7 +44,7 @@ void OperatorPortLabelImpl::bind(NAM_NameService* const ns,
                    CORE_TRANS);
             try {
                 ns->registerObject(str(), rec);
-            } catch (NameExistsException e) {
+            } catch (NameExistsException const& e) {
                 if (!doRebind) {
                     throw;
                 }
@@ -58,8 +58,7 @@ void OperatorPortLabelImpl::bind(NAM_NameService* const ns,
                    CORE_TRANS);
         } catch (...) {
             SPCDBG(L_ERROR,
-                   "Unable to register name " << QT(str()) << " in NAM: "
-                                              << "unknown exception",
+                   "Unable to register name " << QT(str()) << " in NAM: " << "unknown exception",
                    CORE_TRANS);
         }
         usleep(retryWaitMicroSecs);

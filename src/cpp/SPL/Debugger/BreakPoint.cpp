@@ -22,7 +22,6 @@
 #include <UTILS/Mutex.h>
 
 using namespace std;
-using namespace std::tr1;
 using namespace SPL;
 UTILS_NAMESPACE_USE
 

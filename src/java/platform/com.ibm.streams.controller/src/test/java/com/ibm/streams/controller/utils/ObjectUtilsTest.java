@@ -19,7 +19,6 @@ package com.ibm.streams.controller.utils;
 import static junit.framework.TestCase.assertTrue;
 import static org.junit.Assert.assertEquals;
 
-import lombok.var;
 import org.junit.Test;
 
 public class ObjectUtilsTest {

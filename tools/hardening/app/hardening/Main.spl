@@ -1,0 +1,45 @@
+// SPDX-License-Identifier: Apache-2.0
+//
+// A small application for tools/hardening/run.sh: sc compiles it with the
+// hardening flags of the install, and it has to run as before.
+
+namespace hardening;
+
+composite Main {
+    graph
+        stream<int32 n, rstring s, list<int32> l> Src = Beacon() {
+            param
+                iterations: 1000u;
+            output
+                Src: n = (int32)IterationCount(),
+                     s = "tuple " + (rstring)IterationCount(),
+                     l = [(int32)IterationCount(), 1, 2];
+        }
+
+        stream<Src> Even = Filter(Src) {
+            param
+                filter: n % 2 == 0;
+        }
+
+        stream<Src> Changed = Functor(Even) {
+            output
+                Changed: s = s + "!", l = concat(l, [n]);
+        }
+
+        () as Sink = Custom(Changed) {
+            logic
+                state: {
+                    mutable int32 count = 0;
+                    mutable int64 sum = 0l;
+                }
+                onTuple Changed: {
+                    count++;
+                    sum += (int64)length(s) + (int64)l[3];
+                }
+                onPunct Changed: {
+                    if (currentPunct() == Sys.FinalMarker) {
+                        printStringLn("hardening: " + (rstring)count + " tuples, sum " + (rstring)sum);
+                    }
+                }
+        }
+}

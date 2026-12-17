@@ -52,7 +52,7 @@ class WindowTest10 : public WindowTestBase
   private:
     void runTests()
     {
-        Operator& oper = *((Operator*)NULL);
+        Operator& oper = BaseWindow::noOperator();
 
         // Window policies - count based
         CountWindowPolicy policy_C5(winSize);
@@ -83,7 +83,7 @@ class WindowTest10 : public WindowTestBase
         SlidingWindow<TType> win(oper, 0, evict, trigger, partitionEviction);
 #else
         SlidingWindow<TType, int32_t, SPL::IncrDeque<TType>,
-                      SPL::IncrUnorderedMap<int32_t, SPL::IncrDeque<TType> > >
+                      SPL::IncrUnorderedMap<int32_t, SPL::IncrDeque<TType>>>
           win(oper, 0, evict, trigger, partitionEviction);
 #endif
         SlidingCountCountHandler handler(this->winSize, this->trigSize, true);
@@ -203,7 +203,7 @@ class WindowTest10 : public WindowTestBase
         SlidingWindow<TType> win(oper, 0, evict, trigger, partitionEviction);
 #else
         SlidingWindow<TType, int32_t, SPL::IncrDeque<TType>,
-                      SPL::IncrUnorderedMap<int32_t, SPL::IncrDeque<TType> > >
+                      SPL::IncrUnorderedMap<int32_t, SPL::IncrDeque<TType>>>
           win(oper, 0, evict, trigger, partitionEviction);
 #endif
         SlidingCountCountHandler handler(this->winSize, this->trigSize, true);

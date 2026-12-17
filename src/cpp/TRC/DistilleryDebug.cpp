@@ -353,7 +353,7 @@ void Distillery::debug::write_msg(int level,
     }
 }
 
-static UnicodeString bundle_msg(const string& key, const vector<string>& substitutionTexts)
+static icu::UnicodeString bundle_msg(const string& key, const vector<string>& substitutionTexts)
 {
     ResourceBundleHelper rb;
     return PrintMessageToString(rb, key, substitutionTexts);
@@ -406,7 +406,7 @@ void Distillery::debug::write_log(int level,
             errorMessage = e.getExplanation();
         } else {
             // Write "errorCode : formatted message"
-            UnicodeString unMsg = bundle_msg(msgId, e.getSubstitutionText());
+            icu::UnicodeString unMsg = bundle_msg(msgId, e.getSubstitutionText());
             std::stringstream s;
             s << unMsg;
             errorMessage.append(e.getExceptionCode().getMessageId()).append(" : ").append(s.str());
@@ -477,13 +477,17 @@ void Distillery::debug::lockFreeWrite(int level,
     va_list ap;
     char buffer[4096];
 
+    // Each snprintf can return more than it wrote: keep room for the newline.
+    const int room = sizeof buffer - 1;
     va_start(ap, fmt);
-    int len = snprintf(buffer, sizeof buffer, "DEBUG%d (%d, %s %s:%d) ", ilevel, getpid(), function,
-                       file, line);
-    len += vsnprintf(buffer + len, (sizeof buffer) - len, fmt, ap);
+    int len =
+      snprintf(buffer, room, "DEBUG%d (%d, %s %s:%d) ", ilevel, getpid(), function, file, line);
+    len = std::max(0, std::min(len, room - 1));
+    len += vsnprintf(buffer + len, room - len, fmt, ap);
     va_end(ap);
+    len = std::max(0, std::min(len, room - 1));
     buffer[len] = '\n';
-    write(1, buffer, len + 1);
+    writeAll(1, buffer, len + 1);
     fsync(1);
 } /* End lockFreeWrite                  */
 

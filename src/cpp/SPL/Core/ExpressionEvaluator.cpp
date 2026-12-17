@@ -28,7 +28,6 @@
 #include <ostream>
 
 using namespace std;
-using namespace std::tr1;
 using namespace SPL;
 
 #define BINOP(R, FCN, T)                                                                           \
@@ -1073,7 +1072,7 @@ ExpressionValue* ExpressionEvaluator::evaluate(const Expression& e,
                                                enum EvaluateFailureCode& reasonCode)
 {
     // clone it first
-    auto_ptr<Expression> exp(&e.clone());
+    unique_ptr<Expression> exp(&e.clone());
 
     SubstituteValueContext substituteValueContext(valueTable);
 

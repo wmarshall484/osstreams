@@ -3699,7 +3699,12 @@ ParenExprContext::~ParenExprContext()
         case 0:
         case 1:
         case 2:
-            setReturn(SPL::AST::parenthesizedExpr::create(startToken(), *_expr));
+            // There is no expression when the parser was only testing a
+            // syntactic predicate (state 0) or the expression did not parse:
+            // the return value stays the error node.
+            if (NULL != _expr) {
+                setReturn(SPL::AST::parenthesizedExpr::create(startToken(), *_expr));
+            }
             break;
         default:
             assert(false);
@@ -4694,7 +4699,6 @@ EqExprQContext::~EqExprQContext()
         case 0:
             break;
         case 1:
-            (NULL == _expr);
             setReturn(SPL::AST::noneT::create());
             break;
         case 2:

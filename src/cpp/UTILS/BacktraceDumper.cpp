@@ -265,7 +265,7 @@ int BacktraceDumper::dump(int fd, bool add_lines, int skip)
         if (final_size == MAX_STACK_TRACE_SIZE) {
             final_size = MAX_STACK_TRACE_SIZE - 1;
         }
-        write(fd, buffer, final_size);
+        writeAll(fd, buffer, final_size);
     }
 
     return res;

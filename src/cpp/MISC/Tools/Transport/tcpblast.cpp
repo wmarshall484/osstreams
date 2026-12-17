@@ -110,8 +110,7 @@ class datablast : public DistilleryApplication
             cout << t << "," << _size << "," << count << "," << (double)count / t << ","
                  << (double)bits / t << endl;
         } else {
-            cout << "[tcpblast] Time : " << t << " sec"
-                 << " " << count << " pkt" << endl;
+            cout << "[tcpblast] Time : " << t << " sec" << " " << count << " pkt" << endl;
             cout << "[tcpblast] Count: " << (double)count / t << " pkt/s" << endl;
             cout << "[tcpblast] Bit  : " << (double)bits / t << " bit/s" << endl;
         }
@@ -134,16 +133,16 @@ class datablast : public DistilleryApplication
             exit(1);
         }
 
-        auto_ptr<DataSender> data_sender;
+        unique_ptr<DataSender> data_sender;
 
         if (args.size() == 2) {
-            TCPInstance::instance()->setSecureMethod(_secure ? "TLSv1.2" : "none");
             TCPInstance::instance()->setSecurityDirectory("./");
+            TCPInstance::instance()->setSecureMethod(_secure ? "TLSv1.3" : "none");
             data_sender.reset(TCPInstance::instance()->newSender(args[0], atoi(args[1].c_str()),
                                                                  TCPInstance::Static));
         } else {
-            TCPInstance::instance()->setSecureMethod(_secure ? "TLSv1.2" : "none");
             TCPInstance::instance()->setSecurityDirectory("./");
+            TCPInstance::instance()->setSecureMethod(_secure ? "TLSv1.3" : "none");
             data_sender.reset(TCPInstance::instance()->newSender(
               DataSender::PortDescription(args[0]), TCPInstance::Static));
         }

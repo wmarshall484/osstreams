@@ -1,0 +1,14 @@
+# SPDX-License-Identifier: Apache-2.0
+#
+# A Streams job of the import/export end-to-end test
+# (tests/e2e/importexport.sh): e2e.importexport::Exporter in one processing
+# element.
+apiVersion: streams.ibm.com/v1
+kind: Job
+metadata:
+  name: ie-exporter
+spec:
+  bundle:
+    name: e2e.importexport.Exporter.sab
+  fusion:
+    manual: 1

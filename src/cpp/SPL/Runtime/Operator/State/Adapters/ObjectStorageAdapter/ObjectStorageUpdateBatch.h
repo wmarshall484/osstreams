@@ -27,7 +27,7 @@
 #include <SPL/Runtime/Operator/State/DataStoreUpdateBatchImpl.h>
 #include <deque>
 #include <stdint.h>
-#include <tr1/unordered_map>
+#include <unordered_map>
 
 namespace SPL {
 

@@ -30,7 +30,7 @@
 #include <deque>
 #include <new>
 #include <deque>
-#include <tr1/memory>
+#include <memory>
 #include <boost/shared_ptr.hpp>
 #endif /* DOXYGEN_SKIP_FOR_USERS */
 
@@ -127,7 +127,7 @@ SPL::ByteBuffer<Checkpoint> & operator >> (SPL::ByteBuffer<Checkpoint> & ckpt, T
 // being restored as were saved.  This implementation will turn the shared
 // pointers into unique pointers, although still wrapped as shared pointers.
 template <class T>
-SPL::ByteBuffer<Checkpoint> & operator << (SPL::ByteBuffer<Checkpoint> & ckpt, boost::shared_ptr<T> & value) {
+SPL::ByteBuffer<Checkpoint> & operator << (SPL::ByteBuffer<Checkpoint> & ckpt, const boost::shared_ptr<T> & value) {
     return ckpt << value.get();
 }
 
@@ -140,12 +140,12 @@ SPL::ByteBuffer<Checkpoint> & operator >> (SPL::ByteBuffer<Checkpoint> & ckpt, b
 }
 
 template <class T>
-SPL::ByteBuffer<Checkpoint> & operator << (SPL::ByteBuffer<Checkpoint> & ckpt, std::tr1::shared_ptr<T> & value) {
+SPL::ByteBuffer<Checkpoint> & operator << (SPL::ByteBuffer<Checkpoint> & ckpt, const std::shared_ptr<T> & value) {
     return ckpt << value.get();
 }
 
 template <class T>
-SPL::ByteBuffer<Checkpoint> & operator >> (SPL::ByteBuffer<Checkpoint> & ckpt, std::tr1::shared_ptr<T> & value) {
+SPL::ByteBuffer<Checkpoint> & operator >> (SPL::ByteBuffer<Checkpoint> & ckpt, std::shared_ptr<T> & value) {
     T* t = 0;
     ckpt >> t;
     value.reset(t);
@@ -210,17 +210,17 @@ inline SPL::ByteBuffer<Checkpoint> & operator >> (SPL::ByteBuffer<Checkpoint> & 
     return ckpt;
 }
 
-/// Add/serialize an std::tr1::unordered_map to the Checkpoint
+/// Add/serialize an std::unordered_map to the Checkpoint
 /// @param ckpt the ByteBuffer<Checkpoint> instance
-/// @param value an std::tr1::unordered_map
+/// @param value an std::unordered_map
 /// @return the ByteBuffer<Checkpoint> instance
 /// @throws DataStoreException if the Checkpoint is used for restoring or
 /// if the given data cannot be added to Checkpoint
 template <class K, class V>
-inline SPL::ByteBuffer<Checkpoint> & operator << (SPL::ByteBuffer<Checkpoint> & ckpt, const std::tr1::unordered_map<K, V> & value)
+inline SPL::ByteBuffer<Checkpoint> & operator << (SPL::ByteBuffer<Checkpoint> & ckpt, const std::unordered_map<K, V> & value)
 {
     ckpt.addUInt32(static_cast<uint32_t>(value.size()));
-    for(typename std::tr1::unordered_map<K,V>::const_iterator it = value.begin();
+    for(typename std::unordered_map<K,V>::const_iterator it = value.begin();
         it != value.end(); ++ it) {
         ckpt << it->first;
         ckpt << it->second;
@@ -228,14 +228,14 @@ inline SPL::ByteBuffer<Checkpoint> & operator << (SPL::ByteBuffer<Checkpoint> & 
     return ckpt;
 }
 
-/// Extract/de-serialize an std::tr1::unordered_map from the Checkpoint
+/// Extract/de-serialize an std::unordered_map from the Checkpoint
 /// @param ckpt the ByteBuffer<Checkpoint> instance
-/// @param value return the std::tr1::unordered_map extracted from the Checkpoint
+/// @param value return the std::unordered_map extracted from the Checkpoint
 /// @return the ByteBuffer<Checkpoint> instance
 /// @throws DataStoreException if the Checkpoint is used for checkpointing or
 /// if data cannot be extracted from Checkpoint
 template <class K, class V>
-inline SPL::ByteBuffer<Checkpoint> & operator >> (SPL::ByteBuffer<Checkpoint> & ckpt, std::tr1::unordered_map<K, V> & value)
+inline SPL::ByteBuffer<Checkpoint> & operator >> (SPL::ByteBuffer<Checkpoint> & ckpt, std::unordered_map<K, V> & value)
 {
     uint32_t size = ckpt.getUInt32();
     value.clear();

@@ -27,8 +27,8 @@
 #include <algorithm>
 #include <boost/filesystem/operations.hpp>
 #include <boost/filesystem/path.hpp>
-#include <boost/scoped_array.hpp>
 #include <dlfcn.h>
+#include <memory>
 #include <sstream>
 
 using namespace std;
@@ -80,23 +80,16 @@ static bf::path getJVMLibDirPath()
     }
 
     APPTRC(L_INFO, "Using Java VM from " << result, SPL_JAVART_DBG);
-    result /= "jre/lib";
-
-    bf::directory_iterator dir_end;
-    for (bf::directory_iterator iArch(result); iArch != dir_end; iArch++) {
-        bf::path arch = *iArch;
-        if (bf::is_directory(arch)) {
-            for (bf::directory_iterator iVmType(arch); iVmType != dir_end; iVmType++) {
-                bf::path vmType = *iVmType;
-                if (vmType.leaf() == "j9vm" || vmType.leaf() == "server") {
-                    result = vmType;
-                    goto archLoopDone;
-                }
-            }
-        }
+    // Java 9 and later: $JAVA_HOME/lib/server (HotSpot) or $JAVA_HOME/lib/j9vm
+    // (OpenJ9). Java 8 had jre/lib/<arch>/<vm>.
+    result /= "lib";
+    if (bf::exists(result / "server/libjvm.so")) {
+        return result / "server";
     }
-archLoopDone:
-    return result;
+    if (bf::exists(result / "j9vm/libjvm.so")) {
+        return result / "j9vm";
+    }
+    return result / "server"; // loading fails with a message naming this path
 }
 
 JVMEnv::JVMEnv(bool doDetach)
@@ -139,10 +132,15 @@ bool JVMEnv::useJvmCache()
 
 bool JVMEnv::isIBMJVM()
 {
+    // IBM J9 / OpenJ9 VMs (which take -Xquickstart and -Xshareclasses) have
+    // $JAVA_HOME/lib/j9vm; HotSpot does not, and its java launcher rejects
+    // those options. Formerly guessed from the JAVA_HOME path.
     std::string javaHome = Distillery::get_environment_variable("JAVA_HOME", "");
-    std::string streamsInstall = Distillery::get_environment_variable("STREAMS_INSTALL", "");
-    return ((Distillery::tolowercase(javaHome).find("ibm") != std::string::npos) ||
-            (streamsInstall.size() > 0 && (javaHome.find(streamsInstall) == 0)));
+    if (javaHome.empty()) {
+        return false;
+    }
+    boost::system::error_code ec;
+    return bf::is_directory(bf::path(javaHome) / "lib/j9vm", ec);
 }
 
 JVMFactory::JVMFactory(string const& streamsInstallPath, vector<string>* const vmargs)
@@ -187,10 +185,10 @@ JavaVM* JVMFactory::launchJVM()
 {
     JavaVMInitArgs vm_args;
     vm_args.version = JNI_VERSION_1_4;
-    vm_args.nOptions = 5 + (javaVMArgs_ == NULL ? 0 : javaVMArgs_->size());
+    vm_args.nOptions = 6 + (javaVMArgs_ == NULL ? 0 : javaVMArgs_->size());
     vm_args.ignoreUnrecognized = JNI_TRUE;
 
-    boost::scoped_array<JavaVMOption> options(new JavaVMOption[vm_args.nOptions]);
+    std::unique_ptr<JavaVMOption[]> options(new JavaVMOption[vm_args.nOptions]);
     JavaVMOption* pOption = options.get();
     std::string classPath =
       std::string("-Djava.class.path=") + getJavaClassPath(streamsInstallPath_);
@@ -200,7 +198,9 @@ JavaVM* JVMFactory::launchJVM()
     // Disable Java Attach api to stop PEs creating code in other PEs.
     // The Attach api may be enabled in the future once a secure
     // solution has been found.
-    pOption->optionString = const_cast<char*>("-Dcom.ibm.tools.attach.enable=no");
+    pOption->optionString = const_cast<char*>("-Dcom.ibm.tools.attach.enable=no"); // J9/OpenJ9
+    ++pOption;
+    pOption->optionString = const_cast<char*>("-XX:+DisableAttachMechanism"); // HotSpot
     ++pOption;
     pOption->optionString = const_cast<char*>("-Djava.awt.headless=true");
     ++pOption;
@@ -229,9 +229,18 @@ JavaVM* JVMFactory::launchJVM()
 
 JavaVM* JVMFactory::createJavaVM(void*& env, JavaVMInitArgs& vm_args, jboolean& startedJVM)
 {
-    // Load the shared object file (DLL).
+    // Load the shared object file (DLL). Not with RTLD_DEEPBIND: the JVM's
+    // libraries must take malloc, free and operator new and delete from where
+    // the rest of the process takes them (a preloaded allocator, see
+    // streams-allocator); with it, they bound them to glibc's, memory crossed
+    // between two allocators and the PE aborted. No library of the runtime
+    // exports a symbol that the JDK's libraries import, and the JVM looks up
+    // the JNI_OnLoad of a library in that library only (the reason the
+    // runtime used to load libawt.so with RTLD_DEEPBIND too):
+    // docs/modernization/BENCHMARKS.md, "Loading the JVM without
+    // RTLD_DEEPBIND".
     bf::path javaLibPath = getJVMLibDirPath() /= "libjvm.so";
-    void* javaLibHandle = dlopen(javaLibPath.string().c_str(), RTLD_LAZY | RTLD_DEEPBIND);
+    void* javaLibHandle = dlopen(javaLibPath.string().c_str(), RTLD_LAZY);
     if (NULL == javaLibHandle) {
         std::stringstream ss;
         ss << "dlopen(" << javaLibPath.string().c_str() << ")";
@@ -239,12 +248,6 @@ JavaVM* JVMFactory::createJavaVM(void*& env, JavaVMInitArgs& vm_args, jboolean& 
         THROW(SPL::SPLRuntimeJNI,
               SPL_RUNTIME_FAILED_LOAD_JVM(ss.str(), ((lastError != NULL) ? lastError : "NULL")));
     }
-    // RTC20738
-    // Load libawt.so and set its symbol scoping to be self-contained
-    // so the the JNI_Onload from librum.so is not selected as
-    // the JNI_OnLoad for libawt.so
-    bf::path javaAWTPath = getJVMLibDirPath().parent_path() /= "libawt.so";
-    dlopen(javaAWTPath.string().c_str(), RTLD_LAZY | RTLD_DEEPBIND);
 
     typedef jint CreateJVMFun(JavaVM**, void**, void*);
     CreateJVMFun* createJVM = (CreateJVMFun*)dlsym(javaLibHandle, "JNI_CreateJavaVM");
