@@ -6,6 +6,10 @@
 # run a JVM inside sanitized binaries, which needs a separate setup.
 # See docs/modernization/SANITIZERS.md.
 #
+# The builder image and ccache (one cache per sanitizer) come from the GitHub
+# Actions cache as in build.yml (docs/modernization/BUILDING.md, Continuous
+# integration).
+#
 name: sanitizers
 
 on:
@@ -40,9 +44,11 @@ jobs:
         include:
           - name: ASan+UBSan
             sanitize: address,undefined
+            ccache: asan
             experimental: false
           - name: TSan
             sanitize: thread
+            ccache: tsan
             experimental: true
     # TSan reports in the lock-free queues and fences are still being triaged.
     continue-on-error: ${{ matrix.experimental }}
@@ -90,44 +96,17 @@ jobs:
           restore-keys: |
             m2-${{ runner.os }}-
 
-      - name: Set up Docker Buildx
-        uses: docker/setup-buildx-action@v4
-
-      # All cache hits, and quick, when docker/images/builder-modern and what
-      # it copies did not change.
-      # Ubuntu mirrors briefly serve inconsistent indexes while they sync
-      # ("File has unexpected size ... Mirror sync in progress?"). Retry the
-      # image build once; layers that succeeded come back from the cache.
-      - name: Build builder image
+      - name: Builder image
         id: builder
-        continue-on-error: true
-        timeout-minutes: 150
-        uses: docker/build-push-action@v7
+        uses: ./.github/actions/builder-image
         with:
-          context: docker
-          file: docker/images/builder-modern/Dockerfile
-          build-args: |
-            NPROC=4
-          tags: ${{ env.BUILDER_IMAGE }}
-          load: true
-          push: false
-          cache-from: type=gha,scope=builder-modern
-          cache-to: type=gha,scope=builder-modern,mode=max
+          image: ${{ env.BUILDER_IMAGE }}
 
-      - name: Build builder image (retry)
-        if: steps.builder.outcome == 'failure'
-        timeout-minutes: 150
-        uses: docker/build-push-action@v7
+      - name: Restore the ccache
+        uses: ./.github/actions/ccache-restore
         with:
-          context: docker
-          file: docker/images/builder-modern/Dockerfile
-          build-args: |
-            NPROC=4
-          tags: ${{ env.BUILDER_IMAGE }}
-          load: true
-          push: false
-          cache-from: type=gha,scope=builder-modern
-          cache-to: type=gha,scope=builder-modern,mode=max
+          kind: ${{ matrix.ccache }}
+          toolchain: ${{ steps.builder.outputs.key }}
 
       - name: Check builder image
         run: |
@@ -150,10 +129,17 @@ jobs:
         run: sudo sysctl -w vm.mmap_rnd_bits=28
 
       - name: Build runtime with ${{ matrix.sanitize }}
+        id: runtime
         timeout-minutes: 150
         run: |
           make shell CMD="make -C src -f Makefile dstconfig configure all pkgconfig install NPROC=4 BUILD_TYPE=$BUILD_TYPE SANITIZE=${{ matrix.sanitize }}" \
             2>&1 | tee "$LOG_DIR/runtime.log"
+
+      - name: Save the ccache
+        if: ${{ !cancelled() && steps.runtime.outcome == 'success' }}
+        uses: ./.github/actions/ccache-save
+        with:
+          kind: ${{ matrix.ccache }}
 
       # expression-evaluator-test reads the installed SPL toolkits' indexes
       # (toolkit.xml), which this job does not build: it needs the full

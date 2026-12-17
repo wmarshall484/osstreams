@@ -1,0 +1,130 @@
+#
+# The modern builder image (docker/images/builder-modern), loaded into the
+# Docker engine of the job.
+#
+# The image is kept whole in the GitHub Actions cache, as the tar file of
+# `docker save`, under a key made of the files it is built from: the
+# Dockerfile, its scripts, doas and the decNumber sources (the build context
+# is docker/; a file that the Dockerfile starts to COPY must join the key).
+# A job whose key is in the cache loads it (about a minute); a job whose key
+# is not builds the image, with buildx and its layer cache in the GitHub
+# Actions cache (scope builder-modern), and saves it under the key. Jobs that
+# miss at the same time all build; the first to finish saves, the others'
+# saves are refused (the key exists), which is harmless. A cancelled or failed
+# job saves nothing.
+#
+# The cache is per branch (GitHub's rule: a branch reads its own entries and
+# those of the default branch), so the first run on a new branch builds the
+# image. To build it again with the same files, bump KEY_VERSION below, or
+# delete the entries named builder-modern-* (Actions, Caches, or
+# `gh cache delete`).
+#
+name: Builder image
+description: Load the modern builder image from the Actions cache, or build it and cache it
+inputs:
+  image:
+    description: Tag of the image, as the Makefile's BUILDER_IMAGE
+    required: true
+outputs:
+  key:
+    description: The cache key of the image; it names the toolchain for other caches (ccache)
+    value: ${{ steps.key.outputs.key }}
+  cache-hit:
+    description: true when the image came from the cache
+    value: ${{ steps.restore.outputs.cache-hit }}
+runs:
+  using: composite
+  steps:
+    - name: Cache key of the builder image
+      id: key
+      shell: bash
+      env:
+        KEY_VERSION: "1"
+        FILES_HASH: ${{ hashFiles('docker/images/builder-modern/Dockerfile', 'docker/images/builder-modern/scripts/**', 'docker/images/builder/doas', 'docker/packages/decnumber/**') }}
+      run: |
+        [ -n "$FILES_HASH" ] || { echo "::error::no builder image sources to hash"; exit 1; }
+        echo "key=builder-modern-v${KEY_VERSION}-${FILES_HASH}" >> "$GITHUB_OUTPUT"
+
+    - name: Restore the builder image
+      id: restore
+      uses: actions/cache/restore@v6
+      with:
+        path: ${{ runner.temp }}/builder-image
+        key: ${{ steps.key.outputs.key }}
+
+    - name: Load the builder image
+      if: steps.restore.outputs.cache-hit == 'true'
+      shell: bash
+      env:
+        IMAGE: ${{ inputs.image }}
+      run: |
+        docker load -i "$RUNNER_TEMP/builder-image/image.tar"
+        rm -rf "$RUNNER_TEMP/builder-image"
+        docker image inspect "$IMAGE" > /dev/null
+
+    # A builder of its own (use: false), so that a plain `docker build` later
+    # in the job (the runtime image) still uses the Docker engine, which sees
+    # the builder image loaded into it.
+    - name: Set up Docker Buildx
+      id: buildx
+      if: steps.restore.outputs.cache-hit != 'true'
+      uses: docker/setup-buildx-action@v4
+      with:
+        use: false
+
+    # Ubuntu mirrors briefly serve inconsistent indexes while they sync
+    # ("File has unexpected size ... Mirror sync in progress?"). Build again
+    # once; layers that succeeded come back from the layer cache.
+    - name: Build the builder image
+      id: build
+      if: steps.restore.outputs.cache-hit != 'true'
+      continue-on-error: true
+      uses: docker/build-push-action@v7
+      with:
+        builder: ${{ steps.buildx.outputs.name }}
+        context: docker
+        file: docker/images/builder-modern/Dockerfile
+        build-args: |
+          NPROC=4
+        tags: ${{ inputs.image }}
+        load: true
+        push: false
+        cache-from: type=gha,scope=builder-modern
+        cache-to: type=gha,scope=builder-modern,mode=max
+
+    - name: Build the builder image (retry)
+      if: steps.restore.outputs.cache-hit != 'true' && steps.build.outcome == 'failure'
+      uses: docker/build-push-action@v7
+      with:
+        builder: ${{ steps.buildx.outputs.name }}
+        context: docker
+        file: docker/images/builder-modern/Dockerfile
+        build-args: |
+          NPROC=4
+        tags: ${{ inputs.image }}
+        load: true
+        push: false
+        cache-from: type=gha,scope=builder-modern
+        cache-to: type=gha,scope=builder-modern,mode=max
+
+    - name: Save the builder image
+      if: steps.restore.outputs.cache-hit != 'true'
+      shell: bash
+      env:
+        IMAGE: ${{ inputs.image }}
+      run: |
+        mkdir -p "$RUNNER_TEMP/builder-image"
+        docker save -o "$RUNNER_TEMP/builder-image/image.tar" "$IMAGE"
+        ls -l "$RUNNER_TEMP/builder-image"
+
+    - name: Cache the builder image
+      if: steps.restore.outputs.cache-hit != 'true'
+      uses: actions/cache/save@v6
+      with:
+        path: ${{ runner.temp }}/builder-image
+        key: ${{ steps.key.outputs.key }}
+
+    - name: Remove the saved builder image
+      if: steps.restore.outputs.cache-hit != 'true'
+      shell: bash
+      run: rm -rf "$RUNNER_TEMP/builder-image"

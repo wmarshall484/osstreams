@@ -1,0 +1,44 @@
+#
+# After a build with .github/actions/ccache-restore: reports the hit rate of
+# the build (in the log and the job summary), keeps only the entries that this
+# build used (so the cache holds one build), and saves the cache under this
+# commit, unless it came from an entry of this commit already. Run it only
+# after a build that succeeded: a cancelled or failed job saves nothing.
+#
+name: ccache save
+description: Report the ccache hit rate, trim the cache to this build and save it
+inputs:
+  kind:
+    description: release, asan or tsan (for the report)
+    required: true
+runs:
+  using: composite
+  steps:
+    - name: Report and trim the ccache
+      shell: bash
+      env:
+        KIND: ${{ inputs.kind }}
+      run: |
+        stats=$(make --no-print-directory shell CMD='ccache --print-stats')
+        report=$(awk -v kind="$KIND" '
+          { v[$1] = $2 }
+          END {
+            hits = v["direct_cache_hit"] + v["preprocessed_cache_hit"]
+            calls = hits + v["cache_miss"]
+            printf "ccache (%s): %d of %d compilations were hits (%.1f%%: %d direct, %d preprocessed), %d misses\n",
+              kind, hits, calls, calls ? 100 * hits / calls : 0, v["direct_cache_hit"],
+              v["preprocessed_cache_hit"], v["cache_miss"]
+          }' <<< "$stats")
+        echo "$report"
+        age=$(( $(date +%s) - CCACHE_STARTED + 60 ))
+        make --no-print-directory shell CMD="ccache --evict-older-than ${age}s > /dev/null && ccache --show-stats"
+        size=$(du -sh "$CCACHE_DIR" | cut -f1)
+        echo "### ${report%%:*}" >> "$GITHUB_STEP_SUMMARY"
+        echo "${report#*: }; ${size} kept after dropping the entries this build did not use" >> "$GITHUB_STEP_SUMMARY"
+
+    - name: Save the ccache
+      if: env.CCACHE_EXACT_HIT != 'true'
+      uses: actions/cache/save@v6
+      with:
+        path: ~/.ccache
+        key: ${{ env.CCACHE_KEY }}
