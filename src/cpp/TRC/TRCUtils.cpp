@@ -51,11 +51,21 @@ void DEBUG_NAMESPACE::writeConsoleLine(bool toStdout, const string& line)
      * std::cout and std::cerr, synchronized with stdio (the default), write through stdout and
      * stderr: each operation takes the FILE's lock, which flockfile holds across both here.
      */
-    FILE* file = toStdout ? stdout : stderr;
+    struct FileLock
+    {
+        explicit FileLock(FILE* f)
+          : file(f)
+        {
+            flockfile(file);
+        }
+        ~FileLock() { funlockfile(file); }
+        FILE* file;
+    };
+    // Released by the destructor even if the stream throws (an application may have set
+    // exceptions() on it): a FILE lock left held would block every other thread's output.
+    FileLock lock(toStdout ? stdout : stderr);
     ostream& os = toStdout ? cout : cerr;
-    flockfile(file);
     os << line << endl;
-    funlockfile(file);
 }
 
 const string DEBUG_NAMESPACE::getLogFormat(string logType)
