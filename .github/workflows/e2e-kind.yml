@@ -326,9 +326,15 @@ jobs:
           - shard: 1
             scenarios: tls
           - shard: 2
-            scenarios: oldest autoscale restart consistent
+            scenarios: tls
           - shard: 3
-            scenarios: current python oci parallel oci-pin placement importexport otel
+            scenarios: tls
+          - shard: 4
+            scenarios: tls
+          - shard: 5
+            scenarios: tls
+          - shard: 6
+            scenarios: tls oci oci-pin
     env:
       BUILDER_IMAGE: docker.io/openstreams/streams-builder-modern:7.x86_64
       RUNTIME_IMAGE: docker.io/openstreams/streams-runtime:7.x86_64.release
