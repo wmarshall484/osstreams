@@ -616,6 +616,14 @@ for bad in "" "--set telemetry.otlp.endpoint=grpc://c:4317" \
     "--set telemetry.otlp.endpoint=https://c:4318/\$(STREAMS_API_TOKEN)" \
     "--set telemetry.traces.samplerArg=\$(STREAMS_API_TOKEN)" \
     "--set controller.extraEnv[0].name=OTEL_EXPORTER_OTLP_HEADERS --set controller.extraEnv[0].value=x-tenant=\$(MY_POD_NAME)" \
+    "--set controller.extraEnv[0].name=ALIAS --set controller.extraEnv[0].valueFrom.secretKeyRef.name=osstreams-api --set controller.extraEnv[0].valueFrom.secretKeyRef.key=token --set controller.extraEnv[1].name=OTEL_RESOURCE_ATTRIBUTES --set controller.extraEnv[1].value=t=\$(ALIAS)" \
+    "--set controller.extraEnv[0].name=ALIAS --set controller.extraEnv[0].valueFrom.secretKeyRef.name=osstreams-api --set controller.extraEnv[0].valueFrom.secretKeyRef.key=token --set controller.extraEnv[1].name=OTEL_EXPORTER_OTLP_HEADERS --set controller.extraEnv[1].value=Authorization=Bearer%20\$(ALIAS)" \
+    "--set controller.extraEnv[0].name=P --set controller.extraEnv[0].valueFrom.secretKeyRef.name=osstreams-repository --set controller.extraEnv[0].valueFrom.secretKeyRef.key=password --set controller.extraEnv[1].name=JAVA_TOOL_OPTIONS --set controller.extraEnv[1].value=-Dx=\$(P)" \
+    "--set controller.extraEnv[0].name=J --set controller.extraEnv[0].valueFrom.secretKeyRef.name=myjob-api-token-abcde12345 --set controller.extraEnv[0].valueFrom.secretKeyRef.key=token --set controller.extraEnv[1].name=OTEL_EXPORTER_OTLP_TRACES_HEADERS --set controller.extraEnv[1].value=Authorization=Bearer%20\$(J)" \
+    "--set controller.extraEnv[0].name=LEAK --set controller.extraEnv[0].value=\$(STREAMS_API_TOKEN) --set controller.extraEnv[1].name=OTEL_RESOURCE_ATTRIBUTES --set controller.extraEnv[1].value=t=\$(LEAK) --set controller.extraEnv[2].name=LEAK --set controller.extraEnv[2].value=harmless" \
+    "--set controller.extraEnv[0].name=OTEL_TOKEN --set controller.extraEnv[0].valueFrom.secretKeyRef.name=s --set controller.extraEnv[0].valueFrom.secretKeyRef.key=k --set controller.extraEnv[1].name=OTEL_EXPORTER_OTLP_HEADERS --set controller.extraEnv[1].value=x-key=literal123\\,Authorization=Bearer%20\$(OTEL_TOKEN)" \
+    "--set controller.extraEnv[0].name=OTEL_EXPORTER_OTLP_HEADERS --set controller.extraEnv[0].value=Authorization=Bearer%20\$(OTEL_TOKEN) --set controller.extraEnv[1].name=OTEL_TOKEN --set controller.extraEnv[1].valueFrom.secretKeyRef.name=s --set controller.extraEnv[1].valueFrom.secretKeyRef.key=k" \
+    "--set controller.extraEnv[0].name=OTEL_EXPORTER_OTLP_HEADERS --set controller.extraEnv[0].value=Authorization=Bearer%20\$(UNDEFINED_TOKEN)" \
     "--set telemetry.extraEnv[0].name=OTEL_TRACES_SAMPLER --set telemetry.extraEnv[0].value=always_off"; do
   args=(--set telemetry.enabled=true)
   case $bad in
@@ -628,7 +636,7 @@ for bad in "" "--set telemetry.otlp.endpoint=grpc://c:4317" \
     echo "the chart accepts telemetry with '$bad'" >&2
     exit 1
   fi
-  grep -qE "telemetry|HEADERS|ENDPOINT|endpoint|otel" <<<"$out" || { echo "$out" >&2; exit 1; }
+  grep -qiE "telemetry|headers|endpoint|otel" <<<"$out" || { echo "$out" >&2; exit 1; }
   echo "  ${bad:-no endpoint}: refused"
 done
 
@@ -639,6 +647,8 @@ for bad in "--set controller.extraEnv[0].name=OTEL_RESOURCE_ATTRIBUTES --set con
     "--set controller.extraEnv[0].name=JAVA_TOOL_OPTIONS --set controller.extraEnv[0].value=-Dx=\$(STREAMS_API_TOKEN)" \
     "--set controller.extraEnv[0].name=OTEL_TOKEN --set controller.extraEnv[0].valueFrom.secretKeyRef.name=s --set controller.extraEnv[0].valueFrom.secretKeyRef.key=k --set controller.extraEnv[1].name=OTEL_EXPORTER_OTLP_ENDPOINT --set controller.extraEnv[1].value=https://c/\$(OTEL_TOKEN)" \
     "--set controller.extraEnv[0].name=OTEL_EXPORTER_OTLP_HEADERS --set controller.extraEnv[0].value=api-key=x" \
+    "--set controller.extraEnv[0].name=ALIAS --set controller.extraEnv[0].valueFrom.secretKeyRef.name=osstreams-api --set controller.extraEnv[0].valueFrom.secretKeyRef.key=token --set controller.extraEnv[1].name=OTEL_RESOURCE_ATTRIBUTES --set controller.extraEnv[1].value=t=\$(ALIAS)" \
+    "--set controller.extraEnv[0].name=LEAK --set controller.extraEnv[0].value=\$(STREAMS_API_TOKEN) --set controller.extraEnv[1].name=OTEL_RESOURCE_ATTRIBUTES --set controller.extraEnv[1].value=t=\$(LEAK) --set controller.extraEnv[2].name=LEAK --set controller.extraEnv[2].value=harmless" \
     "--set controller.javaOptions=-Dotel.exporter.otlp.headers=api-key=x"; do
   # shellcheck disable=SC2086
   if out=$("$HELM" template osstreams "$CHART" --namespace streams $bad 2>&1); then
@@ -664,7 +674,20 @@ NODE="--set telemetry.enabled=true --set telemetry.otlp.endpoint=http://c:4318
 HEADERS="--set controller.extraEnv[0].name=OTEL_TOKEN --set controller.extraEnv[0].valueFrom.secretKeyRef.name=s
   --set controller.extraEnv[0].valueFrom.secretKeyRef.key=k --set controller.extraEnv[1].name=OTEL_EXPORTER_OTLP_TRACES_HEADERS
   --set controller.extraEnv[1].value=Authorization=Bearer%20\$(OTEL_TOKEN)"
-for good in "$AGENT" "$NODE" "$HEADERS" "$HEADERS --set telemetry.enabled=true --set telemetry.otlp.endpoint=http://c:4318"; do
+# In Kubernetes' order: a reference to a name defined after it, or not at
+# all, stays as it is; a name defined again before the reference is the one
+# expanded. Headers from two secrets, or all of them from one.
+LATER="--set controller.extraEnv[0].name=OTEL_RESOURCE_ATTRIBUTES --set controller.extraEnv[0].value=t=\$(LEAK) --set controller.extraEnv[1].name=LEAK --set controller.extraEnv[1].value=\$(STREAMS_API_TOKEN)"
+UNDEFINED="--set controller.extraEnv[0].name=OTEL_RESOURCE_ATTRIBUTES --set controller.extraEnv[0].value=t=\$(NOT_DEFINED)"
+REDEFINED="--set controller.extraEnv[0].name=LEAK --set controller.extraEnv[0].value=\$(STREAMS_API_TOKEN) --set controller.extraEnv[1].name=LEAK --set controller.extraEnv[1].value=harmless
+  --set controller.extraEnv[2].name=OTEL_RESOURCE_ATTRIBUTES --set controller.extraEnv[2].value=t=\$(LEAK)"
+TWO="--set controller.extraEnv[0].name=T1 --set controller.extraEnv[0].valueFrom.secretKeyRef.name=s --set controller.extraEnv[0].valueFrom.secretKeyRef.key=a
+  --set controller.extraEnv[1].name=T2 --set controller.extraEnv[1].valueFrom.secretKeyRef.name=s --set controller.extraEnv[1].valueFrom.secretKeyRef.key=b
+  --set controller.extraEnv[2].name=OTEL_EXPORTER_OTLP_HEADERS --set controller.extraEnv[2].value=a=\$(T1)\\,b=Bearer%20\$(T2)"
+WHOLE="--set controller.extraEnv[0].name=H --set controller.extraEnv[0].valueFrom.secretKeyRef.name=s --set controller.extraEnv[0].valueFrom.secretKeyRef.key=headers
+  --set controller.extraEnv[1].name=OTEL_EXPORTER_OTLP_HEADERS --set controller.extraEnv[1].value=\$(H)"
+for good in "$AGENT" "$NODE" "$HEADERS" "$HEADERS --set telemetry.enabled=true --set telemetry.otlp.endpoint=http://c:4318" \
+    "$LATER" "$UNDEFINED" "$REDEFINED" "$TWO" "$WHOLE"; do
   # shellcheck disable=SC2086
   out=$("$HELM" template osstreams "$CHART" --namespace streams $good 2>&1) \
     || { echo "the chart refuses '$good':" >&2; echo "$out" >&2; exit 1; }

@@ -460,10 +460,11 @@ telemetry:
   # container may not have one twice: the chart refuses it). The chart
   # refuses credentials as literal values here and in controller.extraEnv,
   # whatever the case of the names: OTLP headers neither from a secret
-  # (valueFrom.secretKeyRef) nor referring to a variable from one
-  # (Authorization=Bearer%20$(OTEL_TOKEN)), an endpoint with user
-  # information, a query or a variable from a secret, a reference to the
-  # controller's credentials ($(STREAMS_API_TOKEN)...) in an OTEL_*,
+  # (valueFrom.secretKeyRef) nor with every header referring to a variable
+  # from one defined before it (Authorization=Bearer%20$(OTEL_TOKEN)), an
+  # endpoint with user information, a query or a variable from a secret, a
+  # reference to the controller's credentials ($(STREAMS_API_TOKEN), any
+  # variable from the installation's secrets...) in an OTEL_*,
   # STREAMS_TELEMETRY* or JVM options value, and -Dotel.* system properties
   # in any case (in controller.javaOptions too), which would bypass this;
   # whether telemetry is on or not. $(HOST_IP) (status.hostIP) and other
