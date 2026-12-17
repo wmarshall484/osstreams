@@ -1,0 +1,125 @@
+#
+# Throwaway (mod/ci-speed): ccache must not change what is built. For each
+# kind of runtime build of CI, on one runner and one commit: build A without
+# ccache, build B through an empty ccache (every compilation a miss), build C
+# through the cache B filled (every compilation a hit); the object files and
+# the ELF files of the install tree must be byte-identical in A, B and C.
+#
+name: ccache-check
+
+on:
+  push:
+    branches: [ci-speed-check]
+
+permissions:
+  contents: read
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  check:
+    name: ccache cold and warm (${{ matrix.kind }})
+    runs-on: ubuntu-24.04
+    timeout-minutes: 300
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - kind: release
+            sanitize: ""
+          - kind: asan
+            sanitize: address,undefined
+          - kind: tsan
+            sanitize: thread
+    env:
+      BUILDER_IMAGE: docker.io/openstreams/streams-builder-modern:7.x86_64
+      BUILD_TYPE: Release
+      DOCKER_RUN_ARGS: >-
+        -e "MAVEN_OPTS=-Dmaven.wagon.http.retryHandler.count=3"
+      SANITIZE: ${{ matrix.sanitize }}
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Build the builder image (no cache)
+        run: make builder NPROC=4 > builder.log 2>&1 || { tail -50 builder.log; exit 1; }
+
+      - name: Build platform
+        run: |
+          mkdir -p ~/.m2
+          cp .github/maven-settings.xml ~/.m2/settings.xml
+          make platform > platform.log 2>&1 || { tail -50 platform.log; exit 1; }
+
+      - name: Builds A (no ccache), B (cold ccache), C (warm ccache)
+        run: |
+          build() {
+            if [ -z "$SANITIZE" ]; then
+              make runtime > "build-$1.log" 2>&1 || { tail -80 "build-$1.log"; return 1; }
+            else
+              make shell CMD="make -C src -f Makefile dstconfig configure all pkgconfig install NPROC=4 BUILD_TYPE=$BUILD_TYPE SANITIZE=$SANITIZE" \
+                > "build-$1.log" 2>&1 || { tail -80 "build-$1.log"; return 1; }
+            fi
+          }
+          sums() {
+            (cd build/objects && find . -name '*.o' -type f -print0 | sort -z | xargs -0 sha256sum) > "objects-$1.txt"
+            (cd build/install && find . -type f -print0 | sort -z | xargs -0 sha256sum) > "install-$1.txt"
+            (cd build/install && find . -type f -print0 | sort -z | xargs -0 file -N | grep ': *ELF' | sed 's/: .*//') > "elf-$1.txt"
+            echo "$1: $(wc -l < "objects-$1.txt") object files, $(wc -l < "install-$1.txt") installed files ($(wc -l < "elf-$1.txt") ELF)"
+          }
+          clean() { rm -rf build/objects build/install build/pkgconfig; }
+          SECONDS=0; build A; echo "A built in $SECONDS s"; sums A
+          grep -q 'CMAKE_CXX_COMPILER_LAUNCHER=ccache' build-A.log && { echo "A used ccache"; exit 1; }
+          clean
+          export CCACHE_DIR=$HOME/.ccache
+          mkdir -p "$CCACHE_DIR"
+          printf 'max_size = 8G\n' > "$CCACHE_DIR/ccache.conf"
+          make shell CMD='ccache --zero-stats'
+          SECONDS=0; build B; echo "B built in $SECONDS s"; sums B
+          make shell CMD='ccache --show-stats'
+          grep -q 'CMAKE_CXX_COMPILER_LAUNCHER=ccache' build-B.log || { echo "B did not use ccache"; exit 1; }
+          clean
+          make shell CMD='ccache --zero-stats'
+          SECONDS=0; build C; echo "C built in $SECONDS s"; sums C
+          make shell CMD='ccache --show-stats'
+
+      - name: Compare
+        run: |
+          python3 - <<'PY'
+          import sys
+
+          def sums(path):
+              out = {}
+              for line in open(path):
+                  digest, name = line.rstrip("\n").split("  ", 1)
+                  out[name] = digest
+              return out
+
+          rc = 0
+          for a, b in (("A", "B"), ("B", "C"), ("A", "C")):
+              oa, ob = sums("objects-%s.txt" % a), sums("objects-%s.txt" % b)
+              same = [n for n in oa if ob.get(n) == oa[n]]
+              differ = sorted(set(oa) ^ set(ob) | {n for n in oa if n in ob and ob[n] != oa[n]})
+              print("objects %s vs %s: %d of %d byte-identical, %d differ %s"
+                    % (a, b, len(same), len(oa), len(differ), differ[:10]))
+              elf = {l.strip() for l in open("elf-%s.txt" % a)}
+              ia, ib = sums("install-%s.txt" % a), sums("install-%s.txt" % b)
+              edif = sorted(n for n in elf if ia.get(n) != ib.get(n))
+              other = sorted(n for n in set(ia) | set(ib) if n not in elf and ia.get(n) != ib.get(n))
+              print("install %s vs %s: %d of %d ELF files byte-identical, %d differ %s; other files that differ: %d %s"
+                    % (a, b, len(elf) - len(edif), len(elf), len(edif), edif[:10], len(other), other[:10]))
+              if differ or edif or not oa:
+                  rc = 1
+          sys.exit(rc)
+          PY
+
+      - name: Upload the lists
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: ccache-check-${{ matrix.kind }}
+          path: |
+            objects-*.txt
+            install-*.txt
+            elf-*.txt
+            build-*.log
