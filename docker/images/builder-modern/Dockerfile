@@ -21,6 +21,10 @@
 # Everything from source installs under /usr/local, where the CMake build and
 # the generated pkg-config files look for it.
 #
+# Each of those stages removes its sources and build tree in the step that
+# builds them, so that its layers (kept in CI's layer cache) hold only what it
+# installs.
+#
 # The build context is the docker/ directory:
 #
 #   docker build -f docker/images/builder-modern/Dockerfile docker/
@@ -102,7 +106,8 @@ RUN --mount=type=secret,id=build_ca \
  && ./configure --prefix=/usr/local --enable-64bit \
  && make -j ${NPROC} \
  && make install DESTDIR=/stage \
- && rm -f /stage/usr/local/lib/*.la
+ && rm -f /stage/usr/local/lib/*.la \
+ && rm -rf /src/*
 
 ################################################################################
 # XQilla
@@ -131,7 +136,8 @@ RUN --mount=type=secret,id=build_ca \
       CXXFLAGS="-O2 -std=gnu++14" \
  && make -j ${NPROC} \
  && make install DESTDIR=/stage \
- && rm -f /stage/usr/local/lib/*.la
+ && rm -f /stage/usr/local/lib/*.la \
+ && rm -rf /src/*
 
 ################################################################################
 # prometheus-cpp
@@ -162,7 +168,8 @@ RUN --mount=type=secret,id=build_ca \
       -DUSE_THIRDPARTY_LIBRARIES=ON \
       -DTHIRDPARTY_CIVETWEB_WITH_SSL=OFF \
  && cmake --build build -j ${NPROC} \
- && DESTDIR=/stage cmake --install build
+ && DESTDIR=/stage cmake --install build \
+ && rm -rf /src/*
 
 ################################################################################
 # decNumber++ (sources kept in this repository)
@@ -175,7 +182,8 @@ RUN cmake -S decNumber -B build -G Ninja \
       -DCMAKE_BUILD_TYPE=Release \
       -DCMAKE_INSTALL_PREFIX=/usr/local \
  && cmake --build build -j ${NPROC} \
- && DESTDIR=/stage cmake --install build
+ && DESTDIR=/stage cmake --install build \
+ && rm -rf /src/build
 
 ################################################################################
 # aws-sdk-cpp, S3 client only
@@ -214,7 +222,8 @@ RUN --mount=type=secret,id=build_ca \
       -DAWS_SDK_WARNINGS_ARE_ERRORS=OFF \
       -DUSE_OPENSSL=ON \
  && cmake --build build -j ${NPROC} \
- && DESTDIR=/stage cmake --install build
+ && DESTDIR=/stage cmake --install build \
+ && rm -rf /src/*
 
 ################################################################################
 # DITA Open Toolkit 1.5.4, which spl-make-doc runs from /usr/local/DITA-OT1.5.4
@@ -228,7 +237,8 @@ RUN --mount=type=secret,id=build_ca \
       "https://downloads.sourceforge.net/project/dita-ot/DITA-OT%20Stable%20Release/DITA%20Open%20Toolkit%20${DITA_OT_VERSION}/DITA-OT${DITA_OT_VERSION}_full_easy_install_bin.tar.gz" \
  && mkdir -p /stage/usr/local \
  && tar -C /stage/usr/local --no-same-owner -xzf dita-ot.tar.gz \
- && test -f /stage/usr/local/DITA-OT${DITA_OT_VERSION}/lib/dost.jar
+ && test -f /stage/usr/local/DITA-OT${DITA_OT_VERSION}/lib/dost.jar \
+ && rm -f dita-ot.tar.gz
 
 ################################################################################
 # The builder image
@@ -317,6 +327,7 @@ RUN apt-get update \
         tidy \
         \
         bzip2 \
+        ccache \
         curl \
         file \
         git \
