@@ -138,10 +138,10 @@
       <groupId>io.fabric8</groupId>
       <artifactId>kubernetes-client</artifactId>
     </dependency>
+    <!-- Compile scope: telemetry wraps its HTTP clients (KubernetesApiTelemetry). -->
     <dependency>
       <groupId>io.fabric8</groupId>
       <artifactId>kubernetes-httpclient-jdk</artifactId>
-      <scope>runtime</scope>
     </dependency>
     <dependency>
       <groupId>io.fabric8</groupId>
@@ -208,6 +208,63 @@
     <dependency>
       <groupId>com.fasterxml.jackson.core</groupId>
       <artifactId>jackson-core</artifactId>
+    </dependency>
+    <!--
+     OpenTelemetry (docs/modernization/KUBERNETES.md, Telemetry): the API and the SDK, configured
+     by the standard OTEL_* variables (autoconfigure), with the OTLP exporter over HTTP on the
+     JDK's HTTP client. Not OkHttp, which the OTLP exporter brings for gRPC (with Kotlin): the
+     controller left OkHttp with fabric8 4.x, and OTLP over HTTP is the protocol the specification
+     recommends. The logging exporter is OTEL_*_EXPORTER=console.
+     -->
+    <dependency>
+      <groupId>io.opentelemetry</groupId>
+      <artifactId>opentelemetry-api</artifactId>
+    </dependency>
+    <dependency>
+      <groupId>io.opentelemetry</groupId>
+      <artifactId>opentelemetry-context</artifactId>
+    </dependency>
+    <dependency>
+      <groupId>io.opentelemetry</groupId>
+      <artifactId>opentelemetry-sdk</artifactId>
+    </dependency>
+    <dependency>
+      <groupId>io.opentelemetry</groupId>
+      <artifactId>opentelemetry-sdk-common</artifactId>
+    </dependency>
+    <dependency>
+      <groupId>io.opentelemetry</groupId>
+      <artifactId>opentelemetry-sdk-extension-autoconfigure</artifactId>
+    </dependency>
+    <dependency>
+      <groupId>io.opentelemetry</groupId>
+      <artifactId>opentelemetry-sdk-extension-autoconfigure-spi</artifactId>
+    </dependency>
+    <dependency>
+      <groupId>io.opentelemetry</groupId>
+      <artifactId>opentelemetry-exporter-otlp</artifactId>
+      <scope>runtime</scope>
+      <exclusions>
+        <exclusion>
+          <groupId>io.opentelemetry</groupId>
+          <artifactId>opentelemetry-exporter-sender-okhttp</artifactId>
+        </exclusion>
+      </exclusions>
+    </dependency>
+    <dependency>
+      <groupId>io.opentelemetry</groupId>
+      <artifactId>opentelemetry-exporter-sender-jdk</artifactId>
+      <scope>runtime</scope>
+    </dependency>
+    <dependency>
+      <groupId>io.opentelemetry</groupId>
+      <artifactId>opentelemetry-exporter-logging</artifactId>
+      <scope>runtime</scope>
+    </dependency>
+    <dependency>
+      <groupId>io.opentelemetry</groupId>
+      <artifactId>opentelemetry-sdk-testing</artifactId>
+      <scope>test</scope>
     </dependency>
     <!-- These dependencies show up as unused in mvn dependency:analyze but are required -->
     <dependency>

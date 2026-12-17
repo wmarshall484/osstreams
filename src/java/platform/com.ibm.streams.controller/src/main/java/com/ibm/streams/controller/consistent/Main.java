@@ -30,9 +30,10 @@ import com.ibm.streams.controller.crds.pes.consistent.ProcessingElementControlle
 import com.ibm.streams.controller.instance.rest.ApiToken;
 import com.ibm.streams.controller.k8s.pods.PodStore;
 import com.ibm.streams.controller.k8s.pods.crs.PodController;
+import com.ibm.streams.controller.telemetry.KubernetesApiTelemetry;
+import com.ibm.streams.controller.telemetry.Telemetry;
 import com.ibm.streams.controller.tls.ClusterTls;
 import io.fabric8.kubernetes.client.KubernetesClient;
-import io.fabric8.kubernetes.client.KubernetesClientBuilder;
 import io.fabric8.kubernetes.client.KubernetesClientException;
 import java.io.IOException;
 import java.util.Optional;
@@ -152,7 +153,8 @@ public class Main {
       /*
        * Grab a new Kube client.
        */
-      final KubernetesClient client = new KubernetesClientBuilder().build();
+      Telemetry.init(Telemetry.OPERATOR_SERVICE);
+      final KubernetesClient client = KubernetesApiTelemetry.clientBuilder().build();
 
       /*
        * Update the loggers.

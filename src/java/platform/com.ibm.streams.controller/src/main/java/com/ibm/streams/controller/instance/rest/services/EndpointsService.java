@@ -24,6 +24,7 @@ import com.ibm.streams.controller.instance.rest.JobScope;
 import com.ibm.streams.controller.instance.utils.EndpointInfo;
 import com.ibm.streams.controller.k8s.services.IServiceCoordinator;
 import com.ibm.streams.controller.k8s.services.ServiceStore;
+import com.ibm.streams.controller.telemetry.TracedOnlyWithContext;
 import io.fabric8.kubernetes.api.model.Service;
 import io.fabric8.kubernetes.api.model.ServicePort;
 import java.math.BigInteger;
@@ -94,6 +95,11 @@ public class EndpointsService {
    * Get/set endpoint.
    */
 
+  /*
+   * A PE's name lookups, in loops while the name is not registered: a span only with a trace
+   * context.
+   */
+  @TracedOnlyWithContext
   @JobScope(JobScope.Access.OWN_JOB)
   @GET
   @Path("/job/{jobName}/endpoint/{epName}")

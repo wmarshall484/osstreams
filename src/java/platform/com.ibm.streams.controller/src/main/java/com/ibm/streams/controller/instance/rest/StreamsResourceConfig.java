@@ -24,6 +24,7 @@ import com.ibm.streams.controller.instance.rest.providers.StreamPropertyTypeWrit
 import com.ibm.streams.controller.instance.rest.services.EndpointsService;
 import com.ibm.streams.controller.instance.rest.services.StateService;
 import com.ibm.streams.controller.instance.rest.services.SubscriptionsService;
+import com.ibm.streams.controller.telemetry.RestApiTelemetry;
 import org.glassfish.jersey.jackson.JacksonFeature;
 import org.glassfish.jersey.server.ResourceConfig;
 
@@ -51,5 +52,23 @@ public class StreamsResourceConfig extends ResourceConfig {
     register(StreamPropertyNamesTypeWriter.class);
     register(StreamPropertiesTypeWriter.class);
     register(StreamPropertyTypeWriter.class);
+    register(restApiTelemetry());
+  }
+
+  /* The spans and the durations of the requests, when telemetry is on: who called, not the token. */
+  public static RestApiTelemetry restApiTelemetry() {
+    return new RestApiTelemetry(ApiPrincipal.PROPERTY, StreamsResourceConfig::caller);
+  }
+
+  /*
+   * The same, for an API that gives the requests of its TracedOnlyWithContext methods a parent of
+   * its own (a consistent region operator: the region's checkpoint or reset under way).
+   */
+  public static RestApiTelemetry restApiTelemetry(RestApiTelemetry.Parents parents) {
+    return new RestApiTelemetry(ApiPrincipal.PROPERTY, StreamsResourceConfig::caller, parents);
+  }
+
+  private static String caller(Object principal) {
+    return ((ApiPrincipal) principal).isAdmin() ? "instance" : "job";
   }
 }

@@ -22,13 +22,15 @@ import com.ibm.streams.controller.executor.Utils;
 import com.ibm.streams.controller.instance.rest.ApiToken;
 import com.ibm.streams.controller.instance.rest.StreamsResourceConfig;
 import com.ibm.streams.controller.k8s.utils.TimeUtils;
+import com.ibm.streams.controller.telemetry.KubernetesApiTelemetry;
+import com.ibm.streams.controller.telemetry.Telemetry;
+import com.ibm.streams.controller.telemetry.TelemetryPodConfig;
 import com.ibm.streams.controller.tls.ClusterTls;
 import com.ibm.streams.controller.tls.Pem;
 import com.ibm.streams.controller.utils.CommonEnvironment;
 import com.ibm.streams.controller.utils.KubernetesEnvironment;
 import io.fabric8.kubernetes.api.model.ConfigMap;
 import io.fabric8.kubernetes.client.KubernetesClient;
-import io.fabric8.kubernetes.client.KubernetesClientBuilder;
 import io.fabric8.kubernetes.client.KubernetesClientException;
 import java.io.IOException;
 import java.nio.file.Files;
@@ -233,6 +235,27 @@ public class Main {
     }
   }
 
+  /*
+   * The telemetry settings of the controller's container, from its pod, which its consistent region
+   * operators get. A read that fails is tried again for about 30 s (TelemetryPodConfig.read); then
+   * the controller does not start, and Kubernetes starts it again: it reads its own pod right after
+   * anyway (getStartInstant), and taking "no telemetry" for a failed read would replace every
+   * operator whose telemetry is on (each region resets once), and again at the next start.
+   */
+  private static TelemetryPodConfig getTelemetryPodConfig(
+      KubernetesClient client, String ns, String name, CommonEnvironment env)
+      throws InterruptedException {
+    var config =
+        TelemetryPodConfig.read(
+            () -> client.pods().inNamespace(ns).withName(name).get(),
+            "controller",
+            secret -> env.secretRefusal(ns, secret).isPresent(),
+            6,
+            java.time.Duration.ofSeconds(1));
+    LOGGER.info("The consistent region operators get the telemetry settings: {}", config);
+    return config;
+  }
+
   public static void main(String[] args) {
     /*
      * Register a shutdown hook.
@@ -270,9 +293,14 @@ public class Main {
       var myNs =
           Optional.ofNullable(System.getenv("MY_POD_NAMESPACE")).orElseThrow(RuntimeException::new);
       /*
+       * Telemetry (off unless STREAMS_TELEMETRY is true), before the Kube client: its requests are
+       * measured.
+       */
+      Telemetry.init(Telemetry.CONTROLLER_SERVICE);
+      /*
        * Grab a new Kube client.
        */
-      var client = new KubernetesClientBuilder().build();
+      var client = KubernetesApiTelemetry.clientBuilder().build();
       /*
        * Create the environment.
        */
@@ -286,6 +314,15 @@ public class Main {
       }
       var token = getApiToken(env);
       var tls = getServerTls(env);
+      if (Telemetry.get().enabled()) {
+        try {
+          env.setTelemetry(getTelemetryPodConfig(client, myNs, myName, env));
+        } catch (IllegalStateException e) {
+          System.err.println("The controller cannot start: " + e.getMessage());
+          System.exit(1);
+          return;
+        }
+      }
       /*
        * Update the loggers.
        */

@@ -95,6 +95,11 @@
     <jersey.version>2.48</jersey.version>
     <hk2.version>2.6.1</hk2.version>
     <slf4j.version>2.0.20</slf4j.version>
+    <!--
+     OpenTelemetry SDK of the controller and the consistent region operators (off unless the
+     chart's telemetry.enabled; see docs/modernization/KUBERNETES.md, Telemetry).
+     -->
+    <opentelemetry.version>1.69.0</opentelemetry.version>
   </properties>
 
   <!--
@@ -158,6 +163,13 @@
 
   <dependencyManagement>
     <dependencies>
+      <dependency>
+        <groupId>io.opentelemetry</groupId>
+        <artifactId>opentelemetry-bom</artifactId>
+        <version>${opentelemetry.version}</version>
+        <type>pom</type>
+        <scope>import</scope>
+      </dependency>
       <dependency>
         <groupId>com.amazonaws</groupId>
         <artifactId>aws-java-sdk-s3</artifactId>
