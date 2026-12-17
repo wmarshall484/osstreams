@@ -501,18 +501,18 @@ otel.exporter.otlp.headers and otel_exporter_otlp_headers as OTEL_EXPORTER_OTLP_
  - In telemetry.extraEnv and controller.extraEnv: an endpoint (OTEL_*ENDPOINT) has no user
    information, query or fragment; and no value, nor controller.javaOptions, sets the SDK's system
    properties (-Dotel.*, -DOTEL-*: they would bypass these rules).
- - The OTLP headers come from a secret: valueFrom.secretKeyRef, or a value that refers to a
-   variable from a secret (Authorization=Bearer%20$(OTEL_TOKEN)); not a config map, nor a value
-   without such a reference.
  - telemetry.otlp.endpoint and telemetry.traces.samplerArg refer to no variable ($(NAME)).
- - Among the controller's variables as the chart renders them (its own, the telemetry's, the JVM's
-   options, controller.extraEnv): no OTEL_*, STREAMS_TELEMETRY*, JAVA_TOOL_OPTIONS,
-   JDK_JAVA_OPTIONS or _JAVA_OPTIONS value refers to a credential of the controller (a variable
-   that the chart gives it from a secret: STREAMS_API_TOKEN, STREAMS_REPOSITORY_PASSWORD...) or to
-   a variable that refers to one; and no OTEL_*ENDPOINT refers to a variable from a secret, its own
-   or the user's, or to one that refers to one (a secret never goes into a URL). Any other
+ - Among the controller's variables as the chart renders them, in their order
+   (osstreams.checkTelemetryEnv): the OTLP headers come from a secret; no OTEL_*,
+   STREAMS_TELEMETRY*, JAVA_TOOL_OPTIONS, JDK_JAVA_OPTIONS or _JAVA_OPTIONS value refers to a
+   credential of the controller; no OTEL_*ENDPOINT refers to a variable from a secret. Any other
    reference is allowed: a field of the pod ($(HOST_IP) for a collector on the node), a value, a
-   secret in the headers (Authorization=Bearer $(OTEL_TOKEN)).
+   secret in the headers (Authorization=Bearer%20$(OTEL_TOKEN)).
+
+The credentials of the controller: the variables that the chart gives it from a secret
+(STREAMS_API_TOKEN, STREAMS_REPOSITORY_PASSWORD, the OTLP headers), and any variable, whatever its
+name, from a secret of the installation (osstreams.protectedSecrets) or one named as a job's token
+or data-plane TLS secret.
 
 The chart cannot see the values it does not render: those of a config map or secret that a
 variable refers to, envFrom, an @argfile of the JVM's options, a Deployment edited after the
@@ -539,87 +539,131 @@ install.
 {{- if contains "$(" (toString (default "" .Values.telemetry.traces.samplerArg)) -}}
 {{- fail "telemetry.traces.samplerArg: no $(NAME): it refers to no variable" -}}
 {{- end -}}
-{{- /* The controller's variables as rendered, and those the chart defines. */ -}}
-{{- $chart := include "osstreams.controllerEnv" . | fromYamlArray -}}
-{{- $env := $chart -}}
+{{- /*
+The controller's variables as rendered, in their order: its own, the telemetry's (the chart's,
+then telemetry.extraEnv), the JVM's options, controller.extraEnv. The chart defines the first
+$chart of them.
+*/ -}}
+{{- $protected := include "osstreams.protectedSecrets" . | fromJsonArray -}}
+{{- $base := include "osstreams.controllerEnv" . | fromYamlArray -}}
+{{- $env := $base -}}
+{{- $chart := len $base -}}
 {{- if .Values.telemetry.enabled -}}
-{{- $extra := list -}}
-{{- range .Values.telemetry.extraEnv -}}
-{{- $extra = append $extra (toString .name) -}}
-{{- end -}}
-{{- range include "osstreams.telemetryEnv" . | fromYamlArray -}}
-{{- $env = append $env . -}}
-{{- if not (has (toString .name) $extra) -}}
-{{- $chart = append $chart . -}}
-{{- end -}}
-{{- end -}}
+{{- $telemetry := include "osstreams.telemetryEnv" . | fromYamlArray -}}
+{{- $env = concat $env $telemetry -}}
+{{- $chart = add $chart (sub (len $telemetry) (len (default list .Values.telemetry.extraEnv))) -}}
 {{- end -}}
 {{- with .Values.controller.javaOptions -}}
 {{- $env = append $env (dict "name" "JDK_JAVA_OPTIONS" "value" (toString .)) -}}
 {{- end -}}
 {{- $env = concat $env (default list .Values.controller.extraEnv) -}}
-{{- /* Checked too, though not rendered: telemetry.extraEnv with telemetry off. */ -}}
-{{- $checked := $env -}}
-{{- if not .Values.telemetry.enabled -}}
-{{- $checked = concat $checked (default list .Values.telemetry.extraEnv) -}}
-{{- end -}}
-{{- /* The credentials (the chart's variables from a secret), all variables from a secret. */ -}}
-{{- $creds := list -}}
-{{- range $chart -}}
-{{- if dig "valueFrom" "secretKeyRef" "name" "" . -}}
-{{- $creds = append $creds (toString .name) -}}
+{{- include "osstreams.checkTelemetryEnv" (dict "env" $env "chart" $chart "protected" $protected) -}}
+{{- /* Checked too, though not rendered: telemetry.extraEnv with telemetry off, where it would be. */ -}}
+{{- if and (not .Values.telemetry.enabled) .Values.telemetry.extraEnv -}}
+{{- include "osstreams.checkTelemetryEnv" (dict "env" (concat $base .Values.telemetry.extraEnv) "chart" (len $base) "protected" $protected) -}}
 {{- end -}}
 {{- end -}}
-{{- $secrets := list -}}
-{{- $refsOf := dict -}}
-{{- range $checked -}}
-{{- if dig "valueFrom" "secretKeyRef" "name" "" . -}}
-{{- $secrets = append $secrets (toString .name) -}}
+
+{{/*
+The secrets of the installation, by the names the templates give them, as JSON: the bundle
+repository's password, the REST API's token, the TLS secrets (the controller's, the operators',
+the CA's) and the data plane's CA. A variable from one of them is a credential of the controller,
+whatever its name.
+*/}}
+{{- define "osstreams.protectedSecrets" -}}
+{{- list (include "osstreams.repositorySecretName" .) (include "osstreams.apiSecretName" .) (include "osstreams.tlsSecretName" .) (include "osstreams.tlsOperatorSecretName" .) (include "osstreams.tlsCASecretName" .) (include "osstreams.dataPlaneCASecretName" .) | uniq | toJson -}}
 {{- end -}}
-{{- $_ := set $refsOf (toString .name) (include "osstreams.envRefs" (default "" .value) | fromJsonArray) -}}
+
+{{/*
+The telemetry checks of the controller's variables (dict: env, the variables in their order; chart,
+how many of the first the chart defines; protected, osstreams.protectedSecrets), in the order in
+which Kubernetes expands them: a $(NAME) is the variable NAME as defined before it (the last of
+that name), and a name defined only after it, or not at all, stays as it is and carries nothing.
+Each variable is a credential (its secret is one of the chart's own variables', a protected
+secret, or one named as a job's token or data-plane TLS secret; or it refers to a credential) and
+from a secret (any secretKeyRef, or it refers to such a variable).
+
+ - No OTEL_*, STREAMS_TELEMETRY*, JAVA_TOOL_OPTIONS, JDK_JAVA_OPTIONS or _JAVA_OPTIONS value refers
+   to a credential.
+ - No OTEL_*ENDPOINT refers to a variable from a secret.
+ - The OTLP headers (OTEL_EXPORTER_OTLP_*HEADERS) come from a secretKeyRef, or are a value whose
+   every header (key=value, comma-separated) takes its value from a variable from a secret defined
+   before it; never a config map, a plain value, nor a plain value beside a secret's.
+*/}}
+{{- define "osstreams.checkTelemetryEnv" -}}
+{{- $protected := .protected -}}
+{{- $chart := int .chart -}}
+{{- $names := list -}}
+{{- range .env -}}
+{{- $names = append $names (toString .name) -}}
 {{- end -}}
-{{- /* And those that refer to them, at any depth. */ -}}
-{{- range until (len $checked) -}}
-{{- range $name, $refs := $refsOf -}}
-{{- range $refs -}}
-{{- if and (has . $creds) (not (has $name $creds)) -}}
-{{- $creds = append $creds $name -}}
-{{- end -}}
-{{- if and (has . $secrets) (not (has $name $secrets)) -}}
-{{- $secrets = append $secrets $name -}}
-{{- end -}}
-{{- end -}}
-{{- end -}}
-{{- end -}}
-{{- range $checked -}}
-{{- $var := toString .name -}}
+{{- $isCred := dict -}}
+{{- $isSecret := dict -}}
+{{- range $i, $e := .env -}}
+{{- $var := toString $e.name -}}
 {{- $name := upper $var | replace "." "_" | replace "-" "_" -}}
-{{- $refs := get $refsOf $var -}}
-{{- if and (regexMatch "^OTEL_EXPORTER_OTLP_([A-Z]+_)?HEADERS$" $name) (not (dig "valueFrom" "secretKeyRef" "name" "" .)) -}}
-{{- $fromSecret := false -}}
-{{- range $refs -}}
-{{- if has . $secrets -}}
-{{- $fromSecret = true -}}
+{{- $from := toString (dig "valueFrom" "secretKeyRef" "name" "" $e) -}}
+{{- $value := toString (default "" $e.value) -}}
+{{- /* Its references, as defined before it. */ -}}
+{{- $credRefs := list -}}
+{{- $secretRefs := list -}}
+{{- $laterRefs := list -}}
+{{- range include "osstreams.envRefs" $value | fromJsonArray -}}
+{{- if hasKey $isCred . -}}
+{{- if get $isCred . -}}
+{{- $credRefs = append $credRefs . -}}
 {{- end -}}
+{{- if get $isSecret . -}}
+{{- $secretRefs = append $secretRefs . -}}
 {{- end -}}
-{{- if not $fromSecret -}}
-{{- fail (printf "%s may hold credentials: give it from a secret (telemetry.otlp.headers, valueFrom.secretKeyRef, or $(NAME) of a variable from a secret: Authorization=Bearer%%20$(OTEL_TOKEN)), never as a value or from a config map" $var) -}}
+{{- else if has . $names -}}
+{{- $laterRefs = append $laterRefs . -}}
 {{- end -}}
 {{- end -}}
 {{- if or (regexMatch "^(OTEL|STREAMS_TELEMETRY)" $name) (has $name (list "JAVA_TOOL_OPTIONS" "JDK_JAVA_OPTIONS" "_JAVA_OPTIONS")) -}}
-{{- range $refs -}}
-{{- if has . $creds -}}
-{{- fail (printf "%s refers to %s, a credential of the controller (or a variable that holds one): Kubernetes would put it there, and the telemetry or the JVM would send it" $var .) -}}
-{{- end -}}
+{{- with $credRefs -}}
+{{- fail (printf "%s refers to %s, a credential of the controller (or a variable that holds one): Kubernetes would put it there, and the telemetry or the JVM would send it" $var (first .)) -}}
 {{- end -}}
 {{- end -}}
 {{- if regexMatch "^OTEL_.*ENDPOINT$" $name -}}
-{{- range $refs -}}
-{{- if has . $secrets -}}
-{{- fail (printf "%s refers to %s, a variable from a secret (or one that holds one): no secret in an endpoint's URL; credentials go in the headers" $var .) -}}
+{{- with $secretRefs -}}
+{{- fail (printf "%s refers to %s, a variable from a secret (or one that holds one): no secret in an endpoint's URL; credentials go in the headers" $var (first .)) -}}
+{{- end -}}
+{{- end -}}
+{{- if and (regexMatch "^OTEL_EXPORTER_OTLP_([A-Z]+_)?HEADERS$" $name) (not $from) -}}
+{{- $headers := list -}}
+{{- range splitList "," $value -}}
+{{- if trim . -}}
+{{- $headers = append $headers . -}}
+{{- end -}}
+{{- end -}}
+{{- if or $e.valueFrom (not $headers) -}}
+{{- fail (printf "%s may hold credentials: give it from a secret (telemetry.otlp.headers, valueFrom.secretKeyRef), or as a value whose every header refers to a variable from a secret defined before it (Authorization=Bearer%%20$(OTEL_TOKEN)); never from a config map or as a plain value" $var) -}}
+{{- end -}}
+{{- range $n, $header := $headers -}}
+{{- $key := ternary (regexReplaceAll "=.*$" $header "") (printf "number %d" (add1 $n)) (contains "=" $header) -}}
+{{- $headerValue := ternary (regexReplaceAll "^[^=]*=" $header "") $header (contains "=" $header) -}}
+{{- $fromSecret := false -}}
+{{- $later := "" -}}
+{{- range include "osstreams.envRefs" $headerValue | fromJsonArray -}}
+{{- if and (hasKey $isSecret .) (get $isSecret .) -}}
+{{- $fromSecret = true -}}
+{{- else if and (not (hasKey $isSecret .)) (has . $names) -}}
+{{- $later = . -}}
+{{- end -}}
+{{- end -}}
+{{- if and (not $fromSecret) $later -}}
+{{- fail (printf "%s: the header %s refers to %s, which is defined after it: Kubernetes would leave $(%s) as it is; define %s first" $var $key $later $later $later) -}}
+{{- end -}}
+{{- if not $fromSecret -}}
+{{- fail (printf "%s: the header %s takes its value from no secret: every header of the value must refer to a variable from a secret defined before it (Authorization=Bearer%%20$(OTEL_TOKEN)), or give %s from a secret (telemetry.otlp.headers, valueFrom.secretKeyRef)" $var $key $var) -}}
 {{- end -}}
 {{- end -}}
 {{- end -}}
+{{- /* What it is, for those that refer to it. */ -}}
+{{- $cred := or (gt (len $credRefs) 0) (and (ne $from "") (or (lt (int $i) $chart) (has $from $protected) (regexMatch "^.+-(api-token|data-tls)-[a-z0-9]{10}$" $from))) -}}
+{{- $_ := set $isCred $var $cred -}}
+{{- $_ := set $isSecret $var (or $cred (gt (len $secretRefs) 0) (ne $from "")) -}}
 {{- end -}}
 {{- end -}}
 
