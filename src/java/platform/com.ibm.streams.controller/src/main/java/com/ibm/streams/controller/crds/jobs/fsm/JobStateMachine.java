@@ -44,6 +44,7 @@ import com.ibm.streams.controller.k8s.configmaps.ConfigMapStore;
 import com.ibm.streams.controller.k8s.pods.PodStore;
 import com.ibm.streams.controller.k8s.services.ServiceFactory;
 import com.ibm.streams.controller.k8s.services.ServiceStore;
+import com.ibm.streams.controller.telemetry.Telemetry;
 import com.ibm.streams.controller.utils.OperationInProgressException;
 import io.fabric8.kubernetes.api.model.HasMetadata;
 import java.io.InterruptedIOException;
@@ -162,6 +163,7 @@ public class JobStateMachine implements Runnable, IEventConsumerDelegate<HasMeta
                     var name = job.getMetadata().getName();
                     var generationId = job.getSpec().getGenerationId();
                     LOGGER.warn("Submission for Job ({}, {}) is timing out", name, generationId);
+                    Telemetry.get().jobs().event(name, "timing out");
                   });
           continue;
         }
@@ -251,6 +253,7 @@ public class JobStateMachine implements Runnable, IEventConsumerDelegate<HasMeta
   private void next(String jobName, BigInteger generationId) {
     var next = this.states.get(jobName).next();
     LOGGER.debug("({}, {}) - Done, switching to {}", jobName, generationId, next.name());
+    Telemetry.get().jobs().event(jobName, next.name());
   }
 
   private void waitForCondition(Job job, Function<Job, Long> cur, Supplier<Long> tgt)

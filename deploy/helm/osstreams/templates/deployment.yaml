@@ -1,4 +1,5 @@
 {{- /* SPDX-License-Identifier: Apache-2.0 */ -}}
+{{- include "osstreams.telemetryGuards" . -}}
 apiVersion: apps/v1
 kind: Deployment
 metadata:
@@ -56,160 +57,11 @@ spec:
             - /usr/local/streams/system/impl/lib/com.ibm.streams.controller.jar
             - com.ibm.streams.controller.instance.Main
           env:
-            - name: MY_POD_NAME
-              valueFrom:
-                fieldRef:
-                  fieldPath: metadata.name
-            - name: MY_POD_NAMESPACE
-              valueFrom:
-                fieldRef:
-                  fieldPath: metadata.namespace
-            - name: STREAMS_SERVICE_ACCOUNT
-              valueFrom:
-                fieldRef:
-                  fieldPath: spec.serviceAccountName
-            - name: STREAMS_LOG_LEVEL
-              value: {{ .Values.controller.logLevel | quote }}
-            - name: STREAMS_RUNTIME_IMAGE
-              value: {{ include "osstreams.image" (dict "root" . "override" .Values.processingElements.image) | quote }}
-            - name: STREAMS_IMAGE_PULL_POLICY
-              value: {{ .Values.processingElements.imagePullPolicy | quote }}
-            # The controller's own image: the init containers that pull the
-            # bundles of PE pods run it (its streams-k8s-bundle-pull is the
-            # controller's version), whatever image the PEs run.
-            - name: STREAMS_CONTROLLER_IMAGE
-              value: {{ include "osstreams.image" (dict "root" . "override" .Values.controller.image) | quote }}
-            - name: STREAMS_PE_PULL_BUNDLES
-              value: {{ .Values.processingElements.pullBundles | quote }}
-            {{- with .Values.processingElements.allocator }}
-            # The heap allocator of the PEs (their STREAMS_ALLOCATOR).
-            - name: STREAMS_PE_ALLOCATOR
-              value: {{ . | quote }}
-            {{- end }}
-            # The bundle repository's password: the controller's, and the
-            # secret that the PE pods get it from.
-            - name: STREAMS_REPOSITORY_SECRET
-              value: {{ include "osstreams.repositorySecretName" . | quote }}
-            - name: STREAMS_REPOSITORY_PASSWORD
-              valueFrom:
-                secretKeyRef:
-                  name: {{ include "osstreams.repositorySecretName" . }}
-                  key: password
-            # The instance's token of the REST API, which may do anything,
-            # and the secret that the consistent region operators get it from
-            # (and the PE pods, without job tokens).
-            - name: STREAMS_API_SECRET
-              value: {{ include "osstreams.apiSecretName" . | quote }}
-            - name: STREAMS_API_TOKEN
-              valueFrom:
-                secretKeyRef:
-                  name: {{ include "osstreams.apiSecretName" . }}
-                  key: token
-            # Whether each job gets a token of its own, which its PEs get
-            # instead of the instance's.
-            - name: STREAMS_API_JOB_TOKENS
-              value: {{ .Values.api.auth.jobTokens | quote }}
-            {{- if .Values.tls.enabled }}
-            # TLS: the certificate and key of the REST API, the CA that the
-            # bundle repository's certificate (the same) chains to (the
-            # controller publishes it, and the operators' CA, to the PEs in
-            # the config map streams-tls-ca-bundle), the secret of the
-            # consistent region operators (they mount its tls.crt and
-            # tls.key), and how long a server keeps its certificate when the
-            # secret has one of a new CA.
-            - name: STREAMS_TLS_SECRET
-              value: {{ include "osstreams.tlsSecretName" . | quote }}
-            - name: STREAMS_TLS_CERT_FILE
-              value: /etc/streams/tls/tls.crt
-            - name: STREAMS_TLS_KEY_FILE
-              value: /etc/streams/tls/tls.key
-            - name: STREAMS_TLS_CA_FILE
-              value: /etc/streams/tls/ca.crt
-            - name: STREAMS_TLS_OPERATOR_SECRET
-              value: {{ include "osstreams.tlsOperatorSecretName" . | quote }}
-            {{- if ne (include "osstreams.tlsOperatorSecretName" .) (include "osstreams.tlsSecretName" .) }}
-            - name: STREAMS_TLS_OPERATOR_CA_FILE
-              value: /etc/streams/tls-operators/ca.crt
-            {{- end }}
-            - name: STREAMS_TLS_CA_SWITCH_DELAY
-              value: {{ .Values.tls.caSwitchDelaySeconds | quote }}
-            {{- end }}
-            # The data plane: whether the connections between PEs use TLS,
-            # the Secret of its CA (the controller makes it), and the
-            # validity and renewal of the certificates.
-            - name: STREAMS_DATA_TLS
-              value: {{ .Values.tls.dataPlane.enabled | quote }}
-            - name: STREAMS_DATA_TLS_CA_SECRET
-              value: {{ include "osstreams.dataPlaneCASecretName" . | quote }}
-            - name: STREAMS_DATA_TLS_CRL_CONFIG_MAP
-              value: {{ include "osstreams.dataPlaneCRLConfigMapName" . | quote }}
-            {{- if .Values.tls.dataPlane.enabled }}
-            {{- include "osstreams.checkDataPlane" . }}
-            - name: STREAMS_DATA_TLS_CERT_DURATION
-              value: {{ .Values.tls.dataPlane.certDuration | quote }}
-            - name: STREAMS_DATA_TLS_RENEW_BEFORE
-              value: {{ .Values.tls.dataPlane.renewBefore | quote }}
-            - name: STREAMS_DATA_TLS_CA_DURATION
-              value: {{ .Values.tls.dataPlane.caDuration | quote }}
-            - name: STREAMS_DATA_TLS_CA_OVERLAP
-              value: {{ .Values.tls.dataPlane.caOverlap | quote }}
-            - name: STREAMS_DATA_TLS_SWITCH_DELAY
-              value: {{ .Values.tls.dataPlane.caSwitchDelaySeconds | quote }}
-            - name: STREAMS_DATA_TLS_CRL_DURATION
-              value: {{ .Values.tls.dataPlane.crlDuration | quote }}
-            {{- with .Values.tls.dataPlane.caRotation }}
-            - name: STREAMS_DATA_TLS_CA_ROTATION
-              value: {{ . | quote }}
-            {{- end }}
-            {{- end }}
-            # The consistent region operators' service account, and the
-            # secrets that no job may name (its PEs would mount them, or the
-            # controller would send them to the job's URL), besides those
-            # above and the chart's labeled ones.
-            - name: STREAMS_OPERATOR_SERVICE_ACCOUNT
-              value: {{ include "osstreams.operatorServiceAccountName" . | quote }}
-            - name: STREAMS_PROTECTED_SECRETS
-              value: {{ include "osstreams.tlsCASecretName" . | quote }}
-            {{- with .Values.controller.checkpointHostPath }}
-            - name: STREAMS_CHECKPOINT_PATH
-              value: {{ . | quote }}
-            {{- end }}
-            {{- with .Values.controller.dataHostPath }}
-            - name: STREAMS_DATA_PATH
-              value: {{ . | quote }}
-            {{- end }}
-            {{- with .Values.controller.insecureRegistries }}
-            - name: STREAMS_INSECURE_REGISTRIES
-              value: {{ join "," . | quote }}
-            {{- end }}
-            {{- with .Values.controller.registryCA }}
-            {{- if and .configMap .secret }}
-            {{- fail "controller.registryCA: set configMap or secret, not both" }}
-            {{- end }}
-            {{- if or .configMap .secret }}
-            # The registries' CA certificates: the controller's, and the
-            # config map or secret that it mounts into the init containers
-            # of the PE pods.
-            - name: STREAMS_REGISTRY_CA_FILE
-              value: /etc/streams/registry-ca/ca.crt
-            {{- if .configMap }}
-            - name: STREAMS_REGISTRY_CA_CONFIG_MAP
-              value: {{ .configMap | quote }}
-            {{- else }}
-            - name: STREAMS_REGISTRY_CA_SECRET
-              value: {{ .secret | quote }}
-            {{- end }}
-            - name: STREAMS_REGISTRY_CA_KEY
-              value: {{ .key | quote }}
-            {{- end }}
-            {{- end }}
-            {{- with .Values.controller.registryProxy.httpsProxy }}
-            - name: STREAMS_REGISTRY_HTTPS_PROXY
-              value: {{ . | quote }}
-            {{- end }}
-            {{- with .Values.controller.registryProxy.noProxy }}
-            - name: STREAMS_REGISTRY_NO_PROXY
-              value: {{ . | quote }}
+            {{- include "osstreams.controllerEnv" . | nindent 12 }}
+            {{- if .Values.telemetry.enabled }}
+            # OpenTelemetry: the controller's, and its consistent region
+            # operators' (see telemetry in values.yaml).
+            {{- include "osstreams.telemetryEnv" . | nindent 12 }}
             {{- end }}
             {{- with .Values.controller.javaOptions }}
             - name: JDK_JAVA_OPTIONS
@@ -264,6 +116,11 @@ spec:
             - name: tls-operators-ca
               mountPath: /etc/streams/tls-operators
               readOnly: true
+            {{- end }}
+            {{- end }}
+            {{- if .Values.telemetry.enabled }}
+            {{- with (include "osstreams.telemetryMounts" . | trim) }}
+            {{- . | nindent 12 }}
             {{- end }}
             {{- end }}
         # The bundle repository; see `repository` in values.yaml.
@@ -419,6 +276,14 @@ spec:
                 path: tls.key
               - key: ca.crt
                 path: ca.crt
+        {{- end }}
+        {{- if .Values.telemetry.enabled }}
+        {{- with (include "osstreams.telemetryVolumes" . | trim) }}
+        # The collector's CA and a client certificate (telemetry.otlp), which
+        # the controller's container mounts, and so do the consistent region
+        # operators.
+        {{- . | nindent 8 }}
+        {{- end }}
         {{- end }}
         - name: repository
           {{- if .Values.repository.persistence.enabled }}

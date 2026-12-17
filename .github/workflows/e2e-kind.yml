@@ -47,7 +47,14 @@
 #         the data plane's TLS turned on, its certificate renewed and its CA
 #         rotated in place, and turned off again; the data plane's admission
 #         policy on: deleting the CA's secret refused, a rotation by
-#         tls.dataPlane.caRotation). The current Kubernetes
+#         tls.dataPlane.caRotation), and telemetry (tests/e2e/otel.sh: the
+#         chart's telemetry on, an OpenTelemetry Collector with TLS and a
+#         bearer token from a secret receives the trace of a job's
+#         submission with its ID, the PEs' launches and their requests to
+#         the controller joined to them, the controller's and the PEs'
+#         metrics, the pods' logs and a consistent region operator's
+#         checkpoints, and nothing it receives holds a token, a password, a
+#         key or the job's values). The current Kubernetes
 #         and the controller restarts run with the chart's default (the PEs
 #         talk in clear); every other scenario but tls.sh with data-plane TLS
 #         (tls.dataPlane.enabled): the PEs of each job have its certificate
@@ -402,6 +409,21 @@ jobs:
         run: |
           [ -f "$SAB" ] || unset SAB
           tests/e2e/tls.sh
+
+      - name: End-to-end test, telemetry (OpenTelemetry)
+        if: ${{ !cancelled() && steps.e2e-current.conclusion != 'skipped' }}
+        timeout-minutes: 30
+        env:
+          KIND_NODE_IMAGE: ${{ env.NODE_IMAGE_CURRENT }}
+          CLUSTER: e2e-otel
+          ARTIFACTS: build/e2e/otel
+          # The bundles the first run and the consistent region test compiled.
+          SAB: build/e2e/app/output/e2e.Main.sab
+          CR_SAB: build/e2e/consistent-app/output/e2e.consistent.Main.sab
+        run: |
+          [ -f "$SAB" ] || unset SAB
+          [ -f "$CR_SAB" ] || unset CR_SAB
+          tests/e2e/otel.sh
 
       - name: Upload logs and diagnostics
         if: ${{ !cancelled() }}

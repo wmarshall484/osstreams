@@ -239,6 +239,89 @@
         "enabled": { "type": "boolean" }
       }
     },
+    "telemetry": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "enabled": { "type": "boolean" },
+        "otlp": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "endpoint": { "type": "string", "pattern": "^(|https?://[^\\s,@?#/$]+(/[^\\s,@?#$]*)?)$" },
+            "protocol": { "type": "string", "enum": ["http/protobuf"] },
+            "headers": {
+              "type": "object",
+              "additionalProperties": false,
+              "properties": {
+                "secret": { "type": "string" },
+                "key": { "type": "string", "minLength": 1 }
+              }
+            },
+            "ca": {
+              "type": "object",
+              "additionalProperties": false,
+              "properties": {
+                "configMap": { "type": "string" },
+                "secret": { "type": "string" },
+                "key": { "type": "string", "minLength": 1 }
+              }
+            },
+            "clientCertificate": {
+              "type": "object",
+              "additionalProperties": false,
+              "properties": {
+                "secret": { "type": "string" }
+              }
+            },
+            "compression": { "type": "string", "enum": ["", "gzip", "none"] }
+          }
+        },
+        "traces": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "enabled": { "type": "boolean" },
+            "sampler": {
+              "type": "string",
+              "enum": [
+                "always_on",
+                "always_off",
+                "traceidratio",
+                "parentbased_always_on",
+                "parentbased_always_off",
+                "parentbased_traceidratio"
+              ]
+            },
+            "samplerArg": { "type": "string", "pattern": "^[^$]*$" },
+            "kubernetesApiSpans": { "type": "string", "enum": ["parented", "all", "none"] }
+          }
+        },
+        "metrics": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "enabled": { "type": "boolean" },
+            "exportInterval": { "type": "string", "pattern": "^[0-9]+(ms|s|m)$" }
+          }
+        },
+        "resourceAttributes": {
+          "type": "object",
+          "propertyNames": { "pattern": "^[A-Za-z0-9._-]+$" },
+          "additionalProperties": { "type": "string", "pattern": "^[^,=$]*$" }
+        },
+        "extraEnv": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": ["name"],
+            "properties": {
+              "name": { "type": "string", "pattern": "^[A-Za-z_][A-Za-z0-9_]*$" }
+            }
+          }
+        }
+      }
+    },
     "metrics": {
       "type": "object",
       "additionalProperties": false,

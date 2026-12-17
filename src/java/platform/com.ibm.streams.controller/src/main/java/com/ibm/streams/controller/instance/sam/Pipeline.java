@@ -128,9 +128,12 @@ public class Pipeline {
         SAMStaticContext.setObjectTracker(tracker);
       }
       /*
-       * Log some arguments.
+       * Log some arguments: the names of the submission-time values, never their values (a value
+       * may be a credential, and the log is collected, e.g. by an OpenTelemetry Collector).
        */
-      logger.info("Submission parameters: {}", submitParms);
+      logger.info(
+          "Submission parameters: {}",
+          submitParms == null ? "[]" : new java.util.TreeSet<>(submitParms.stringPropertyNames()));
       logger.info("Submission configuration: {}", cfgs);
       /*
        * Build the logical model.

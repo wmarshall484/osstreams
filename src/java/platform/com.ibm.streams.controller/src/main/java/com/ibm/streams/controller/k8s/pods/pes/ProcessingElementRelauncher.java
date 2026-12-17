@@ -17,6 +17,8 @@ import com.ibm.streams.controller.k8s.pods.EPodPhase;
 import com.ibm.streams.controller.k8s.pods.PodStore;
 import com.ibm.streams.controller.k8s.utils.EventUtils;
 import com.ibm.streams.controller.k8s.utils.TimeUtils;
+import com.ibm.streams.controller.telemetry.PeTraces;
+import com.ibm.streams.controller.telemetry.Telemetry;
 import io.fabric8.kubernetes.api.model.ContainerStatus;
 import io.fabric8.kubernetes.api.model.Pod;
 import io.fabric8.kubernetes.client.KubernetesClient;
@@ -292,6 +294,8 @@ public class ProcessingElementRelauncher {
       if (request(pe, "deleted", now)) {
         LOGGER.info(
             "Pod {} of PE {} ended as it is deleted: launching the PE again", podName, name);
+        traceRelaunch(
+            pe, launch, "deleted", pe.getSpec().getConsecutiveFailures(), null, Duration.ZERO);
         coordinator.relaunchPe(pe, launch);
       }
       return;
@@ -310,6 +314,7 @@ public class ProcessingElementRelauncher {
           name,
           phaseOf(pod),
           ran.toSeconds());
+      traceRelaunch(pe, launch, phaseOf(pod), failures, ran, Duration.ZERO);
       coordinator.relaunchPe(pe, launch, failures);
       return;
     }
@@ -325,7 +330,45 @@ public class ProcessingElementRelauncher {
     } catch (RuntimeException e) {
       LOGGER.warn("Cannot report the relaunch backoff of PE {}: {}", name, e.toString());
     }
+    traceRelaunch(pe, launch, phaseOf(pod), failures, ran, delay);
     coordinator.delayPeRelaunch(pe, launch, failures, time);
+  }
+
+  /*
+   * The span of the PE's relaunch (telemetry on): its next launch is the child. With a delay, it
+   * covers the wait.
+   */
+  private void traceRelaunch(
+      ProcessingElement pe,
+      int launch,
+      String reason,
+      long failures,
+      Duration ran,
+      Duration delay) {
+    var telemetry = Telemetry.get();
+    if (telemetry.enabled()) {
+      telemetry
+          .pes()
+          .relaunch(traced(pe, launch), reason == null ? "unknown" : reason, failures, ran, delay);
+    }
+  }
+
+  /* What the telemetry says of a PE's launch. */
+  private PeTraces.Pe traced(ProcessingElement pe, int launch) {
+    var jobName = pe.getMetadata().getLabels().get(STREAMS_JOB_LABEL_KEY);
+    var jobId =
+        jobStore
+            .getJobWithName(jobName)
+            .map(j -> j.getSpec().getId())
+            .map(Object::toString)
+            .orElse(null);
+    return new PeTraces.Pe(
+        jobName,
+        jobId,
+        pe.getMetadata().getNamespace(),
+        String.valueOf(pe.getSpec().getId()),
+        pe.getMetadata().getUid(),
+        launch);
   }
 
   /*
@@ -356,6 +399,8 @@ public class ProcessingElementRelauncher {
           pod.getMetadata().getName(),
           name,
           why);
+      traceRelaunch(
+          pe, launch, "deleted", pe.getSpec().getConsecutiveFailures(), null, Duration.ZERO);
       coordinator.relaunchPe(pe, launch);
     }
   }
@@ -432,6 +477,18 @@ public class ProcessingElementRelauncher {
     }
     requested.keySet().retainAll(known);
     warned.keySet().retainAll(known);
+    /*
+     * The relaunches traced whose PE is gone, or launched by other means since (its launch moved
+     * on), end. Not those of PEs whose wait the store does not show yet (the coordinator updates
+     * the PE after the relaunch is decided).
+     */
+    if (Telemetry.get().enabled()) {
+      var current = new HashSet<String>();
+      for (var pe : peStore.values()) {
+        current.add(PeTraces.waitingKey(pe.getMetadata().getUid(), pe.getSpec().getLaunchCount()));
+      }
+      Telemetry.get().pes().retain(current);
+    }
   }
 
   /*
@@ -500,6 +557,9 @@ public class ProcessingElementRelauncher {
       return;
     }
     LOGGER.info("Launching PE {} again ({}): launch {}", name, why, launch + 1);
+    if (Telemetry.get().enabled()) {
+      Telemetry.get().pes().relaunchDue(traced(pe, launch), why);
+    }
     coordinator.relaunchPe(pe, launch);
   }
 

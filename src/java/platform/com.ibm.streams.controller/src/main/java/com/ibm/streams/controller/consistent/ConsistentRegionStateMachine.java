@@ -42,6 +42,8 @@ import com.ibm.streams.controller.crds.crs.EPeStatus;
 import com.ibm.streams.controller.crds.crs.consistent.ConsistentRegionController;
 import com.ibm.streams.controller.crds.pes.ProcessingElementStore;
 import com.ibm.streams.controller.k8s.pods.PodStore;
+import com.ibm.streams.controller.telemetry.ConsistentRegionTraces;
+import com.ibm.streams.controller.telemetry.Telemetry;
 import java.io.IOException;
 import java.math.BigInteger;
 import java.net.DatagramPacket;
@@ -196,9 +198,16 @@ public class ConsistentRegionStateMachine implements Runnable {
       waitOnModification.set(true);
       fsmSignal.set(false);
     }
-    ConsistentRegion written;
+    /*
+     * The telemetry of the transition stays out of the write: a failure of its own is logged, and
+     * changes neither the write nor what follows it.
+     */
+    var transition = trace(cr, n);
+    ConsistentRegion written = null;
+    var took = false;
     try {
       written = crFactory.addConsistentRegion(cr, spec);
+      took = true;
     } catch (RuntimeException e) {
       /*
        * The new state is lost (the timers it set run, and resolve it): do not wait for it.
@@ -211,6 +220,8 @@ public class ConsistentRegionStateMachine implements Runnable {
       pendingNotifications.remove(regionIndex);
       resume();
       return;
+    } finally {
+      traced(transition, took, regionIndex);
     }
     /*
      * The API server does not change a resource that a write leaves as it was: no modification
@@ -226,6 +237,68 @@ public class ConsistentRegionStateMachine implements Runnable {
       sendPendingNotification(spec);
       resume();
     }
+  }
+
+  /*
+   * The transition of the region that the new spec makes, if it makes one (another state, or
+   * another attempt to reset): its span (telemetry on), whose child is the write.
+   */
+  private ConsistentRegionTraces.Transition trace(ConsistentRegion cr, Notification n) {
+    try {
+      return transition(cr, n);
+    } catch (RuntimeException e) {
+      logger.warn(
+          "Job {} region {}: the transition is not traced: {}",
+          jobName,
+          n.getRegionIndex(),
+          e.toString());
+      return ConsistentRegionTraces.Transition.none();
+    }
+  }
+
+  /* The transition's span ends: written, or not. */
+  private void traced(
+      ConsistentRegionTraces.Transition transition, boolean written, Integer regionIndex) {
+    try {
+      if (written) {
+        transition.written();
+      }
+      transition.close();
+    } catch (RuntimeException e) {
+      logger.warn(
+          "Job {} region {}: the transition is not traced: {}", jobName, regionIndex, e.toString());
+    }
+  }
+
+  private ConsistentRegionTraces.Transition transition(ConsistentRegion cr, Notification n) {
+    var telemetry = Telemetry.get();
+    if (!telemetry.enabled()) {
+      return ConsistentRegionTraces.Transition.none();
+    }
+    var before = cr.getSpec().getState();
+    var after = spec.getState();
+    var newAttempt = spec.getCurrentResetAttempt() != cr.getSpec().getCurrentResetAttempt();
+    if (before == after && !(after == EConsistentRegionState.RESETTING && newAttempt)) {
+      return ConsistentRegionTraces.Transition.none();
+    }
+    String notification = String.valueOf(n.getType());
+    if (n.getProgress() != null && n.getProgress().getProgressType() != null) {
+      notification += "/" + n.getProgress().getProgressType();
+    } else if (n.getTimeout() != null && n.getTimeout().getEvent() != null) {
+      notification += "/" + n.getTimeout().getEvent();
+    }
+    return telemetry
+        .regions()
+        .transition(
+            new ConsistentRegionTraces.Region(jobName, jobId, n.getRegionIndex()),
+            new ConsistentRegionTraces.Change(
+                String.valueOf(before),
+                String.valueOf(after),
+                notification,
+                spec.getCurrentSeqID(),
+                spec.getCurrentResetAttempt(),
+                newAttempt,
+                spec.getTrigger()));
   }
 
   /*
