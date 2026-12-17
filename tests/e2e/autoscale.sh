@@ -86,7 +86,7 @@ export APP_OUT=$ROOT/build/e2e/autoscale-app
 export JOB=autoscale
 export JOB_MANIFEST=$ROOT/tests/e2e/manifests/autoscale-job.yaml
 export SAB_NAME=e2e.autoscale.Main.sab
-export SINK_PATTERN='^ASC received seq=[0-9]+ channel=[0-9]+ width=[0-9]+ run=[0-9]+$'
+export SINK_RECORD='ASC received seq=[0-9]+ channel=[0-9]+ width=[0-9]+ run=[0-9]+'
 export CLUSTER=${CLUSTER:-osstreams-e2e-autoscale}
 export ARTIFACTS=${ARTIFACTS:-$ROOT/build/e2e/autoscale}
 # The chart's ServiceMonitor, with the label that the test's Prometheus
@@ -245,8 +245,19 @@ install_prometheus_operator() {
   log "Installing the Prometheus Operator $PROMETHEUS_OPERATOR_VERSION"
   # Its CRDs are too large for a client-side apply.
   k apply --server-side -f "$ARTIFACTS/prometheus-operator.yaml" > "$ARTIFACTS/prometheus-operator-apply.txt"
-  k wait --for condition=Established --timeout "${TIMEOUT}s" \
-    crd/servicemonitors.monitoring.coreos.com crd/prometheuses.monitoring.coreos.com
+  # Not "kubectl wait --for condition=Established": it fails at once
+  # (".status.conditions accessor error: <nil> is of the type <nil>") when it
+  # reads a CRD whose conditions are still null, just after its creation (a
+  # local run on mod/e2e-flakes did).
+  local crd
+  for crd in servicemonitors.monitoring.coreos.com prometheuses.monitoring.coreos.com; do
+    wait_for "the CRD $crd to be established" "$TIMEOUT" crd_established "$crd"
+  done
+}
+
+# CRD $1 has the condition Established.
+crd_established() {
+  [ "$(k get crd "$1" -o jsonpath='{.status.conditions[?(@.type=="Established")].status}')" = True ]
 }
 
 # KEDA registers the aggregated API external.metrics.k8s.io, which answers
@@ -345,7 +356,7 @@ wait_for_monitoring() {
   k -n monitoring rollout status "statefulset/prometheus-$PROMETHEUS" --timeout "${TIMEOUT}s"
   k -n keda rollout status deployment/keda-operator --timeout "${TIMEOUT}s"
   k -n keda rollout status deployment/keda-metrics-apiserver --timeout "${TIMEOUT}s"
-  k wait --for condition=Available --timeout "${TIMEOUT}s" apiservice/v1beta1.external.metrics.k8s.io
+  wait_for "KEDA's metrics API (external.metrics.k8s.io)" "$TIMEOUT" keda_api_available
   k get pods -n default -l app.kubernetes.io/name=prometheus-operator
   k get pods -n monitoring
   k get pods -n keda
@@ -541,7 +552,7 @@ stop_monitor() {
 # missing=<seqs from 0 to m - SLACK not printed> checked=<m - SLACK + 1>",
 # and a last line "other_width=<tuples tagged with another width than $1>".
 tuple_report() {
-  { kn logs -l "$PE_SELECTOR" -c pe --tail=-1 2> /dev/null || true; } | { grep -E "$SINK_PATTERN" || true; } \
+  pe_sink_records \
     | awk -v slack="$SLACK" -v w="width=$1" '
       {
         split($3, s, "="); split($6, r, "=")

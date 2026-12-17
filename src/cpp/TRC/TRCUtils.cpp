@@ -45,6 +45,19 @@ const string DEBUG_NAMESPACE::getTrcFormat()
     return format;
 }
 
+void DEBUG_NAMESPACE::writeConsoleLine(bool toStdout, const string& line)
+{
+    /*
+     * std::cout and std::cerr, synchronized with stdio (the default), write through stdout and
+     * stderr: each operation takes the FILE's lock, which flockfile holds across both here.
+     */
+    FILE* file = toStdout ? stdout : stderr;
+    ostream& os = toStdout ? cout : cerr;
+    flockfile(file);
+    os << line << endl;
+    funlockfile(file);
+}
+
 const string DEBUG_NAMESPACE::getLogFormat(string logType)
 {
     string format = FORMAT_LOG;

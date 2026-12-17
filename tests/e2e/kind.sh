@@ -68,8 +68,9 @@
 #   JOB_MANIFEST   the Job resource (default tests/e2e/manifests/job.yaml)
 #   SAB_NAME       bundle name in the repository, as in the manifest
 #                  (default e2e.Main.sab)
-#   SINK_PATTERN   extended regular expression of a line the sink prints
-#                  per tuple (default ^E2E received tuple)
+#   SINK_RECORD    extended regular expression of the whole record that the
+#                  sink prints per tuple, without ^ or $ (tests/e2e/lib/sink.sh
+#                  reads the records; default the record of tests/e2e/app)
 #   PE_BUNDLE_SOURCE  where the PEs get the bundle: repository (default:
 #                  redis-cli, with the repository's password) or registry
 #                  (a job whose bundle comes from an OCI registry: the init
@@ -110,7 +111,7 @@ RELEASE=osstreams
 JOB=${JOB:-e2e}
 JOB_MANIFEST=$(realpath -m "${JOB_MANIFEST:-$ROOT/tests/e2e/manifests/job.yaml}")
 SAB_NAME=${SAB_NAME:-e2e.Main.sab}
-SINK_PATTERN=${SINK_PATTERN:-^E2E received tuple}
+SINK_RECORD=${SINK_RECORD:-E2E received tuple [0-9]+ doubled=[0-9]+}
 APP_DIR=$(realpath -m "${APP_DIR:-$ROOT/tests/e2e/app}")
 MAIN_COMPOSITE=${MAIN_COMPOSITE:-e2e::Main}
 APP_OUT=$(realpath -m "${APP_OUT:-$ROOT/build/e2e/app}")
@@ -119,6 +120,11 @@ CREATED_CLUSTER=0
 
 log() { printf '\n=== [%s] %s\n' "$(date +%H:%M:%S)" "$*"; }
 fail() { printf '\nFAIL: %s\n' "$*" >&2; exit 1; }
+
+# shellcheck source=tests/e2e/lib/sink.sh
+source "$ROOT/tests/e2e/lib/sink.sh"
+# SINK_RECORD replaced SINK_PATTERN, a pattern matched at the start of a line.
+[ -z "${SINK_PATTERN:-}" ] || fail "SINK_PATTERN is no longer read: set SINK_RECORD (tests/e2e/lib/sink.sh)"
 k() { "$KUBECTL" --context "kind-$CLUSTER" "$@"; }
 kn() { k -n "$NAMESPACE" "$@"; }
 
@@ -203,7 +209,7 @@ build_sab() {
     return
   fi
   local install
-  install=$(find "$ROOT/build/install/Streams" -mindepth 1 -maxdepth 1 -type d 2> /dev/null | head -n 1)
+  install=$(find "$ROOT/build/install/Streams" -mindepth 1 -maxdepth 1 -type d 2> /dev/null | sed -n 1p)
   [ -n "$install" ] || fail "no install tree in build/install; run make platform runtime, or set SAB"
   log "Compiling the application with sc (install tree $install)"
   # Under the source tree: the builder container only sees that. sc writes
@@ -395,7 +401,7 @@ api_request() {
   k -n "$NAMESPACE" port-forward service/streams-api :10000 > "$out" 2>&1 &
   pid=$!
   for _ in $(seq 1 100); do
-    port=$(sed -n 's/^Forwarding from 127\.0\.0\.1:\([0-9]*\) .*/\1/p' "$out" | head -n 1)
+    port=$(sed -n 's/^Forwarding from 127\.0\.0\.1:\([0-9]*\) .*/\1/p' "$out" | sed -n 1p)
     [ -n "$port" ] && break
     kill -0 "$pid" 2> /dev/null || break
     sleep 0.2
@@ -475,7 +481,7 @@ req() {
         www-authenticate:*) challenge=${line#*: } ;;
       esac
     done
-    content=$(tr "\r\n" "  " | head -c 500)
+    content=$(tr "\r\n" "  " | cut -c 1-500)
   } < /tmp/response
   case $proto in
     HTTP/*) ;;
@@ -610,7 +616,7 @@ check_repository_auth() {
 r() {
   local label=$1
   shift
-  echo "$label: $("$@" 2>&1 | grep -v "^$" | tail -n 1 | head -c 300)"
+  echo "$label: $("$@" 2>&1 | grep -v "^$" | tail -n 1 | cut -c 1-300)"
 }
 FETCH=/usr/local/streams/system/impl/bin/streams-k8s-bundle-fetch
 if [ -n "${CA:-}" ]; then
@@ -901,7 +907,7 @@ data_port() {
   # shellcheck disable=SC2016
   kn get services -l "streams.ibm.com/job=${1:-$JOB}" \
     -o go-template='{{range .items}}{{$n := .metadata.name}}{{range .spec.ports}}{{if eq .protocol "TCP"}}{{if ne .name "sys-metrics"}}{{$n}} {{.port}}{{"\n"}}{{end}}{{end}}{{end}}{{end}}' \
-    | head -n 1
+    | sed -n 1p
 }
 
 # The data plane's TLS (tls.dataPlane.enabled), for the job JOB that runs:
@@ -991,7 +997,7 @@ host=$SVC.$NS
 # that lookup failed now and then after getent had resolved it).
 addr=""
 for _ in $(seq 1 60); do
-  addr=$(getent hosts "$host" | cut -d " " -f 1 | head -n 1)
+  addr=$(getent hosts "$host" | cut -d " " -f 1 | sed -n 1p)
   [ -n "$addr" ] && break
   sleep 1
 done
@@ -1001,13 +1007,14 @@ plain=$({ exec 3<> "/dev/tcp/$addr/$PORT" && printf "\xde\xad\xde\xad\x00\x00\x0
 echo "plain: [${plain}]"
 # The alert of the server, else the last error: s_client reports its own chain
 # check too. A TLS answer is final; a port not reached is tried again (never a
-# refusal into a pass: the checks below want the alert of the server).
+# refusal into a pass: the checks below want the alert of the server). The
+# target is an address: a name lookup (BIO_lookup) is not tried again.
 refusal() {
   local out
   for _ in 1 2 3 4 5; do
     out=$(echo INJECTED | timeout 20 openssl s_client -connect "$target" "$@" -quiet 2>&1)
     grep -qi "alert" <<< "$out" && break
-    grep -qiE "BIO_lookup|BIO_connect|connect:errno|Connection refused|No route to host" <<< "$out" || break
+    grep -qiE "BIO_connect|connect:errno|Connection refused|No route to host" <<< "$out" || break
     sleep 2
   done
   grep -m 1 -i "alert" <<< "$out" || grep -i "error" <<< "$out" | tail -n 1
@@ -1127,8 +1134,16 @@ pes_running() {
   [ "$total" -eq "$1" ] && [ "$running" -eq "$1" ]
 }
 
+# The records that the sink printed (SINK_RECORD), over the PE pods; the
+# arguments go to kubectl logs.
+# shellcheck disable=SC2120
+pe_sink_records() {
+  { kn logs -l "$PE_SELECTOR" -c pe --tail=-1 "$@" 2> /dev/null || true; } \
+    | { sink_records "$SINK_RECORD" || true; }
+}
+
 tuples_printed() {
-  [ "$(kn logs -l "$PE_SELECTOR" -c pe --tail=-1 2> /dev/null | grep -cE "$SINK_PATTERN")" -ge "$MIN_TUPLES" ]
+  [ "$(pe_sink_records | wc -l)" -ge "$MIN_TUPLES" ]
 }
 
 # Every PE pod runs on the heap allocator PE_ALLOCATOR: its bootstrap (set -x)
@@ -1176,7 +1191,7 @@ run_job() {
 
   log "Waiting for the sink to print $MIN_TUPLES tuples"
   wait_for "$MIN_TUPLES tuples" "$TIMEOUT" tuples_printed
-  kn logs -l "$PE_SELECTOR" -c pe --tail=-1 | grep -E "$SINK_PATTERN" | tail -n 5
+  pe_sink_records | tail -n 5
   check_pe_allocator
 
   # The PEs refresh their metrics every 5 seconds (K8SMetricsThread), and

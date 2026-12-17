@@ -94,8 +94,8 @@ CHECK=$ARTIFACTS/otel-check.py
 # The collector's bearer token and the restricted property: random, never
 # written to the artifacts.
 SECRETS_DIR=$(mktemp -d)
-BEARER_TOKEN=$(head -c 48 /dev/urandom | base64 | tr -dc 'A-Za-z0-9' | head -c 32)
-RESTRICTED_VALUE=otel-restricted-$(head -c 48 /dev/urandom | base64 | tr -dc 'A-Za-z0-9' | head -c 24)
+BEARER_TOKEN=$(head -c 48 /dev/urandom | base64 | tr -dc 'A-Za-z0-9' | cut -c 1-32)
+RESTRICTED_VALUE=otel-restricted-$(head -c 48 /dev/urandom | base64 | tr -dc 'A-Za-z0-9' | cut -c 1-24)
 SUBMISSION_VALUE=$(awk '/otelMarker:/ { print $2 }' "$JOB_MANIFEST")
 # The job with consistent regions, as tests/e2e/consistent.sh runs it.
 CR_SAB=${CR_SAB:+$(realpath -m "$CR_SAB")}

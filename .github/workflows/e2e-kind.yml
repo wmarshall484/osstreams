@@ -4,8 +4,11 @@
 #  chart  lints the Helm chart (deploy/helm/osstreams) and validates what it
 #         renders against the Kubernetes 1.29 and 1.37 schemas
 #         (tests/helm/validate.sh).
-#         It also checks, without a cluster, how consistent.sh and tls.sh read
-#         the sinks of their job (tests/e2e/sink-check-test.sh).
+#         It also checks, without a cluster, how every scenario reads the
+#         records of its sinks in the logs of its PEs (tests/e2e/lib/sink.sh,
+#         tests/e2e/sink-check-test.sh), and that no pipeline of the scripts
+#         ends in a command that can stop reading early, which pipefail turns
+#         into a failure (tests/e2e/pipefail-check.sh).
 #  e2e    builds OSStreams (Release) in the modern builder image, the runtime
 #         image (make runtime-image-build) and runs tests/e2e/kind.sh on kind
 #         clusters of the oldest supported and of a current Kubernetes: the
@@ -126,10 +129,14 @@ jobs:
       - name: Check out sources
         uses: actions/checkout@v7
 
+      # The downloads are pinned and checked against their sha256; curl tries
+      # again after a transient HTTP error (get.helm.sh answered 504 once, run
+      # 49062921512).
       - name: Install helm and kubeconform
         run: |
           mkdir -p "$RUNNER_TEMP/bin" "$RUNNER_TEMP/dl"
           cd "$RUNNER_TEMP/dl"
+          curl() { command curl --retry 3 --retry-delay 5 "$@"; }
           curl -fsSLo helm.tar.gz "https://get.helm.sh/helm-${HELM_VERSION}-linux-amd64.tar.gz"
           echo "${HELM_SHA256}  helm.tar.gz" | sha256sum -c -
           tar -xzf helm.tar.gz linux-amd64/helm
@@ -148,6 +155,9 @@ jobs:
 
       - name: Check how the end-to-end tests read the sinks
         run: tests/e2e/sink-check-test.sh
+
+      - name: Check the pipelines of the scripts under pipefail
+        run: tests/e2e/pipefail-check.sh
 
   e2e:
     name: kind end-to-end test
@@ -251,16 +261,35 @@ jobs:
           make runtime 2>&1 | tee "$LOG_DIR/runtime.log"
           make python-toolkit 2>&1 | tee "$LOG_DIR/python-toolkit.log"
 
+      # The image build fetches from outside: Ubuntu's archives, which briefly
+      # serve indexes that do not match their files while they sync or
+      # publish (apt: "File has unexpected size ... Mirror sync in
+      # progress?", runs 49574726762 and 49889140750; "404 Not Found" for a
+      # package the index lists, run 49851084320), and Docker Hub, for the
+      # base image (no token, run 49893457350). On those failures only, build
+      # the image again, after 1, 2 and 4 minutes (49889140750 still saw the
+      # same index a minute later); any other failure fails the step at once.
       - name: Build runtime image
         timeout-minutes: 30
         run: |
-          make runtime-image-build 2>&1 | tee "$LOG_DIR/runtime-image.log"
+          log="$LOG_DIR/runtime-image.log"
+          outside='E: Failed to fetch http://[^ /]*ubuntu\.com/|failed to resolve source metadata for docker\.io/|failed to fetch oauth token|toomanyrequests'
+          for wait in 60 120 240 last; do
+            make runtime-image-build 2>&1 | tee "$log" && break
+            grep -qE "$outside" "$log" || exit 1
+            [ "$wait" != last ] || exit 1
+            echo "::warning::fetching from an Ubuntu archive or Docker Hub failed; building the runtime image again in ${wait} s"
+            mv "$log" "$LOG_DIR/runtime-image-failed-$(date +%s).log"
+            sleep "$wait"
+          done
           docker image ls "${RUNTIME_IMAGE%:*}"
 
+      # Pinned and checked downloads, tried again after a transient HTTP error.
       - name: Install kind, kubectl, helm and oras
         run: |
           mkdir -p "$RUNNER_TEMP/bin" "$RUNNER_TEMP/dl"
           cd "$RUNNER_TEMP/dl"
+          curl() { command curl --retry 3 --retry-delay 5 "$@"; }
           curl -fsSLo kind \
             "https://github.com/kubernetes-sigs/kind/releases/download/${KIND_VERSION}/kind-linux-amd64"
           echo "${KIND_SHA256}  kind" | sha256sum -c -

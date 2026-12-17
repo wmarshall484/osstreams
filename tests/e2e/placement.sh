@@ -39,7 +39,7 @@ export APP_OUT=$ROOT/build/e2e/placement-app
 export JOB=placement
 export JOB_MANIFEST=$ROOT/tests/e2e/manifests/placement-job.yaml
 export SAB_NAME=e2e.placement.Main.sab
-export SINK_PATTERN='^PLACEMENT received seq=[0-9]+$'
+export SINK_RECORD='PLACEMENT received seq=[0-9]+'
 export CLUSTER=${CLUSTER:-osstreams-e2e-placement}
 export ARTIFACTS=${ARTIFACTS:-$ROOT/build/e2e/placement}
 SETTLE=${SETTLE:-15}
@@ -119,7 +119,7 @@ run_placement_job() {
 
   log "Waiting for the sink to print $MIN_TUPLES tuples of the Beacon"
   wait_for "$MIN_TUPLES tuples" "$TIMEOUT" tuples_printed
-  kn logs -l "$PE_SELECTOR" -c pe --tail=-1 | grep -E "$SINK_PATTERN" | tail -n 5
+  pe_sink_records | tail -n 5
 
   kn logs -l "$PE_SELECTOR" -c pe --tail=-1 --prefix > "$ARTIFACTS/pe-logs.txt" 2>&1 || true
   kn logs "deployment/$RELEASE" -c controller > "$ARTIFACTS/controller.log" 2>&1 || true

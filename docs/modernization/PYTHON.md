@@ -194,7 +194,7 @@ targets (about 40 MB) and `python3-dev` in the SDK target.
 **Build and tests**: `make python-toolkit` (`contrib/streamsx.topology/build.sh`),
 `make python-test` (`contrib/streamsx.topology/tests/standalone.sh`),
 `tests/e2e/python.sh` (kind, via `kind.sh`, which now takes `JOB`,
-`JOB_MANIFEST`, `SAB_NAME` and `SINK_PATTERN`), and the CI steps.
+`JOB_MANIFEST`, `SAB_NAME` and `SINK_RECORD`), and the CI steps.
 
 ## Found on the way (OSStreams core, not changed here)
 

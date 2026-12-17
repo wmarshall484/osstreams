@@ -3300,9 +3300,27 @@ Variables: `RUNTIME_IMAGE`, `SAB` (skip the compilation), `CLUSTER` (an
 existing cluster is reused and kept), `KIND_NODE_IMAGE`, `NAMESPACE`,
 `POD_SECURITY`, `ARTIFACTS`, `TIMEOUT`, `MIN_TUPLES`, `PE_ALLOCATOR`, `KEEP`. Another
 application is tested by setting `SAB` and `JOB`, `JOB_MANIFEST`,
-`SAB_NAME` and `SINK_PATTERN` (its job, bundle name and sink output):
+`SAB_NAME` and `SINK_RECORD` (its job, bundle name and an extended regular
+expression of the whole record its sink prints per tuple):
 `tests/e2e/python.sh` does so for a Python application
 ([PYTHON.md](PYTHON.md)). `CHART_SET` adds chart values.
+
+Every scenario reads what its application prints in the logs of its PEs
+with `tests/e2e/lib/sink.sh` (`sink_records`, `log_lines`): the log is cut
+before every trace header (`<day> <Mon> <year> <time>+0000 [`) and before
+every match of the record's expression, and a record is a piece that the
+expression matches whole. A record is so read wherever it starts on a line
+of the log: runtimes before `mod/e2e-flakes` wrote a line in two parts (its
+text, then its newline), so a sink's record and a line of the PE's trace
+could share a line, in either order; the logs of two pods read one after
+the other can meet on a line too. A record followed by other text, or cut
+short, is not read. `tests/e2e/sink-check-test.sh` checks the record of
+every scenario (taken from its script) on these shapes, without a cluster,
+in the chart job of the `e2e-kind` workflow; so does
+`tests/e2e/pipefail-check.sh` for the pipelines of the scripts, which run
+under `pipefail`: none may end in `head`, `grep -q`, `-m` or `-L`, which
+stop reading early and can fail the pipeline with `SIGPIPE` although they
+matched (two e2e-kind runs failed so).
 
 `tests/e2e/parallel.sh` changes the width of a parallel region while its
 job runs. Its application, `tests/e2e/parallel` (`e2e.parallel::Main`), has a
@@ -3532,13 +3550,16 @@ PE of the region launched more than once, or a restart of the operator, of
 its container or its pod, when step 1 sees the region checkpointed), and only before any replay from a
 checkpoint; the summary then says so. Output that breaks these rules fails
 the test at once, with the line that breaks them. The sink and the PE's
-trace share the PE's output, and each writes a line in two parts (its text,
-then its newline): a record and a trace line may share a line of the log,
-in either order (two runs on kind read a gap so). The test cuts the log
-before every record and every trace line (`<day> <Mon> <year> <time>+0000
-[`) and takes a record at the start of a piece. `tests/e2e/sink-check-test.sh`
-checks these rules without a cluster (in the chart job of the `e2e-kind`
-workflow). The logs of the controllers and of the
+trace share the PE's output. Before `mod/e2e-flakes` each wrote a line in
+two parts (its text, then its newline), so a record and a trace line could
+share a line of the log, in either order: two runs on kind read a gap so,
+and an e2e-kind run on `modernization` (5f267c3) failed on it. The runtime
+now writes each line whole (`printStringLn`, `println`, the trace and the
+log hold the lock of `stdout` or `stderr` across the text and the newline;
+ctest `console-line-test`), and the test reads the records with
+`tests/e2e/lib/sink.sh`, as every scenario does (see the kind test above).
+`tests/e2e/sink-check-test.sh` checks these rules without a cluster (in the
+chart job of the `e2e-kind` workflow). The logs of the controllers and of the
 operator must not mention `NullPointerException` or
 `IllegalStateException`, and neither API may have refused a request of a
 PE. The results of the steps are in `consistent-summary.txt`, the sinks'
