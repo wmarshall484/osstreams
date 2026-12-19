@@ -331,8 +331,9 @@ is the `scenarios` job's matrix:
 | Shard | Scenarios |
 |---|---|
 | 1 | `tls` |
-| 2 | `oldest`, `autoscale`, `restart`, `consistent` |
-| 3 | `current`, `python`, `oci`, `parallel`, `oci-pin`, `placement`, `importexport`, `otel` |
+| 2 | `autoscale`, `placement`, `otel` |
+| 3 | `restart`, `importexport`, `consistent` |
+| 4 | `current`, `oldest`, `python`, `oci`, `parallel`, `oci-pin` |
 
 Each scenario step runs in the shard whose `scenarios` name it, and is
 skipped in the others; a scenario whose bundle another one compiled
