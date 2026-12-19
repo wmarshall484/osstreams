@@ -1292,9 +1292,8 @@ void MakefileGenerator::createHeader(ofstream& mf)
         cppFlags = "-O3 -DNDEBUG ";
     }
 
-    // The runtime headers need C++17. std::unique_ptr is still used in them and
-    // is deprecated since C++11: do not warn about it in every generated file.
-    cppFlags += " -std=gnu++17 -Wno-deprecated-declarations ";
+    // The runtime headers need C++17.
+    cppFlags += " -std=gnu++17 ";
 
     // Generate code as Streams 6 did: without the hardening that Ubuntu's GCC
     // turns on by default (see the top-level CMakeLists.txt of the runtime).
