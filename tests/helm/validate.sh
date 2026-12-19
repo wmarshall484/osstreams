@@ -525,10 +525,11 @@ PY
 
 # Telemetry settings the chart refuses: no endpoint, OTLP over gRPC, a
 # duration it cannot read, two CAs, a resource attribute with a comma, an
-# endpoint with user information or a query, a $(NAME) reference in the
-# endpoint, the sampler's argument or a resource attribute, and a variable of
-# telemetry.extraEnv that the chart sets itself (a container may not have one
-# twice), in any case.
+# endpoint with user information or a query, a literal header among the
+# chart's own values (there is no such value: the headers come from a
+# secret), a $(NAME) reference in the endpoint, the sampler's argument or a
+# resource attribute, and a variable of telemetry.extraEnv that the chart
+# sets itself (a container may not have one twice), in any case.
 echo "== telemetry settings the chart refuses"
 for bad in "" "--set telemetry.otlp.endpoint=grpc://c:4317" \
     "--set telemetry.otlp.protocol=grpc" "--set telemetry.metrics.exportInterval=1h" \
@@ -536,6 +537,7 @@ for bad in "" "--set telemetry.otlp.endpoint=grpc://c:4317" \
     "--set telemetry.resourceAttributes.team=a\\,b" \
     "--set telemetry.otlp.endpoint=https://user:pass@c:4318" \
     "--set telemetry.otlp.endpoint=https://c:4318/?api-key=x" \
+    "--set telemetry.otlp.headers.value=api-key=x" \
     "--set telemetry.extraEnv[0].name=otel_exporter_otlp_headers --set telemetry.extraEnv[0].value=api-key=x" \
     "--set telemetry.extraEnv[0].name=otel_traces_sampler --set telemetry.extraEnv[0].value=always_off" \
     "--set telemetry.resourceAttributes.leak=\$(STREAMS_API_TOKEN)" \
