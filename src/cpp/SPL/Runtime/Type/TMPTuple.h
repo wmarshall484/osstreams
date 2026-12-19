@@ -228,7 +228,7 @@ class tuple
 
     TupleIterator findAttribute(const std::string& attrb)
     {
-        std::tr1::unordered_map<std::string, uint32_t>::const_iterator it =
+        std::unordered_map<std::string, uint32_t>::const_iterator it =
           mappings_->nameToIndex_.find(attrb);
         if (it == mappings_->nameToIndex_.end()) {
             return this->getEndIterator();
@@ -351,7 +351,7 @@ class tuple
         return mappings_->indexToName_[index];
     }
 
-    const std::tr1::unordered_map<std::string, uint32_t>& getAttributeNames() const
+    const std::unordered_map<std::string, uint32_t>& getAttributeNames() const
     {
         return mappings_->nameToIndex_;
     }
@@ -454,7 +454,7 @@ class tuple
     template<class H, class T>
     size_t computeHash(const boost::tuples::cons<H, T>& t) const
     {
-        return std::tr1::hash<H>()(t.get_head()) + 37 * computeHash(t.get_tail());
+        return SPL::hash<H>()(t.get_head()) + 37 * computeHash(t.get_tail());
     }
     size_t computeHash(const null_type&) const { return 17; }
     template<class H, class T>
@@ -817,7 +817,6 @@ inline void swap(const SPL::tuple<SPL_TUPLE_TEMPLATES>& a, const SPL::tuple<SPL_
 
 // Hashability requirements
 namespace std {
-namespace tr1 {
 template<SPL_TUPLE_TEMPLATE_DEFS>
 struct hash<SPL::tuple<SPL_TUPLE_TEMPLATES> >
 {
@@ -826,7 +825,6 @@ struct hash<SPL::tuple<SPL_TUPLE_TEMPLATES> >
         return t.hashCode();
     }
 };
-}
 }
 
 #endif /* SPL_RUNTIME_TYPE_TMP_TUPLE_H */

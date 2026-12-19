@@ -1020,7 +1020,7 @@ inline void assignFrom(SPL::Tuple& lhs, SPL::Tuple const& rhs)
 /// In cases where there may be patterns in the input values (such as all even numbers),
 /// a more even distribution of output values may be possible by using a prime number as the modulus.
 ///
-/// The current hash function uses the C++ standard library `std::tr1::hash` function.
+/// The hash function is `SPL::hash`, which gives the same values as the `std::tr1::hash` function of the C++ standard library that earlier releases used.
 ///
 /// @param v Value.
 /// @return Hash of the value.
@@ -1029,7 +1029,7 @@ inline void assignFrom(SPL::Tuple& lhs, SPL::Tuple const& rhs)
 template<class T>
 inline SPL::uint64 hashCode(const T& v)
 {
-    return static_cast<SPL::uint64>(std::tr1::hash<T>()(v));
+    return static_cast<SPL::uint64>(SPL::hash<T>()(v));
 }
 
 /// Compute hashes of a list of values, using the same hashing method as hashCode().
@@ -1042,7 +1042,7 @@ inline SPL::list<SPL::uint64> hashCodeForEach(const SPL::list<T>& l)
 {
     SPL::list<SPL::uint64> res;
     res.reserve(l.size());
-    std::tr1::hash<T> hasher;
+    SPL::hash<T> hasher;
     for (size_t i = 0, iu = l.size(); i < iu; ++i) {
         res.push_back(static_cast<SPL::uint64>(hasher(l[i])));
     }
@@ -1057,7 +1057,7 @@ inline SPL::list<SPL::uint64> hashCodeForEach(const SPL::blist<T, N>& l)
 {
     SPL::list<SPL::uint64> res;
     res.reserve(l.size());
-    std::tr1::hash<T> hasher;
+    SPL::hash<T> hasher;
     for (size_t i = 0, iu = l.size(); i < iu; ++i) {
         res.push_back(static_cast<SPL::uint64>(hasher(l[i])));
     }

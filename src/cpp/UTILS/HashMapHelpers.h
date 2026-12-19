@@ -25,52 +25,13 @@
 
 #include <inttypes.h>
 #include <string>
-#include <tr1/unordered_map>
-#include <tr1/unordered_set>
+#include <unordered_map>
+#include <unordered_set>
 #include <vector>
 
 namespace std {
-namespace tr1 {
 
-// tr1 unordered_map/set do not have == and != defined
-template<class K, class V>
-bool operator==(const unordered_map<K, V>& lhs, const unordered_map<K, V>& rhs)
-{
-    if (lhs.size() != rhs.size()) {
-        return false;
-    }
-    for (typename unordered_map<K, V>::const_iterator it = lhs.begin(); it != lhs.end(); ++it) {
-        typename unordered_map<K, V>::const_iterator oit = rhs.find(it->first);
-        if (oit == rhs.end() || it->second != oit->second) {
-            return false;
-        }
-    }
-    return true;
-}
-template<class K, class V>
-bool operator!=(const unordered_map<K, V>& lhs, const unordered_map<K, V>& rhs)
-{
-    return !(lhs == rhs);
-}
-
-template<class K>
-bool operator==(const unordered_set<K>& lhs, const unordered_set<K>& rhs)
-{
-    if (lhs.size() != rhs.size()) {
-        return false;
-    }
-    for (typename unordered_set<K>::const_iterator it = lhs.begin(); it != lhs.end(); ++it) {
-        if (rhs.count(*it) == 0) {
-            return false;
-        }
-    }
-    return true;
-}
-template<class K>
-bool operator!=(const unordered_set<K>& lhs, const unordered_set<K>& rhs)
-{
-    return !(lhs == rhs);
-}
+// std::unordered_map/set have == and != since C++11 (TR1 did not).
 
 template<class U, class V>
 struct hash<std::pair<U, V> >
@@ -84,55 +45,6 @@ struct hash<std::pair<U, V> >
     }
 };
 
-#if !defined(__x86_64__) && !defined(__powerpc64__)
-
-// specialize hash function for 32 bit machines
-//   but only for versions 4.1 & earlier.
-//
-// 4.1 compiler didn't provide a specialized version of this hash function, therefore it was allowed
-// to be specialized.
-//   however, subsequent version of compilers (4.4 or later), provided a specialized version of this
-//   hash function,
-//     thereby not allowing this to be re-specialized.  (nor was it needed to be).
-
-#define STREAMS_GCC_VERSION (__GNUC__ * 10000 + __GNUC_MINOR__ * 100)
-
-#if STREAMS_GCC_VERSION <= 40100
-
-template<>
-struct hash<uint64_t>
-{
-    inline size_t operator()(const uint64_t& l) const
-    {
-        uint32_t x1 = l;
-        uint32_t x2 = l >> 32;
-        size_t r = 17;
-        hash<uint32_t> hs;
-        r = 37 * r + hs(x1);
-        r = 37 * r + hs(x2);
-        return r;
-    }
-};
-
-template<>
-struct hash<int64_t>
-{
-    inline size_t operator()(const int64_t& l) const
-    {
-        int32_t x1 = l;
-        int32_t x2 = l >> 32;
-        size_t r = 17;
-        hash<int32_t> hs;
-        r = 37 * r + hs(x1);
-        r = 37 * r + hs(x2);
-        return r;
-    }
-};
-#endif
-
-#endif
-
-}
 }
 
 #endif

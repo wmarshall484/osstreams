@@ -32,38 +32,38 @@ namespace SPL
     /// \class std::tr1::unordered_set
 
     /// \brief Class that represents a set type (extends from
-    /// std::tr1::unordered_set).
+    /// std::tr1::unordered_set, see SPL::SetTable).
     /// \extends std::tr1::unordered_set
     template <class K>
     class set : public Set
 #ifndef DOXYGEN_SKIP_FOR_USERS
     // doxygen does not pickup overloaded functions with multiple inheritance
-              , public std::tr1::unordered_set<K>
+              , public SetTable<K>
 #endif /*DOXYGEN_SKIP_FOR_USERS*/
     {
     public:
         /// Default constructor
         ///
-        explicit set() : std::tr1::unordered_set<K>() {}
+        explicit set() : SetTable<K>() {}
 
-        /// Construct from a unordered_set
-        /// @param x unordered_set to use
-        set(const std::tr1::unordered_set<K> & x) : std::tr1::unordered_set<K>(x) {}
+        /// Construct from the underlying hash table
+        /// @param x hash table to use
+        set(const SetTable<K> & x) : SetTable<K>(x) {}
 
         /// Copy constructor
         /// @param x set to construct from
-        set(const set<K> & x) : std::tr1::unordered_set<K>(x) {}
+        set(const set<K> & x) : SetTable<K>(x) {}
 
         /// Construct from a bounded set
         /// @param x bounded set to construct from
         template <int32_t msize>
-        set(const bset<K,msize> & x) : std::tr1::unordered_set<K>(x.begin(), x.end()) {}
+        set(const bset<K,msize> & x) : SetTable<K>(x.begin(), x.end()) {}
 
         /// Construct from a sequence
         /// @param first begin iterator, inclusive
         /// @param last end iterator, exclusive
         template <class InputIterator>
-        set(InputIterator first, InputIterator last) : std::tr1::unordered_set<K>(first,last) {}
+        set(InputIterator first, InputIterator last) : SetTable<K>(first,last) {}
 
         /// Construct from a reflective set
         /// @param o reflective set to construct from
@@ -119,15 +119,15 @@ namespace SPL
         /// @return self
         const set<K> & operator =(const set<K> & o)
         {
-            std::tr1::unordered_set<K>::operator =(o); return *this;
+            SetTable<K>::operator =(o); return *this;
         }
 
-        /// Assignment operator (from a unordered_set)
-        /// @param o unordered_set to assign from
+        /// Assignment operator (from the underlying hash table)
+        /// @param o hash table to assign from
         /// @return self
-        const set<K> & operator =(const std::tr1::unordered_set<K> & o)
+        const set<K> & operator =(const SetTable<K> & o)
         {
-            std::tr1::unordered_set<K>::operator =(o); return *this;
+            SetTable<K>::operator =(o); return *this;
         }
 
         /// Equality comparison
@@ -135,7 +135,15 @@ namespace SPL
         /// @return true if the contained elements are the same, false otherwise
         bool operator ==(const set<K> & o) const
         {
-            return *(std::tr1::unordered_set<K> const *)(this)==o;
+            if (this->size() != o.size()) {
+                return false;
+            }
+            for (typename set<K>::const_iterator it = this->begin(); it != this->end(); ++it) {
+                if (o.count(*it) == 0) {
+                    return false;
+                }
+            }
+            return true;
         }
 
         /// Non-equality comparison
@@ -225,7 +233,7 @@ namespace SPL
         size_t hashCode() const
         {
             size_t r = 17;
-            std::tr1::hash<K> hsk;
+            SPL::hash<K> hsk;
             typename set<K>::const_iterator bit = this->begin();
             typename set<K>::const_iterator eit = this->end();
             for (typename set<K>::const_iterator it = bit; it != eit; ++it) {
@@ -244,7 +252,7 @@ namespace SPL
             }
             // the below is safe, based on our inheritance hierarchy
             set<K> const & o = static_cast<set<K> const &>(ot);
-            return *(const std::tr1::unordered_set<K> *)(this)==o;
+            return *this == o;
         }
 
         virtual Collection * clone() const
@@ -642,7 +650,6 @@ namespace SPL
 #ifndef DOXYGEN_SKIP_FOR_USERS
 // Hashability requirements
 namespace std {
-    namespace tr1 {
         template <class K>
         struct hash<SPL::set<K> >
         {
@@ -651,7 +658,6 @@ namespace std {
                 return s.hashCode();
             }
         };
-    }
 }
 #endif /* DOXYGEN_SKIP_FOR_USERS */
 

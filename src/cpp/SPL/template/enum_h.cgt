@@ -82,12 +82,10 @@ public:
 }  /* namespace SPL */
 
 namespace std {
-    namespace tr1 {
-        template<>
-        struct hash<SPL::SELF> {
-            inline size_t operator()(const SPL::SELF & self) const { return self.hashCode(); }
-        };
-    }
+    template<>
+    struct hash<SPL::SELF> {
+        inline size_t operator()(const SPL::SELF & self) const { return self.hashCode(); }
+    };
 }
 
 #undef SELF

@@ -22,10 +22,19 @@
  */
 
 #include <SPL/Runtime/Type/Collection.h>
+#include <SPL/Runtime/Type/Hash.h>
 #include <SPL/Runtime/Type/MapIterator.h>
+#include <tr1/unordered_map>
 
 namespace SPL
 {
+    /// Hash table that SPL::map extends: libstdc++'s TR1 unordered_map with
+    /// SPL::hash. It iterates in the same order as the Streams 6 map type,
+    /// which fixes the printed and serialized form of maps and their
+    /// hashCode(); std::unordered_map would iterate in a different order.
+    template <class K, class V>
+    using MapTable = std::tr1::unordered_map<K, V, SPL::hash<K> >;
+
     /// Class that defines reflective interfaces for maps
     class DLL_PUBLIC Map : public Collection {
     public:
