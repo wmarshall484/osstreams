@@ -269,7 +269,7 @@ class EventTimeContext::impl : private boost::noncopyable
     // Builds an array of event-time getters, one per output port.
     static void buildGetters(OperatorContextImpl const& ctx,
                              EventTimeContextSetup const& setup,
-                             std::vector<std::shared_ptr<EventTimeGetter> >& getters);
+                             std::vector<std::shared_ptr<EventTimeGetter>>& getters);
 
     /*
      * Sets the watermark for the given Punctuation if its payload is
@@ -374,7 +374,7 @@ class EventTimeContext::impl : private boost::noncopyable
     OperatorImpl& op_;
     WatermarkReceiverPtr receiver_;
     std::vector<WatermarkSender> senders_; // one per output port
-    std::vector<std::shared_ptr<EventTimeGetter> >
+    std::vector<std::shared_ptr<EventTimeGetter>>
       getters_; // one per output port. // c++11 use std::unique_ptr
     std::unique_ptr<WatermarkGenerator> wmGenerator_;
     WatermarkHandler* wmh_;

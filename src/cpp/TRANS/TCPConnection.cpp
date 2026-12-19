@@ -249,9 +249,8 @@ TCPConnection::TCPConnection(const string& server,
   , savedCongestion_(0)
 {
     SPCDBG(L_INFO,
-           "Enter "
-             << "server address=" << server << " port=" << port << " required=" << required
-             << " blockOnCongestion=" << blockOnCongestion_,
+           "Enter " << "server address=" << server << " port=" << port << " required=" << required
+                    << " blockOnCongestion=" << blockOnCongestion_,
            CORE_TRANS_TCP);
 }
 
@@ -807,8 +806,8 @@ void TCPConnection::write(const void* data,
                 continue; // hold the lock and retry
             }
             SPCDBG(L_DEBUG,
-                   "Reconnecting because the connection is congested. "
-                     << " label=" << ns_label_ << ", index=" << portIndex_,
+                   "Reconnecting because the connection is congested. " << " label=" << ns_label_
+                                                                        << ", index=" << portIndex_,
                    CORE_TRANS_TCP);
         }
 

@@ -230,10 +230,7 @@ class DLL_PUBLIC PathSearch : public Singleton<PathSearch>
 
     /// Return the set of all namespaces defined by toolkits
     /// @return all namespaces defined by loaded toolkits
-    const std::unordered_set<std::string>& toolkitNamespaces() const
-    {
-        return _toolkitNamespaces;
-    }
+    const std::unordered_set<std::string>& toolkitNamespaces() const { return _toolkitNamespaces; }
 
   private:
     typedef std::unordered_map<int, std::string> LocToTookitType;
@@ -292,7 +289,7 @@ class DLL_PUBLIC PathSearch : public Singleton<PathSearch>
                              bool& success);
     bool loadTheToolkits();
     std::vector<const Toolkit*> _toolkits;
-    typedef std::unordered_map<std::string, std::vector<OneToolkit> > ToolkitMap;
+    typedef std::unordered_map<std::string, std::vector<OneToolkit>> ToolkitMap;
     ToolkitMap _allToolkits;
     static bool toolkitSorter(const Toolkit* left, const Toolkit* right);
     std::vector<const xmlns::prod::streams::spl::toolkit::toolkitModelType*> _modelsToDelete;

@@ -191,9 +191,7 @@ class DirectPortSignal : public PortSignal
     /// @param handler hook itseld
     /// @param callFirst if the hook is to be installed as a call-first hook
     /// @return true if the registration succeeds
-    bool registerHook(uint32_t hookId,
-                      std::shared_ptr<DebugHook> handler,
-                      bool callFirst = false);
+    bool registerHook(uint32_t hookId, std::shared_ptr<DebugHook> handler, bool callFirst = false);
 
     /// Unregister a debug hook on this port
     /// @return true if the unregistration succeeds

@@ -15,7 +15,6 @@
  */
 
 #include <algorithm>
-#include <memory>
 #include <cassert>
 #include <cctype>
 #include <cstdio>
@@ -28,6 +27,7 @@
 #include <libtecla.h>
 #include <linux/sockios.h>
 #include <linux/types.h>
+#include <memory>
 #include <openssl/evp.h>
 #include <poll.h>
 #include <pwd.h>
@@ -618,8 +618,8 @@ string getInstallationOwner(void)
     string outStr = out.str();
 
     SPCDBG(L_DEBUG,
-           "installDir[" << installDir << "] installOwner[" << outStr << "] "
-                         << "rc[" << status << "]",
+           "installDir[" << installDir << "] installOwner[" << outStr << "] " << "rc[" << status
+                         << "]",
            CORE_UTILS);
     return (outStr);
 }
@@ -644,8 +644,8 @@ string getInstallationOwnerHomeDir(void)
 
     string outStr = out.str();
     SPCDBG(L_DEBUG,
-           "installOwner[" << installOwner << "] installHomeDir[" << outStr << "]"
-                           << "rc[" << status << "]",
+           "installOwner[" << installOwner << "] installHomeDir[" << outStr << "]" << "rc["
+                           << status << "]",
            CORE_UTILS);
     return (outStr);
 }
@@ -1132,9 +1132,8 @@ string removeEscapingChars(const string& str)
 string removeCharIfPresent(const string& str, char c)
 {
     string sanitized(str);
-    sanitized.erase(
-      remove_if(sanitized.begin(), sanitized.end(), [c](char x) { return x == c; }),
-      sanitized.end());
+    sanitized.erase(remove_if(sanitized.begin(), sanitized.end(), [c](char x) { return x == c; }),
+                    sanitized.end());
     return sanitized;
 }
 
@@ -1328,7 +1327,8 @@ icu::UnicodeString time2str_global(time_t t)
 
 icu::SimpleDateFormat* iso8601DateTimeFormatter()
 {
-    const icu::UnicodeString& pattern("yyyy-MM-dd'T'HH:mm:ssZ"); // e.g., "2010-03-16T13:41:53-05:00"
+    const icu::UnicodeString& pattern(
+      "yyyy-MM-dd'T'HH:mm:ssZ"); // e.g., "2010-03-16T13:41:53-05:00"
     UErrorCode status(U_ZERO_ERROR);
     unique_ptr<icu::SimpleDateFormat> sdf(new icu::SimpleDateFormat(pattern, status));
     if (U_FAILURE(status)) {
@@ -1965,9 +1965,7 @@ void traceAdditionalExceptionMsg(int l_level, const MessageElementType& msg)
          substTextIter != msg.substitutionText().end(); ++substTextIter) {
         substText << *substTextIter << "; ";
     }
-    SPCDBG(l_level,
-           msg.messageCode() << ": "
-                             << "substText[" << substText.str() << "]",
+    SPCDBG(l_level, msg.messageCode() << ": " << "substText[" << substText.str() << "]",
            CORE_UTILS);
 }
 

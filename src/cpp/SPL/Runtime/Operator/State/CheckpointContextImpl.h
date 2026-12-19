@@ -32,8 +32,8 @@
 #include <SPL/Runtime/Utility/Visibility.h>
 #include <UTILS/Mutex.h>
 #include <boost/noncopyable.hpp>
-#include <memory>
 #include <deque>
+#include <memory>
 #include <string>
 #include <utility>
 #include <vector>
@@ -140,7 +140,7 @@ class DLL_PUBLIC CheckpointContextImpl : private boost::noncopyable
     /// @throws DataStoreException if there is any error
     static void finalize();
 
-    typedef std::vector<std::pair<int64_t, uint32_t> > CkptIDs;
+    typedef std::vector<std::pair<int64_t, uint32_t>> CkptIDs;
 
 #ifndef DOXYGEN_SKIP_FOR_USERS
   private:

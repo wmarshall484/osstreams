@@ -38,8 +38,8 @@
 #include <UTILS/HostToNetwork.h>
 #include <assert.h>
 #include <boost/lexical_cast.hpp>
-#include <memory>
 #include <exception>
+#include <memory>
 #include <set>
 #include <vector>
 
@@ -527,7 +527,7 @@ bool CheckpointContextImpl::restoreCheckpoint()
 
     SPLCKPTTRC(L_DEBUG, op_.getContext().getName(), "Restoring checkpoint ...");
 
-    std::vector<std::pair<char*, uint64_t> > values;
+    std::vector<std::pair<char*, uint64_t>> values;
     try {
         // read all possible copies of meta-data
         bool isExisting;
@@ -535,7 +535,7 @@ bool CheckpointContextImpl::restoreCheckpoint()
         if (isExisting == true) {
             // pick the latest sequence id
             int64_t latestCkptID = -1;
-            for (std::vector<std::pair<char*, uint64_t> >::iterator it = values.begin();
+            for (std::vector<std::pair<char*, uint64_t>>::iterator it = values.begin();
                  it != values.end(); ++it) {
                 if (it->second != sizeof(int64_t)) {
                     THROW_CHAR(DataStore, "meta-data retrieved is not valid");
@@ -546,7 +546,7 @@ bool CheckpointContextImpl::restoreCheckpoint()
                     checkpointCounter_ = latestCkptID;
                 }
             }
-            for (std::vector<std::pair<char*, uint64_t> >::iterator it = values.begin();
+            for (std::vector<std::pair<char*, uint64_t>>::iterator it = values.begin();
                  it != values.end(); ++it) {
                 delete[] it->first;
             }
@@ -561,20 +561,20 @@ bool CheckpointContextImpl::restoreCheckpoint()
             SPLCKPTTRC(L_DEBUG, op_.getContext().getName(), "Operator restoring is complete.");
         }
     } catch (DataStoreException const& e) {
-        for (std::vector<std::pair<char*, uint64_t> >::iterator it = values.begin();
+        for (std::vector<std::pair<char*, uint64_t>>::iterator it = values.begin();
              it != values.end(); ++it) {
             delete[] it->first;
         }
         SPLCKPT_HANDLE_EXCEPTION_NESTED(op_.getContext().getName(), "Cannot restore checkpoint",
                                         e.getExplanation(), e);
     } catch (std::exception const& e) {
-        for (std::vector<std::pair<char*, uint64_t> >::iterator it = values.begin();
+        for (std::vector<std::pair<char*, uint64_t>>::iterator it = values.begin();
              it != values.end(); ++it) {
             delete[] it->first;
         }
         SPLCKPT_HANDLE_EXCEPTION(op_.getContext().getName(), "Cannot restore checkpoint", e.what());
     } catch (...) {
-        for (std::vector<std::pair<char*, uint64_t> >::iterator it = values.begin();
+        for (std::vector<std::pair<char*, uint64_t>>::iterator it = values.begin();
              it != values.end(); ++it) {
             delete[] it->first;
         }
@@ -651,8 +651,7 @@ void CheckpointContextImpl::deleteCheckpointsPriorTo(const int64_t& id)
                 currentCkptIDs.insert(seqID);
             }
         }
-        for (std::unordered_set<DataStoreEntry::ChunkKey>::const_iterator iter =
-               chunkKeys.begin();
+        for (std::unordered_set<DataStoreEntry::ChunkKey>::const_iterator iter = chunkKeys.begin();
              iter != chunkKeys.end(); ++iter) {
             enum CheckpointNaming::KeyType type;
             int64_t seqID = CheckpointNaming::parseDataKey(iter->first, type);

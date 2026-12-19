@@ -21,10 +21,10 @@
 #include <UTILS/DistilleryException.h>
 #include <UTILS/Mutex.h>
 
-#include <sstream>
-#include <string>
 #include <array>
 #include <cstdlib>
+#include <sstream>
+#include <string>
 #include <vector>
 
 namespace SPL {
@@ -177,7 +177,7 @@ class DLL_PUBLIC MultiStreamWatermarkReceiver
     };
 
     // Storage for input watermarks
-    std::unique_ptr<std::vector<WmEntryType> > wmStorage_;
+    std::unique_ptr<std::vector<WmEntryType>> wmStorage_;
 
     // Map and min heap backed by wmStorage_
     WatermarkMapType wmMap_;

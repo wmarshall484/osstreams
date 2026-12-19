@@ -110,8 +110,7 @@ class datablast : public DistilleryApplication
             cout << t << "," << _size << "," << count << "," << (double)count / t << ","
                  << (double)bits / t << endl;
         } else {
-            cout << "[tcpblast] Time : " << t << " sec"
-                 << " " << count << " pkt" << endl;
+            cout << "[tcpblast] Time : " << t << " sec" << " " << count << " pkt" << endl;
             cout << "[tcpblast] Count: " << (double)count / t << " pkt/s" << endl;
             cout << "[tcpblast] Bit  : " << (double)bits / t << " bit/s" << endl;
         }

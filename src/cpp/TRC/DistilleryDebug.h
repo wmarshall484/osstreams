@@ -268,8 +268,7 @@ UTILS_NAMESPACE_END
     } while (0)
 
 #define SPCDBG_S(lvl, msg, aspect, args...)                                                        \
-    SPCDBG_TST(                                                                                    \
-      lvl, do { SPCDBG_NT((lvl), (msg), (aspect), ##args); } while (0))
+    SPCDBG_TST(lvl, do { SPCDBG_NT((lvl), (msg), (aspect), ##args); } while (0))
 
 // Because backward compatibility, SPCDBG macro behavior can not be changed.
 // No like SPCLOG, APPTRC, etc new introduced macros for v2.1 release,

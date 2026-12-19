@@ -116,7 +116,7 @@ class PEOutputPortMetricsInfo : public PortMetricsInfo
 
     /// Set port connection metric values.
     /// @param metrics connection metrics
-    void setConnectionMetrics(const std::map<IDPair, std::vector<int64_t> >& metrics);
+    void setConnectionMetrics(const std::map<IDPair, std::vector<int64_t>>& metrics);
 
     /// Add a metric value to the metrics list
     /// @param peID input PE ID
@@ -128,7 +128,7 @@ class PEOutputPortMetricsInfo : public PortMetricsInfo
 
     /// Get metrics.
     /// @return list of connection metrics related to the port.
-    const std::map<IDPair, std::vector<int64_t> >& getConnectionMetrics() const;
+    const std::map<IDPair, std::vector<int64_t>>& getConnectionMetrics() const;
 
     /// Print port metrics
     /// @param s ostream
@@ -138,7 +138,7 @@ class PEOutputPortMetricsInfo : public PortMetricsInfo
     virtual ~PEOutputPortMetricsInfo(){};
 
   protected:
-    std::map<IDPair, std::vector<int64_t> > _connectionMetrics;
+    std::map<IDPair, std::vector<int64_t>> _connectionMetrics;
 };
 
 class OperatorMetricsInfo

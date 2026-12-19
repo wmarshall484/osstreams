@@ -75,7 +75,7 @@ class WindowTest9 : public WindowTestBase
         TumblingWindow<TType> win(oper, 0, windowEviction, partitionEviction);
 #else
         TumblingWindow<TType, int32_t, SPL::IncrDeque<TType>,
-                       SPL::IncrUnorderedMap<int32_t, SPL::IncrDeque<TType> > >
+                       SPL::IncrUnorderedMap<int32_t, SPL::IncrDeque<TType>>>
           win(oper, 0, windowEviction, partitionEviction);
 #endif
         TumblingCountHandler handler(n);
@@ -222,7 +222,7 @@ class WindowTest9 : public WindowTestBase
         TumblingWindow<TType> win(oper, 0, windowEviction, partitionEviction);
 #else
         TumblingWindow<TType, int32_t, SPL::IncrDeque<TType>,
-                       SPL::IncrUnorderedMap<int32_t, SPL::IncrDeque<TType> > >
+                       SPL::IncrUnorderedMap<int32_t, SPL::IncrDeque<TType>>>
           win(oper, 0, windowEviction, partitionEviction);
 #endif
         TumblingCountHandler handler(n);

@@ -73,10 +73,9 @@ ConnectionHandshake::ConnectionHandshake(SerializationBuffer& s, const std::stri
     if (instanceId_ != Distillery::getInstanceId()) {
         // This trace statement used by test handshake3.exp
         SPCDBG(L_INFO,
-               "Throwing Exception: Distillery"
-                 << " Msg: "
-                 << "Unexpected Instance ID (" << instanceId_
-                 << " != " << Distillery::getInstanceId() << ")",
+               "Throwing Exception: Distillery" << " Msg: " << "Unexpected Instance ID ("
+                                                << instanceId_
+                                                << " != " << Distillery::getInstanceId() << ")",
                CORE_UTILS);
 
         // Unexpected instance ID received while establishing connection:
@@ -88,9 +87,8 @@ ConnectionHandshake::ConnectionHandshake(SerializationBuffer& s, const std::stri
     if (nsLabel_ != label) {
         // This trace statement used by tests handshake2.exp, receiverImposter.pl
         SPCDBG(L_INFO,
-               "Throwing Exception: Distillery"
-                 << " Msg: "
-                 << "Unexpected input port label (" << nsLabel_ << " != " << label << ")",
+               "Throwing Exception: Distillery" << " Msg: " << "Unexpected input port label ("
+                                                << nsLabel_ << " != " << label << ")",
                CORE_UTILS);
 
         // Unexpected input port label {0} received while establishing connection; expected {1}

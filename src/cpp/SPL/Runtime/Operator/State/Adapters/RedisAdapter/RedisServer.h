@@ -158,8 +158,7 @@ class DLL_PUBLIC RedisServer : private boost::noncopyable
     /// @param prefix the prefix to match with
     /// @param names return a set of matching Data Store Entry names
     /// @throws DataStoreException if the names cannot be obtained due to error
-    void getRedisStoreEntryNames(const std::string& prefix,
-                                 std::unordered_set<std::string>& names);
+    void getRedisStoreEntryNames(const std::string& prefix, std::unordered_set<std::string>& names);
 
     /// Get a synchronous connection to this server
     /// @return a synchronous connection to this server

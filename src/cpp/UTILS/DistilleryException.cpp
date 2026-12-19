@@ -391,16 +391,14 @@ void DistilleryException::throwWithContext(const char* msg,
 {
     SPCDBG_TST(L_INFO, {
         std::stringstream __my_ex_strmx;
-        __my_ex_strmx << "Throwing Exception: Distillery"
-                      << " (Msg: " << msg << ")";
+        __my_ex_strmx << "Throwing Exception: Distillery" << " (Msg: " << msg << ")";
         Distillery::debug::write_msg(L_INFO, CORE_UTILS, "", funcName, fileName, lineNum,
                                      __my_ex_strmx.str());
     });
     std::stringstream __my_ex_strm;
     __my_ex_strm << msg;
     std::stringstream __my_ex_location;
-    __my_ex_location << "'" << funcName << "'"
-                     << " [" << fileName << ":" << lineNum << "]";
+    __my_ex_location << "'" << funcName << "'" << " [" << fileName << ":" << lineNum << "]";
     DistilleryException __my_ex(__my_ex_location.str().c_str(), __my_ex_strm.str().c_str());
     va_list __my_args;
     va_start(__my_args, lineNum);
@@ -418,16 +416,14 @@ void DistilleryException::throwWithContextAndMsgs(const char* msg,
 {
     SPCDBG_TST(L_INFO, {
         std::stringstream __my_ex_strmx;
-        __my_ex_strmx << "Throwing Exception: Distillery"
-                      << " (Msg: " << msg << ")";
+        __my_ex_strmx << "Throwing Exception: Distillery" << " (Msg: " << msg << ")";
         Distillery::debug::write_msg(L_INFO, CORE_UTILS, "", funcName, fileName, lineNum,
                                      __my_ex_strmx.str());
     });
     std::stringstream __my_ex_strm;
     __my_ex_strm << msg;
     std::stringstream __my_ex_location;
-    __my_ex_location << "'" << funcName << "'"
-                     << " [" << fileName << ":" << lineNum << "]";
+    __my_ex_location << "'" << funcName << "'" << " [" << fileName << ":" << lineNum << "]";
     DistilleryException __my_ex(__my_ex_location.str().c_str(), __my_ex_strm.str().c_str());
     __my_ex.setMessageID(msgKey);
     __my_ex.setSubstitutionText(replacements);

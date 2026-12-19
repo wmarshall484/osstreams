@@ -53,7 +53,7 @@ you, so files in `build/` stay owned by your user.
 | `platform-test` | Runs the Maven unit tests. Tests use the install tree, so build the runtime first. |
 | `runtime-test` | Runs the C++ tests (`ninja test`, i.e. CTest) in `build/objects`. |
 | `runtime-doc` | Generates the SPL and C++ API documentation. |
-| `format`, `lint` | clang-format and clang-tidy over the C++ sources (`format` rewrites files). |
+| `format`, `lint` | clang-format and clang-tidy over the C++ sources (`format` rewrites files). CI fails when `make format` would change a file; the formatting-only commits are listed in `.git-blame-ignore-revs` (`git config blame.ignoreRevsFile .git-blame-ignore-revs`). |
 | `shell CMD='...'` | Runs a shell command line in the builder, from the source tree, e.g. `make shell CMD='gcc --version && mvn -v'`. Without `CMD`, opens a shell. |
 | `interactive` | Opens a shell in the builder. |
 | `clean` | Removes `build/`. |

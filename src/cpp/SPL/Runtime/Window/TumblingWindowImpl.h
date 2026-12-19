@@ -29,10 +29,9 @@ class TumblingWindowImpl : public WindowImpl<T, G, D, S>
 #include "TumblingTypedefs.h"
     typedef typename std::unordered_map<PartitionType, SummarizerType*>::const_iterator
       SummarizerMapConstIterator;
-    typedef typename std::unordered_map<PartitionType, SummarizerType*>::iterator
-      SummarizerMapIterator;
     typedef
-      typename std::unordered_map<PartitionType, uint32_t>::iterator CurrentSizesMapIterator;
+      typename std::unordered_map<PartitionType, SummarizerType*>::iterator SummarizerMapIterator;
+    typedef typename std::unordered_map<PartitionType, uint32_t>::iterator CurrentSizesMapIterator;
     typedef typename std::unordered_map<PartitionType, uint32_t>::const_iterator
       CurrentSizesMapConstIterator;
 

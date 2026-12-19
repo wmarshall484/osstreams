@@ -75,7 +75,8 @@ namespace bf = boost::filesystem;
 
 using namespace SPL;
 
-unique_ptr<splAnnotationType> ADLGenerator::createSPLAnnotation(const SPLSimpleAnnotation& annotation)
+unique_ptr<splAnnotationType> ADLGenerator::createSPLAnnotation(
+  const SPLSimpleAnnotation& annotation)
 {
     const string& tag = annotation.tag();
     unique_ptr<splAnnotationType> an(new splAnnotationType(tag));
@@ -443,7 +444,8 @@ void ADLGenerator::populatePrimitiveOperatorInputPorts(const PrimitiveOperatorIn
     StreamsUseDef& sud = StreamsUseDef::instance();
     unique_ptr<primitiveOperInstanceInputPortsType> iports(new primitiveOperInstanceInputPortsType);
     for (uint32_t i = 0, n = oper.numInputPorts(); i < n; i++) {
-        unique_ptr<primitiveOperInstanceInputPortType> iport(new primitiveOperInstanceInputPortType);
+        unique_ptr<primitiveOperInstanceInputPortType> iport(
+          new primitiveOperInstanceInputPortType);
 
         // Some operators (Import and Export) do not have
         // graph nodes.  They will not be part of the event-time
@@ -537,7 +539,8 @@ void ADLGenerator::populatePrimitiveOperatorOutputPorts(const PrimitiveOperatorI
     }
 
     StreamsUseDef& sud = StreamsUseDef::instance();
-    unique_ptr<primitiveOperInstanceOutputPortsType> oports(new primitiveOperInstanceOutputPortsType);
+    unique_ptr<primitiveOperInstanceOutputPortsType> oports(
+      new primitiveOperInstanceOutputPortsType);
     for (uint32_t i = 0, n = oper.numOutputPorts(); i < n; i++) {
         unique_ptr<primitiveOperInstanceOutputPortType> oport(
           new primitiveOperInstanceOutputPortType);
@@ -551,14 +554,14 @@ void ADLGenerator::populatePrimitiveOperatorOutputPorts(const PrimitiveOperatorI
         PrimitiveOperatorInstance::Port const& portIR = oper.getOutputPort(i);
         const string& outgoing = portIR.getActualStreamName(0);
         const StreamsUseDef::Locations& uses = sud.getUses(outgoing);
-        std::list<std::pair<uint32_t, const StreamUseDefLocation*> > useList;
+        std::list<std::pair<uint32_t, const StreamUseDefLocation*>> useList;
         for (StreamsUseDef::Locations::const_iterator it = uses.begin(); it != uses.end(); it++) {
             useList.push_back(
               make_pair(getOperatorInstanceIndex(it->getOperator(), false), &(*it)));
         }
         useList.sort(useSort);
 
-        for (std::list<std::pair<uint32_t, const StreamUseDefLocation*> >::const_iterator it1 =
+        for (std::list<std::pair<uint32_t, const StreamUseDefLocation*>>::const_iterator it1 =
                useList.begin();
              it1 != useList.end(); it1++) {
             unique_ptr<operInstancePortConnectionType> conn(new operInstancePortConnectionType);
@@ -1338,7 +1341,7 @@ int32_t ADLGenerator::getSubmissionTimeIndex(const Operator::Instance::RuntimeCo
     const string& name = rc.getSubmissionTimeName();
     const string& value = rc.getValue();
     if (rc.hasSubmissionTimeArg() && !rc.submissionTimeArgRequired()) {
-        unordered_map<string, pair<string, const SourceLocation*> >::const_iterator it;
+        unordered_map<string, pair<string, const SourceLocation*>>::const_iterator it;
         string wholeName = rc.getCompositeName() + "::" + name;
         it = _defaultSubmissionTimeValues.find(wholeName);
         if (it != _defaultSubmissionTimeValues.end() && it->second.first != value) {
@@ -1604,7 +1607,7 @@ void ADLGenerator::populateSubmissionValuesTable(submissionTimeValuesType& submi
         subValue->required(a.getRequired());
         // Add the default value if present
         if (!a.getRequired()) {
-            unordered_map<string, pair<string, const SourceLocation*> >::const_iterator it2;
+            unordered_map<string, pair<string, const SourceLocation*>>::const_iterator it2;
             string wholeName = a.getCompositeName() + "::" + *a.getName();
             it2 = _defaultSubmissionTimeValues.find(wholeName);
             if (it2 != _defaultSubmissionTimeValues.end()) {

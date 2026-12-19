@@ -228,7 +228,7 @@ int MakeToolkit::run(const vector<string>& remains)
             preprocessMixedModeFiles(tkdir);
         }
 
-        vector<pair<string, ToolkitInfo::ToolkitInfoModel::RootType> > includes;
+        vector<pair<string, ToolkitInfo::ToolkitInfoModel::RootType>> includes;
         vector<string> excludes;
 
         // The real work
@@ -450,7 +450,7 @@ void MakeToolkit::createSourceModelFile(const bf::path& tkdir)
 
 void MakeToolkit::createToolkitXMLFiles(
   const bf::path& tkdir,
-  const vector<pair<string, ToolkitInfo::ToolkitInfoModel::RootType> >& includes,
+  const vector<pair<string, ToolkitInfo::ToolkitInfoModel::RootType>>& includes,
   const vector<string>& excludes)
 {
     bf::path tkFile = tkdir / "toolkit.xml";
@@ -1378,7 +1378,7 @@ void addInclude(sabFilesType& sabFiles, const string& path, const string& root)
 void MakeToolkit::populateToolkit(
   const bf::path& tkdir,
   toolkitModelType& tkm,
-  const vector<pair<string, ToolkitInfo::ToolkitInfoModel::RootType> >& includes,
+  const vector<pair<string, ToolkitInfo::ToolkitInfoModel::RootType>>& includes,
   const vector<string>& excludes)
 {
     // Since we only support one toolkit per XML from spl-make-toolkit, do that here
@@ -1426,7 +1426,7 @@ void MakeToolkit::populateToolkit(
     addInclude(sf, opt.string(), "toolkitDir");
 
     // Add the explicit includes
-    for (vector<pair<string, ToolkitInfo::ToolkitInfoModel::RootType> >::const_iterator
+    for (vector<pair<string, ToolkitInfo::ToolkitInfoModel::RootType>>::const_iterator
            it = includes.begin(),
            itEnd = includes.end();
          it != itEnd; ++it) {

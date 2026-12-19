@@ -131,7 +131,7 @@ void DataStoreEntry::get(const std::string& key,
 }
 
 void DataStoreEntry::get(const std::string& key,
-                         std::vector<std::pair<char*, uint64_t> >& values,
+                         std::vector<std::pair<char*, uint64_t>>& values,
                          bool& isExisting)
 {
     impl_->get(DataStoreChunking::getUniqueShortKey(key), values, isExisting);

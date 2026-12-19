@@ -27,8 +27,8 @@
 #include <UTILS/Mutex.h>
 #include <UTILS/UTILSTypes.h>
 
-#include <memory>
 #include <cassert>
+#include <memory>
 #include <vector>
 
 namespace SPL {

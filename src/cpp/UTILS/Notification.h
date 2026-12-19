@@ -67,7 +67,7 @@ class NotificationEmitter
      */
     virtual void addNotificationListener(NotificationListener<T>& listener, void* handback) = 0;
 
-    virtual void removeNotificationListener(std::string key){};
+    virtual void removeNotificationListener(std::string key) {};
 
   protected:
     virtual ~NotificationEmitter() {}

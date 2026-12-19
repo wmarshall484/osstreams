@@ -169,7 +169,7 @@ class DLL_PUBLIC MakeToolkit
     class NameSpaces;
     class PrimitiveOperators
     {
-        typedef std::vector<std::pair<std::string, std::string> > OperatorInformation;
+        typedef std::vector<std::pair<std::string, std::string>> OperatorInformation;
 
       public:
         void add(const std::string& opName, const std::string& modelFile)
@@ -489,12 +489,12 @@ class DLL_PUBLIC MakeToolkit
     void createSourceModelFile(const boost::filesystem::path& tkdir);
     void createToolkitXMLFiles(
       const boost::filesystem::path& tkdir,
-      const std::vector<std::pair<std::string, ToolkitInfo::ToolkitInfoModel::RootType> >& includes,
+      const std::vector<std::pair<std::string, ToolkitInfo::ToolkitInfoModel::RootType>>& includes,
       const std::vector<std::string>& excludes);
     void populateToolkit(
       const boost::filesystem::path& tkdir,
       xmlns::prod::streams::spl::toolkit::toolkitModelType& tk,
-      const std::vector<std::pair<std::string, ToolkitInfo::ToolkitInfoModel::RootType> >& includes,
+      const std::vector<std::pair<std::string, ToolkitInfo::ToolkitInfoModel::RootType>>& includes,
       const std::vector<std::string>& excludes);
 
     bool computeCompilerPaths();

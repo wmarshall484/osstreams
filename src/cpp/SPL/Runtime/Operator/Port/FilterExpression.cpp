@@ -1976,10 +1976,8 @@ struct FilterParserState
 // Semantic actions. Spirit calls an action with the parsed value, or with the
 // first and last iterators of the matched text; the action passes on as many
 // arguments as the member function takes and ignores the rest.
-#define BIND0(x)                                                                                   \
-    ([st = &const_cast<filterExpn&>(self).state](auto&&...) { st->x(); })
-#define BIND1(x)                                                                                   \
-    ([st = &const_cast<filterExpn&>(self).state](auto&& a1, auto&&...) { st->x(a1); })
+#define BIND0(x) ([st = &const_cast<filterExpn&>(self).state](auto&&...) { st->x(); })
+#define BIND1(x) ([st = &const_cast<filterExpn&>(self).state](auto&& a1, auto&&...) { st->x(a1); })
 #define BIND2(x)                                                                                   \
     ([st = &const_cast<filterExpn&>(self).state](auto&& a1, auto&& a2, auto&&...) {                \
         st->x(a1, a2);                                                                             \
@@ -2129,7 +2127,7 @@ struct filterExpn : public grammar<filterExpn>
 
 static Distillery::Mutex parserMutex_;
 static __thread filterExpn* parser_ = NULL;
-static vector<std::shared_ptr<filterExpn> > parsers_;
+static vector<std::shared_ptr<filterExpn>> parsers_;
 static void allocateParser()
 {
 #ifdef BOOST_SPIRIT_DEBUG

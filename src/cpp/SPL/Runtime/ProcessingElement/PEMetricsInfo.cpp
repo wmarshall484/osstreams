@@ -28,7 +28,7 @@ typedef vector<int64_t>::const_iterator ConstInt64It;
 typedef vector<BaseMetricInfo>::const_iterator ConstBaseMetricInfoIt;
 typedef vector<PortMetricsInfo>::const_iterator ConstPortMetricsInfoIt;
 typedef vector<OperatorMetricsInfo>::const_iterator ConstOperMetricsInfoIt;
-typedef map<IDPair, vector<int64_t> >::const_iterator ConstConnectionMetricsIt;
+typedef map<IDPair, vector<int64_t>>::const_iterator ConstConnectionMetricsIt;
 typedef vector<PEOutputPortMetricsInfo>::const_iterator ConstPEOutputPortMetricsInfoIt;
 
 BaseMetricInfo::BaseMetricInfo()
@@ -120,7 +120,7 @@ PEOutputPortMetricsInfo::PEOutputPortMetricsInfo(PortMetricsInfo info)
   : PortMetricsInfo(info)
 {}
 
-void PEOutputPortMetricsInfo::setConnectionMetrics(const map<IDPair, vector<int64_t> >& metrics)
+void PEOutputPortMetricsInfo::setConnectionMetrics(const map<IDPair, vector<int64_t>>& metrics)
 {
     _connectionMetrics.clear();
     _connectionMetrics.insert(metrics.begin(), metrics.end());
@@ -134,7 +134,7 @@ void PEOutputPortMetricsInfo::addConnectionMetric(const PEID peID,
     _connectionMetrics[pair] = values;
 }
 
-const map<IDPair, vector<int64_t> >& PEOutputPortMetricsInfo::getConnectionMetrics() const
+const map<IDPair, vector<int64_t>>& PEOutputPortMetricsInfo::getConnectionMetrics() const
 {
     return _connectionMetrics;
 }

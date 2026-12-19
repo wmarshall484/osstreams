@@ -144,7 +144,7 @@ JavaOpExecutionSettings::JavaOpExecutionSettings(const javaOpModelType& xml,
 }
 
 unique_ptr<libraryType> JavaOpExecutionSettings::convert(javaOpLibraryType const& rawModel,
-                                                       bool noErrorCheck)
+                                                         bool noErrorCheck)
 {
     unique_ptr<libraryType> library(new libraryType());
     library->description(rawModel.description());
@@ -623,7 +623,8 @@ unique_ptr<operatorModelType> OperatorModel::getOperatorModel(string const& path
 unique_ptr<opModelType> OperatorModel::convert(const javaOpModelType& rawModel, bool noErrorCheck)
 {
     static bf::path javaOpModelPath = getJavaOpModelPath();
-    static unique_ptr<operatorModelType> opModelForJavaOp(getOperatorModel(javaOpModelPath.string()));
+    static unique_ptr<operatorModelType> opModelForJavaOp(
+      getOperatorModel(javaOpModelPath.string()));
     opModelType const& baseModel = opModelForJavaOp->cppOperatorModel().get();
 
     unique_ptr<opModelType> model(new opModelType());
@@ -635,8 +636,8 @@ unique_ptr<opModelType> OperatorModel::convert(const javaOpModelType& rawModel, 
 }
 
 unique_ptr<contextType> OperatorModel::convert(javaOpContextType const& rawModel,
-                                             contextType const& baseModel,
-                                             bool noErrorCheck)
+                                               contextType const& baseModel,
+                                               bool noErrorCheck)
 {
     static bf::path javaOpModelPath = getJavaOpModelPath();
     unique_ptr<contextType> context(new contextType(baseModel));
@@ -711,8 +712,8 @@ static expressionModeType::value convertExpressionMode(javaOpExpressionModeType:
 }
 
 unique_ptr<parametersType> OperatorModel::convert(javaOpParametersType const& rawModel,
-                                                parametersType const& baseModel,
-                                                bool noErrorCheck)
+                                                  parametersType const& baseModel,
+                                                  bool noErrorCheck)
 {
     unique_ptr<parametersType> parameters(new parametersType(baseModel));
     parameters->allowAny(false); // overwrite allow any
@@ -757,8 +758,8 @@ unique_ptr<parametersType> OperatorModel::convert(javaOpParametersType const& ra
 }
 
 unique_ptr<inputPortsType> OperatorModel::convert(javaOpInputPortsType const& rawModel,
-                                                inputPortsType const& baseModel,
-                                                bool noErrorCheck)
+                                                  inputPortsType const& baseModel,
+                                                  bool noErrorCheck)
 {
     unique_ptr<inputPortsType> inputPorts(new inputPortsType());
     inputPortOpenSetType const& baseIPortOpenSet = baseModel.inputPortOpenSet().get();
@@ -797,8 +798,8 @@ unique_ptr<inputPortsType> OperatorModel::convert(javaOpInputPortsType const& ra
 }
 
 unique_ptr<outputPortsType> OperatorModel::convert(javaOpOutputPortsType const& rawModel,
-                                                 outputPortsType const& baseModel,
-                                                 bool noErrorCheck)
+                                                   outputPortsType const& baseModel,
+                                                   bool noErrorCheck)
 {
     unique_ptr<outputPortsType> outputPorts(new outputPortsType());
     outputPortOpenSetType const& baseOPortOpenSet = baseModel.outputPortOpenSet().get();
