@@ -35,4 +35,9 @@ add_dependencies(sam_ltop schema_xsd streams_messages)
 
 list(REMOVE_ITEM SOURCES ${LTOP_SOURCES})
 add_library(sam OBJECT ${SOURCES})
+
+# Assigns objects of xsd-generated classes, which have a copy constructor but
+# no copy assignment (see FindXSD.cmake).
+set_source_files_properties(SAMHelperFunctions.cpp PROPERTIES
+  COMPILE_OPTIONS -Wno-deprecated-copy)
 add_dependencies(sam schema_xsd streams_messages)
