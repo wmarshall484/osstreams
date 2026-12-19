@@ -139,6 +139,22 @@ By hand, with binutils:
 Stack clash protection leaves no mark in the binary; check the compile flags
 (`build/objects/compile_commands.json`, or `cppOptions` of an application).
 
+## When a check fires
+
+A failed check ends the process with `SIGABRT` and one line on standard error:
+`*** buffer overflow detected ***: terminated` (`_FORTIFY_SOURCE`) or
+`*** stack smashing detected ***: terminated` (stack protector). Both mean that
+memory was overwritten; without the flags the program would have carried on
+with corrupted memory. Rebuilding with `HARDENING=OFF` hides the symptom, not
+the bug; a sanitizer build ([SANITIZERS.md](SANITIZERS.md)) usually shows where
+it is.
+
+For example, `tuple-deserialization-fuzzer-test` aborts with "stack smashing
+detected" on `regress-decimal-long-mantissa-text` when the builder image is
+older than the decNumber++ fix that the fuzzer found (`4f27d37`, a decimal of
+more than 45 digits in text written past the number on the stack). The fix is
+in the image, not in `src`: rebuild the builder image (`make builder`).
+
 ## Code changes the flags needed
 
 With `_FORTIFY_SOURCE`, glibc declares `write`, `read`, `pipe`, `chdir`,
