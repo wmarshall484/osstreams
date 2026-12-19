@@ -360,10 +360,9 @@ void TimeIntervalWindowPaneImpl<T, G, D, S>::close()
 }
 
 template<typename T, typename G, typename D, typename S>
-bool TimeIntervalWindowPaneImpl<T, G, D, S>::swap(
-  std::unordered_map<PartitionType, bool>& parts,
-  PartitionType const& partition,
-  bool value)
+bool TimeIntervalWindowPaneImpl<T, G, D, S>::swap(std::unordered_map<PartitionType, bool>& parts,
+                                                  PartitionType const& partition,
+                                                  bool value)
 {
     typename std::unordered_map<PartitionType, bool>::iterator elem =
       updatedPartitions_.find(partition);

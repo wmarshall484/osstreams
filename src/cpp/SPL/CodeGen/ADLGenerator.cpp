@@ -75,7 +75,8 @@ namespace bf = boost::filesystem;
 
 using namespace SPL;
 
-unique_ptr<splAnnotationType> ADLGenerator::createSPLAnnotation(const SPLSimpleAnnotation& annotation)
+unique_ptr<splAnnotationType> ADLGenerator::createSPLAnnotation(
+  const SPLSimpleAnnotation& annotation)
 {
     const string& tag = annotation.tag();
     unique_ptr<splAnnotationType> an(new splAnnotationType(tag));
@@ -443,7 +444,8 @@ void ADLGenerator::populatePrimitiveOperatorInputPorts(const PrimitiveOperatorIn
     StreamsUseDef& sud = StreamsUseDef::instance();
     unique_ptr<primitiveOperInstanceInputPortsType> iports(new primitiveOperInstanceInputPortsType);
     for (uint32_t i = 0, n = oper.numInputPorts(); i < n; i++) {
-        unique_ptr<primitiveOperInstanceInputPortType> iport(new primitiveOperInstanceInputPortType);
+        unique_ptr<primitiveOperInstanceInputPortType> iport(
+          new primitiveOperInstanceInputPortType);
 
         // Some operators (Import and Export) do not have
         // graph nodes.  They will not be part of the event-time
@@ -537,7 +539,8 @@ void ADLGenerator::populatePrimitiveOperatorOutputPorts(const PrimitiveOperatorI
     }
 
     StreamsUseDef& sud = StreamsUseDef::instance();
-    unique_ptr<primitiveOperInstanceOutputPortsType> oports(new primitiveOperInstanceOutputPortsType);
+    unique_ptr<primitiveOperInstanceOutputPortsType> oports(
+      new primitiveOperInstanceOutputPortsType);
     for (uint32_t i = 0, n = oper.numOutputPorts(); i < n; i++) {
         unique_ptr<primitiveOperInstanceOutputPortType> oport(
           new primitiveOperInstanceOutputPortType);

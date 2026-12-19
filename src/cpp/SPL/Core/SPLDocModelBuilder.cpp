@@ -21,9 +21,9 @@
 #include <SPL/Utility/SysOut.h>
 #include <UTILS/auto_array.h>
 
-#include <unordered_set>
 #include <unicode/uchar.h>
 #include <unicode/unistr.h>
+#include <unordered_set>
 
 #include <iostream>
 

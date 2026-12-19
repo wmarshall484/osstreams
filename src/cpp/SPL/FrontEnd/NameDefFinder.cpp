@@ -696,7 +696,7 @@ void NameDefFinder::visitEnumType(AstNode& ast)
     EnumTypeSym* matchingEnum = NULL;
     if (enumTypes.size() > 0) {
         for (std::unordered_set<EnumTypeSym*>::const_iterator it = enumTypes.begin(),
-                                                                   itEnd = enumTypes.end();
+                                                              itEnd = enumTypes.end();
              it != itEnd; ++it) {
             EnumTypeSym& es = **it;
             if (es.type() == typeSym.type()) {

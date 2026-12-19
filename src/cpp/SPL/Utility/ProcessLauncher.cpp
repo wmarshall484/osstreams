@@ -89,9 +89,8 @@ int ProcessLauncher::runProcess(string const& name,
 #define DUP2_CALL(call)                                                                            \
     {                                                                                              \
         if (0 > (call))                                                                            \
-            THROW(SPLCompiler, "dup2() failed, with "                                              \
-                                 << "error code: " << errno                                        \
-                                 << ", meaning: " << RuntimeUtility::getErrorNoStr());             \
+            THROW(SPLCompiler, "dup2() failed, with " << "error code: " << errno << ", meaning: "  \
+                                                      << RuntimeUtility::getErrorNoStr());         \
     }
 
 int ProcessLauncher::run(string const& name,
@@ -108,16 +107,14 @@ int ProcessLauncher::run(string const& name,
     int stdErrPipe[2]; // pipe for the std err
     if (stdOutResult != NULL) {
         if (pipe(stdOutPipe)) {
-            THROW(SPLCompiler, "pipe() failed, with "
-                                 << "error code: " << errno
-                                 << ", meaning: " << RuntimeUtility::getErrorNoStr());
+            THROW(SPLCompiler, "pipe() failed, with " << "error code: " << errno << ", meaning: "
+                                                      << RuntimeUtility::getErrorNoStr());
         }
     }
     if (stdErrResult != NULL) {
         if (pipe(stdErrPipe)) {
-            THROW(SPLCompiler, "pipe() failed, with "
-                                 << "error code: " << errno
-                                 << ", meaning: " << RuntimeUtility::getErrorNoStr());
+            THROW(SPLCompiler, "pipe() failed, with " << "error code: " << errno << ", meaning: "
+                                                      << RuntimeUtility::getErrorNoStr());
         }
     }
     pid_t pid = fork();

@@ -1600,7 +1600,7 @@ void ConstraintChecker::processHEX_HIS(OperatorGraph& graph, BipartiteGraph& G)
                     }
                 }
             } // END if (!s.empty())
-        }     // END for (i=0; i < a.size(); i++)
+        } // END for (i=0; i < a.size(); i++)
 
         if (!iterFailed) {
             // Check if all host level constraints are satisfied

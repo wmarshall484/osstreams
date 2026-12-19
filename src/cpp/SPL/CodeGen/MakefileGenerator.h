@@ -21,9 +21,9 @@
 #include <SPL/CodeGen/TypeGenerator.h>
 #include <UTILS/HashMapHelpers.h>
 #include <boost/filesystem/path.hpp>
-#include <memory>
 #include <errno.h>
 #include <iostream>
+#include <memory>
 
 namespace xmlns {
 namespace prod {

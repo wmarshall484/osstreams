@@ -75,10 +75,7 @@ class JavaSPLRuntime : public SPL::JNI::JVMListener
     // Start the Java runtime Java bridge
     void startSPLJavaRuntime(SPL::JNI::JNISPLRuntimeBridge* bridge);
 
-    void setStarted(std::shared_ptr<SPL::JNI::JNISPLRuntimeBridge> bridge)
-    {
-        bridge_ = bridge;
-    }
+    void setStarted(std::shared_ptr<SPL::JNI::JNISPLRuntimeBridge> bridge) { bridge_ = bridge; }
 
     PEImpl& pe_;
     SPL::JNI::JVMFactory& jvmFactory_;

@@ -131,9 +131,8 @@ void* ActiveQueue::run(void* threadArgs)
     OperatorTracker::init();
     try {
         if (congestionMode_ != DropFirst) {
-            while (
-              LIKELY(!(isShutdown_.load(std::memory_order_acquire) ||
-                       (isDraining_.load(std::memory_order_acquire) && queueLF_->empty())))) {
+            while (LIKELY(!(isShutdown_.load(std::memory_order_acquire) ||
+                            (isDraining_.load(std::memory_order_acquire) && queueLF_->empty())))) {
                 popOneForWait();
             }
         } else {

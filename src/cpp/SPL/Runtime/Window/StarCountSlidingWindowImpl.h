@@ -27,8 +27,7 @@ class StarCountSlidingWindowImpl : public virtual SlidingWindowImpl<T, G, D, S>
 #include "SlidingTypedefs.h"
     typedef typename std::unordered_map<PartitionType, uint32>::const_iterator
       PartitionUint32MapConstIterator;
-    typedef
-      typename std::unordered_map<PartitionType, uint32>::iterator PartitionUint32MapIterator;
+    typedef typename std::unordered_map<PartitionType, uint32>::iterator PartitionUint32MapIterator;
 
     StarCountSlidingWindowImpl(WindowType& window)
       : SlidingWindowImpl<T, G, D, S>(window)

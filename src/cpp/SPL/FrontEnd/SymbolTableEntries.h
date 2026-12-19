@@ -844,8 +844,9 @@ class EventTimeAnnotationSym : public SymbolTableEntry
     /// Scope held by this symbol, if any.
     virtual Scope* heldScope() const
     {
-        return mode_ == Attribute ? attributeScope_
-                                  : mode_ == Resolution ? resolutionScope_ : heldScope_;
+        return mode_ == Attribute    ? attributeScope_
+               : mode_ == Resolution ? resolutionScope_
+                                     : heldScope_;
     }
 
     /// Parent scope in which this symbol is defined.

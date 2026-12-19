@@ -30,7 +30,7 @@ using namespace SPL;
 using namespace std;
 using namespace xmlns::prod::streams::spl::operator_::profile;
 
-#define NSEC_TO_SEC(x) ((x)*1.0e-9)
+#define NSEC_TO_SEC(x) ((x) * 1.0e-9)
 
 OperatorStats::~OperatorStats()
 {

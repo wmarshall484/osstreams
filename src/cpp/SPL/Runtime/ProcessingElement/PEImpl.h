@@ -51,8 +51,8 @@
 #include <UTILS/ThreadPool.h>
 
 #include <atomic>
-#include <memory>
 #include <cassert>
+#include <memory>
 
 #define PAYLOAD_BIT 0x80
 
@@ -1394,15 +1394,13 @@ class DLL_PUBLIC PEImpl
 
     // operatorIndex -> (splitterIndex -> (modelChannelIndex -> channelIndex)); note that that's the
     // PE's splitterIndex, not model
-    std::unordered_map<
-      uint32_t,
-      std::unordered_map<uint32_t, std::unordered_map<uint32_t, uint32_t> > >
+    std::unordered_map<uint32_t,
+                       std::unordered_map<uint32_t, std::unordered_map<uint32_t, uint32_t> > >
       modelChannelIndexToChannelIndex_;
 
     // operatorIndex -> (oPortIndex -> ( splitterIndex -> splitter) )
-    std::unordered_map<
-      uint32_t,
-      std::unordered_map<uint32_t, std::unordered_map<uint32_t, Splitter*> > >
+    std::unordered_map<uint32_t,
+                       std::unordered_map<uint32_t, std::unordered_map<uint32_t, Splitter*> > >
       splitterMap_;
 
     std::vector<bool> autoRetryAfterReconnect_;
@@ -1411,13 +1409,11 @@ class DLL_PUBLIC PEImpl
     std::unordered_map<std::string, uint32_t> toolkitIndexMap_;
 
     // Remember active queues
-    typedef std::unordered_map<std::pair<OperatorImpl*, uint32_t>, ActiveQueue*>
-      ActiveQueueMap;
+    typedef std::unordered_map<std::pair<OperatorImpl*, uint32_t>, ActiveQueue*> ActiveQueueMap;
     ActiveQueueMap activeQueues_;
 
     // for scheduled ports
-    typedef std::unordered_map<std::pair<OperatorImpl*, uint32_t>, ScheduledPort*>
-      ScheduledPortMap;
+    typedef std::unordered_map<std::pair<OperatorImpl*, uint32_t>, ScheduledPort*> ScheduledPortMap;
     ScheduledPortMap scheduledPorts_;
     std::unique_ptr<ScheduledQueue> scheduledQueue_;
     ThreadingModelKind globalThreadingModel_;
@@ -1465,13 +1461,12 @@ class DLL_PUBLIC PEImpl
 
     // operator definitions
     typedef std::unordered_map<uint32_t,
-                                    const xmlns::prod::streams::application::operDefinitionType*>
+                               const xmlns::prod::streams::application::operDefinitionType*>
       OperDefinitionMapType;
     OperDefinitionMapType operDefinitionsMap_;
 
     // custom metrics
-    typedef std::unordered_map<uint32_t,
-                                    const xmlns::prod::streams::application::customMetricType*>
+    typedef std::unordered_map<uint32_t, const xmlns::prod::streams::application::customMetricType*>
       CustomMetricMapType;
     CustomMetricMapType customMetricMap_;
 

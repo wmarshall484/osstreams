@@ -38,8 +38,8 @@
 #include <UTILS/HostToNetwork.h>
 #include <assert.h>
 #include <boost/lexical_cast.hpp>
-#include <memory>
 #include <exception>
+#include <memory>
 #include <set>
 #include <vector>
 
@@ -651,8 +651,7 @@ void CheckpointContextImpl::deleteCheckpointsPriorTo(const int64_t& id)
                 currentCkptIDs.insert(seqID);
             }
         }
-        for (std::unordered_set<DataStoreEntry::ChunkKey>::const_iterator iter =
-               chunkKeys.begin();
+        for (std::unordered_set<DataStoreEntry::ChunkKey>::const_iterator iter = chunkKeys.begin();
              iter != chunkKeys.end(); ++iter) {
             enum CheckpointNaming::KeyType type;
             int64_t seqID = CheckpointNaming::parseDataKey(iter->first, type);

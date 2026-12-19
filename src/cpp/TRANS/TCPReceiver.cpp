@@ -830,8 +830,7 @@ void TCPReceiver::run()
 
             if (pd->accept) {
                 SPCDBG(L_DEBUG,
-                       "Activity on an accept socket"
-                         << " (port " << pd->sock->getPort() << ")",
+                       "Activity on an accept socket" << " (port " << pd->sock->getPort() << ")",
                        CORE_TRANS_TCP);
 
                 try {

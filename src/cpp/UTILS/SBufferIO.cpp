@@ -15,9 +15,9 @@
  */
 
 #include <UTILS/SBufferIO.h>
-#include <memory>
 #include <cstdlib>
 #include <cstring>
+#include <memory>
 #include <sstream>
 #include <unistd.h>
 

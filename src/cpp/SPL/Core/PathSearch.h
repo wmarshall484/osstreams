@@ -230,10 +230,7 @@ class DLL_PUBLIC PathSearch : public Singleton<PathSearch>
 
     /// Return the set of all namespaces defined by toolkits
     /// @return all namespaces defined by loaded toolkits
-    const std::unordered_set<std::string>& toolkitNamespaces() const
-    {
-        return _toolkitNamespaces;
-    }
+    const std::unordered_set<std::string>& toolkitNamespaces() const { return _toolkitNamespaces; }
 
   private:
     typedef std::unordered_map<int, std::string> LocToTookitType;

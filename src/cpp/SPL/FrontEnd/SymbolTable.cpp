@@ -251,17 +251,18 @@ bool symIsValue(SymbolTableEntry const& sym)
 #else
                 else if (holder->is<OnPunctLogicSym>() || holder->is<OnProcessLogicSym>()) {
 #endif
-                isFound = findStreamInOpInvoke(sym.name(), scope->parentScope()->holder()->ast(),
-                                               NULL, &isInput, NULL, NULL);
-                return isFound && !isInput;
+                    isFound =
+                      findStreamInOpInvoke(sym.name(), scope->parentScope()->holder()->ast(), NULL,
+                                           &isInput, NULL, NULL);
+                    return isFound && !isInput;
+                }
             }
         }
+        return false;
     }
+    std::cerr << "should never get here: symIsValue called on " << sym << std::endl;
+    assert(false);
     return false;
-}
-std::cerr << "should never get here: symIsValue called on " << sym << std::endl;
-assert(false);
-return false;
 }
 
 static void ensureIsOperatorOrEnum(ParserContext const& pCtx, AstNode& ast)
@@ -1463,8 +1464,7 @@ void SymbolTable::checkForMissingSymbol(ParserContext const& pCtx,
     wildCardUses.insert(CompilationUnitSym::implicitUses().begin(),
                         CompilationUnitSym::implicitUses().end());
     PathSearch& pathSearch = PathSearch::instance();
-    const std::unordered_set<std::string>& allToolkitNamespaces =
-      pathSearch.toolkitNamespaces();
+    const std::unordered_set<std::string>& allToolkitNamespaces = pathSearch.toolkitNamespaces();
     std::unordered_set<std::string> foundInNamespace;
     for (std::unordered_set<std::string>::const_iterator it = allToolkitNamespaces.begin();
          it != allToolkitNamespaces.end(); it++) {
@@ -1517,5 +1517,4 @@ void SymbolTable::useSimpleValueId(ParserContext const& pCtx, AstNode& ast)
     useSimpleId(pCtx, ast, true);
     ensureIsValue(pCtx, ast);
 }
-}
-;
+};
