@@ -7,8 +7,9 @@
 #   docker run --rm -v $PWD/smoke-test.sh:/smoke-test.sh:ro IMAGE bash /smoke-test.sh
 #
 # For each dependency of the C++ build, compile a small C++17 program with
-# the flags the build uses (-std=gnu++17 -Wall -Wextra -Werror), link it the
-# way src/cpp/CMakeLists.txt links it, and run it. Then check the tools.
+# the warning flags of src/CMakeLists.txt (-Wall -Wextra -Werror and its
+# -Wno-* list), link it the way src/cpp/CMakeLists.txt links it, and run it.
+# Then check the tools.
 # Exits non-zero if any check fails.
 #
 
@@ -19,7 +20,9 @@ trap 'rm -rf "${WORK}"' EXIT
 cd "${WORK}"
 
 CXX=${CXX:-g++}
-CXXFLAGS="-std=gnu++17 -O1 -Wall -Wextra -Werror -Wno-deprecated-declarations"
+CXXFLAGS="-std=gnu++17 -O1 -Wall -Wextra -Werror -Wno-deprecated-declarations -Wno-ignored-qualifiers"
+CXXFLAGS="${CXXFLAGS} -Wno-missing-field-initializers -Wno-parentheses -Wno-sign-compare"
+CXXFLAGS="${CXXFLAGS} -Wno-unused-parameter -Wno-unused-local-typedefs"
 PASSED=0
 FAILED=()
 
@@ -394,6 +397,7 @@ cat > syslibs.cpp << 'EOF'
 #include <libtecla.h>
 #include <libxml/parser.h>
 #include <libxslt/xslt.h>
+#include <libxslt/xsltconfig.h>
 #include <libxslt/xsltInternals.h>
 #include <openssl/evp.h>
 #include <openssl/opensslv.h>
@@ -426,7 +430,7 @@ int main()
     return 0;
 }
 EOF
-cxx syslibs -lbfd -lcurl -ltecla -lxml2 -lxslt -lexslt -lssl -lcrypto -lcap -lldap -llber -lz -lpam -lprotobuf
+cxx syslibs "$(pkg-config --cflags libxml-2.0)" -lbfd -lcurl -ltecla -lxml2 -lxslt -lexslt -lssl -lcrypto -lcap -lldap -llber -lz -lpam -lprotobuf
 
 #
 # xsd (cxx-tree, with the flags of src/schema) + Xerces in C++17
@@ -451,16 +455,19 @@ cat > xsd.cpp << 'EOF'
 #include "model.h"
 #include <cstdio>
 #include <sstream>
+using namespace xmlns::prod::streams::smoke;
 int main()
 {
     ::xercesc::XMLPlatformUtils::Initialize();
     std::istringstream in("<item xmlns='http://www.ibm.com/xmlns/prod/streams/smoke' count='3'><name>x</name></item>");
     int rc = 0;
     {
-        std::auto_ptr<itemType> item(item_(in, xml_schema::flags::dont_validate | xml_schema::flags::dont_initialize));
-        if (item->count() != 3 || item->name() != "x") rc = 1;
+        // xsd 4.0.0 defaults to --std c++98, hence std::auto_ptr, like src/schema.
+        std::auto_ptr<itemType> parsed(
+          item(in, xml_schema::flags::dont_validate | xml_schema::flags::dont_initialize));
+        if (parsed->count() != 3 || parsed->name() != "x") rc = 1;
         std::ostringstream out;
-        out << *item;
+        out << *parsed;
     }
     ::xercesc::XMLPlatformUtils::Terminate();
     std::printf("xsd cxx-tree ok\n");
