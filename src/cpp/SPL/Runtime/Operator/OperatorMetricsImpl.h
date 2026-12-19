@@ -265,8 +265,8 @@ class OperatorMetricsImpl : public OperatorMetrics
             case RESUME_PUNCT:
             case WATERMARK_PUNCT: {
                 // TODO add metric counters for these punctuation types
-                APPTRC(L_TRACE, "nTuplesReceived: " << inputMetricsRaw_[port][nTuplesProcessed],
-                       SPL_OPER_DBG);
+                traceCounter(__FUNCTION__, __FILE__, __LINE__,
+                             "nTuplesReceived: ", inputMetricsRaw_[port][nTuplesProcessed]);
                 return;
             }
         }
@@ -304,8 +304,8 @@ class OperatorMetricsImpl : public OperatorMetrics
             case RESUME_PUNCT:
             case WATERMARK_PUNCT: {
                 // TODO add metric counters for these punctuation types
-                APPTRC(L_TRACE, "nTuplesSubmitted: " << outputMetricsRaw_[port][nTuplesSubmitted],
-                       SPL_OPER_DBG);
+                traceCounter(__FUNCTION__, __FILE__, __LINE__,
+                             "nTuplesSubmitted: ", outputMetricsRaw_[port][nTuplesSubmitted]);
                 return;
             }
         }
@@ -316,6 +316,14 @@ class OperatorMetricsImpl : public OperatorMetrics
             numberPtr->fetch_add((int64_t)1, std::memory_order_relaxed);
         }
     }
+
+    /// Trace a counter (APPTRC at level L_TRACE, as from the given place). Out of line and cold:
+    /// the string stream it builds would give the per-tuple counter updates a stack protector.
+    __attribute__((noinline, cold)) static void traceCounter(char const* function,
+                                                             char const* file,
+                                                             int line,
+                                                             char const* text,
+                                                             std::atomic<int64_t> const& counter);
 
     /// Flush metrics to disk
     void flush() const;
