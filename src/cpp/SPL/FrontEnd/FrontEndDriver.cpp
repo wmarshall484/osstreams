@@ -208,8 +208,12 @@ class DriverCompilationUnit
             AstNode& ast1 = this->ast();
             _splAst->setAst(&ast1);
             astInitSourceFileIdx(AstPool::instance(), _splAst->ast(), pCtx1.fileNameIdx());
-            if (isMain && CompilerConfiguration::instance().getBooleanValue(
-                            CompilerConfiguration::PrintSource)) {
+            // After a syntax error, the parser's recovery can leave a tree
+            // without error nodes that is not a valid AST, which the printer
+            // asserts on; the compilation fails on the error anyway.
+            if (isMain && NULL == pCtx1._lastSyntaxError &&
+                CompilerConfiguration::instance().getBooleanValue(
+                  CompilerConfiguration::PrintSource)) {
                 prettyPrint(cout, ast1);
             }
             Diagnostician::run(pCtx1, ast1);
