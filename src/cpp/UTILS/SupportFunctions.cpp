@@ -1133,8 +1133,9 @@ string removeEscapingChars(const string& str)
 string removeCharIfPresent(const string& str, char c)
 {
     string sanitized(str);
-    sanitized.erase(remove_if(sanitized.begin(), sanitized.end(), bind2nd(equal_to<char>(), c)),
-                    sanitized.end());
+    sanitized.erase(
+      remove_if(sanitized.begin(), sanitized.end(), [c](char x) { return x == c; }),
+      sanitized.end());
     return sanitized;
 }
 
