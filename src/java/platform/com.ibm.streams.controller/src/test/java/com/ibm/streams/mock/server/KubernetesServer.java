@@ -77,15 +77,17 @@ public class KubernetesServer implements HttpHandler {
             /*
              * Delete the resource.
              */
-            LOGGER.debug("Delete {} with UUID {}", log.getKind(), log.getUuid().toString());
-            var version = getNextResourceVersion(log.getKind());
-            log.delete(version);
-            deletionQueue.add(log);
-            /*
-             * Propagate deletion to dependents.
-             */
-            for (var dep : getDependents(log.getUuid())) {
-              prepareForDeletion(dep, dep.getPropagationPolicy());
+            synchronized (lock) {
+              LOGGER.debug("Delete {} with UUID {}", log.getKind(), log.getUuid().toString());
+              var version = getNextResourceVersion(log.getKind());
+              log.delete(version);
+              deletionQueue.add(log);
+              /*
+               * Propagate deletion to dependents.
+               */
+              for (var dep : getDependents(log.getUuid())) {
+                prepareForDeletion(dep, dep.getPropagationPolicy());
+              }
             }
           } catch (InterruptedException | IOException ignored) {
           }
@@ -103,7 +105,9 @@ public class KubernetesServer implements HttpHandler {
             var log = deletionQueue.poll(250, TimeUnit.MILLISECONDS);
             if (log != null) {
               LOGGER.debug("Removing resource {}", log.getUuid());
-              resources.remove(log.getUuid());
+              synchronized (lock) {
+                resources.remove(log.getUuid());
+              }
             }
           } catch (InterruptedException ignored) {
           }
@@ -154,6 +158,12 @@ public class KubernetesServer implements HttpHandler {
   private final DeletionBroker deletionBroker;
   private final ExecutorService executor;
   private final AtomicBoolean running = new AtomicBoolean(true);
+  /*
+   * Requests are handled concurrently. Changes to the resources, and the reads of them, hold this
+   * lock, so that taking the next resource version and storing the change are one step: otherwise a
+   * watch could see version N + 1 of a kind before version N, resume after N + 1 and miss N.
+   */
+  private final Object lock = new Object();
 
   public KubernetesServer() throws IOException {
     this(new Random().nextInt(5000) + 10000);
@@ -283,18 +293,22 @@ public class KubernetesServer implements HttpHandler {
   }
 
   private List<ResourceLog> doGet(AttributeSet query) {
-    return resources.values().stream()
-        .filter(log -> log.getFeatures().matches(query))
-        .filter(log -> log.getAction() != EResourceAction.DELETION)
-        .collect(Collectors.toList());
+    synchronized (lock) {
+      return resources.values().stream()
+          .filter(log -> log.getFeatures().matches(query))
+          .filter(log -> log.getAction() != EResourceAction.DELETION)
+          .collect(Collectors.toList());
+    }
   }
 
   private List<ResourceEntry> doWatch(AttributeSet query, Integer resourceVersion) {
-    return resources.values().stream()
-        .filter(log -> log.getFeatures().matches(query))
-        .flatMap(log -> log.getLog(resourceVersion).stream())
-        .sorted(Comparator.comparing(ResourceEntry::getVersion))
-        .collect(Collectors.toList());
+    synchronized (lock) {
+      return resources.values().stream()
+          .filter(log -> log.getFeatures().matches(query))
+          .flatMap(log -> log.getLog(resourceVersion).stream())
+          .sorted(Comparator.comparing(ResourceEntry::getVersion))
+          .collect(Collectors.toList());
+    }
   }
 
   public KubernetesClient createClient() {
@@ -332,26 +346,33 @@ public class KubernetesServer implements HttpHandler {
 
   public void handle(HttpExchange ex) throws IOException {
     var path = ex.getRequestURI().toString();
-    switch (ex.getRequestMethod().toUpperCase()) {
-      case "DELETE":
-        handleDelete(ex);
-        break;
-      case "GET":
-        var fields = parseQuery(ex);
-        if (isWatch(fields)) {
-          handleWatch(ex, fields);
-        } else {
-          handleGet(ex);
+    var method = ex.getRequestMethod().toUpperCase();
+    var fields = method.equals("GET") ? parseQuery(ex) : Map.<String, String>of();
+    if (isWatch(fields)) {
+      /*
+       * A watch waits for changes: it takes the lock only to read them.
+       */
+      handleWatch(ex, fields);
+    } else {
+      synchronized (lock) {
+        switch (method) {
+          case "DELETE":
+            handleDelete(ex);
+            break;
+          case "GET":
+            handleGet(ex);
+            break;
+          case "PATCH":
+            handlePatch(ex);
+            break;
+          case "PUT":
+            handleUpdate(ex);
+            break;
+          case "POST":
+            handleCreate(ex);
+            break;
         }
-        break;
-      case "PATCH":
-        handlePatch(ex);
-      case "PUT":
-        handleUpdate(ex);
-        break;
-      case "POST":
-        handleCreate(ex);
-        break;
+      }
     }
     LOGGER.trace("RESP {} - {}", path, ex.getResponseCode());
   }
