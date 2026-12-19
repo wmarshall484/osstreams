@@ -41,6 +41,11 @@ IMAGE_BUILD = $(shell echo "$(BUILD_TYPE)" | tr '[:upper:]' '[:lower:]')
 #                   the source tree stay owned by the caller; uid 0 runs the
 #                   command directly as root instead.
 #  M2_DIR           host Maven cache shared with the container.
+#  CCACHE_DIR       host directory of a ccache cache (unset: none). When set,
+#                   it is mounted into the builder at the same path and the
+#                   runtime's C and C++ compilations go through ccache, which
+#                   the builder image has (src/Makefile). CI sets it
+#                   (docs/modernization/BUILDING.md, Continuous integration).
 #  CMD              shell command line run by the `shell` target.
 #
 MODERN_BUILDER_IMAGE := $(DOCKER_REGISTRY)/$(DOCKER_NAMESPACE)/streams-builder-modern:7.$(shell uname -m)
@@ -51,6 +56,7 @@ DOCKER_TTY ?= $(shell test -t 0 && echo -it)
 AS_UID ?= $(shell id -u)
 AS_GID ?= $(shell id -g)
 M2_DIR ?= $(HOME)/.m2
+CCACHE_DIR ?=
 
 ifeq ($(AS_UID),0)
 BUILDER_HOME := /root
@@ -76,6 +82,7 @@ in_builder = docker run --rm $(DOCKER_TTY) \
 	-e DOCKER=1 -e SOURCE_PATH=$(PWD) -w $(PWD) \
 	-v $(PWD):$(PWD):rw \
 	-v $(M2_DIR):$(BUILDER_HOME)/.m2:rw \
+	$(if $(CCACHE_DIR),-v $(CCACHE_DIR):$(CCACHE_DIR):rw -e CCACHE_DIR=$(CCACHE_DIR)) \
 	$(strip $(DOCKER_RUN_ARGS)) \
 	$(BUILDER_IMAGE) $(BUILDER_ENTRY) $(call shell_quote,$(1))
 
