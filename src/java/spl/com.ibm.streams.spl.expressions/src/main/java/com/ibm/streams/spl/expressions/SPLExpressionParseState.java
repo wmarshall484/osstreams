@@ -98,7 +98,7 @@ public class SPLExpressionParseState extends SPLExpressionBaseListener {
   }
 
   public void exitFloating(SPLExpressionParser.FloatingContext ctx) {
-    floating = new Double(ctx.FLOAT_LITERAL().getText());
+    floating = Double.valueOf(ctx.FLOAT_LITERAL().getText());
     ruleTracker.append("floating ");
   }
 

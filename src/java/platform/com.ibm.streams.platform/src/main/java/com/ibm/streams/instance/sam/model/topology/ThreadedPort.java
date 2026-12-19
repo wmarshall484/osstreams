@@ -37,7 +37,7 @@ public class ThreadedPort implements Validator, IXmlSerializer<ThreadedPortType>
     this.singleThreadedOnInput = singleThreadedOnInput;
     this.congestionPolicy = congestionPolicy;
     this.queueSize = queueSize;
-    this.isInjected = new Boolean(false);
+    this.isInjected = Boolean.FALSE;
   }
 
   public ThreadedPort(
