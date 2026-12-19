@@ -147,7 +147,11 @@ extern "C" int LLVMFuzzerTestOneInput(const uint8_t* data, size_t size)
     if (!reparsed) {
         fail("printed form is not accepted", text, printed);
     }
-    if (!(*reparsed == *expn)) {
+    // Printing rounds real literals to 15 significant digits, and the
+    // parser's reading of reals is not correctly rounded, so the reparsed
+    // literal may differ in its last bits (FUZZING.md, Findings): compare
+    // the printed forms.
+    if (reparsed->toString() != printed) {
         fail("printed form is a different expression", text,
              printed + " vs " + reparsed->toString());
     }
