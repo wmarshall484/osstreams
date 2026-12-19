@@ -2400,7 +2400,7 @@ kubectl -n streams create configmap otel-ca --from-file=ca.crt=collector-ca.crt
 | Value | Default | |
 |---|---|---|
 | `telemetry.enabled` | `false` | the controller's and the operators' telemetry |
-| `telemetry.otlp.endpoint` | empty (required) | `OTEL_EXPORTER_OTLP_ENDPOINT`: `/v1/traces` and `/v1/metrics` are appended. No user information, query or fragment, and no `$(NAME)` reference (the schema refuses them): credentials go in the headers |
+| `telemetry.otlp.endpoint` | empty (required) | `OTEL_EXPORTER_OTLP_ENDPOINT`: `/v1/traces` and `/v1/metrics` are appended. No user information, query or fragment (the schema refuses them), and no `$(NAME)` reference (the schema and the templates refuse it): credentials go in the headers |
 | `telemetry.otlp.protocol` | `http/protobuf` | the only one: OTLP over gRPC needs OkHttp and Kotlin in the controller, which left OkHttp with fabric8 4.x ([JAVA-DEPS.md](JAVA-DEPS.md)); the specification makes HTTP the default |
 | `telemetry.otlp.headers.secret`, `.key` | empty, `headers` | `OTEL_EXPORTER_OTLP_HEADERS` from the key of a secret (`secretKeyRef`), the only way the chart's values give headers: no pod spec, deployment or config map has the value |
 | `telemetry.otlp.ca.configMap`, `.secret`, `.key` | empty, empty, `ca.crt` | the collector's CA, mounted at `/etc/streams/telemetry/ca` (`OTEL_EXPORTER_OTLP_CERTIFICATE`) |
@@ -2449,9 +2449,10 @@ telemetry:
 **What the chart checks, and what it leaves to you.** The chart checks its
 own telemetry values, and no more: the headers come from a secret (there is
 no value for a literal one); the endpoint, the sampler's argument and the
-resource attributes hold no `$(NAME)` reference, and the endpoint no user
-information, query or fragment; OTLP over HTTP only; and `telemetry.extraEnv`
-repeats no variable that the chart sets. What you put in
+resource attributes hold no `$(NAME)` reference (also where the schema's
+validation is skipped: the templates refuse it themselves), and the endpoint
+no user information, query or fragment; OTLP over HTTP only; and
+`telemetry.extraEnv` repeats no variable that the chart sets. What you put in
 `telemetry.extraEnv` and `controller.extraEnv` (and `controller.javaOptions`)
 is rendered as it is, and is your responsibility: the chart does not look
 into it. Do not refer to the controller's credentials
