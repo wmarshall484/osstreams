@@ -635,13 +635,13 @@ void CheckpointContextImpl::deleteCheckpointsPriorTo(const int64_t& id)
     assert(storeEntry_ != NULL);
 
     try {
-        std::tr1::unordered_set<std::string> headerKeys;
-        std::tr1::unordered_set<DataStoreEntry::ChunkKey> chunkKeys;
-        std::tr1::unordered_set<std::string> headersToDelete;
-        std::tr1::unordered_set<DataStoreEntry::ChunkKey> chunksToDelete;
+        std::unordered_set<std::string> headerKeys;
+        std::unordered_set<DataStoreEntry::ChunkKey> chunkKeys;
+        std::unordered_set<std::string> headersToDelete;
+        std::unordered_set<DataStoreEntry::ChunkKey> chunksToDelete;
         std::set<int64_t> currentCkptIDs;
         storeEntry_->getByteBufferKeys(&headerKeys, &chunkKeys);
-        for (std::tr1::unordered_set<std::string>::const_iterator iter = headerKeys.begin();
+        for (std::unordered_set<std::string>::const_iterator iter = headerKeys.begin();
              iter != headerKeys.end(); ++iter) {
             enum CheckpointNaming::KeyType type;
             int64_t seqID = CheckpointNaming::parseDataKey(*iter, type);
@@ -651,7 +651,7 @@ void CheckpointContextImpl::deleteCheckpointsPriorTo(const int64_t& id)
                 currentCkptIDs.insert(seqID);
             }
         }
-        for (std::tr1::unordered_set<DataStoreEntry::ChunkKey>::const_iterator iter =
+        for (std::unordered_set<DataStoreEntry::ChunkKey>::const_iterator iter =
                chunkKeys.begin();
              iter != chunkKeys.end(); ++iter) {
             enum CheckpointNaming::KeyType type;

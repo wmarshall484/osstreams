@@ -55,7 +55,7 @@ JavaSPLRuntime::JavaSPLRuntime(PEImpl& pe, SPL::JNI::JVMFactory& factory)
 
 void JavaSPLRuntime::setupJVM()
 {
-    std::tr1::shared_ptr<SPL::JNI::JNISPLRuntimeBridge> bridge(
+    std::shared_ptr<SPL::JNI::JNISPLRuntimeBridge> bridge(
       new SPL::JNI::JNISPLRuntimeBridge(jvmFactory_.getJVM()));
     startSPLJavaRuntime(bridge.get());
 

@@ -507,7 +507,7 @@ void EventTimeContext::impl::processWatermark(Punctuation const& punct, uint32_t
 void EventTimeContext::impl::buildGetters(
   OperatorContextImpl const& ctx,
   EventTimeContextSetup const& setup,
-  std::vector<std::tr1::shared_ptr<EventTimeGetter> >& getters)
+  std::vector<std::shared_ptr<EventTimeGetter> >& getters)
 {
 
     std::string const& attribute = setup.attribute;

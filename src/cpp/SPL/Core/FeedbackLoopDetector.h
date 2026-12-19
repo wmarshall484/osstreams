@@ -42,7 +42,7 @@ class DLL_PUBLIC FeedbackLoopDetector
 
     OperatorGraph& _opgraph;
     PathSearch& _path;
-    std::tr1::unordered_set<uint32_t> _visited;
+    std::unordered_set<uint32_t> _visited;
     std::vector<uint32_t> _visitPath;
 };
 };

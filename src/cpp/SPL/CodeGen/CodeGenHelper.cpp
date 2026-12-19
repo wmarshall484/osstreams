@@ -43,7 +43,6 @@
 #include <boost/static_assert.hpp>
 
 using namespace std;
-using namespace std::tr1;
 using namespace SPL;
 using namespace SPL::Enumeration_;
 using namespace SPL::XML_;

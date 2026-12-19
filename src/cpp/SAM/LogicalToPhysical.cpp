@@ -59,7 +59,6 @@ struct equal_to<SAM_NAMESPACE::LogicalToPhysical::Transformer::MergedPair>
     }
 };
 
-namespace tr1 {
 
 template<>
 struct hash<SAM_NAMESPACE::LogicalToPhysical::Transformer::MergedPair>
@@ -74,7 +73,6 @@ struct hash<SAM_NAMESPACE::LogicalToPhysical::Transformer::MergedPair>
     }
 };
 
-} // namespace tr1
 } // namespace std
 
 SAM_NAMESPACE_BEGIN

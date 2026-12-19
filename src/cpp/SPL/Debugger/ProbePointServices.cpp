@@ -45,7 +45,6 @@
 
 UTILS_NAMESPACE_USE
 using namespace std;
-using namespace std::tr1;
 using namespace SPL;
 using namespace Distillery;
 

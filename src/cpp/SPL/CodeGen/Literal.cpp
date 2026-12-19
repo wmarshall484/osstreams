@@ -24,7 +24,6 @@
 #include <SPL/Utility/SourceLocation.h>
 
 using namespace std;
-using namespace std::tr1;
 
 namespace SPL {
 //    unordered_map<const Literal*, string> Literal::_enumMap;

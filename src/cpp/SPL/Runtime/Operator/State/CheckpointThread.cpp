@@ -40,7 +40,7 @@ CheckpointThreadState::CheckpointThreadState() {}
 
 CheckpointThreadState::~CheckpointThreadState()
 {
-    for (std::tr1::unordered_map<int32_t, CheckpointThreadState::CRegionState>::iterator iter =
+    for (std::unordered_map<int32_t, CheckpointThreadState::CRegionState>::iterator iter =
            regionState_.begin();
          iter != regionState_.end(); ++iter) {
         delete iter->second.batch_;
@@ -243,7 +243,7 @@ void CheckpointBeginWorkItem::satisfy()
     try {
         CheckpointThreadState* state = CheckpointThread::getCheckpointThreadState();
         assert(state != NULL);
-        std::tr1::unordered_map<int32_t, CheckpointThreadState::CRegionState>::iterator iter =
+        std::unordered_map<int32_t, CheckpointThreadState::CRegionState>::iterator iter =
           state->regionState_.find(regionID_);
         CheckpointBatch* batch = NULL;
         if (iter != state->regionState_.end()) {
@@ -306,7 +306,7 @@ void CheckpointCommitWorkItem::satisfy()
     APPTRC(L_DEBUG, "Committing a checkpoint batch [" << seqID_ << "]", SPL_CKPT);
     CheckpointThreadState* state = CheckpointThread::getCheckpointThreadState();
     assert(state != NULL);
-    std::tr1::unordered_map<int32_t, CheckpointThreadState::CRegionState>::iterator iter =
+    std::unordered_map<int32_t, CheckpointThreadState::CRegionState>::iterator iter =
       state->regionState_.find(regionID_);
     CheckpointBatch* batch = NULL;
     if (iter != state->regionState_.end() && iter->second.currentSeqID_ == seqID_) {
@@ -361,7 +361,7 @@ void CheckpointAbortWorkItem::satisfy()
     APPTRC(L_DEBUG, "Aborting a checkpoint batch [" << seqID_ << "]", SPL_CKPT);
     CheckpointThreadState* state = CheckpointThread::getCheckpointThreadState();
     assert(state != NULL);
-    std::tr1::unordered_map<int32_t, CheckpointThreadState::CRegionState>::iterator iter =
+    std::unordered_map<int32_t, CheckpointThreadState::CRegionState>::iterator iter =
       state->regionState_.find(regionID_);
     CheckpointBatch* batch = NULL;
     if (iter != state->regionState_.end()) {

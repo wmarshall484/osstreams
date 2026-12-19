@@ -42,7 +42,6 @@
 
 using namespace SPL;
 using namespace std;
-using namespace std::tr1;
 
 #define PHS_INFO Debug::instance().indebugCheck(Debug::PhsInfo)
 

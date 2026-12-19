@@ -73,7 +73,7 @@ namespace SPL
     ///   - \c windoPartitionEvictionSelection
     ///   - \c windowPartitionEviction
     template <class T, class G=int32_t, class D=std::deque<T>,
-              class S=std::tr1::unordered_map<G,D> >
+              class S=std::unordered_map<G,D> >
     class SlidingWindow : public Window<T,G,D,S> {
         typedef Window<T,G,D,S> BaseClass;
     public:

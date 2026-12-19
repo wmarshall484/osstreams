@@ -33,11 +33,11 @@
 #include <UTILS/BacktraceDumper.h>
 
 #include <boost/lexical_cast.hpp>
-#include <tr1/memory>
+#include <memory>
 
 /// The macro TEST_WINDOW_USE_INCREMENTAL_CHECKPOINT controls whether to use incremental deque (SPL::IncrDeque) and
 /// unordered map (SPL::IncrUnorderedMap) to instantiate window templates.
-/// Comment it out to use the default std::deque and std::tr1::unordered_map to instantiate SPL windows.
+/// Comment it out to use the default std::deque and std::unordered_map to instantiate SPL windows.
 #define TEST_WINDOW_USE_INCREMENTAL_CHECKPOINT 1
 
 using namespace std;
@@ -84,8 +84,8 @@ private:
     Checkpoint ckpt_;
 };
 
-typedef std::tr1::shared_ptr<Checkpoint> CheckpointPtr;
-typedef std::tr1::shared_ptr<CheckpointSave> CheckpointSavePtr;
+typedef std::shared_ptr<Checkpoint> CheckpointPtr;
+typedef std::shared_ptr<CheckpointSave> CheckpointSavePtr;
 
 /** Static Checkpoint data store Option factory */
 inline Option makeOption(bool createIfMissing, bool errorIfExist, void * others)

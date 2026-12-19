@@ -36,7 +36,6 @@
 #include <boost/filesystem/operations.hpp>
 
 using namespace std;
-using namespace std::tr1;
 using namespace SPL;
 using namespace SPL::Operator::Instance;
 using boost::shared_ptr;

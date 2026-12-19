@@ -175,7 +175,7 @@ struct AppliedArithmeticOp
     // Unary operation.  May be used with any type.
     static inline FilterExpression::Literal hash(LeftType const& lhs)
     {
-        return FilterExpression::Literal(static_cast<ResultType>(std::tr1::hash<LeftType>()(lhs)));
+        return FilterExpression::Literal(static_cast<ResultType>(std::hash<LeftType>()(lhs)));
     }
 };
 

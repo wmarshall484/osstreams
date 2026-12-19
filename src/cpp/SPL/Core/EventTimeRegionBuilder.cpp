@@ -795,9 +795,9 @@ std::string EventTimeRegionBuilder::InputConnectionIdentifier::toString() const
 size_t EventTimeRegionBuilder::EventTimeRegionInfo::hashCode() const
 {
     size_t s = 17;
-    s = 37 * s + std::tr1::hash<std::string>()(attribute);
-    s = 37 * s + std::tr1::hash<std::string>()(type);
-    s = 37 * s + std::tr1::hash<int>()(resolution);
+    s = 37 * s + std::hash<std::string>()(attribute);
+    s = 37 * s + std::hash<std::string>()(type);
+    s = 37 * s + std::hash<int>()(resolution);
     // lag and gap are intentionally excluded.
     return s;
 }
@@ -805,18 +805,18 @@ size_t EventTimeRegionBuilder::EventTimeRegionInfo::hashCode() const
 size_t EventTimeRegionBuilder::OutputPortIdentifier::hashCode() const
 {
     size_t s = 17;
-    s = 37 * s + std::tr1::hash<std::string>()(nodeName);
-    s = 37 * s + std::tr1::hash<uint32_t>()(portIndex);
+    s = 37 * s + std::hash<std::string>()(nodeName);
+    s = 37 * s + std::hash<uint32_t>()(portIndex);
     return s;
 }
 
 size_t EventTimeRegionBuilder::InputConnectionIdentifier::hashCode() const
 {
     size_t s = 17;
-    s = 37 * s + std::tr1::hash<std::string>()(nodeName);
-    s = 37 * s + std::tr1::hash<uint32_t>()(inputPortIndex);
-    s = 37 * s + std::tr1::hash<uint32_t>()(connectedOperatorIndex);
-    s = 37 * s + std::tr1::hash<uint32_t>()(connectedPortIndex);
+    s = 37 * s + std::hash<std::string>()(nodeName);
+    s = 37 * s + std::hash<uint32_t>()(inputPortIndex);
+    s = 37 * s + std::hash<uint32_t>()(connectedOperatorIndex);
+    s = 37 * s + std::hash<uint32_t>()(connectedPortIndex);
     return s;
 }
 

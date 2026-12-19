@@ -26,8 +26,8 @@
 #include <SPL/Runtime/Window/TimeIntervalWindowPane.h>
 #include <SPL/Runtime/Window/WindowImpl.h>
 
-#include <tr1/memory>
-#include <tr1/unordered_map>
+#include <memory>
+#include <unordered_map>
 #include <vector>
 
 namespace SPL {
@@ -50,11 +50,11 @@ class TimeIntervalWindowImpl : public WindowImpl<T, G, D, S>
     typedef typename EventTimeType::EventTimeType duration;
     typedef interval<time_point> time_point_interval;
 
-    typedef std::tr1::shared_ptr<WindowPaneType> WindowPanePtrType;
-    typedef std::tr1::unordered_map<time_point_interval, WindowPanePtrType> Interval2PaneType;
-    typedef typename std::tr1::unordered_map<time_point_interval, WindowPanePtrType>::iterator
+    typedef std::shared_ptr<WindowPaneType> WindowPanePtrType;
+    typedef std::unordered_map<time_point_interval, WindowPanePtrType> Interval2PaneType;
+    typedef typename std::unordered_map<time_point_interval, WindowPanePtrType>::iterator
       Interval2PaneIteratorType;
-    typedef typename std::tr1::unordered_map<time_point_interval, WindowPanePtrType>::const_iterator
+    typedef typename std::unordered_map<time_point_interval, WindowPanePtrType>::const_iterator
       Interval2PaneConstIteratorType;
 
   public:

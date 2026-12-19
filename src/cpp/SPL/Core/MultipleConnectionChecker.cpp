@@ -22,10 +22,9 @@
 #include <SPL/Utility/SysOut.h>
 
 #include <iostream>
-#include <tr1/unordered_set>
+#include <unordered_set>
 
 using namespace std;
-using namespace tr1;
 
 namespace SPL {
 typedef const vector<OperatorGraphNode::ConnectionInfo> Connections;

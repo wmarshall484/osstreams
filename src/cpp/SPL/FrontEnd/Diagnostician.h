@@ -30,13 +30,11 @@ struct SetEntry;
 } // namespace SPL
 
 namespace std {
-namespace tr1 {
 template<>
 struct hash<struct SPL::SetEntry>
 {
     size_t operator()(const struct SPL::SetEntry& s) const;
 };
-}
 }
 
 namespace SPL {
@@ -154,7 +152,7 @@ class AnnotationsContext : public DiagnosticianContext
     void setError() { _error = true; }
 
   private:
-    typedef std::tr1::unordered_map<std::string, unsigned> AnnotationsSeen;
+    typedef std::unordered_map<std::string, unsigned> AnnotationsSeen;
     AnnotationsSeen _annotationsSeen;
     bool _error;
 };
@@ -172,7 +170,7 @@ class AnnotationContext : public DiagnosticianContext
     virtual void print() const { std::cerr << "Annotation" << std::endl; }
     const SourceLocation& location() const { return _loc; }
 
-    typedef std::tr1::unordered_set<std::string> KeysSeen;
+    typedef std::unordered_set<std::string> KeysSeen;
     KeysSeen& keysSeen() { return _keysSeen; }
 
   private:
@@ -274,15 +272,15 @@ class Diagnostician : public AstVisitor
 
     State state() const { return _state.top(); }
 
-    typedef std::tr1::unordered_set<SetEntry> MySet;
+    typedef std::unordered_set<SetEntry> MySet;
     typedef MySet::const_iterator Iter;
 
     ParserContext& _pCtx;
     std::stack<State> _state;
     MySet _typeFormalIds;
     MySet _boundsFormalIds;
-    std::tr1::unordered_set<std::string> _typeIdsUsed;
-    std::tr1::unordered_set<std::string> _boundsIdsUsed;
+    std::unordered_set<std::string> _typeIdsUsed;
+    std::unordered_set<std::string> _boundsIdsUsed;
     DiagnosticContext::DiagnosticianContext* _currentContext;
     DiagnosticContext::StartContext _startContext;
 

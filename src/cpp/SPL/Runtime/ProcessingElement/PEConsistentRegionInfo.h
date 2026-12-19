@@ -20,7 +20,7 @@
 #include <set>
 #include <stdint.h>
 #include <string>
-#include <tr1/unordered_map>
+#include <unordered_map>
 
 #include <SPL/Runtime/Common/ImplForwardDeclarations.h>
 #include <SPL/Runtime/Operator/Control/Notification.h>

@@ -41,7 +41,6 @@ using namespace SPL;
 using namespace Distillery;
 using namespace Streams;
 using namespace std;
-using namespace std::tr1;
 namespace bf = boost::filesystem;
 
 PECheckpointService::PECheckpointService(PEImpl& pe)

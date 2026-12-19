@@ -55,7 +55,7 @@ bool LogicSubmitChecker::isSubmitTupleCall(AstNode& ast)
 class LogicSubmitCheckerState
 {
   private:
-    typedef std::tr1::unordered_set<AstNode*> MySet;
+    typedef std::unordered_set<AstNode*> MySet;
     typedef MySet::const_iterator Iter;
     MySet _submitCalls;
 

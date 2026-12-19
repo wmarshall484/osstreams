@@ -383,7 +383,7 @@ class OperatorMetricsImpl : public OperatorMetrics
     PEImpl& pe_;
 
     // Metric objects
-    std::tr1::unordered_map<std::string, MetricImpl*> customMetrics_;
+    std::unordered_map<std::string, MetricImpl*> customMetrics_;
     std::vector<std::vector<SystemMetricImpl*> > inputMetrics_;  // per port
     std::vector<std::vector<SystemMetricImpl*> > outputMetrics_; // per port
     std::vector<MetricImpl*> systemMetrics_;

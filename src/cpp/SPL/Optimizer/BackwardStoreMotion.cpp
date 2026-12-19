@@ -51,7 +51,6 @@
 #define HDR_GUARD "SPL_FUNCTION_"
 
 using namespace std;
-using namespace std::tr1;
 using namespace SPL;
 
 namespace SPL {
@@ -415,7 +414,7 @@ void BackwardStoreMotion::gatherAllReferencesInExpression(const Expression& expr
 //
 void BackwardStoreMotion::AllReferences::dump(void)
 {
-    std::tr1::unordered_map<std::string, References*>::iterator iter;
+    std::unordered_map<std::string, References*>::iterator iter;
 
     for (iter = _allReferences.begin(); iter != _allReferences.end(); iter++) {
         const std::string& id = iter->first;
@@ -437,7 +436,7 @@ void BackwardStoreMotion::AllReferences::dump(void)
 
 BackwardStoreMotion::AllReferences::~AllReferences()
 {
-    std::tr1::unordered_map<std::string, References*>::iterator iter;
+    std::unordered_map<std::string, References*>::iterator iter;
     for (iter = _allReferences.begin(); iter != _allReferences.end(); ++iter) {
         delete iter->second;
     }
@@ -539,7 +538,7 @@ void BackwardStoreMotion::adjustChildLoopStmtSeq(Statement& stmt, BsmContext& bs
 // remove any stmt from the removeStmt set.
 //
 void BackwardStoreMotion::removeStmtFromBlock(Statement& blockStmt,
-                                              std::tr1::unordered_set<Statement*>& removeStmt)
+                                              std::unordered_set<Statement*>& removeStmt)
 {
     // remove stmts from block stmt (recursively)
     std::vector<Statement*>& stmtList = blockStmt.as<BlockStatement>().getStmts();
@@ -791,7 +790,7 @@ LiteralExpression& BackwardStoreMotion::createTupleLiteralExpression(
   std::vector<BsmCandidate>& candidates)
 {
 
-    std::tr1::unordered_map<std::string, Literal*> attrMap;
+    std::unordered_map<std::string, Literal*> attrMap;
     for (vector<BsmCandidate>::iterator itc = candidates.begin(); itc != candidates.end(); ++itc) {
         ExpressionStatement& storeStmt = itc->_storeStmt->as<ExpressionStatement>();
         ;
@@ -822,7 +821,7 @@ LiteralExpression& BackwardStoreMotion::createTupleLiteralExpression(
     for (uint32_t i = 0; i < tuple.getNumberOfAttributes(); ++i) {
         RootTyp const& atype = tuple.getAttributeType(i);
         const std::string& aid = tuple.getAttributeName(i);
-        std::tr1::unordered_map<std::string, Literal*>::iterator ix = attrMap.find(aid);
+        std::unordered_map<std::string, Literal*>::iterator ix = attrMap.find(aid);
         Literal* litp;
         if (ix != attrMap.end()) {
             litp = ix->second;
@@ -949,7 +948,7 @@ Statement* BackwardStoreMotion::backwardStoreMotionOutOfLoop(BsmContext& bsm)
 
     // may need to move a tuple's declaration out of the loop
     std::vector<Statement*> declList;
-    std::tr1::unordered_set<Statement*> removeStmt;
+    std::unordered_set<Statement*> removeStmt;
 
     BsmContext* pbsm = bsm.getParent();
 

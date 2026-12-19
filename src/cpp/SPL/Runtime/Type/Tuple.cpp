@@ -24,7 +24,6 @@
 #include <xsd/cxx/xml/error-handler.hxx>
 
 using namespace std;
-using namespace std::tr1;
 using namespace SPL;
 using namespace xmlns::prod::streams::spl::tuple;
 

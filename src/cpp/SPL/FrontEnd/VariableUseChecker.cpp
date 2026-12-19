@@ -67,7 +67,7 @@ class VariableUseCheckerState
     };
 
   private:
-    typedef std::tr1::unordered_map<SymbolTableEntry const*, Val, symHash, symEquals> Map;
+    typedef std::unordered_map<SymbolTableEntry const*, Val, symHash, symEquals> Map;
     Map _map;
 
   public:

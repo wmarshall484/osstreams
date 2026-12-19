@@ -81,7 +81,7 @@ struct _cachedMembership
         }
     }
 
-    std::tr1::unordered_set<E> map;
+    std::unordered_set<E> map;
     T& raw;
 };
 #endif /* DOXYGEN_SKIP_FOR_USERS */
@@ -169,7 +169,7 @@ inline void clearM(SPL::blob& values)
 template<class T>
 inline SPL::int32 countDistinct(const SPL::list<T>& values)
 {
-    std::tr1::unordered_set<T> vmap;
+    std::unordered_set<T> vmap;
     for (size_t i = 0, ui = values.size(); i < ui; ++i) {
         vmap.insert(values[i]);
     }
@@ -182,7 +182,7 @@ inline SPL::int32 countDistinct(const SPL::list<T>& values)
 template<class T, int32_t N>
 inline SPL::int32 countDistinct(const SPL::blist<T, N>& values)
 {
-    std::tr1::unordered_set<T> vmap;
+    std::unordered_set<T> vmap;
     for (size_t i = 0, ui = values.size(); i < ui; ++i) {
         vmap.insert(values[i]);
     }

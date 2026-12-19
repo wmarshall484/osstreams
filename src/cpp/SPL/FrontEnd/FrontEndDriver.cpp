@@ -66,7 +66,6 @@
 #include <iostream>
 
 using namespace std;
-using namespace std::tr1;
 using namespace SPL;
 
 // -------------------------------------------------------------------

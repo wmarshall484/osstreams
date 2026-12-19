@@ -166,19 +166,19 @@ class ADLGenerator
         const CompositeOperatorInstance* _composite;
     };
 
-    std::tr1::unordered_map<uint32_t, uint32_t> _uriMap;
+    std::unordered_map<uint32_t, uint32_t> _uriMap;
     std::vector<uint32_t> _uriOrder;
-    std::tr1::unordered_map<uint32_t, uint32_t> _hostpoolMap;
+    std::unordered_map<uint32_t, uint32_t> _hostpoolMap;
     std::vector<uint32_t> _hostpoolReverseMap;
-    std::tr1::unordered_map<const TupleTyp*, uint32_t> _tupleMap;
-    std::tr1::unordered_map<LiteralReplacer::ArgInfo, uint32_t> _submissionTimeValueMap;
-    std::tr1::unordered_map<std::string, std::pair<std::string, const SourceLocation*> >
+    std::unordered_map<const TupleTyp*, uint32_t> _tupleMap;
+    std::unordered_map<LiteralReplacer::ArgInfo, uint32_t> _submissionTimeValueMap;
+    std::unordered_map<std::string, std::pair<std::string, const SourceLocation*> >
       _defaultSubmissionTimeValues;
-    std::tr1::unordered_map<Operator::Metric, uint32_t> _metricMap;
+    std::unordered_map<Operator::Metric, uint32_t> _metricMap;
     std::vector<Operator::Metric> _metricOrder;
-    std::tr1::unordered_map<std::string, uint32_t> _operDefinitionMap;
+    std::unordered_map<std::string, uint32_t> _operDefinitionMap;
     std::vector<const PrimitiveOperatorInstance*> _operDefinitionOrder;
-    std::tr1::unordered_map<std::string, uint32_t> _parallelRegionMap;
+    std::unordered_map<std::string, uint32_t> _parallelRegionMap;
     std::vector<ParallelRegionInfo> _parallelRegions;
 
     bool _NBO;

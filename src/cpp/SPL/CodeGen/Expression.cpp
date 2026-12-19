@@ -48,7 +48,6 @@ namespace bf = boost::filesystem;
 #include <ostream>
 
 using namespace std;
-using namespace std::tr1;
 using namespace SPL;
 
 #define LINSERT(R, _, T)                                                                           \

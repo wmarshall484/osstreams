@@ -30,7 +30,7 @@
 
 #include <stdint.h>
 #include <vector>
-#include <tr1/memory>
+#include <memory>
 
 namespace SPL
 {

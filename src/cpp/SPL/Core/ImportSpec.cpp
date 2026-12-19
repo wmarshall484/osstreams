@@ -39,7 +39,6 @@
 
 using namespace SPL;
 using namespace std;
-using namespace tr1;
 
 static bool canCast(const MetaType actualType, const MetaType desiredType)
 {
@@ -1599,7 +1598,7 @@ struct TupleTypValidator : FilterExpression::NameValidator
 
   private:
     const TupleTyp& _tuple;
-    const std::tr1::unordered_map<string, uint32_t>& _nameMap;
+    const std::unordered_map<string, uint32_t>& _nameMap;
 };
 
 Meta::Type TupleTypValidator::validate(const string& name, bool isList, uint32_t& index) const

@@ -23,7 +23,6 @@
 #include <string>
 
 using namespace std;
-using namespace std::tr1;
 using namespace SPL;
 
 class OperatorGraphTest : public CompilerApp

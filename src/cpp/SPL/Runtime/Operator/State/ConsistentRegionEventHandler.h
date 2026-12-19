@@ -305,7 +305,7 @@ class ConsistentRegionEventHandler : public Thread
     bool allowNonBlockingCheckpoint_;
     // Map used to store thread state. We use it to reliably indicate to a thread
     // that it has reset or not.
-    std::tr1::unordered_map<uint64_t, uint8_t> threadState_;
+    std::unordered_map<uint64_t, uint8_t> threadState_;
     // CV used to wait until all ports are ready
     Distillery::CV allPortsReadyCV_;
     // CV used to wait until a Drain or Reset process must be started.

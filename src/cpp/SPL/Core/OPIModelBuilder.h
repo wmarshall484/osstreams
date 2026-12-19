@@ -44,7 +44,7 @@ class OPIModelBuilder
     typedef Operator::Instance::Context Context;
     typedef Operator::OperatorModel OperatorModel;
     typedef Operator::Instance::OperatorInstanceModel OperatorInstanceModel;
-    typedef std::tr1::unordered_map<std::string, int> TypeMap;
+    typedef std::unordered_map<std::string, int> TypeMap;
 
   public:
     static void build(PrimitiveOperatorInstance const&, OperatorGraphNode& node);

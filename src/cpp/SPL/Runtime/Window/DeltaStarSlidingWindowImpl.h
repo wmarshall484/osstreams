@@ -71,7 +71,7 @@ class DeltaStarSlidingWindowImpl : public virtual SlidingWindowImpl<T, G, D, S>
     }
 
 #ifndef NDEBUG
-    size_t hash() const { return std::tr1::hash<size_t>()(static_cast<size_t>(this->monotonic_)); }
+    size_t hash() const { return std::hash<size_t>()(static_cast<size_t>(this->monotonic_)); }
 #endif
 
   protected:

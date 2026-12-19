@@ -24,14 +24,14 @@
 #include <SPL/Runtime/Type/SPLType.h>
 
 #ifndef DOXYGEN_SKIP_FOR_USERS
-#include <tr1/memory>
+#include <memory>
 #endif /*DOXYGEN_SKIP_FOR_USERS*/
 
 namespace SPL
 {
     class SubscriptionExpression;
 
-    typedef std::tr1::shared_ptr<SubscriptionExpression> SubscriptionExpressionPtr;
+    typedef std::shared_ptr<SubscriptionExpression> SubscriptionExpressionPtr;
 
     /// \brief Class that represents a subscription expression clause for import
     /// specifications.

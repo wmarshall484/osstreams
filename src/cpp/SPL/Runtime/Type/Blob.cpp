@@ -28,7 +28,6 @@
 #define REAL_SIZE(sz) ((sz) & ~DONT_FREE)
 
 using namespace std;
-using namespace std::tr1;
 using namespace SPL;
 
 blob::blob(const blob& ot)
@@ -424,7 +423,7 @@ void blob::deserialize(istream& istr)
 size_t blob::hashCode() const
 {
     size_t r = 17;
-    std::tr1::hash<size_t> hs;
+    std::hash<size_t> hs;
     for (uint64_t i = 0, iu = this->getSize(); i < iu; ++i) {
         r = 37 * r + hs(this->operator[](i));
     }

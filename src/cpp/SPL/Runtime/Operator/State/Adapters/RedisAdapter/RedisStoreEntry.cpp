@@ -113,7 +113,7 @@ void RedisStoreEntry::remove(const std::string& key, DataStoreUpdateBatchImpl* b
     serverPool_->remove(getName(), key, batch, shardID_, preferredServer_);
 }
 
-void RedisStoreEntry::remove(const std::tr1::unordered_set<std::string>& keys,
+void RedisStoreEntry::remove(const std::unordered_set<std::string>& keys,
                              DataStoreUpdateBatchImpl* batch)
 {
     assert(!keys.empty());
@@ -155,7 +155,7 @@ uint32_t RedisStoreEntry::getDefaultChunkSize() const
     return 10485760; // 10MB
 }
 
-void RedisStoreEntry::getKeys(std::tr1::unordered_set<std::string>& keys)
+void RedisStoreEntry::getKeys(std::unordered_set<std::string>& keys)
 {
     serverPool_->getKeys(getName(), keys, shardID_, preferredServer_);
 }

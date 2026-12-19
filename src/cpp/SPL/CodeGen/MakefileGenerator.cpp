@@ -65,7 +65,6 @@ using namespace SPL;
 using namespace Enumeration_;
 using namespace Tuple_;
 using namespace std;
-using namespace std::tr1;
 using namespace Distillery;
 
 using namespace xmlns::prod::streams::spl::bundleInfoModel;

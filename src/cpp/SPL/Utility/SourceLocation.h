@@ -29,7 +29,7 @@ class DLL_PUBLIC SourceLocation
 {
   public:
     typedef std::vector<std::string> Int2String;
-    typedef std::tr1::unordered_map<std::string, int> String2Int;
+    typedef std::unordered_map<std::string, int> String2Int;
 
   protected:
     static String2Int _fileName2idx;
