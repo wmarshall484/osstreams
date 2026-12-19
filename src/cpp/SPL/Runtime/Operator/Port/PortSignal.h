@@ -160,7 +160,7 @@ class DirectPortSignal : public PortSignal
         if (UNLIKELY(debug_)) {
             // if we are in debug mode then dont bother with buffers and create a tuple instead
             // since performance is not a concern.
-            auto_ptr<Tuple> tuple = createTuple();
+            unique_ptr<Tuple> tuple = createTuple();
             tuple->deserialize(buffer);
             submitDebug(*tuple.get());
         } else {
@@ -201,7 +201,7 @@ class DirectPortSignal : public PortSignal
 
     /// Create a tuple from this port
     /// @return tuple that is created, memory is owned by the caller
-    virtual std::auto_ptr<Tuple> createTuple() const = 0;
+    virtual std::unique_ptr<Tuple> createTuple() const = 0;
 
     /// Get the type id for the tuple type
     /// @return type id for the tuple type
@@ -255,10 +255,10 @@ class DirectPortSignal : public PortSignal
     bool visualize_; //!< are we visualizing this stream?
     bool debug_;     //!< are we debugging
 
-    std::auto_ptr<PortSignalHookRegistery> hooks_;
+    std::unique_ptr<PortSignalHookRegistery> hooks_;
 
     // Visualizer
-    std::auto_ptr<TupleVisualizer> visualizer_;
+    std::unique_ptr<TupleVisualizer> visualizer_;
 };
 };
 

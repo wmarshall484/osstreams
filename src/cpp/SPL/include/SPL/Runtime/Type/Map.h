@@ -476,11 +476,11 @@ namespace SPL
             iterManager->dereferencer_ = dereferenceIterator;
             return iterManager;
         }
-        static std::auto_ptr<MapIterManager> iterManager_;
+        static std::unique_ptr<MapIterManager> iterManager_;
     };
 
     template <class K, class V>
-    std::auto_ptr<MapIterManager> map<K,V>::iterManager_(initIterManager());
+    std::unique_ptr<MapIterManager> map<K,V>::iterManager_(initIterManager());
 
     template <class K, class V>
     void map<K,V>::serialize(std::ostream & ostr) const

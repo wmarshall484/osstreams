@@ -268,7 +268,7 @@ class datasender : public DistilleryApplication
                  << convert(UTILS_NAMESPACE::toString(_staticConnectionIds)) << std::endl;
         }
 
-        auto_ptr<DataSender> data_sender_auto(data_sender);
+        unique_ptr<DataSender> data_sender_auto(data_sender);
         data_sender->connect();
 
         ConsoleReader cr;
@@ -366,7 +366,7 @@ class datasender : public DistilleryApplication
     {
         assert(_viewMode);
         validateViewMode();
-        std::auto_ptr<ViewStreamSender> sender(ViewStreamSender::newInstance(_entries[0], "none"));
+        std::unique_ptr<ViewStreamSender> sender(ViewStreamSender::newInstance(_entries[0], "none"));
         cout << "<tcpclient> Sending view tuples to name service label " << _entries[0] << endl;
 
         // write console lines as view tuples until reading "quit" from the console

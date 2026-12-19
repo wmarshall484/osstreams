@@ -34,9 +34,9 @@ const XMLModel& XMLModel::operator=(const XMLModel& other)
     return *this;
 }
 
-auto_ptr<xmlModelType> XMLModel::toXsdInstance() const
+unique_ptr<xmlModelType> XMLModel::toXsdInstance() const
 {
-    auto_ptr<xmlModelType> model(new xmlModelType());
+    unique_ptr<xmlModelType> model(new xmlModelType());
     model->class_(class_);
     if (!schema_.empty()) {
         model->schema(schema_);

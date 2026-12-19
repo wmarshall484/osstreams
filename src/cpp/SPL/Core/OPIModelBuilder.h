@@ -82,10 +82,10 @@ class OPIModelBuilder
                                     TypeMap& typeMap,
                                     bool verify);
 
-    static bool simplifyAndReplaceLiterals(std::auto_ptr<Expression>& expr,
+    static bool simplifyAndReplaceLiterals(std::unique_ptr<Expression>& expr,
                                            LiteralReplacer& litRep,
                                            bool onlySTP);
-    static void simplifyAndReplaceLiterals(std::auto_ptr<Statement>& stmt, LiteralReplacer& litRep);
+    static void simplifyAndReplaceLiterals(std::unique_ptr<Statement>& stmt, LiteralReplacer& litRep);
 
     static void analyzeExpression(Expression const& expr,
                                   bool& hasFunctions,

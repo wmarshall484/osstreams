@@ -75,28 +75,28 @@ void OperatorInstanceModel::setContext(ContextPtr context)
     context_ = context;
 }
 
-auto_ptr<operatorInstanceModelType> OperatorInstanceModel::toXsdInstance() const
+unique_ptr<operatorInstanceModelType> OperatorInstanceModel::toXsdInstance() const
 {
-    auto_ptr<operatorInstanceModelType> model(new operatorInstanceModelType());
+    unique_ptr<operatorInstanceModelType> model(new operatorInstanceModelType());
     model->context(context_->toXsdInstance());
-    auto_ptr<parametersType> params(new parametersType());
+    unique_ptr<parametersType> params(new parametersType());
     for (size_t i = 0, iu = params_.size(); i < iu; ++i) {
-        auto_ptr<parameterType> param = params_[i]->toXsdInstance();
-        params->parameter().push_back(param);
+        unique_ptr<parameterType> param = params_[i]->toXsdInstance();
+        params->parameter().push_back(std::move(param));
     }
-    model->parameters(params);
-    auto_ptr<inputPortsType> iports(new inputPortsType());
+    model->parameters(std::move(params));
+    unique_ptr<inputPortsType> iports(new inputPortsType());
     for (size_t i = 0, iu = iports_.size(); i < iu; ++i) {
-        auto_ptr<inputPortType> iport = iports_[i]->toXsdInstance();
-        iports->inputPort().push_back(iport);
+        unique_ptr<inputPortType> iport = iports_[i]->toXsdInstance();
+        iports->inputPort().push_back(std::move(iport));
     }
-    model->inputPorts(iports);
-    auto_ptr<outputPortsType> oports(new outputPortsType());
+    model->inputPorts(std::move(iports));
+    unique_ptr<outputPortsType> oports(new outputPortsType());
     for (size_t i = 0, iu = oports_.size(); i < iu; ++i) {
-        auto_ptr<outputPortType> oport = oports_[i]->toXsdInstance();
-        oports->outputPort().push_back(oport);
+        unique_ptr<outputPortType> oport = oports_[i]->toXsdInstance();
+        oports->outputPort().push_back(std::move(oport));
     }
-    model->outputPorts(oports);
+    model->outputPorts(std::move(oports));
     return model;
 }
 
@@ -155,9 +155,9 @@ bool sortFcn(const pair<rstring, int>& l, const pair<rstring, int>& r)
     return l.second < r.second;
 }
 
-auto_ptr<contextType> Context::toXsdInstance() const
+unique_ptr<contextType> Context::toXsdInstance() const
 {
-    auto_ptr<contextType> context(new contextType(
+    unique_ptr<contextType> context(new contextType(
       kind_, class_, operatorModelDirectory_, applicationDirectory_, dataDirectory_,
       outputDirectory_, toolkitsType(), optimized_, verbose_, networkByteOrdering_,
       codeBeautification_, includesType(), stateVariablesType(), runtimeConstantsType(),
@@ -168,15 +168,15 @@ auto_ptr<contextType> Context::toXsdInstance() const
         context->includes().include().push_back(includes_[i]);
     }
     for (size_t i = 0, iu = svars_.size(); i < iu; ++i) {
-        auto_ptr<stateVariableType> svar = svars_[i]->toXsdInstance();
-        context->stateVariables().stateVariable().push_back(svar);
+        unique_ptr<stateVariableType> svar = svars_[i]->toXsdInstance();
+        context->stateVariables().stateVariable().push_back(std::move(svar));
     }
     for (size_t i = 0, iu = runtimeConsts_.size(); i < iu; ++i) {
-        auto_ptr<runtimeConstantType> rconst = runtimeConsts_[i]->toXsdInstance();
-        context->runtimeConstants().runtimeConstant().push_back(rconst);
+        unique_ptr<runtimeConstantType> rconst = runtimeConsts_[i]->toXsdInstance();
+        context->runtimeConstants().runtimeConstant().push_back(std::move(rconst));
     }
     if (typeTable_.size()) {
-        auto_ptr<typeTableType> table(new typeTableType);
+        unique_ptr<typeTableType> table(new typeTableType);
         vector<pair<string, int> > sortedMap;
         sortedMap.reserve(typeTable_.size());
         for (size_t i = 0, iu = typeTable_.size(); i < iu; ++i) {
@@ -184,10 +184,10 @@ auto_ptr<contextType> Context::toXsdInstance() const
         }
         std::sort(sortedMap.begin(), sortedMap.end(), sortFcn);
         for (size_t i = 0, iu = sortedMap.size(); i < iu; ++i) {
-            auto_ptr<typeEntryType> t(new typeEntryType(sortedMap[i].second, sortedMap[i].first));
-            table->type().push_back(t);
+            unique_ptr<typeEntryType> t(new typeEntryType(sortedMap[i].second, sortedMap[i].first));
+            table->type().push_back(std::move(t));
         }
-        context->types(table);
+        context->types(std::move(table));
     }
     if (hasProcessLogic()) {
         context->processLogic().set(processLogic_);
@@ -196,32 +196,32 @@ auto_ptr<contextType> Context::toXsdInstance() const
         context->javaOperatorModelDirectory(javaOperatorModelDirectory_);
 
     if (annotations_.size() > 0) {
-        auto_ptr<annotationsType> annots(new annotationsType);
+        unique_ptr<annotationsType> annots(new annotationsType);
         for (vector<AnnotationPtr>::const_iterator it = annotations_.begin(),
                                                    itEnd = annotations_.end();
              it != itEnd; ++it) {
-            auto_ptr<annotationmodel::annotationType> annot = (*it)->toXsdInstance();
-            annots->annotation().push_back(annot);
+            unique_ptr<annotationmodel::annotationType> annot = (*it)->toXsdInstance();
+            annots->annotation().push_back(std::move(annot));
         }
-        context->annotations(annots);
+        context->annotations(std::move(annots));
     }
 
     if (toolkits_.size() > 0) {
-        auto_ptr<toolkitsType> toolkits(new toolkitsType());
+        unique_ptr<toolkitsType> toolkits(new toolkitsType());
         for (vector<ToolkitPtr>::const_iterator it1 = toolkits_.begin(), it1End = toolkits_.end();
              it1 != it1End; ++it1) {
-            auto_ptr<toolkitType> toolkit = (*it1)->toXsdInstance();
-            toolkits->toolkit().push_back(toolkit);
+            unique_ptr<toolkitType> toolkit = (*it1)->toXsdInstance();
+            toolkits->toolkit().push_back(std::move(toolkit));
         }
-        context->toolkits(toolkits);
+        context->toolkits(std::move(toolkits));
     }
 
     return context;
 }
 
-auto_ptr<toolkitType> SPL::Operator::Instance::Toolkit::toXsdInstance() const
+unique_ptr<toolkitType> SPL::Operator::Instance::Toolkit::toXsdInstance() const
 {
-    auto_ptr<toolkitType> toolkit(new toolkitType());
+    unique_ptr<toolkitType> toolkit(new toolkitType());
     toolkit->name(name_);
     toolkit->rootDirectory(rootDirectory_);
     toolkit->index(index_);
@@ -259,9 +259,9 @@ const AnnotationAttribute& AnnotationAttribute::operator=(const AnnotationAttrib
     return *this;
 }
 
-auto_ptr<annotationmodel::attributeType> AnnotationAttribute::toXsdInstance() const
+unique_ptr<annotationmodel::attributeType> AnnotationAttribute::toXsdInstance() const
 {
-    auto_ptr<annotationmodel::attributeType> attr(new annotationmodel::attributeType());
+    unique_ptr<annotationmodel::attributeType> attr(new annotationmodel::attributeType());
     attr->type(type_);
     attr->name(name_);
     if (!value_.empty()) {
@@ -298,9 +298,9 @@ const AnnotationTuple& AnnotationTuple::operator=(const AnnotationTuple& ot)
     return *this;
 }
 
-auto_ptr<annotationmodel::tupleType> AnnotationTuple::toXsdInstance() const
+unique_ptr<annotationmodel::tupleType> AnnotationTuple::toXsdInstance() const
 {
-    auto_ptr<annotationmodel::tupleType> tup(new annotationmodel::tupleType());
+    unique_ptr<annotationmodel::tupleType> tup(new annotationmodel::tupleType());
     tup->type(type_);
     for (vector<AnnotationAttributePtr>::const_iterator it = attributes_.begin(),
                                                         itEnd = attributes_.end();
@@ -335,9 +335,9 @@ void Annotation::setTuple(AnnotationTuple& t)
     tuple_.reset(&t);
 }
 
-auto_ptr<annotationmodel::annotationType> Annotation::toXsdInstance() const
+unique_ptr<annotationmodel::annotationType> Annotation::toXsdInstance() const
 {
-    auto_ptr<annotationmodel::annotationType> annot(new annotationmodel::annotationType());
+    unique_ptr<annotationmodel::annotationType> annot(new annotationmodel::annotationType());
     annot->name(name_);
     annot->tuple(tuple_->toXsdInstance());
     return annot;
@@ -368,15 +368,15 @@ const Parameter& Parameter::operator=(const Parameter& ot)
     return *this;
 }
 
-auto_ptr<parameterType> Parameter::toXsdInstance() const
+unique_ptr<parameterType> Parameter::toXsdInstance() const
 {
-    auto_ptr<parameterType> param(
+    unique_ptr<parameterType> param(
       new parameterType(name_, valuesType(),
                         sourceLocationType(sourceLocation_.fileName(), sourceLocation_.line(),
                                            sourceLocation_.column())));
     for (size_t i = 0, iu = values_.size(); i < iu; ++i) {
-        auto_ptr<expressionType> value = values_[i]->toXsdInstance();
-        param->values().value().push_back(value);
+        unique_ptr<expressionType> value = values_[i]->toXsdInstance();
+        param->values().value().push_back(std::move(value));
     }
     return param;
 }
@@ -439,10 +439,10 @@ void InputPort::setWindow(WindowPtr window)
     window_ = window;
 }
 
-auto_ptr<inputPortType> InputPort::toXsdInstance() const
+unique_ptr<inputPortType> InputPort::toXsdInstance() const
 {
     TupleType::TupleTypeModel ttm(*tuple_);
-    auto_ptr<inputPortType> iport(new inputPortType(
+    unique_ptr<inputPortType> iport(new inputPortType(
       index_, cppTupleName_, cppTupleType_, splTupleType_, facade_, mutationAllowed_,
       sourceLocationType(sourceLocation_.fileName(), sourceLocation_.line(),
                          sourceLocation_.column()),
@@ -454,8 +454,8 @@ auto_ptr<inputPortType> InputPort::toXsdInstance() const
         iport->isControlPort(true);
     }
     if (hasWindow()) {
-        auto_ptr<windowType> window(window_->toXsdInstance());
-        iport->window().set(window);
+        unique_ptr<windowType> window(window_->toXsdInstance());
+        iport->window().set(std::move(window));
     }
     if (hasTupleLogic()) {
         iport->tupleLogic().set(tupleLogic_);
@@ -470,8 +470,8 @@ auto_ptr<inputPortType> InputPort::toXsdInstance() const
     }
 #endif
     for (size_t i = 0, iu = attributes_.size(); i < iu; ++i) {
-        auto_ptr<inputAttributeType> attrb(attributes_[i]->toXsdInstance());
-        iport->attributes().attribute().push_back(attrb);
+        unique_ptr<inputAttributeType> attrb(attributes_[i]->toXsdInstance());
+        iport->attributes().attribute().push_back(std::move(attrb));
     }
     return iport;
 }
@@ -522,17 +522,17 @@ const OutputPort& OutputPort::operator=(const OutputPort& ot)
     return *this;
 }
 
-auto_ptr<outputPortType> OutputPort::toXsdInstance() const
+unique_ptr<outputPortType> OutputPort::toXsdInstance() const
 {
     TupleType::TupleTypeModel ttm(*tuple_);
-    auto_ptr<outputPortType> oport(new outputPortType(
+    unique_ptr<outputPortType> oport(new outputPortType(
       index_, cppTupleName_, cppTupleType_, splTupleType_, facade_, mutationAllowed_,
       sourceLocationType(sourceLocation_.fileName(), sourceLocation_.line(),
                          sourceLocation_.column()),
       outputAttributesType(), *ttm.toXsdInstance(), portScopeType()));
     for (size_t i = 0, iu = attributes_.size(); i < iu; ++i) {
-        auto_ptr<outputAttributeType> attrb(attributes_[i]->toXsdInstance());
-        oport->attributes().attribute().push_back(attrb);
+        unique_ptr<outputAttributeType> attrb(attributes_[i]->toXsdInstance());
+        oport->attributes().attribute().push_back(std::move(attrb));
     }
     for (size_t j = 0; j < finalPunctuationPortScope_.size(); ++j) {
         oport->finalPunctuationPortScope().port().push_back(finalPunctuationPortScope_[j]);
@@ -548,9 +548,9 @@ void OutputPort::getCodeGenSignature(ostream& ostr) const
     SPL::getCodeGenSignature(ostr, finalPunctuationPortScope_);
 }
 
-auto_ptr<inputAttributeType> InputAttribute::toXsdInstance() const
+unique_ptr<inputAttributeType> InputAttribute::toXsdInstance() const
 {
-    auto_ptr<inputAttributeType> attrb(new inputAttributeType(name_, cppType_, splType_));
+    unique_ptr<inputAttributeType> attrb(new inputAttributeType(name_, cppType_, splType_));
     return attrb;
 }
 
@@ -587,12 +587,12 @@ void OutputAttribute::setAssignment(AssignmentPtr assignment)
     assignment_ = assignment;
 }
 
-auto_ptr<outputAttributeType> OutputAttribute::toXsdInstance() const
+unique_ptr<outputAttributeType> OutputAttribute::toXsdInstance() const
 {
-    auto_ptr<outputAttributeType> attrb(new outputAttributeType(name_, cppType_, splType_));
+    unique_ptr<outputAttributeType> attrb(new outputAttributeType(name_, cppType_, splType_));
     if (hasAssignment()) {
-        auto_ptr<assignmentType> assignment(assignment_->toXsdInstance());
-        attrb->assignment().set(assignment);
+        unique_ptr<assignmentType> assignment(assignment_->toXsdInstance());
+        attrb->assignment().set(std::move(assignment));
     }
     return attrb;
 }
@@ -633,15 +633,15 @@ void StateVariable::setValue(ExpressionPtr value)
     value_ = value;
 }
 
-auto_ptr<stateVariableType> StateVariable::toXsdInstance() const
+unique_ptr<stateVariableType> StateVariable::toXsdInstance() const
 {
-    auto_ptr<stateVariableType> svar(
+    unique_ptr<stateVariableType> svar(
       new stateVariableType(name_, cppType_, splType_,
                             sourceLocationType(sourceLocation_.fileName(), sourceLocation_.line(),
                                                sourceLocation_.column())));
     if (hasValue()) {
-        auto_ptr<expressionType> value(value_->toXsdInstance());
-        svar->value().set(value);
+        unique_ptr<expressionType> value(value_->toXsdInstance());
+        svar->value().set(std::move(value));
     }
     return svar;
 }
@@ -655,9 +655,9 @@ void StateVariable::getCodeGenSignature(ostream& ostr) const
     }
 }
 
-auto_ptr<runtimeConstantType> RuntimeConstant::toXsdInstance() const
+unique_ptr<runtimeConstantType> RuntimeConstant::toXsdInstance() const
 {
-    auto_ptr<runtimeConstantType> var(new runtimeConstantType(name_, cppType_, splType_, value_));
+    unique_ptr<runtimeConstantType> var(new runtimeConstantType(name_, cppType_, splType_, value_));
     return var;
 }
 
@@ -681,15 +681,15 @@ void RuntimeConstant::getCodeGenSignature(ostream& ostr) const
     ostr << cppType_ << SPL_SIG_SEP;
 }
 
-auto_ptr<opimodel::partitionEvictionType> PartitionEvictionPolicy::toXsdInstance() const
+unique_ptr<opimodel::partitionEvictionType> PartitionEvictionPolicy::toXsdInstance() const
 {
-    auto_ptr<partitionEvictionType> partitionEviction(new partitionEvictionType());
+    unique_ptr<partitionEvictionType> partitionEviction(new partitionEvictionType());
     partitionEviction->kind((partitionEvictionKindType)kind_);
-    auto_ptr<expressionType> e = value_->toXsdInstance();
+    unique_ptr<expressionType> e = value_->toXsdInstance();
     if (kind_ == PartitionEvictionKind::partitionAge)
-        partitionEviction->age(e);
+        partitionEviction->age(std::move(e));
     else
-        partitionEviction->count(e);
+        partitionEviction->count(std::move(e));
     return partitionEviction;
 }
 
@@ -752,9 +752,9 @@ void Window::setEventTimePolicy(EventTimePolicyPtr eventTimePolicy)
     eventTimePolicy_ = eventTimePolicy;
 }
 
-auto_ptr<windowType> Window::toXsdInstance() const
+unique_ptr<windowType> Window::toXsdInstance() const
 {
-    auto_ptr<windowType> window(new windowType());
+    unique_ptr<windowType> window(new windowType());
     window->partitioned(partitioned_);
     if (hasEvictionPolicy())
         window->evictionPolicy(evictionPolicy_->toXsdInstance());
@@ -806,17 +806,17 @@ const Assignment& Assignment::operator=(const Assignment& ot)
     return *this;
 }
 
-auto_ptr<assignmentType> Assignment::toXsdInstance() const
+unique_ptr<assignmentType> Assignment::toXsdInstance() const
 {
     sourceLocationType loc(sourceLocation_.fileName(), sourceLocation_.line(),
                            sourceLocation_.column());
-    auto_ptr<assignmentType> assignment(new assignmentType(loc, valuesType()));
+    unique_ptr<assignmentType> assignment(new assignmentType(loc, valuesType()));
     assignment->sourceLocation(loc);
     if (hasOutputFunction())
         assignment->outputFunction().set(outputFunction_);
     for (size_t i = 0, iu = values_.size(); i < iu; ++i) {
-        auto_ptr<expressionType> expr(values_[i]->toXsdInstance());
-        assignment->values().value().push_back(expr);
+        unique_ptr<expressionType> expr(values_[i]->toXsdInstance());
+        assignment->values().value().push_back(std::move(expr));
     }
     return assignment;
 }
@@ -865,16 +865,16 @@ void WindowPolicy::setAttribute(ExpressionPtr attribute)
     attribute_ = attribute;
 }
 
-auto_ptr<windowPolicyType> WindowPolicy::toXsdInstance() const
+unique_ptr<windowPolicyType> WindowPolicy::toXsdInstance() const
 {
-    auto_ptr<windowPolicyType> winComp(new windowPolicyType((windowStyleType)style_));
+    unique_ptr<windowPolicyType> winComp(new windowPolicyType((windowStyleType)style_));
     if (hasSize()) {
-        auto_ptr<expressionType> exp(size_->toXsdInstance());
-        winComp->size().set(exp);
+        unique_ptr<expressionType> exp(size_->toXsdInstance());
+        winComp->size().set(std::move(exp));
     }
     if (hasAttribute()) {
-        auto_ptr<expressionType> exp(attribute_->toXsdInstance());
-        winComp->attribute().set(exp);
+        unique_ptr<expressionType> exp(attribute_->toXsdInstance());
+        winComp->attribute().set(std::move(exp));
     }
     return winComp;
 }
@@ -964,26 +964,26 @@ void EventTimePolicy::setIntervalOffset(ExpressionPtr intervalOffset)
     intervalOffset_ = intervalOffset;
 }
 
-std::auto_ptr<eventTimePolicyType> EventTimePolicy::toXsdInstance() const
+std::unique_ptr<eventTimePolicyType> EventTimePolicy::toXsdInstance() const
 {
-    auto_ptr<eventTimePolicyType> model(new eventTimePolicyType());
+    unique_ptr<eventTimePolicyType> model(new eventTimePolicyType());
 
     assert(hasIntervalDuration());
     {
-        auto_ptr<expressionType> exp(intervalDuration_->toXsdInstance());
-        model->intervalDuration(exp);
+        unique_ptr<expressionType> exp(intervalDuration_->toXsdInstance());
+        model->intervalDuration(std::move(exp));
     }
     if (hasCreationPeriod()) {
-        auto_ptr<expressionType> exp(creationPeriod_->toXsdInstance());
-        model->creationPeriod().set(exp);
+        unique_ptr<expressionType> exp(creationPeriod_->toXsdInstance());
+        model->creationPeriod().set(std::move(exp));
     }
     if (hasDiscardAge()) {
-        auto_ptr<expressionType> exp(discardAge_->toXsdInstance());
-        model->discardAge().set(exp);
+        unique_ptr<expressionType> exp(discardAge_->toXsdInstance());
+        model->discardAge().set(std::move(exp));
     }
     if (hasIntervalOffset()) {
-        auto_ptr<expressionType> exp(intervalOffset_->toXsdInstance());
-        model->intervalOffset().set(exp);
+        unique_ptr<expressionType> exp(intervalOffset_->toXsdInstance());
+        model->intervalOffset().set(std::move(exp));
     }
 
     return model;
@@ -1008,11 +1008,11 @@ void EventTimePolicy::getCodeGenSignature(std::ostream& ostr) const
         intervalOffset_->getCodeGenSignature(ostr);
 }
 
-auto_ptr<expressionType> Operator::Instance::Expression::toXsdInstance() const
+unique_ptr<expressionType> Operator::Instance::Expression::toXsdInstance() const
 {
     sourceLocationType loc(sourceLocation_.fileName(), sourceLocation_.line(),
                            sourceLocation_.column());
-    auto_ptr<expressionType> expression(
+    unique_ptr<expressionType> expression(
       new expressionType(cppType_, splType_, hasRuntimeConstant_, cppExpression_, splExpression_,
                          hasFunctions_, hasSideEffects_, readsState_, hasStreamAttributes_, loc));
     if (hasNestedCustomOutputFunction_)
@@ -1083,8 +1083,8 @@ class ExpressionTreeContext
       , _ir(i_r)
       , _cppCode(cppCode)
     {}
-    auto_ptr<expressionTreeType> expn() { return _expn; }
-    void setExpn(auto_ptr<expressionTreeType>& e) { _expn = e; }
+    unique_ptr<expressionTreeType> expn() { return std::move(_expn); }
+    void setExpn(unique_ptr<expressionTreeType>& e) { _expn = std::move(e); }
     int getTypeIndex(const SPL::Expression& expr);
     int getTypeIndex(const Literal& expr);
     Debug::DebugFlag debugFlag() const { return Debug::ExpressionTreeVisitor; }
@@ -1094,7 +1094,7 @@ class ExpressionTreeContext
 
   private:
     int getTypeIndex(const string& type);
-    auto_ptr<expressionTreeType> _expn;
+    unique_ptr<expressionTreeType> _expn;
     unordered_map<string, int>& _typeMap;
     const PrimitiveOperatorInstance& _ir;
     bool _cppCode;
@@ -1154,18 +1154,18 @@ bool DepthFirstVisitor<ExpressionTreeContext>::visitAttributeExpression(
     SPLDBG(__PRETTY_FUNCTION__ << ": Visiting expression " << expr.getKind() << "(" << (void*)&expr
                                << ")",
            context.debugFlag());
-    auto_ptr<attributeType> a(new attributeType());
+    unique_ptr<attributeType> a(new attributeType());
     visit(context, expr.getLhs());
     a->lhs(context.expn());
     visit(context, expr.getRhs());
-    auto_ptr<expressionTreeType> r = context.expn();
+    unique_ptr<expressionTreeType> r = context.expn();
     assert(r->symbol().present());
     a->attribute(r->symbol().get().id());
     a->type(context.getTypeIndex(expr));
     if (context.genCppCode())
         a->cppCode(getCppCode(expr));
-    auto_ptr<expressionTreeType> result(new expressionTreeType);
-    result->attribute(a);
+    unique_ptr<expressionTreeType> result(new expressionTreeType);
+    result->attribute(std::move(a));
     if (context.genCppCode())
         result->cppCode(result->attribute().get().cppCode());
     context.setExpn(result);
@@ -1180,7 +1180,7 @@ bool DepthFirstVisitor<ExpressionTreeContext>::visitBinaryExpression(
     SPLDBG(__PRETTY_FUNCTION__ << ": Visiting expression " << expr.getKind() << "(" << (void*)&expr
                                << ")",
            context.debugFlag());
-    auto_ptr<binaryType> b(new binaryType());
+    unique_ptr<binaryType> b(new binaryType());
     b->op(SPL::Expression::opDescription[expr.getOp()]);
     visit(context, expr.getLhs());
     b->lhs(context.expn());
@@ -1189,8 +1189,8 @@ bool DepthFirstVisitor<ExpressionTreeContext>::visitBinaryExpression(
     b->type(context.getTypeIndex(expr));
     if (context.genCppCode())
         b->cppCode(getCppCode(expr));
-    auto_ptr<expressionTreeType> result(new expressionTreeType);
-    result->binary(b);
+    unique_ptr<expressionTreeType> result(new expressionTreeType);
+    result->binary(std::move(b));
     if (context.genCppCode())
         result->cppCode(result->binary().get().cppCode());
     context.setExpn(result);
@@ -1204,7 +1204,7 @@ bool DepthFirstVisitor<ExpressionTreeContext>::visitCallExpression(ExpressionTre
     SPLDBG(__PRETTY_FUNCTION__ << ": Visiting expression " << expr.getKind() << "(" << (void*)&expr
                                << ")",
            context.debugFlag());
-    auto_ptr<callType> c(new callType());
+    unique_ptr<callType> c(new callType());
     const FunctionHeadSym& fcn = expr.getFcn();
     string name = fcn.name();
     string nsName = fcn.nameSpace();
@@ -1212,22 +1212,22 @@ bool DepthFirstVisitor<ExpressionTreeContext>::visitCallExpression(ExpressionTre
         name = nsName + "::" + name;
     c->fcn(name);
     vector<SPL::Expression*> const& args = expr.getArgs();
-    auto_ptr<argsType> xmlArgs(new argsType(args.size()));
+    unique_ptr<argsType> xmlArgs(new argsType(args.size()));
     for (uint32_t i = 0; i < args.size(); ++i) {
         const Expression& a = *args[i];
         visit(context, a);
-        auto_ptr<expressionTreeType> v(context.expn());
+        unique_ptr<expressionTreeType> v(context.expn());
         v->type(context.getTypeIndex(a));
         if (context.genCppCode())
             v->cppCode(getCppCode(a));
-        xmlArgs->arg().push_back(v);
+        xmlArgs->arg().push_back(std::move(v));
     }
-    c->args(xmlArgs);
+    c->args(std::move(xmlArgs));
     c->type(context.getTypeIndex(expr));
     if (context.genCppCode())
         c->cppCode(getCppCode(expr));
-    auto_ptr<expressionTreeType> result(new expressionTreeType);
-    result->call(c);
+    unique_ptr<expressionTreeType> result(new expressionTreeType);
+    result->call(std::move(c));
     if (context.genCppCode())
         result->cppCode(result->call().get().cppCode());
     context.setExpn(result);
@@ -1242,12 +1242,12 @@ bool DepthFirstVisitor<ExpressionTreeContext>::visitCastExpression(ExpressionTre
                                << ")",
            context.debugFlag());
     visit(context, expr.getExpn());
-    auto_ptr<expressionTreeType> result(new expressionTreeType);
-    auto_ptr<expressionTreeType> v(context.expn());
+    unique_ptr<expressionTreeType> result(new expressionTreeType);
+    unique_ptr<expressionTreeType> v(context.expn());
     v->type(context.getTypeIndex(expr));
     if (context.genCppCode())
         v->cppCode(getCppCode(expr));
-    result->cast(v);
+    result->cast(std::move(v));
     if (context.genCppCode())
         result->cppCode(result->cast().get().cppCode());
     context.setExpn(result);
@@ -1262,7 +1262,7 @@ bool DepthFirstVisitor<ExpressionTreeContext>::visitConditionalExpression(
     SPLDBG(__PRETTY_FUNCTION__ << ": Visiting expression " << expr.getKind() << "(" << (void*)&expr
                                << ")",
            context.debugFlag());
-    auto_ptr<conditionalType> c(new conditionalType());
+    unique_ptr<conditionalType> c(new conditionalType());
     visit(context, expr.getLhs());
     c->lhs(context.expn());
     visit(context, expr.getRhs());
@@ -1273,22 +1273,22 @@ bool DepthFirstVisitor<ExpressionTreeContext>::visitConditionalExpression(
     if (context.genCppCode())
         c->cppCode(getCppCode(expr));
     c->op("?");
-    auto_ptr<expressionTreeType> result(new expressionTreeType);
-    result->conditional(c);
+    unique_ptr<expressionTreeType> result(new expressionTreeType);
+    result->conditional(std::move(c));
     if (context.genCppCode())
         result->cppCode(result->conditional().get().cppCode());
     context.setExpn(result);
     return false;
 }
 
-static auto_ptr<literalType> genLiteral(const Literal& lit, ExpressionTreeContext& context);
+static unique_ptr<literalType> genLiteral(const Literal& lit, ExpressionTreeContext& context);
 
 static void genListOrSetLiteral(literalType& l,
                                 const Literal& lit,
                                 ExpressionTreeContext& context,
                                 bool isList)
 {
-    auto_ptr<listOrSetType> values(new listOrSetType);
+    unique_ptr<listOrSetType> values(new listOrSetType);
     uint32_t numElems = lit.numElements();
     values->count(numElems);
     values->type(context.getTypeIndex(lit));
@@ -1296,18 +1296,18 @@ static void genListOrSetLiteral(literalType& l,
         values->cppCode(getCppCode(lit));
     for (uint32_t i = 0; i < numElems; i++) {
         const Literal& elem = lit.listSetElement(i);
-        auto_ptr<literalType> v = genLiteral(elem, context);
-        values->value().push_back(v);
+        unique_ptr<literalType> v = genLiteral(elem, context);
+        values->value().push_back(std::move(v));
     }
     if (isList)
-        l.list(values);
+        l.list(std::move(values));
     else
-        l.set(values);
+        l.set(std::move(values));
 }
 
 static void genMapLiteral(literalType& l, const Literal& lit, ExpressionTreeContext& context)
 {
-    auto_ptr<mapType> values(new mapType);
+    unique_ptr<mapType> values(new mapType);
     uint32_t numElems = lit.numElements();
     values->count(numElems);
     values->type(context.getTypeIndex(lit));
@@ -1315,19 +1315,19 @@ static void genMapLiteral(literalType& l, const Literal& lit, ExpressionTreeCont
         values->cppCode(getCppCode(lit));
     for (uint32_t i = 0; i < numElems; i++) {
         const Literal::MapLiteral& elem = lit.mapElement(i);
-        auto_ptr<mapElementType> m(new mapElementType);
-        auto_ptr<literalType> k = genLiteral(*elem._key, context);
-        m->key(k);
-        auto_ptr<literalType> v = genLiteral(*elem._value, context);
-        m->value(v);
-        values->value().push_back(m);
+        unique_ptr<mapElementType> m(new mapElementType);
+        unique_ptr<literalType> k = genLiteral(*elem._key, context);
+        m->key(std::move(k));
+        unique_ptr<literalType> v = genLiteral(*elem._value, context);
+        m->value(std::move(v));
+        values->value().push_back(std::move(m));
     }
-    l.map(values);
+    l.map(std::move(values));
 }
 
 static void genTupleLiteral(literalType& l, const Literal& lit, ExpressionTreeContext& context)
 {
-    auto_ptr<tupleType> values(new tupleType);
+    unique_ptr<tupleType> values(new tupleType);
     uint32_t numElems = lit.numElements();
     values->count(numElems);
     values->type(context.getTypeIndex(lit));
@@ -1335,18 +1335,18 @@ static void genTupleLiteral(literalType& l, const Literal& lit, ExpressionTreeCo
         values->cppCode(getCppCode(lit));
     for (uint32_t i = 0; i < numElems; i++) {
         const Literal::TupleLiteral& elem = lit.tupleElement(i);
-        auto_ptr<tupleElementType> t(new tupleElementType);
+        unique_ptr<tupleElementType> t(new tupleElementType);
         t->id(elem._id);
-        auto_ptr<literalType> v = genLiteral(*elem._value, context);
-        t->value(v);
-        values->attr().push_back(t);
+        unique_ptr<literalType> v = genLiteral(*elem._value, context);
+        t->value(std::move(v));
+        values->attr().push_back(std::move(t));
     }
-    l.tuple(values);
+    l.tuple(std::move(values));
 }
 
-static auto_ptr<literalType> genLiteral(const Literal& lit, ExpressionTreeContext& context)
+static unique_ptr<literalType> genLiteral(const Literal& lit, ExpressionTreeContext& context)
 {
-    auto_ptr<literalType> l(new literalType);
+    unique_ptr<literalType> l(new literalType);
     l->type(context.getTypeIndex(lit));
     if (context.genCppCode())
         l->cppCode(getCppCode(lit));
@@ -1364,7 +1364,7 @@ static auto_ptr<literalType> genLiteral(const Literal& lit, ExpressionTreeContex
             break;
         }
         case Literal::Expn: {
-            auto_ptr<expressionTreeType> v(new expressionTreeType);
+            unique_ptr<expressionTreeType> v(new expressionTreeType);
             DepthFirstVisitor<ExpressionTreeContext> visitor;
             visitor.visit(context, lit.expression());
             l->expn(context.expn());
@@ -1396,9 +1396,9 @@ bool DepthFirstVisitor<ExpressionTreeContext>::visitLiteralExpression(
     SPLDBG(__PRETTY_FUNCTION__ << ": Visiting expression " << expr.getKind() << "(" << (void*)&expr
                                << ")",
            context.debugFlag());
-    auto_ptr<literalType> l = genLiteral(expr.getValue(), context);
-    auto_ptr<expressionTreeType> result(new expressionTreeType);
-    result->literal(l);
+    unique_ptr<literalType> l = genLiteral(expr.getValue(), context);
+    unique_ptr<expressionTreeType> result(new expressionTreeType);
+    result->literal(std::move(l));
     if (context.genCppCode())
         result->cppCode(result->literal().get().cppCode());
     context.setExpn(result);
@@ -1413,15 +1413,15 @@ bool DepthFirstVisitor<ExpressionTreeContext>::visitPrefixExpression(
     SPLDBG(__PRETTY_FUNCTION__ << ": Visiting expression " << expr.getKind() << "(" << (void*)&expr
                                << ")",
            context.debugFlag());
-    auto_ptr<unaryType> u(new unaryType());
+    unique_ptr<unaryType> u(new unaryType());
     u->op(SPL::Expression::opDescription[expr.getOp()]);
     visit(context, expr.getExpn());
     u->expn(context.expn());
     u->type(context.getTypeIndex(expr));
     if (context.genCppCode())
         u->cppCode(getCppCode(expr));
-    auto_ptr<expressionTreeType> result(new expressionTreeType);
-    result->prefix(u);
+    unique_ptr<expressionTreeType> result(new expressionTreeType);
+    result->prefix(std::move(u));
     if (context.genCppCode())
         result->cppCode(result->prefix().get().cppCode());
     context.setExpn(result);
@@ -1436,15 +1436,15 @@ bool DepthFirstVisitor<ExpressionTreeContext>::visitPostfixExpression(
     SPLDBG(__PRETTY_FUNCTION__ << ": Visiting expression " << expr.getKind() << "(" << (void*)&expr
                                << ")",
            context.debugFlag());
-    auto_ptr<unaryType> u(new unaryType());
+    unique_ptr<unaryType> u(new unaryType());
     u->op(SPL::Expression::opDescription[expr.getOp()]);
     visit(context, expr.getExpn());
     u->expn(context.expn());
     u->type(context.getTypeIndex(expr));
     if (context.genCppCode())
         u->cppCode(getCppCode(expr));
-    auto_ptr<expressionTreeType> result(new expressionTreeType);
-    result->postfix(u);
+    unique_ptr<expressionTreeType> result(new expressionTreeType);
+    result->postfix(std::move(u));
     if (context.genCppCode())
         result->cppCode(result->postfix().get().cppCode());
     context.setExpn(result);
@@ -1459,15 +1459,15 @@ bool DepthFirstVisitor<ExpressionTreeContext>::visitUnaryExpression(
     SPLDBG(__PRETTY_FUNCTION__ << ": Visiting expression " << expr.getKind() << "(" << (void*)&expr
                                << ")",
            context.debugFlag());
-    auto_ptr<unaryType> u(new unaryType());
+    unique_ptr<unaryType> u(new unaryType());
     u->op(SPL::Expression::opDescription[expr.getOp()]);
     visit(context, expr.getExpn());
     u->expn(context.expn());
     u->type(context.getTypeIndex(expr));
     if (context.genCppCode())
         u->cppCode(getCppCode(expr));
-    auto_ptr<expressionTreeType> result(new expressionTreeType);
-    result->unary(u);
+    unique_ptr<expressionTreeType> result(new expressionTreeType);
+    result->unary(std::move(u));
     if (context.genCppCode())
         result->cppCode(result->unary().get().cppCode());
     context.setExpn(result);
@@ -1482,7 +1482,7 @@ bool DepthFirstVisitor<ExpressionTreeContext>::visitSubscriptExpression(
     SPLDBG(__PRETTY_FUNCTION__ << ": Visiting expression " << expr.getKind() << "(" << (void*)&expr
                                << ")",
            context.debugFlag());
-    auto_ptr<subscriptType> s(new subscriptType());
+    unique_ptr<subscriptType> s(new subscriptType());
     visit(context, expr.getLhs());
     s->expn(context.expn());
     s->slice(expr.getSlice());
@@ -1497,8 +1497,8 @@ bool DepthFirstVisitor<ExpressionTreeContext>::visitSubscriptExpression(
     s->type(context.getTypeIndex(expr));
     if (context.genCppCode())
         s->cppCode(getCppCode(expr));
-    auto_ptr<expressionTreeType> result(new expressionTreeType);
-    result->subscript(s);
+    unique_ptr<expressionTreeType> result(new expressionTreeType);
+    result->subscript(std::move(s));
     if (context.genCppCode())
         result->cppCode(result->subscript().get().cppCode());
     context.setExpn(result);
@@ -1512,13 +1512,13 @@ bool DepthFirstVisitor<ExpressionTreeContext>::visit(ExpressionTreeContext& cont
     SPLDBG(__PRETTY_FUNCTION__ << ": Visiting expression " << expr.getKind() << "(" << (void*)&expr
                                << ")",
            context.debugFlag());
-    auto_ptr<symbolType> s(new symbolType);
+    unique_ptr<symbolType> s(new symbolType);
     s->id(expr.getId());
     s->type(context.getTypeIndex(expr));
     if (context.genCppCode())
         s->cppCode(getCppCode(expr));
-    auto_ptr<expressionTreeType> result(new expressionTreeType);
-    result->symbol(s);
+    unique_ptr<expressionTreeType> result(new expressionTreeType);
+    result->symbol(std::move(s));
     if (context.genCppCode())
         result->cppCode(result->symbol().get().cppCode());
     context.setExpn(result);
@@ -1532,14 +1532,14 @@ bool DepthFirstVisitor<ExpressionTreeContext>::visit(ExpressionTreeContext& cont
     SPLDBG(__PRETTY_FUNCTION__ << ": Visiting expression " << expr.getKind() << "(" << (void*)&expr
                                << ")",
            context.debugFlag());
-    auto_ptr<streamType> s(new streamType);
+    unique_ptr<streamType> s(new streamType);
     s->port(expr.getPort());
     s->name(context.getInputPortName(s->port()));
     s->type(context.getTypeIndex(expr));
     if (context.genCppCode())
         s->cppCode(getCppCode(expr));
-    auto_ptr<expressionTreeType> result(new expressionTreeType);
-    result->stream(s);
+    unique_ptr<expressionTreeType> result(new expressionTreeType);
+    result->stream(std::move(s));
     if (context.genCppCode())
         result->cppCode(result->stream().get().cppCode());
     context.setExpn(result);
@@ -1553,20 +1553,20 @@ bool DepthFirstVisitor<ExpressionTreeContext>::visit(ExpressionTreeContext& cont
     SPLDBG(__PRETTY_FUNCTION__ << ": Visiting expression " << expr.getKind() << "(" << (void*)&expr
                                << ")",
            context.debugFlag());
-    auto_ptr<streamHistoryType> s(new streamHistoryType);
+    unique_ptr<streamHistoryType> s(new streamHistoryType);
     s->depth(expr.getPastDepth());
-    auto_ptr<streamType> stream(new streamType);
+    unique_ptr<streamType> stream(new streamType);
     stream->port(expr.getPort());
     stream->name(context.getInputPortName(stream->port()));
     stream->type(context.getTypeIndex(expr));
     if (context.genCppCode())
         stream->cppCode(getCppCode(expr));
-    s->stream(stream);
+    s->stream(std::move(stream));
     s->type(context.getTypeIndex(expr));
     if (context.genCppCode())
         s->cppCode(getCppCode(expr));
-    auto_ptr<expressionTreeType> result(new expressionTreeType);
-    result->streamHistory(s);
+    unique_ptr<expressionTreeType> result(new expressionTreeType);
+    result->streamHistory(std::move(s));
     if (context.genCppCode())
         result->cppCode(result->streamHistory().get().cppCode());
     context.setExpn(result);
@@ -1580,13 +1580,13 @@ bool DepthFirstVisitor<ExpressionTreeContext>::visit(ExpressionTreeContext& cont
     SPLDBG(__PRETTY_FUNCTION__ << ": Visiting expression " << expr.getKind() << "(" << (void*)&expr
                                << ")",
            context.debugFlag());
-    auto_ptr<enumType> e(new enumType);
+    unique_ptr<enumType> e(new enumType);
     e->id(expr.getEnumName());
     e->type(context.getTypeIndex(expr));
     if (context.genCppCode())
         e->cppCode(getCppCode(expr));
-    auto_ptr<expressionTreeType> result(new expressionTreeType);
-    result->enum_(e);
+    unique_ptr<expressionTreeType> result(new expressionTreeType);
+    result->enum_(std::move(e));
     if (context.genCppCode())
         result->cppCode(result->enum_().get().cppCode());
     context.setExpn(result);
@@ -1600,7 +1600,7 @@ bool DepthFirstVisitor<ExpressionTreeContext>::visit(ExpressionTreeContext& cont
     SPLDBG(__PRETTY_FUNCTION__ << ": Visiting expression " << expr.getKind() << "(" << (void*)&expr
                                << ")",
            context.debugFlag());
-    auto_ptr<enumType> e(new enumType);
+    unique_ptr<enumType> e(new enumType);
     e->id(expr.getId());
     e->type(context.getTypeIndex(expr));
     if (context.genCppCode())
@@ -1612,8 +1612,8 @@ bool DepthFirstVisitor<ExpressionTreeContext>::visit(ExpressionTreeContext& cont
         if (ev.getIntegerValue(v))
             e->value(v);
     }
-    auto_ptr<expressionTreeType> result(new expressionTreeType);
-    result->enum_(e);
+    unique_ptr<expressionTreeType> result(new expressionTreeType);
+    result->enum_(std::move(e));
     if (context.genCppCode())
         result->cppCode(result->enum_().get().cppCode());
     context.setExpn(result);
@@ -1627,14 +1627,14 @@ bool DepthFirstVisitor<ExpressionTreeContext>::visit(ExpressionTreeContext& cont
     SPLDBG(__PRETTY_FUNCTION__ << ": Visiting expression " << expr.getKind() << "(" << (void*)&expr
                                << ")",
            context.debugFlag());
-    auto_ptr<unwrapType> u(new unwrapType());
+    unique_ptr<unwrapType> u(new unwrapType());
     visit(context, expr.getLHS());
     u->expn(context.expn());
     u->type(context.getTypeIndex(expr));
     if (context.genCppCode())
         u->cppCode(getCppCode(expr));
-    auto_ptr<expressionTreeType> result(new expressionTreeType);
-    result->unwrap(u);
+    unique_ptr<expressionTreeType> result(new expressionTreeType);
+    result->unwrap(std::move(u));
     if (context.genCppCode())
         result->cppCode(result->unwrap().get().cppCode());
     context.setExpn(result);
@@ -1648,7 +1648,7 @@ bool DepthFirstVisitor<ExpressionTreeContext>::visit(ExpressionTreeContext& cont
     SPLDBG(__PRETTY_FUNCTION__ << ": Visiting expression " << expr.getKind() << "(" << (void*)&expr
                                << ")",
            context.debugFlag());
-    auto_ptr<unwrapOrElseType> u(new unwrapOrElseType());
+    unique_ptr<unwrapOrElseType> u(new unwrapOrElseType());
     visit(context, expr.getLHS());
     u->lhs(context.expn());
     visit(context, expr.getRHS());
@@ -1656,8 +1656,8 @@ bool DepthFirstVisitor<ExpressionTreeContext>::visit(ExpressionTreeContext& cont
     u->type(context.getTypeIndex(expr));
     if (context.genCppCode())
         u->cppCode(getCppCode(expr));
-    auto_ptr<expressionTreeType> result(new expressionTreeType);
-    result->unwrapOrElse(u);
+    unique_ptr<expressionTreeType> result(new expressionTreeType);
+    result->unwrapOrElse(std::move(u));
     if (context.genCppCode())
         result->cppCode(result->unwrapOrElse().get().cppCode());
     context.setExpn(result);
@@ -1671,14 +1671,14 @@ bool DepthFirstVisitor<ExpressionTreeContext>::visit(ExpressionTreeContext& cont
     SPLDBG(__PRETTY_FUNCTION__ << ": Visiting expression " << expr.getKind() << "(" << (void*)&expr
                                << ")",
            context.debugFlag());
-    auto_ptr<isPresentType> i(new isPresentType());
+    unique_ptr<isPresentType> i(new isPresentType());
     visit(context, expr.getLHS());
     i->expn(context.expn());
     i->type(context.getTypeIndex(expr));
     if (context.genCppCode())
         i->cppCode(getCppCode(expr));
-    auto_ptr<expressionTreeType> result(new expressionTreeType);
-    result->isPresent(i);
+    unique_ptr<expressionTreeType> result(new expressionTreeType);
+    result->isPresent(std::move(i));
     if (context.genCppCode())
         result->cppCode(result->isPresent().get().cppCode());
     context.setExpn(result);

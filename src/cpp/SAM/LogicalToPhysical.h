@@ -2222,7 +2222,7 @@ class PhysicalModel : public Model
 
     /// Generates physical ADL from the model
     /// @param Returns the physical ADL that represents the model
-    std::auto_ptr<ADL::applicationType> physicalADL();
+    std::unique_ptr<ADL::applicationType> physicalADL();
 
     virtual HostpoolMap& hostpoolMap() { return _logicalModel.hostpoolMap(); }
 
@@ -2429,7 +2429,7 @@ using namespace Transformer;
 /// Performs the logical ADL -> physical ADL transformation.
 /// @param logicalApp the logical ADL as provided by the compiler
 /// @return the transformation of the logicalApp to the physical
-std::auto_ptr<ADL::applicationType> transform(const ADL::applicationType& logicalApp)
+std::unique_ptr<ADL::applicationType> transform(const ADL::applicationType& logicalApp)
   __attribute__((visibility("default")));
 }
 
