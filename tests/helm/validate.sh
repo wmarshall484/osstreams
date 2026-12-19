@@ -557,6 +557,32 @@ for bad in "" "--set telemetry.otlp.endpoint=grpc://c:4317" \
   echo "  ${bad:-no endpoint}: refused"
 done
 
+# The $(NAME) references again, rendered without the schema's validation (helm
+# --skip-schema-validation; Flux and Argo CD have the same switch): the
+# templates refuse them themselves, since Kubernetes would expand them. The
+# chart renders without its schema otherwise.
+echo "== \$(NAME) references the chart refuses without its schema"
+"$HELM" template osstreams "$CHART" --namespace streams --skip-schema-validation \
+  --set telemetry.enabled=true --set telemetry.otlp.endpoint=http://c:4318 \
+  --set telemetry.traces.samplerArg=0.25 --set telemetry.resourceAttributes.team=a >/dev/null
+for bad in "--set telemetry.otlp.endpoint=https://c:4318/\$(STREAMS_API_TOKEN)" \
+    "--set telemetry.traces.samplerArg=\$(STREAMS_API_TOKEN)" \
+    "--set telemetry.resourceAttributes.leak=\$(STREAMS_API_TOKEN)"; do
+  args=(--skip-schema-validation --set telemetry.enabled=true)
+  case $bad in
+    *endpoint=*) ;;
+    *) args+=(--set telemetry.otlp.endpoint=http://c:4318) ;;
+  esac
+  # shellcheck disable=SC2086
+  if out=$("$HELM" template osstreams "$CHART" --namespace streams "${args[@]}" $bad 2>&1); then
+    echo "the chart accepts, without its schema, '$bad'" >&2
+    exit 1
+  fi
+  # shellcheck disable=SC2016
+  grep -qF 'no $(NAME) reference' <<<"$out" || { echo "$out" >&2; exit 1; }
+  echo "  ${bad}: refused"
+done
+
 # What an administrator puts in controller.extraEnv and telemetry.extraEnv is
 # rendered as it is. Three setups of the documentation, telemetry off and on:
 # an agent of the installation's own that reaches a collector on the node

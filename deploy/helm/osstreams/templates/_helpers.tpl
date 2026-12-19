@@ -220,7 +220,11 @@ What the chart checks of it, and no more:
  - the OTLP headers of the chart's own values come from a secret (telemetry.otlp.headers.secret
    is the only way to give them: there is no value for a literal);
  - telemetry.otlp.endpoint, telemetry.traces.samplerArg and telemetry.resourceAttributes hold no
-   $ (no $(NAME) reference), and the endpoint no user information, query or fragment (the schema);
+   $(NAME) reference: Kubernetes would expand it, to a credential of the controller perhaps, in a
+   URL or a value that is exported. The schema refuses any $ there, and the template refuses the
+   reference itself, since the schema's validation can be skipped (helm --skip-schema-validation,
+   and the like in Flux and Argo CD);
+ - the endpoint has no user information, query or fragment (the schema);
  - OTLP over HTTP only (the schema: the controller has no gRPC sender);
  - telemetry.extraEnv repeats no variable that the chart sets (below).
 What telemetry.extraEnv and controller.extraEnv hold otherwise is the administrator's: the chart
@@ -233,6 +237,17 @@ renders it as it is.
 {{- end -}}
 {{- if and $t.otlp.ca.configMap $t.otlp.ca.secret -}}
 {{- fail "telemetry.otlp.ca: set configMap or secret, not both" -}}
+{{- end -}}
+{{- if contains "$(" (toString $t.otlp.endpoint) -}}
+{{- fail "telemetry.otlp.endpoint: no $(NAME) reference: Kubernetes would put that variable of the controller in the URL" -}}
+{{- end -}}
+{{- if contains "$(" (toString (default "" $t.traces.samplerArg)) -}}
+{{- fail "telemetry.traces.samplerArg: no $(NAME) reference: Kubernetes would put that variable of the controller there" -}}
+{{- end -}}
+{{- range $name, $value := $t.resourceAttributes -}}
+{{- if contains "$(" (printf "%s=%s" $name (toString $value)) -}}
+{{- fail (printf "telemetry.resourceAttributes.%s: no $(NAME) reference: Kubernetes would put that variable of the controller in the attribute" $name) -}}
+{{- end -}}
 {{- end -}}
 {{- $chartVars := list "STREAMS_TELEMETRY" "STREAMS_TELEMETRY_K8S_SPANS" "STREAMS_TELEMETRY_RESOURCE_ATTRIBUTES" "OTEL_EXPORTER_OTLP_ENDPOINT" "OTEL_EXPORTER_OTLP_PROTOCOL" "OTEL_EXPORTER_OTLP_COMPRESSION" "OTEL_EXPORTER_OTLP_HEADERS" "OTEL_EXPORTER_OTLP_CERTIFICATE" "OTEL_EXPORTER_OTLP_CLIENT_CERTIFICATE" "OTEL_EXPORTER_OTLP_CLIENT_KEY" "OTEL_TRACES_EXPORTER" "OTEL_TRACES_SAMPLER" "OTEL_TRACES_SAMPLER_ARG" "OTEL_METRICS_EXPORTER" "OTEL_METRIC_EXPORT_INTERVAL" "OTEL_LOGS_EXPORTER" "OTEL_SERVICE_NAME" "OTEL_RESOURCE_ATTRIBUTES" "MY_POD_UID" "MY_NODE_NAME" -}}
 {{- range $t.extraEnv -}}
