@@ -524,7 +524,7 @@ class OperatorImpl
     void tryCatchForwardWindowPunctuation(Punctuation const& punct);
     void tryCatchSubmit(Punctuation const& punct);
 
-    std::auto_ptr<OperatorContextImpl> context_;
+    std::unique_ptr<OperatorContextImpl> context_;
     OperatorContext* contextHandle_;
     std::vector<OperatorThreadPtr> thread_;
     std::vector<OperatorInputPortImplPtr> iport_;

@@ -186,7 +186,7 @@ void UTILS_NAMESPACE_QUALIFIER DateFormat::print(ostream& strm) const
     dateFormatICU = getICUFormat(_dateFormat);
     timeFormatICU = getICUFormat(_timeFormat);
 
-    auto_ptr<U_ICU_NAMESPACE::DateFormat> dfmt(
+    unique_ptr<U_ICU_NAMESPACE::DateFormat> dfmt(
       U_ICU_NAMESPACE::DateFormat::createDateTimeInstance(dateFormatICU, timeFormatICU));
 
     if (dfmt.get() == NULL) {

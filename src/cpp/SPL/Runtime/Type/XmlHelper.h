@@ -59,8 +59,8 @@ class XMLHelperImpl : public xercesc::HandlerBase
     void fatalError(const xercesc::SAXParseException& e);
     std::string _schema;
     Mutex _mutex;
-    std::auto_ptr<xercesc::SAXParser> _saxParser;
-    std::auto_ptr<xercesc::XercesDOMParser> _domParser;
+    std::unique_ptr<xercesc::SAXParser> _saxParser;
+    std::unique_ptr<xercesc::XercesDOMParser> _domParser;
     std::vector<std::string>* _errors;
 };
 

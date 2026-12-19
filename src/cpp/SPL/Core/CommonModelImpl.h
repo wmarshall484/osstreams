@@ -53,7 +53,7 @@ class Library
     const std::string& getDescription() const { return description_; }
     const ManagedLibrary& managed() const { return *_managed; }
     bool isManaged() const { return true; }
-    std::auto_ptr<libraryType> toXsdInstance() const;
+    std::unique_ptr<libraryType> toXsdInstance() const;
 
   private:
     std::string description_;

@@ -43,24 +43,24 @@ class OperatorModel
     const OutputPorts& getOutputPorts() const { return *oports_; }
     const bool isJavaOperator() const { return javaExecSettings_.get() != NULL; }
     const JavaOpExecutionSettings& getJavaOpExecutionSettings() const { return *javaExecSettings_; }
-    static std::auto_ptr<opmodel::opModelType> convert(const opmodel::javaOpModelType& xml,
+    static std::unique_ptr<opmodel::opModelType> convert(const opmodel::javaOpModelType& xml,
                                                        bool noErrorCheck = false);
 
   private:
     void checkCustomOutputFunctions(const OutputFunctions&);
-    static std::auto_ptr<opmodel::operatorModelType> getOperatorModel(std::string const& path);
-    static std::auto_ptr<opmodel::contextType> convert(opmodel::javaOpContextType const& rawModel,
+    static std::unique_ptr<opmodel::operatorModelType> getOperatorModel(std::string const& path);
+    static std::unique_ptr<opmodel::contextType> convert(opmodel::javaOpContextType const& rawModel,
                                                        opmodel::contextType const& baseModel,
                                                        bool noErrorCheck = false);
-    static std::auto_ptr<opmodel::parametersType> convert(
+    static std::unique_ptr<opmodel::parametersType> convert(
       opmodel::javaOpParametersType const& rawModel,
       opmodel::parametersType const& baseModel,
       bool noErrorCheck = false);
-    static std::auto_ptr<opmodel::inputPortsType> convert(
+    static std::unique_ptr<opmodel::inputPortsType> convert(
       opmodel::javaOpInputPortsType const& rawModel,
       opmodel::inputPortsType const& baseModel,
       bool noErrorCheck = false);
-    static std::auto_ptr<opmodel::outputPortsType> convert(
+    static std::unique_ptr<opmodel::outputPortsType> convert(
       opmodel::javaOpOutputPortsType const& rawModel,
       opmodel::outputPortsType const& baseModel,
       bool noErrorCheck = false);
@@ -82,7 +82,7 @@ class JavaOpExecutionSettings
     const std::vector<LibraryPtr>& getLibraryDependencies() const { return libraryDependencies_; }
 
   private:
-    static std::auto_ptr<cmnmodel::libraryType> convert(cmnmodel::javaOpLibraryType const& rawModel,
+    static std::unique_ptr<cmnmodel::libraryType> convert(cmnmodel::javaOpLibraryType const& rawModel,
                                                         bool noErrorCheck = false);
     std::string className_;
     std::vector<std::string> vmArgs_;

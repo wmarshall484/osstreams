@@ -177,7 +177,7 @@ class DLL_PUBLIC MultiStreamWatermarkReceiver
     };
 
     // Storage for input watermarks
-    std::auto_ptr<std::vector<WmEntryType> > wmStorage_;
+    std::unique_ptr<std::vector<WmEntryType> > wmStorage_;
 
     // Map and min heap backed by wmStorage_
     WatermarkMapType wmMap_;

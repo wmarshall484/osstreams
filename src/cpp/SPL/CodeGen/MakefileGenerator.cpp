@@ -913,7 +913,7 @@ void MakefileGenerator::generate()
 
     // Create the Makefile
     bf::path makefile = base / "build" / "Makefile";
-    std::auto_ptr<ofstream> mf(new ofstream(makefile.string().c_str()));
+    std::unique_ptr<ofstream> mf(new ofstream(makefile.string().c_str()));
     if (!*mf) {
         Utility::removeFile(makefile, false);
         mf.reset(new ofstream(makefile.string().c_str()));
@@ -1092,15 +1092,15 @@ void MakefileGenerator::copyToolkit(const bf::path& toolkitRoot,
         }
         toolkitPath = bf::canonical(bf::system_complete(toolkitPath));
         size_t len = toolkitPath.string().size() + 1;
-        auto_ptr<toolkitType> tkType(
+        unique_ptr<toolkitType> tkType(
           new toolkitType(toolkit.name(), toolkit.version(), toolkitPath.string()));
 
         for (vector<pair<bf::path, bf::path> >::const_iterator it2 = files.begin(),
                                                                it2End = files.end();
              it2 != it2End; ++it2) {
             const bf::path& file = it2->first;
-            auto_ptr<fileType> ft(new fileType(file.string().substr(len)));
-            tkType->file().push_back(ft);
+            unique_ptr<fileType> ft(new fileType(file.string().substr(len)));
+            tkType->file().push_back(std::move(ft));
             // The toolkit.xml file is always modified when a compile is run. We don't want the
             // bundle rebuild to be dependent on that.
             if (isAppToolkit && file.filename().string() == "toolkit.xml") {
@@ -1108,7 +1108,7 @@ void MakefileGenerator::copyToolkit(const bf::path& toolkitRoot,
             }
             bundleDepInfo += " \\\n  " + escapePath(file.string());
         }
-        biModel.toolkit().push_back(tkType);
+        biModel.toolkit().push_back(std::move(tkType));
     }
 }
 
@@ -1137,7 +1137,7 @@ void MakefileGenerator::createBundleRules(ofstream& mf)
                               "build" / "bundleInfo.xml";
         Utility::removeFile(bundleDesc, false);
 
-        auto_ptr<ofstream> ostr(new ofstream(bundleDesc.string().c_str()));
+        unique_ptr<ofstream> ostr(new ofstream(bundleDesc.string().c_str()));
         if (NULL != ostr.get()) {
             ofstream& biStream = *ostr;
             try {
@@ -1149,7 +1149,7 @@ void MakefileGenerator::createBundleRules(ofstream& mf)
                   bf::path(_config.getStringValue(CompilerConfiguration::OutputDir))
                     .filename()
                     .string();
-                auto_ptr<bundleInfoModelType> biModel(
+                unique_ptr<bundleInfoModelType> biModel(
                   new bundleInfoModelType(getBundleVersion(), "", "", appDirName, outputDirName,
                                           _adlFileName, "distributed"));
 
@@ -1190,14 +1190,14 @@ void MakefileGenerator::createBundleRules(ofstream& mf)
                 // If there are any includes specified for the output directory, write those to the
                 // bundleInfo file
                 if (!outputDirRegExs.empty()) {
-                    auto_ptr<outputIncludesType> outputIncludes(new outputIncludesType);
+                    unique_ptr<outputIncludesType> outputIncludes(new outputIncludesType);
                     for (vector<string>::const_iterator it = outputDirRegExs.begin(),
                                                         itEnd = outputDirRegExs.end();
                          it != itEnd; ++it) {
-                        auto_ptr<outputIncludeType> outputInclude(new outputIncludeType(*it));
-                        outputIncludes->outputInclude().push_back(outputInclude);
+                        unique_ptr<outputIncludeType> outputInclude(new outputIncludeType(*it));
+                        outputIncludes->outputInclude().push_back(std::move(outputInclude));
                     }
-                    biModel->outputIncludes(outputIncludes);
+                    biModel->outputIncludes(std::move(outputIncludes));
                 }
 
                 xml_schema::namespace_infomap map;
@@ -1292,7 +1292,7 @@ void MakefileGenerator::createHeader(ofstream& mf)
         cppFlags = "-O3 -DNDEBUG ";
     }
 
-    // The runtime headers need C++17. std::auto_ptr is still used in them and
+    // The runtime headers need C++17. std::unique_ptr is still used in them and
     // is deprecated since C++11: do not warn about it in every generated file.
     cppFlags += " -std=gnu++17 -Wno-deprecated-declarations ";
 

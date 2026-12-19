@@ -151,7 +151,7 @@ ManagedLibrary::ManagedLibrary(const managedLibraryType& xml, const std::string&
     }
 }
 
-auto_ptr<libraryType> Library::toXsdInstance() const
+unique_ptr<libraryType> Library::toXsdInstance() const
 {
     managedLibraryType p;
     const std::vector<std::string>& libs = _managed->getLibs();
@@ -167,7 +167,7 @@ auto_ptr<libraryType> Library::toXsdInstance() const
         p.includePath().push_back(includePaths[i]);
 
     descriptionType description(description_);
-    auto_ptr<libraryType> library(new libraryType(description, p));
+    unique_ptr<libraryType> library(new libraryType(description, p));
 
     return library;
 }

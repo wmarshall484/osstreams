@@ -664,8 +664,8 @@ class WindowImpl
     boost::atomic<bool> isShutdown_;
     WindowType& window_;
     StorageType& data_;
-    std::auto_ptr<PartitionEvictionImpl<T, G, D, S> > partitionEviction_;
-    std::auto_ptr<PartitionEvictionPolicy> partionEvictionPolicy_;
+    std::unique_ptr<PartitionEvictionImpl<T, G, D, S> > partitionEviction_;
+    std::unique_ptr<PartitionEvictionPolicy> partionEvictionPolicy_;
     typedef typename WindowEventType::TimeOrderedPartition TimeOrderedPartition;
     typedef std::unordered_map<PartitionType, typename TimeOrderedPartition::iterator>
       OrderedPartitionMapType;

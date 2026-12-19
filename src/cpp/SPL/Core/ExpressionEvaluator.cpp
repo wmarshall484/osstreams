@@ -1072,7 +1072,7 @@ ExpressionValue* ExpressionEvaluator::evaluate(const Expression& e,
                                                enum EvaluateFailureCode& reasonCode)
 {
     // clone it first
-    auto_ptr<Expression> exp(&e.clone());
+    unique_ptr<Expression> exp(&e.clone());
 
     SubstituteValueContext substituteValueContext(valueTable);
 

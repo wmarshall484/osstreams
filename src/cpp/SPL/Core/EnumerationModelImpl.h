@@ -49,7 +49,7 @@ class EnumerationModel
     std::vector<EnumeratorPtr>& getEnumerators() { return enumerators_; }
 
     // Serialize the model
-    std::auto_ptr<enumerationModelType> toXsdInstance() const;
+    std::unique_ptr<enumerationModelType> toXsdInstance() const;
 
   private:
     // The class of the model
@@ -78,7 +78,7 @@ class Enumerator
     std::string& getName() { return name_; }
 
     // Serialize the attribute
-    std::auto_ptr<enumeratorType> toXsdInstance() const;
+    std::unique_ptr<enumeratorType> toXsdInstance() const;
 
   private:
     // Attribute name

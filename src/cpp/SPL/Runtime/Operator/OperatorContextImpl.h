@@ -260,7 +260,7 @@ class OperatorContextImpl : public OperatorContext
     PEImpl& pe_;
     ProcessingElement& peHandle_;
     OPModel const* operModel_;
-    std::auto_ptr<OperatorMetricsImpl> opm_;
+    std::unique_ptr<OperatorMetricsImpl> opm_;
     OperatorMetrics* opmHandle_;
     StateHandler* stateHandler_;
     OperatorMetricsHandler* operatorMetricsHandler_;

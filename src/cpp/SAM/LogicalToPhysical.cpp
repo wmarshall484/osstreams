@@ -116,7 +116,7 @@ string submissionTimePropertiesEval(const std::string& propStr,
                                     int64_t maxChannels,
                                     int64_t channelIndex)
 {
-    auto_ptr<streamPropertiesType> props;
+    unique_ptr<streamPropertiesType> props;
     try {
         stringstream ss(propStr);
         ss.imbue(locale::classic());
@@ -164,7 +164,7 @@ string submissionTimePropertiesEval(const std::string& propStr,
 
 string performIntrinsicFunctionEval(const string& expStr, int64_t maxChannels, int64_t channelIndex)
 {
-    std::auto_ptr<SubmissionExpressionEval::OrExpression> exp =
+    std::unique_ptr<SubmissionExpressionEval::OrExpression> exp =
       SubmissionExpressionEval::OrExpression::fromString(expStr);
     exp->evaluate("getChannel()", SPL::ConstValueHandle(channelIndex));
     exp->evaluate("getMaxChannels()", SPL::ConstValueHandle(maxChannels));
@@ -275,7 +275,7 @@ void PhysicalParallelChannel::buildStaticConnections(const Model& model,
 
 void PhysicalParallelChannel::populatePADL(ADL::splitterType& splitter, const Model& model) const
 {
-    auto_ptr<parallelChannelType> pc(new parallelChannelType());
+    unique_ptr<parallelChannelType> pc(new parallelChannelType());
     pc->index(index());
     parallelChannelType::interPeConnection_sequence& interPEConnections = pc->interPeConnection();
     parallelChannelType::intraPeConnection_sequence& intraPEConnections = pc->intraPeConnection();
@@ -284,7 +284,7 @@ void PhysicalParallelChannel::populatePADL(ADL::splitterType& splitter, const Mo
         const PhysicalConnection& conn = **it;
         conn.populatePADL(interPEConnections, intraPEConnections, _pePort, model);
     }
-    splitter.parallelChannel().push_back(pc);
+    splitter.parallelChannel().push_back(std::move(pc));
 }
 
 ModelDumper& PhysicalParallelChannel::print(ModelDumper& dumper) const
@@ -359,7 +359,7 @@ void PhysicalSplitter::populatePADL(PADL::physOperInstanceOutputPortType& oPort,
                                     bool isInParallelRegion,
                                     const Model& model) const
 {
-    auto_ptr<splitterType> splitter(new splitterType());
+    unique_ptr<splitterType> splitter(new splitterType());
     for (PhysicalParallelChannelsType::const_iterator it = _parallelChannels.begin();
          it != _parallelChannels.end(); ++it) {
         const PhysicalParallelChannel& pc = **it;
@@ -373,7 +373,7 @@ void PhysicalSplitter::populatePADL(PADL::physOperInstanceOutputPortType& oPort,
         splitter->dropWindowPuncts(true);
     }
     _parallelRegion.populatePADL(*splitter.get(), _iPortIndex);
-    oPort.splitter().push_back(splitter);
+    oPort.splitter().push_back(std::move(splitter));
 }
 
 ModelDumper& PhysicalSplitter::print(ModelDumper& dumper) const
@@ -3324,7 +3324,7 @@ void PhysicalOperatorInputPort::injectThreadedPorts(Model& model)
 void PhysicalOperatorInputPort::populatePADL(operInstanceInputPortsType& iPorts,
                                              const Model& model) const
 {
-    auto_ptr<operInstanceInputPortType> iPort(new operInstanceInputPortType());
+    unique_ptr<operInstanceInputPortType> iPort(new operInstanceInputPortType());
     PhysicalOperatorPort::populatePADL(*iPort.get(), model);
     if (NULL != _threadedPort) {
         _threadedPort->populatePADL(*iPort.get());
@@ -3332,7 +3332,7 @@ void PhysicalOperatorInputPort::populatePADL(operInstanceInputPortsType& iPorts,
     if (_isControl) {
         iPort->isControl(true);
     }
-    iPorts.inputPort().push_back(iPort);
+    iPorts.inputPort().push_back(std::move(iPort));
 }
 
 /**************************************************/
@@ -3476,7 +3476,7 @@ void PhysicalOperatorOutputPort::buildStaticConnections(
 void PhysicalOperatorOutputPort::populatePADL(operInstanceOutputPortsType& oPorts,
                                               const Model& model) const
 {
-    auto_ptr<physOperInstanceOutputPortType> oPort(new physOperInstanceOutputPortType());
+    unique_ptr<physOperInstanceOutputPortType> oPort(new physOperInstanceOutputPortType());
     PhysicalOperatorPort::populatePADL(*oPort.get(), model);
     oPort->streamName(_streamName);
     oPort->logicalStreamName(_logicalStreamName);
@@ -3490,9 +3490,9 @@ void PhysicalOperatorOutputPort::populatePADL(operInstanceOutputPortsType& oPort
             splitter.populatePADL(*oPort.get(), owningOperator().isInParallelRegion(), model);
         }
     }
-    auto_ptr<operInstanceOutputPortType> tmp(
+    unique_ptr<operInstanceOutputPortType> tmp(
       dynamic_cast<operInstanceOutputPortType*>(oPort.release()));
-    oPorts.outputPort().push_back(tmp);
+    oPorts.outputPort().push_back(std::move(tmp));
 }
 
 /************************************************************/
@@ -3888,7 +3888,7 @@ void PhysicalOperator::populatePADL(operInstancesType& operInstances, const Mode
 {
     uint64_t logicalIndex_ = logicalIndex();
 
-    auto_ptr<physOperInstanceType> operInstance(new physOperInstanceType());
+    unique_ptr<physOperInstanceType> operInstance(new physOperInstanceType());
     operInstance->logicalName(logicalName());
     operInstance->logicalIndex(logicalIndex_);
     operInstance->toolkitIndex(toolkitIndex());
@@ -3900,7 +3900,7 @@ void PhysicalOperator::populatePADL(operInstancesType& operInstances, const Mode
         // view annotations need to be scoped to the composite in which they live and the parallel channel if they are on an operator
         // that is a parallel region
         if (annotName == "view") {
-            auto_ptr<physOperInstanceType::splAnnotation_type> an(
+            unique_ptr<physOperInstanceType::splAnnotation_type> an(
               new physOperInstanceType::splAnnotation_type(annotName));
             for (splAnnotationType::value_const_iterator it1 = a.value().begin(),
                                                          it1End = a.value().end();
@@ -3926,19 +3926,19 @@ void PhysicalOperator::populatePADL(operInstancesType& operInstances, const Mode
                     if (!logicalScopedName.str().empty())
                         logicalScopedName << ".";
                     logicalScopedName << v;
-                    auto_ptr<splAnnotationValueType> lav(
+                    unique_ptr<splAnnotationValueType> lav(
                       new splAnnotationValueType(logicalScopedName.str(), "logicalName", type));
-                    an->value().push_back(lav);
+                    an->value().push_back(std::move(lav));
                     v = scopedName.str();
                 }
-                auto_ptr<splAnnotationValueType> av(new splAnnotationValueType(v, key, type));
-                an->value().push_back(av);
+                unique_ptr<splAnnotationValueType> av(new splAnnotationValueType(v, key, type));
+                an->value().push_back(std::move(av));
             }
-            operInstance->splAnnotation().push_back(an);
+            operInstance->splAnnotation().push_back(std::move(an));
         } else {
-            auto_ptr<physOperInstanceType::splAnnotation_type> an(
+            unique_ptr<physOperInstanceType::splAnnotation_type> an(
               new physOperInstanceType::splAnnotation_type(a));
-            operInstance->splAnnotation().push_back(an);
+            operInstance->splAnnotation().push_back(std::move(an));
         }
     }
     // Write out any annotations for this operator associated with consistent cut regions
@@ -3955,9 +3955,9 @@ void PhysicalOperator::populatePADL(operInstancesType& operInstances, const Mode
         //        operInstance->regionIndex(pr.index());
     }
 
-    auto_ptr<resourcesType> newResources(new resourcesType());
+    unique_ptr<resourcesType> newResources(new resourcesType());
     _resources.populatePADL(*newResources, channelIndex, maxChannels);
-    operInstance->resources(newResources);
+    operInstance->resources(std::move(newResources));
 
     operInstance->profiling(_adlOper.profiling());
     operInstance->checkpointing(_adlOper.checkpointing());
@@ -3971,24 +3971,24 @@ void PhysicalOperator::populatePADL(operInstancesType& operInstances, const Mode
     operInstance->restartable(_adlOper.restartable());
     operInstance->relocatable(_adlOper.relocatable());
 
-    auto_ptr<operInstanceInputPortsType> iPorts(new operInstanceInputPortsType());
+    unique_ptr<operInstanceInputPortsType> iPorts(new operInstanceInputPortsType());
     for (PhysicalOperatorInputPortsType::const_iterator it3 = _inputPorts.begin();
          it3 != _inputPorts.end(); ++it3) {
         const PhysicalOperatorInputPort& iPort = **it3;
         iPort.populatePADL(*iPorts.get(), model);
     }
-    operInstance->inputPorts(iPorts);
+    operInstance->inputPorts(std::move(iPorts));
 
-    auto_ptr<operInstanceOutputPortsType> oPorts(new operInstanceOutputPortsType());
+    unique_ptr<operInstanceOutputPortsType> oPorts(new operInstanceOutputPortsType());
     for (PhysicalOperatorOutputPortsType::const_iterator it4 = _outputPorts.begin();
          it4 != _outputPorts.end(); ++it4) {
         const PhysicalOperatorOutputPort& oPort = **it4;
         oPort.populatePADL(*oPorts.get(), model);
     }
-    operInstance->outputPorts(oPorts);
+    operInstance->outputPorts(std::move(oPorts));
 
-    auto_ptr<operInstanceType> tmp(dynamic_cast<operInstanceType*>(operInstance.release()));
-    operInstances.operInstance().push_back(tmp);
+    unique_ptr<operInstanceType> tmp(dynamic_cast<operInstanceType*>(operInstance.release()));
+    operInstances.operInstance().push_back(std::move(tmp));
 }
 
 /************************************************************/
@@ -4094,30 +4094,30 @@ void PhysicalPEInputPort::buildStaticConnections(const Model& model)
 
 void PhysicalPEInputPort::populatePADL(peInputPortsType& iPorts, const Model& model)
 {
-    auto_ptr<peInputPortType> port(new peInputPortType());
+    unique_ptr<peInputPortType> port(new peInputPortType());
     if (_importedStreams.size() > 0) {
         uint64_t index_ = 0;
-        auto_ptr<physImportedStreamsType> is(new physImportedStreamsType());
+        unique_ptr<physImportedStreamsType> is(new physImportedStreamsType());
         for (PhysicalImportedStreamsType::const_iterator it = _importedStreams.begin();
              it != _importedStreams.end(); ++it) {
             const PhysicalImportedStream& importedStream = **it;
             importedStream.populatePADL(*is.get(), index_);
         }
-        auto_ptr<importedStreamsType> tmp(dynamic_cast<importedStreamsType*>(is.release()));
-        port->importedStreams(tmp);
+        unique_ptr<importedStreamsType> tmp(dynamic_cast<importedStreamsType*>(is.release()));
+        port->importedStreams(std::move(tmp));
     }
     port->index(index());
     port->tupleTypeIndex(tupleTypeIndex());
     port->encoding(encoding());
     port->transport(transport());
-    auto_ptr<incomingStaticConnectionsType> conns(new incomingStaticConnectionsType());
+    unique_ptr<incomingStaticConnectionsType> conns(new incomingStaticConnectionsType());
     PhysicalPEPort::populatePADL(*conns.get(), model);
-    port->staticConnections(conns);
-    auto_ptr<operInstancePEInputConnectionType> oic(new operInstancePEInputConnectionType());
+    port->staticConnections(std::move(conns));
+    unique_ptr<operInstancePEInputConnectionType> oic(new operInstancePEInputConnectionType());
     oic->operInstanceIndex(physicalOperatorIndex());
     oic->iportIndex(physicalPortIndex());
-    port->operInstanceConnection(oic);
-    iPorts.inputPort().push_back(port);
+    port->operInstanceConnection(std::move(oic));
+    iPorts.inputPort().push_back(std::move(port));
 }
 
 PhysicalPEOutputPort::PhysicalPEOutputPort(uint64_t index_,
@@ -4177,35 +4177,35 @@ ModelDumper& PhysicalPEOutputPort::print(ModelDumper& dumper) const
 
 void PhysicalPEOutputPort::populatePADL(peOutputPortsType& oPorts, const Model& model)
 {
-    auto_ptr<peOutputPortType> port(new peOutputPortType);
+    unique_ptr<peOutputPortType> port(new peOutputPortType);
     if (!_exportedStreams.empty()) {
         if (_exportedStreams.size() != 1) {
             THROW(LogicalToPhysical,
                   "Internal error: Too many exported streams on one PE output port");
         }
         const PhysicalExportedStream& exportedStream = *_exportedStreams[0];
-        auto_ptr<physExportedStreamType> es(new physExportedStreamType());
+        unique_ptr<physExportedStreamType> es(new physExportedStreamType());
         exportedStream.populatePADL(*es.get());
-        auto_ptr<exportedStreamType> tmp(dynamic_cast<exportedStreamType*>(es.release()));
-        port->exportedStream(tmp);
+        unique_ptr<exportedStreamType> tmp(dynamic_cast<exportedStreamType*>(es.release()));
+        port->exportedStream(std::move(tmp));
     }
     port->index(index());
     port->tupleTypeIndex(tupleTypeIndex());
     port->encoding(encoding());
     port->transport(transport());
     port->singleThreadedOnOutput(singleThreadedOnOutput());
-    auto_ptr<outgoingStaticConnectionsType> conns(new outgoingStaticConnectionsType());
+    unique_ptr<outgoingStaticConnectionsType> conns(new outgoingStaticConnectionsType());
     PhysicalPEPort::populatePADL(*conns.get(), model);
-    port->staticConnections(conns);
-    auto_ptr<operInstancePEOutputConnectionType> oic(new operInstancePEOutputConnectionType());
+    port->staticConnections(std::move(conns));
+    unique_ptr<operInstancePEOutputConnectionType> oic(new operInstancePEOutputConnectionType());
     oic->operInstanceIndex(physicalOperatorIndex());
     oic->oportIndex(physicalPortIndex());
     if (_fedBySplitter) {
         oic->splitterIndex(_splitterIndex);
         oic->channelIndex(_channelIndex);
     }
-    port->operInstanceConnection(oic);
-    oPorts.outputPort().push_back(port);
+    port->operInstanceConnection(std::move(oic));
+    oPorts.outputPort().push_back(std::move(port));
 }
 
 PhysicalPE::PhysicalPE(const peType& pe, Model& model)
@@ -4493,18 +4493,18 @@ ModelDumper& PhysicalPE::print(ModelDumper& dumper) const
 
 void PhysicalPE::populatePADL(pesType& pes, const Model& model) const
 {
-    auto_ptr<physPEType> pe(new physPEType());
+    unique_ptr<physPEType> pe(new physPEType());
     pe->envVars(_adlPE.envVars());
     pe->executable(_adlPE.executable());
     pe->capability(_adlPE.capability());
 
-    auto_ptr<operInstancesType> operInstances(new operInstancesType());
+    unique_ptr<operInstancesType> operInstances(new operInstancesType());
     for (PhysicalOperatorsType::const_iterator it = _operators.begin(); it != _operators.end();
          ++it) {
         const PhysicalOperator& oper = **it;
         oper.populatePADL(*operInstances.get(), model);
     }
-    pe->operInstances(operInstances);
+    pe->operInstances(std::move(operInstances));
 
     pe->display(_adlPE.display());
     pe->tracing(_adlPE.tracing());
@@ -4518,37 +4518,37 @@ void PhysicalPE::populatePADL(pesType& pes, const Model& model) const
     pe->relocatable(_adlPE.relocatable());
     pe->logLevel(_adlPE.logLevel());
     pe->version(_adlPE.version());
-    auto_ptr<peInputPortsType> iPorts(new peInputPortsType());
+    unique_ptr<peInputPortsType> iPorts(new peInputPortsType());
     for (PhysicalPEInputPortsType::const_iterator it1 = _inputPorts.begin();
          it1 != _inputPorts.end(); ++it1) {
         PhysicalPEInputPort& iPort = **it1;
         iPort.populatePADL(*iPorts.get(), model);
     }
-    pe->inputPorts(iPorts);
-    auto_ptr<peOutputPortsType> oPorts(new peOutputPortsType());
+    pe->inputPorts(std::move(iPorts));
+    unique_ptr<peOutputPortsType> oPorts(new peOutputPortsType());
     for (PhysicalPEOutputPortsType::const_iterator it2 = _outputPorts.begin();
          it2 != _outputPorts.end(); ++it2) {
         PhysicalPEOutputPort& oPort = **it2;
         oPort.populatePADL(*oPorts.get(), model);
     }
-    pe->outputPorts(oPorts);
+    pe->outputPorts(std::move(oPorts));
 
-    auto_ptr<toolkitsMapType> toolkitMaps(new toolkitsMapType());
+    unique_ptr<toolkitsMapType> toolkitMaps(new toolkitsMapType());
     const ADL::applicationType& logicalApp = model.logicalApp();
     const ADL::toolkitsType& tt = logicalApp.toolkits();
     for (ADL::toolkitsType::toolkit_const_iterator it3 = tt.toolkit().begin(),
                                                    it3End = tt.toolkit().end();
          it3 != it3End; ++it3) {
         const ADL::toolkitType& tk = *it3;
-        auto_ptr<toolkitMapType> toolkitMap(new toolkitMapType());
+        unique_ptr<toolkitMapType> toolkitMap(new toolkitMapType());
         toolkitMap->index(tk.index());
         toolkitMap->name(tk.name());
-        toolkitMaps->toolkitMap().push_back(toolkitMap);
+        toolkitMaps->toolkitMap().push_back(std::move(toolkitMap));
     }
-    pe->toolkitsMap(toolkitMaps);
+    pe->toolkitsMap(std::move(toolkitMaps));
 
-    auto_ptr<peType> tmp(dynamic_cast<peType*>(pe.release()));
-    pes.pe().push_back(tmp);
+    unique_ptr<peType> tmp(dynamic_cast<peType*>(pe.release()));
+    pes.pe().push_back(std::move(tmp));
 }
 
 NameBasedImport::NameBasedImport(const nameBasedImportType& nameBasedImport,
@@ -4608,7 +4608,7 @@ const PhysicalImportedStream& PropertyBasedImport::createPhysicalImportedStream(
 
 void PhysicalNameBasedImport::populatePADL(physImportedStreamsType& is, uint64_t& index) const
 {
-    auto_ptr<physNameBasedImportType> nbi(new physNameBasedImportType());
+    unique_ptr<physNameBasedImportType> nbi(new physNameBasedImportType());
     nbi->applicationName(_applicationName);
     nbi->importOperName(importOperName());
     nbi->logicalImportOperName(logicalImportOperName());
@@ -4626,13 +4626,13 @@ void PhysicalNameBasedImport::populatePADL(physImportedStreamsType& is, uint64_t
         is.logicalFilter(filter());
         is.filter(filter_);
     }
-    auto_ptr<nameBasedImportType> tmp(dynamic_cast<nameBasedImportType*>(nbi.release()));
-    is.nameBasedImport().push_back(tmp);
+    unique_ptr<nameBasedImportType> tmp(dynamic_cast<nameBasedImportType*>(nbi.release()));
+    is.nameBasedImport().push_back(std::move(tmp));
 }
 
 void PhysicalPropertyBasedImport::populatePADL(physImportedStreamsType& is, uint64_t&) const
 {
-    auto_ptr<physPropertyBasedImportType> pbi(new physPropertyBasedImportType());
+    unique_ptr<physPropertyBasedImportType> pbi(new physPropertyBasedImportType());
     pbi->logicalSubscription(_subscription);
     pbi->subscription(performIntrinsicFunctionEval(_subscription, maxChannels(), channelIndex()));
     pbi->importOperName(importOperName());
@@ -4647,8 +4647,8 @@ void PhysicalPropertyBasedImport::populatePADL(physImportedStreamsType& is, uint
         is.logicalFilter(filter());
         is.filter(filter_);
     }
-    auto_ptr<propertyBasedImportType> tmp(dynamic_cast<propertyBasedImportType*>(pbi.release()));
-    is.propertyBasedImport(tmp);
+    unique_ptr<propertyBasedImportType> tmp(dynamic_cast<propertyBasedImportType*>(pbi.release()));
+    is.propertyBasedImport(std::move(tmp));
 }
 
 PhysicalConnection::PhysicalConnection(uint64_t fromPhysOperIndex,
@@ -4748,7 +4748,7 @@ void PhysicalConnection::populatePADL(
   const PhysicalPEPort* port,
   const Model& model) const
 {
-    auto_ptr<operInstanceIncomingConnectionType> conn(new operInstanceIncomingConnectionType());
+    unique_ptr<operInstanceIncomingConnectionType> conn(new operInstanceIncomingConnectionType());
     conn->operInstanceIndex(_toPhysOperIndex);
     conn->oportIndex(_toPhysPortIndex);
     if (_isSplitterConnection) {
@@ -4760,9 +4760,9 @@ void PhysicalConnection::populatePADL(
             traceAndThrow("Internal error: unexpected condition");
         }
         conn->pePortIndex(port->index());
-        interPEConnections.push_back(conn);
+        interPEConnections.push_back(std::move(conn));
     } else {
-        intraPEConnections.push_back(conn);
+        intraPEConnections.push_back(std::move(conn));
     }
 }
 
@@ -4788,7 +4788,7 @@ void PhysicalConnection::populatePADL(
   const PhysicalPEPort* port,
   const Model& model) const
 {
-    auto_ptr<operInstanceOutgoingConnectionType> conn(new operInstanceOutgoingConnectionType());
+    unique_ptr<operInstanceOutgoingConnectionType> conn(new operInstanceOutgoingConnectionType());
     conn->operInstanceIndex(_toPhysOperIndex);
     conn->iportIndex(_toPhysPortIndex);
     if (isInterPE(model)) {
@@ -4796,9 +4796,9 @@ void PhysicalConnection::populatePADL(
             traceAndThrow("Internal error: unexpected condition");
         }
         conn->pePortIndex(port->index());
-        interPEConnections.push_back(conn);
+        interPEConnections.push_back(std::move(conn));
     } else {
-        intraPEConnections.push_back(conn);
+        intraPEConnections.push_back(std::move(conn));
     }
 }
 
@@ -4811,29 +4811,29 @@ ModelDumper& StaticConnection::print(ModelDumper& dumper) const
 
 void StaticConnection::populatePADL(incomingStaticConnectionsType& conns, const Model& model) const
 {
-    auto_ptr<incomingStaticConnectionType> sc(new incomingStaticConnectionType());
+    unique_ptr<incomingStaticConnectionType> sc(new incomingStaticConnectionType());
     sc->peIndex(_toPEIndex);
     sc->oportIndex(_toPEPortIndex);
-    conns.staticConnection().push_back(sc);
+    conns.staticConnection().push_back(std::move(sc));
 }
 
 void StaticConnection::populatePADL(outgoingStaticConnectionsType& conns, const Model& model) const
 {
-    auto_ptr<outgoingStaticConnectionType> sc(new outgoingStaticConnectionType());
+    unique_ptr<outgoingStaticConnectionType> sc(new outgoingStaticConnectionType());
     sc->peIndex(_toPEIndex);
     sc->iportIndex(_toPEPortIndex);
-    conns.staticConnection().push_back(sc);
+    conns.staticConnection().push_back(std::move(sc));
 }
 
 void ThreadedPort::populatePADL(operInstanceInputPortType& port) const
 {
-    auto_ptr<threadedPortType> tp(new threadedPortType());
+    unique_ptr<threadedPortType> tp(new threadedPortType());
     tp->congestionPolicy(_congestionPolicy);
     tp->singleThreadedOnInput(_singleThreadedOnInput);
     if (_queueSize > 0) {
         tp->queueSize(_queueSize);
     }
-    port.threadedPort(tp);
+    port.threadedPort(std::move(tp));
 }
 
 void Viewable::populatePADL(operInstanceOutputPortType& port) const
@@ -4929,7 +4929,7 @@ const Hostpool& Hostpool::findOrCreateReplica(uint64_t regionIndex,
 
 void Hostpool::populatePADL(ADL::hostpoolsType& hostpools) const
 {
-    auto_ptr<hostpoolType> hostpool(new hostpoolType());
+    unique_ptr<hostpoolType> hostpool(new hostpoolType());
 
     hostpool->name(_name);
     hostpool->index(_index);
@@ -4957,7 +4957,7 @@ void Hostpool::populatePADL(ADL::hostpoolsType& hostpools) const
         hostpool->tag().push_back(tagType(*it));
     }
 
-    hostpools.hostpool().push_back(hostpool);
+    hostpools.hostpool().push_back(std::move(hostpool));
 }
 
 PoolLocation::PoolLocation(const ADL::poolLocationType& poolLocation)
@@ -5003,31 +5003,31 @@ void Resources::populatePADL(ADL::resourcesType& resources,
     // The placement strings could now have getChannel in them
     if (_adlResources.hostLocation().present()) {
         const hostLocationType& hostLoc = _adlResources.hostLocation().get();
-        auto_ptr<hostLocationType> newHostLoc(new hostLocationType());
+        unique_ptr<hostLocationType> newHostLoc(new hostLocationType());
         newHostLoc->hostname(
           performIntrinsicFunctionSubstitutions(hostLoc.hostname(), maxChannels, channelIndex));
-        resources.hostLocation().set(newHostLoc);
+        resources.hostLocation().set(std::move(newHostLoc));
     }
     if (NULL != _poolLocation) {
-        auto_ptr<poolLocationType> newPoolLoc(new poolLocationType());
+        unique_ptr<poolLocationType> newPoolLoc(new poolLocationType());
         _poolLocation->populatePADL(*newPoolLoc);
-        resources.poolLocation().set(newPoolLoc);
+        resources.poolLocation().set(std::move(newPoolLoc));
     }
     const resourcesType::coLocation_sequence& coLocs = _adlResources.coLocation();
     for (resourcesType::coLocation_const_iterator it1 = coLocs.begin(); it1 != coLocs.end();
          ++it1) {
-        auto_ptr<coLocationType> newCoLoc(new coLocationType());
+        unique_ptr<coLocationType> newCoLoc(new coLocationType());
         newCoLoc->colocId(
           performIntrinsicFunctionSubstitutions(it1->colocId(), maxChannels, channelIndex));
-        resources.coLocation().push_back(newCoLoc);
+        resources.coLocation().push_back(std::move(newCoLoc));
     }
     const resourcesType::exLocation_sequence& exLocs = _adlResources.exLocation();
     for (resourcesType::exLocation_const_iterator it2 = exLocs.begin(); it2 != exLocs.end();
          ++it2) {
-        auto_ptr<exLocationType> newExLoc(new exLocationType());
+        unique_ptr<exLocationType> newExLoc(new exLocationType());
         newExLoc->exlocId(
           performIntrinsicFunctionSubstitutions(it2->exlocId(), maxChannels, channelIndex));
-        resources.exLocation().push_back(newExLoc);
+        resources.exLocation().push_back(std::move(newExLoc));
     }
 }
 
@@ -5288,14 +5288,14 @@ void PhysicalExportedStream::populatePADL(PADL::physExportedStreamType& es) cons
     es.exportOperName(_exportOperName);
     es.logicalExportOperName(_logicalExportOperName);
     if (_exportedStream.properties().present()) {
-        auto_ptr<streamPropertiesType> newProps(new streamPropertiesType());
+        unique_ptr<streamPropertiesType> newProps(new streamPropertiesType());
 
         const streamPropertiesType& props = _exportedStream.properties().get();
         const streamPropertiesType::property_sequence& properties = props.property();
         for (streamPropertiesType::property_const_iterator it1 = properties.begin();
              it1 != properties.end(); ++it1) {
             const streamPropertyType& prop = *it1;
-            auto_ptr<physStreamPropertyType> newProp(new physStreamPropertyType());
+            unique_ptr<physStreamPropertyType> newProp(new physStreamPropertyType());
             newProp->name(prop.name());
             newProp->type(prop.type());
             const streamPropertyType::value_sequence& values = prop.value();
@@ -5306,10 +5306,10 @@ void PhysicalExportedStream::populatePADL(PADL::physExportedStreamType& es) cons
                 newProp->logicalValue().push_back(*it2);
                 newProp->value().push_back(processedValue);
             }
-            auto_ptr<streamPropertyType> tmp(dynamic_cast<streamPropertyType*>(newProp.release()));
-            newProps->property().push_back(tmp);
+            unique_ptr<streamPropertyType> tmp(dynamic_cast<streamPropertyType*>(newProp.release()));
+            newProps->property().push_back(std::move(tmp));
         }
-        es.properties().set(newProps);
+        es.properties().set(std::move(newProps));
     }
     if (_exportedStream.name().present()) {
         es.logicalName(_exportedStream.name().get());
@@ -5607,9 +5607,9 @@ ModelDumper& PhysicalModel::print(ModelDumper& dumper) const
     return dumper;
 }
 
-auto_ptr<applicationType> PhysicalModel::physicalADL()
+unique_ptr<applicationType> PhysicalModel::physicalADL()
 {
-    auto_ptr<applicationType> physicalApp(new applicationType);
+    unique_ptr<applicationType> physicalApp(new applicationType);
     const applicationType& logicalApp_ = _logicalModel.logicalApp();
     physicalApp->name(logicalApp_.name());
     physicalApp->applicationScope(logicalApp_.applicationScope());
@@ -5628,7 +5628,7 @@ auto_ptr<applicationType> PhysicalModel::physicalADL()
     physicalApp->buildId(logicalApp_.buildId());
     physicalApp->bundle(logicalApp_.bundle());
 
-    auto_ptr<hostpoolsType> hostpools(new hostpoolsType());
+    unique_ptr<hostpoolsType> hostpools(new hostpoolsType());
     HostpoolMap& hostpoolMap_ = hostpoolMap();
     for (uint64_t i = 0; i < hostpoolMap_.size(); ++i) {
         HostpoolMap::iterator it = hostpoolMap_.find(i);
@@ -5639,10 +5639,10 @@ auto_ptr<applicationType> PhysicalModel::physicalADL()
         hostpool.populatePADL(*hostpools.get());
     }
 
-    physicalApp->hostpools(hostpools);
+    physicalApp->hostpools(std::move(hostpools));
     physicalApp->tupleTypes(logicalApp_.tupleTypes());
 
-    auto_ptr<pesType> pes(new pesType());
+    unique_ptr<pesType> pes(new pesType());
     ;
 
     // Populate the pes structure
@@ -5656,7 +5656,7 @@ auto_ptr<applicationType> PhysicalModel::physicalADL()
         pe.populatePADL(*pes.get(), *this);
     }
 
-    physicalApp->pes(pes);
+    physicalApp->pes(std::move(pes));
     physicalApp->operDefinitions(logicalApp_.operDefinitions());
     physicalApp->composites(logicalApp_.composites());
     physicalApp->toolkits(logicalApp_.toolkits());
@@ -5747,55 +5747,55 @@ void CCInfo::populatePADL(physOperInstanceType::splAnnotation_sequence& annotati
     if (_regions.size() == 1) {
         const CCRegion& region = _regions[0]->mergedRegion();
 
-        auto_ptr<physOperInstanceType::splAnnotation_type> an(
+        unique_ptr<physOperInstanceType::splAnnotation_type> an(
           new physOperInstanceType::splAnnotation_type("consistentRegionEntry"));
         {
             ostringstream ostr;
             ostr << region.index();
-            auto_ptr<splAnnotationType::value_type> value(
+            unique_ptr<splAnnotationType::value_type> value(
               new splAnnotationType::value_type(ostr.str(), "index", "int32"));
-            an->value().push_back(value);
+            an->value().push_back(std::move(value));
         }
         {
             ostringstream ostr;
             ostr << region.logicalIndex();
-            auto_ptr<splAnnotationType::value_type> value(
+            unique_ptr<splAnnotationType::value_type> value(
               new splAnnotationType::value_type(ostr.str(), "logicalIndex", "int32"));
-            an->value().push_back(value);
+            an->value().push_back(std::move(value));
         }
         {
             ostringstream ostr;
             ostr << region.drainTimeout();
-            auto_ptr<splAnnotationType::value_type> value(
+            unique_ptr<splAnnotationType::value_type> value(
               new splAnnotationType::value_type(ostr.str(), "drainTimeout", "float64"));
-            an->value().push_back(value);
+            an->value().push_back(std::move(value));
         }
         {
             ostringstream ostr;
             ostr << region.resetTimeout();
-            auto_ptr<splAnnotationType::value_type> value(
+            unique_ptr<splAnnotationType::value_type> value(
               new splAnnotationType::value_type(ostr.str(), "resetTimeout", "float64"));
-            an->value().push_back(value);
+            an->value().push_back(std::move(value));
         }
         if (isStartCutRegion()) {
-            auto_ptr<splAnnotationType::value_type> value(
+            unique_ptr<splAnnotationType::value_type> value(
               new splAnnotationType::value_type("true", "isStartOfRegion", "boolean"));
-            an->value().push_back(value);
+            an->value().push_back(std::move(value));
         }
         if (isEndCutRegion()) {
-            auto_ptr<splAnnotationType::value_type> value(
+            unique_ptr<splAnnotationType::value_type> value(
               new splAnnotationType::value_type("true", "isEndOfRegion", "boolean"));
-            an->value().push_back(value);
+            an->value().push_back(std::move(value));
         }
 
         for (vector<const splAnnotationType::value_type*>::const_iterator it = _keyValues.begin(),
                                                                           itEnd = _keyValues.end();
              it != itEnd; ++it) {
-            auto_ptr<splAnnotationType::value_type> value(new splAnnotationType::value_type(**it));
-            an->value().push_back(value);
+            unique_ptr<splAnnotationType::value_type> value(new splAnnotationType::value_type(**it));
+            an->value().push_back(std::move(value));
         }
 
-        annotations.push_back(an);
+        annotations.push_back(std::move(an));
     }
 }
 
@@ -5924,13 +5924,13 @@ CCRegion& ConsistentCutRegions::findOrCreateRegion(uint64_t regionIndex, uint64_
 
 using namespace Transformer;
 
-auto_ptr<applicationType> transform(const applicationType& logicalApp)
+unique_ptr<applicationType> transform(const applicationType& logicalApp)
 {
     SPCDBG(L_DEBUG, "Enter", SAM_ASP);
 
     string dumpLogical = get_environment_variable("STREAMS_DUMP_LOGICAL_MODEL", "");
     string dumpPhysical = get_environment_variable("STREAMS_DUMP_PHYSICAL_MODEL", "");
-    auto_ptr<applicationType> pappt;
+    unique_ptr<applicationType> pappt;
     try {
         SPCDBG(L_TRACE, "Building logical model for application " << logicalApp.name(), SAM_ASP);
         LogicalModel logicalModel(logicalApp);

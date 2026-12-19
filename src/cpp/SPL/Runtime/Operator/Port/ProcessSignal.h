@@ -231,7 +231,7 @@ class ProcessSignal : public DirectPortSignal
 
     void doLog(const Tuple* tuple, const Punctuation* punct, const NativeByteBuffer* buffer);
 
-    std::auto_ptr<Tuple> tuple_;
+    std::unique_ptr<Tuple> tuple_;
     boost::atomic<uint32_t> unresolvedFinalPuncts_;
     bool hasImportPort_;
     // Counting DrainMarkers on input port
@@ -278,7 +278,7 @@ class TypedProcessSignal : public ProcessSignal
       : ProcessSignal(oper, index, mutating)
       , typeName_(name)
     {
-        std::auto_ptr<Tuple> tuple(createTuple());
+        std::unique_ptr<Tuple> tuple(createTuple());
         facade_ = tuple->isFacade();
         tupleType_ = &Meta::BaseType::makeType(*tuple);
     }
@@ -288,9 +288,9 @@ class TypedProcessSignal : public ProcessSignal
 
     /// Create a tuple from this port
     /// @return tuple that is created, memory is owned by the caller
-    std::auto_ptr<Tuple> createTuple() const
+    std::unique_ptr<Tuple> createTuple() const
     {
-        std::auto_ptr<Tuple> tuple(Tuple::instanceOf(typeName_));
+        std::unique_ptr<Tuple> tuple(Tuple::instanceOf(typeName_));
         tuple->clear();
         return tuple;
     }
@@ -299,7 +299,7 @@ class TypedProcessSignal : public ProcessSignal
     /// @return type id for the tuple type
     std::type_info const& getTypeId() const
     {
-        std::auto_ptr<Tuple> tuple(createTuple());
+        std::unique_ptr<Tuple> tuple(createTuple());
         return typeid(*tuple);
     }
 

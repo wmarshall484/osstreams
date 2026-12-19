@@ -1091,7 +1091,7 @@ void TypePromoter::visitCallExpr(AstNode& ast)
     SymbolTableEntry* tgt = call.resolvedTgt();
     if (NULL != tgt) {
         FunctionHeadSym& fun = tgt->as<FunctionHeadSym>();
-        auto_ptr<GenericsUnifier const> gu(&GenericsUnifier::unify(call, fun));
+        unique_ptr<GenericsUnifier const> gu(&GenericsUnifier::unify(call, fun));
         assert(!gu->isFailure());
         for (int i = 0, n = call.actualTypes().size(); i < n; i++) {
             FunctionFormalSym* formal = fun.formals().at(i);

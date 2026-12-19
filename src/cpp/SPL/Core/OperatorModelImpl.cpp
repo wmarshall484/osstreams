@@ -60,7 +60,7 @@ OperatorModel::OperatorModel(const operatorModelType& xml,
         static bf::path javaOpModelPath = getJavaOpModelPath();
         string javaOpBaseDir = javaOpModelPath.branch_path().string();
         javaOpModelType const& rawModel = xml.javaOperatorModel().get();
-        auto_ptr<opModelType> model(convert(rawModel));
+        unique_ptr<opModelType> model(convert(rawModel));
         context_.reset(new Context(model->context(), javaOpBaseDir, dontLoadLibraries));
         params_.reset(new Parameters(model->parameters()));
         iports_.reset(new InputPorts(model->inputPorts()));
@@ -136,25 +136,25 @@ JavaOpExecutionSettings::JavaOpExecutionSettings(const javaOpModelType& xml,
         for (javaOpLibraryDependenciesType::library_sequence::const_iterator it = libraries.begin();
              it != libraries.end(); ++it) {
             javaOpLibraryType const& jlib = *it;
-            auto_ptr<libraryType> lib = convert(jlib);
+            unique_ptr<libraryType> lib = convert(jlib);
             LibraryPtr lptr(new Library(*lib, baseDir));
             libraryDependencies_.push_back(lptr);
         }
     }
 }
 
-auto_ptr<libraryType> JavaOpExecutionSettings::convert(javaOpLibraryType const& rawModel,
+unique_ptr<libraryType> JavaOpExecutionSettings::convert(javaOpLibraryType const& rawModel,
                                                        bool noErrorCheck)
 {
-    auto_ptr<libraryType> library(new libraryType());
+    unique_ptr<libraryType> library(new libraryType());
     library->description(rawModel.description());
-    auto_ptr<managedLibraryType> managedLibrary(new managedLibraryType());
+    unique_ptr<managedLibraryType> managedLibrary(new managedLibraryType());
     javaOpManagedLibraryType const& rawManagedLibrary = rawModel.managedLibrary();
     managedLibrary->libPath().assign(rawManagedLibrary.libPath().begin(),
                                      rawManagedLibrary.libPath().end());
     if (rawManagedLibrary.command().present())
         managedLibrary->command().set(rawManagedLibrary.command().get());
-    library->managedLibrary(managedLibrary);
+    library->managedLibrary(std::move(managedLibrary));
     return library;
 }
 
@@ -600,9 +600,9 @@ OutputFunctions::OutputFunctions(const outputFunctionsType& xml)
 {}
 
 // Used for loading the Java operator model
-auto_ptr<operatorModelType> OperatorModel::getOperatorModel(string const& path)
+unique_ptr<operatorModelType> OperatorModel::getOperatorModel(string const& path)
 {
-    auto_ptr<operatorModelType> model;
+    unique_ptr<operatorModelType> model;
     CompilerConfiguration& config = CompilerConfiguration::instance();
     string xsddir = config.getStringValue(CompilerConfiguration::XsdDir);
     ifstream istr(path.c_str(), fstream::in);
@@ -620,13 +620,13 @@ auto_ptr<operatorModelType> OperatorModel::getOperatorModel(string const& path)
     return model;
 }
 
-auto_ptr<opModelType> OperatorModel::convert(const javaOpModelType& rawModel, bool noErrorCheck)
+unique_ptr<opModelType> OperatorModel::convert(const javaOpModelType& rawModel, bool noErrorCheck)
 {
     static bf::path javaOpModelPath = getJavaOpModelPath();
-    static auto_ptr<operatorModelType> opModelForJavaOp(getOperatorModel(javaOpModelPath.string()));
+    static unique_ptr<operatorModelType> opModelForJavaOp(getOperatorModel(javaOpModelPath.string()));
     opModelType const& baseModel = opModelForJavaOp->cppOperatorModel().get();
 
-    auto_ptr<opModelType> model(new opModelType());
+    unique_ptr<opModelType> model(new opModelType());
     model->context(convert(rawModel.context(), baseModel.context(), noErrorCheck));
     model->parameters(convert(rawModel.parameters(), baseModel.parameters(), noErrorCheck));
     model->inputPorts(convert(rawModel.inputPorts(), baseModel.inputPorts(), noErrorCheck));
@@ -634,12 +634,12 @@ auto_ptr<opModelType> OperatorModel::convert(const javaOpModelType& rawModel, bo
     return model;
 }
 
-auto_ptr<contextType> OperatorModel::convert(javaOpContextType const& rawModel,
+unique_ptr<contextType> OperatorModel::convert(javaOpContextType const& rawModel,
                                              contextType const& baseModel,
                                              bool noErrorCheck)
 {
     static bf::path javaOpModelPath = getJavaOpModelPath();
-    auto_ptr<contextType> context(new contextType(baseModel));
+    unique_ptr<contextType> context(new contextType(baseModel));
     context->metrics(rawModel.metrics());
     context->customLiterals(rawModel.customLiterals());
     context->codeTemplates(rawModel.codeTemplates());
@@ -710,18 +710,18 @@ static expressionModeType::value convertExpressionMode(javaOpExpressionModeType:
     return expressionModeType::AttributeFree;
 }
 
-auto_ptr<parametersType> OperatorModel::convert(javaOpParametersType const& rawModel,
+unique_ptr<parametersType> OperatorModel::convert(javaOpParametersType const& rawModel,
                                                 parametersType const& baseModel,
                                                 bool noErrorCheck)
 {
-    auto_ptr<parametersType> parameters(new parametersType(baseModel));
+    unique_ptr<parametersType> parameters(new parametersType(baseModel));
     parameters->allowAny(false); // overwrite allow any
     parametersType::parameter_sequence& params = parameters->parameter();
     javaOpParametersType::parameter_sequence const& rawParams = rawModel.parameter();
     for (javaOpParametersType::parameter_sequence::const_iterator it = rawParams.begin();
          it != rawParams.end(); ++it) {
         javaOpParameterType const& rawParam = *it;
-        auto_ptr<parameterType> param(new parameterType());
+        unique_ptr<parameterType> param(new parameterType());
         string name = rawParam.name();
         // check for reserved parameters (vmArgs is invalid in the op model, but
         // is allowed in the operator's invocation)
@@ -743,7 +743,7 @@ auto_ptr<parametersType> OperatorModel::convert(javaOpParametersType const& rawM
             param->cardinality().set(rawParam.cardinality().get());
         if (rawParam.type().present())
             param->type().set(rawParam.type().get());
-        params.push_back(param); // add to the new model
+        params.push_back(std::move(param)); // add to the new model
     }
     // get rid of the 'generated' parameter
     for (parametersType::parameter_sequence::iterator it = parameters->parameter().begin();
@@ -756,17 +756,17 @@ auto_ptr<parametersType> OperatorModel::convert(javaOpParametersType const& rawM
     return parameters;
 }
 
-auto_ptr<inputPortsType> OperatorModel::convert(javaOpInputPortsType const& rawModel,
+unique_ptr<inputPortsType> OperatorModel::convert(javaOpInputPortsType const& rawModel,
                                                 inputPortsType const& baseModel,
                                                 bool noErrorCheck)
 {
-    auto_ptr<inputPortsType> inputPorts(new inputPortsType());
+    unique_ptr<inputPortsType> inputPorts(new inputPortsType());
     inputPortOpenSetType const& baseIPortOpenSet = baseModel.inputPortOpenSet().get();
     javaOpInputPortsType::inputPortSet_sequence const& rawIPortSets = rawModel.inputPortSet();
     for (javaOpInputPortsType::inputPortSet_sequence::const_iterator it = rawIPortSets.begin();
          it != rawIPortSets.end(); ++it) {
         javaOpInputPortSetType const& rawIPortSet = *it;
-        auto_ptr<inputPortSetType> iportSet(new inputPortSetType());
+        unique_ptr<inputPortSetType> iportSet(new inputPortSetType());
         iportSet->cardinality(rawIPortSet.cardinality());
         iportSet->optional(rawIPortSet.optional());
         iportSet->windowingMode(rawIPortSet.windowingMode());
@@ -778,11 +778,11 @@ auto_ptr<inputPortsType> OperatorModel::convert(javaOpInputPortsType const& rawM
         iportSet->rewriteAllowedForWindowExpression(true);
         if (rawIPortSet.description().present())
             iportSet->description(rawIPortSet.description());
-        inputPorts->inputPortSet().push_back(iportSet);
+        inputPorts->inputPortSet().push_back(std::move(iportSet));
     }
     if (rawModel.inputPortOpenSet().present()) {
         javaOpInputPortOpenSetType const& rawIPortOpenSet = rawModel.inputPortOpenSet().get();
-        auto_ptr<inputPortOpenSetType> iportOpenSet(new inputPortOpenSetType());
+        unique_ptr<inputPortOpenSetType> iportOpenSet(new inputPortOpenSetType());
         iportOpenSet->windowingMode(rawIPortOpenSet.windowingMode());
         iportOpenSet->windowPunctuationInputMode(rawIPortOpenSet.windowPunctuationInputMode());
         iportOpenSet->tupleMutationAllowed(baseIPortOpenSet.tupleMutationAllowed());
@@ -791,22 +791,22 @@ auto_ptr<inputPortsType> OperatorModel::convert(javaOpInputPortsType const& rawM
         if (rawIPortOpenSet.controlPort().present())
             iportOpenSet->controlPort(rawIPortOpenSet.controlPort().get());
         iportOpenSet->windowExpressionMode(windowExpressionModeType::AttributeFree);
-        inputPorts->inputPortOpenSet().set(iportOpenSet);
+        inputPorts->inputPortOpenSet().set(std::move(iportOpenSet));
     }
     return inputPorts;
 }
 
-auto_ptr<outputPortsType> OperatorModel::convert(javaOpOutputPortsType const& rawModel,
+unique_ptr<outputPortsType> OperatorModel::convert(javaOpOutputPortsType const& rawModel,
                                                  outputPortsType const& baseModel,
                                                  bool noErrorCheck)
 {
-    auto_ptr<outputPortsType> outputPorts(new outputPortsType());
+    unique_ptr<outputPortsType> outputPorts(new outputPortsType());
     outputPortOpenSetType const& baseOPortOpenSet = baseModel.outputPortOpenSet().get();
     javaOpOutputPortsType::outputPortSet_sequence const& rawOPortSets = rawModel.outputPortSet();
     for (javaOpOutputPortsType::outputPortSet_sequence::const_iterator it = rawOPortSets.begin();
          it != rawOPortSets.end(); ++it) {
         javaOpOutputPortSetType const& rawOPortSet = *it;
-        auto_ptr<outputPortSetType> oportSet(new outputPortSetType());
+        unique_ptr<outputPortSetType> oportSet(new outputPortSetType());
         oportSet->cardinality(rawOPortSet.cardinality());
         oportSet->optional(rawOPortSet.optional());
         oportSet->expressionMode(baseOPortOpenSet.expressionMode());
@@ -824,11 +824,11 @@ auto_ptr<outputPortsType> OperatorModel::convert(javaOpOutputPortsType const& ra
         oportSet->allowNestedCustomOutputFunctions(false);
         if (rawOPortSet.description().present())
             oportSet->description(rawOPortSet.description());
-        outputPorts->outputPortSet().push_back(oportSet);
+        outputPorts->outputPortSet().push_back(std::move(oportSet));
     }
     if (rawModel.outputPortOpenSet().present()) {
         javaOpOutputPortOpenSetType const& rawOPortOpenSet = rawModel.outputPortOpenSet().get();
-        auto_ptr<outputPortOpenSetType> oportOpenSet(new outputPortOpenSetType());
+        unique_ptr<outputPortOpenSetType> oportOpenSet(new outputPortOpenSetType());
         oportOpenSet->expressionMode(baseOPortOpenSet.expressionMode());
         oportOpenSet->autoAssignment(baseOPortOpenSet.autoAssignment());
         oportOpenSet->completeAssignment(baseOPortOpenSet.completeAssignment());
@@ -844,7 +844,7 @@ auto_ptr<outputPortsType> OperatorModel::convert(javaOpOutputPortsType const& ra
         oportOpenSet->allowNestedCustomOutputFunctions(false);
         if (rawOPortOpenSet.description().present())
             oportOpenSet->description(rawOPortOpenSet.description());
-        outputPorts->outputPortOpenSet().set(oportOpenSet);
+        outputPorts->outputPortOpenSet().set(std::move(oportOpenSet));
     }
     return outputPorts;
 }

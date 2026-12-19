@@ -182,11 +182,11 @@ void ActiveQueue::popOneForDropFirst()
         }
     }
     if (item.isTuple()) {
-        auto_ptr<Tuple> tuple(&item.getTuple());
+        unique_ptr<Tuple> tuple(&item.getTuple());
         signal_->submit(*tuple);
         tuple->clear();
     } else {
-        auto_ptr<Punctuation> punct(&item.getPunctuation());
+        unique_ptr<Punctuation> punct(&item.getPunctuation());
         signal_->submit(*punct);
     }
 }

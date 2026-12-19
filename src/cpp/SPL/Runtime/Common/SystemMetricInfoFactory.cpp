@@ -27,7 +27,7 @@ SystemMetricInfoFactory::SystemMetricInfoFactory()
 #include "SystemMetricInfoPopulator.h"
 }
 
-static auto_ptr<SystemMetricInfoFactory> instance(new SystemMetricInfoFactory());
+static unique_ptr<SystemMetricInfoFactory> instance(new SystemMetricInfoFactory());
 
 SystemMetricInfo const& SystemMetricInfoFactory::getSystemMetricInfo(string const& name, Type type)
 {

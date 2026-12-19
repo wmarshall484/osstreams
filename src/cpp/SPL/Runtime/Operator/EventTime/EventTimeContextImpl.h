@@ -377,7 +377,7 @@ class EventTimeContext::impl : private boost::noncopyable
     std::vector<WatermarkSender> senders_; // one per output port
     std::vector<std::shared_ptr<EventTimeGetter> >
       getters_; // one per output port. // c++11 use std::unique_ptr
-    std::auto_ptr<WatermarkGenerator> wmGenerator_;
+    std::unique_ptr<WatermarkGenerator> wmGenerator_;
     WatermarkHandler* wmh_;
     Watermark currentWatermark_;
     double lag_;

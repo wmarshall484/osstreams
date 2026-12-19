@@ -1056,7 +1056,7 @@ namespace SPL
             iterManager->dereferencer_ = dereferenceIterator;
             return iterManager;
         }
-        static std::auto_ptr<MapIterManager> iterManager_;
+        static std::unique_ptr<MapIterManager> iterManager_;
 
 #ifndef DOXYGEN_SKIP_FOR_USERS
         struct Info
@@ -1076,7 +1076,7 @@ namespace SPL
     };
 
     template <class K, class V, int32_t msize>
-    std::auto_ptr<MapIterManager> bmap<K,V,msize>::iterManager_(initIterManager());
+    std::unique_ptr<MapIterManager> bmap<K,V,msize>::iterManager_(initIterManager());
 
     template <class K, class V, int32_t msize>
     void bmap<K,V,msize>::serialize(std::ostream & ostr) const
