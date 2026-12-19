@@ -25,6 +25,7 @@
 #include <SPL/Runtime/ProcessingElement/ProcessingElement.h>
 #include <SPL/Runtime/ProcessingElement/ScheduledData.h>
 #include <SPL/Runtime/Type/Tuple.h>
+#include <SPL/Runtime/Utility/CacheLine.h>
 #include <SPL/Runtime/Utility/Thread.h>
 #include <SPL/Runtime/Utility/Visibility.h>
 #include <SPL/Toolkit/CircularQueue.h>
@@ -367,7 +368,9 @@ class ScheduledQueue
         std::set<uint32_t> threadsExplored_;
     };
 
-    class ScheduleThread : public Thread
+    // A scheduler thread's state. The thread writes it whenever it looks for work or sleeps; the
+    // object has cache lines of its own, apart from those of the other threads.
+    class alignas(cacheLineSize) ScheduleThread : public Thread
     {
       public:
         ScheduleThread();
@@ -410,24 +413,19 @@ class ScheduledQueue
         std::atomic<bool> _active;
     };
 
+    // A queue's producer lock and consumer lock. Producers take the producer lock for every push,
+    // the consumer the consumer lock for every batch, and each side reads the queue's address for
+    // every item. Each side's lock and its copy of the address have a cache line of their own, so
+    // that neither side's lock invalidates the line that the other side reads.
     class SPSCEnforcer
     {
       public:
-        SPSCEnforcer()
-          : _queue(NULL)
-          , _producerLocked(false)
-          , _consumerLocked(false)
+        explicit SPSCEnforcer(CircularQueue<ScheduledData>* q)
+          : _producer(q)
+          , _consumer(q)
         {}
-        SPSCEnforcer(CircularQueue<ScheduledData>* q)
-          : _queue(q)
-          , _producerLocked(false)
-          , _consumerLocked(false)
-        {}
-        SPSCEnforcer(const SPSCEnforcer& other)
-          : _queue(other._queue)
-          , _producerLocked(other._producerLocked.load())
-          , _consumerLocked(other._consumerLocked.load())
-        {}
+        SPSCEnforcer(const SPSCEnforcer&) = delete;
+        SPSCEnforcer& operator=(const SPSCEnforcer&) = delete;
 
         // A scheduler thread that found no work puts itself on the idle list (idleCount) before
         // it examines the queue under the producer lock, so after taking the lock this push
@@ -451,14 +449,15 @@ class ScheduledQueue
                         return Refused;
                     }
                 } else {
+                    CircularQueue<ScheduledData>* queue = _producer.queue;
                     size_t queueLength;
-                    if (_queue->full(&queueLength)) {
+                    if (queue->full(&queueLength)) {
                         data.incrementWaitCounter();
                         unLockProducer();
                         return Refused;
                     }
-                    _queue->rear().copy(data);
-                    _queue->push_back();
+                    queue->rear().copy(data);
+                    queue->push_back();
                     data.incrementQueueCounter((int64_t)queueLength + 1);
                     unLockProducer();
                     return idleCount.load(std::memory_order_relaxed) != 0 ? PushedIdle : Pushed;
@@ -469,55 +468,79 @@ class ScheduledQueue
 
         bool front(ScheduledData& data)
         {
-            assert(_consumerLocked == true);
-            if (_queue->empty()) {
+            assert(_consumer.locked == true);
+            CircularQueue<ScheduledData>* queue = _consumer.queue;
+            if (queue->empty()) {
                 return false;
             }
-            data = _queue->front();
-            data.setQueue(_queue);
+            data = queue->front();
+            data.setQueue(queue);
             return true;
         }
 
         bool tryLockConsumer()
         {
             bool expected = false;
-            return _consumerLocked.compare_exchange_strong(expected, true,
-                                                           std::memory_order_acquire);
+            return _consumer.locked.compare_exchange_strong(expected, true,
+                                                            std::memory_order_acquire);
         }
 
         bool tryLockProducer()
         {
             bool expected = false;
-            return _producerLocked.compare_exchange_strong(expected, true,
-                                                           std::memory_order_acquire);
+            return _producer.locked.compare_exchange_strong(expected, true,
+                                                            std::memory_order_acquire);
         }
 
-        void unLockConsumer() { _consumerLocked.store(false, std::memory_order_release); }
+        void unLockConsumer() { _consumer.locked.store(false, std::memory_order_release); }
 
-        void unLockProducer() { _producerLocked.store(false, std::memory_order_release); }
+        void unLockProducer() { _producer.locked.store(false, std::memory_order_release); }
 
-        bool isProducerLocked() const { return _producerLocked.load(std::memory_order_relaxed); }
+        bool isProducerLocked() const { return _producer.locked.load(std::memory_order_relaxed); }
 
         // True if the queue holds items and no thread holds its consumer lock (a thread that
         // holds it looks at the queue again before it goes idle). Call with the producer lock.
         bool hasUnclaimedWork()
         {
-            assert(_producerLocked == true);
-            return !_queue->empty() && !_consumerLocked.load(std::memory_order_acquire);
+            assert(_producer.locked == true);
+            return !_producer.queue->empty() && !_consumer.locked.load(std::memory_order_acquire);
         }
 
-        // We can't make this the destructor because we copy these objects into vectors
-        void freeQueue() { delete _queue; }
+        ~SPSCEnforcer() { delete _producer.queue; }
 
       private:
-        CircularQueue<ScheduledData>* _queue;
-        std::atomic<bool> _producerLocked;
-        std::atomic<bool> _consumerLocked;
+        struct alignas(cacheLineSize) Side
+        {
+            explicit Side(CircularQueue<ScheduledData>* q)
+              : queue(q)
+              , locked(false)
+            {}
+            CircularQueue<ScheduledData>* const queue;
+            std::atomic<bool> locked;
+        };
+        Side _producer;
+        Side _consumer;
     };
 
-    std::vector<SPSCEnforcer*> _queues;
-    std::vector<ProcessSignal*> _queuePorts; // the port of each queue, same index as _queues
+    // Read by every push, and by the scheduler threads for every batch; written before start(),
+    // and once at shutdown (_globalIsShutdown, _globalAllPortsClosed). The queues' addresses are
+    // in blocks of their own (CacheLineAllocator).
+    alignas(cacheLineSize) std::vector<SPSCEnforcer*, CacheLineAllocator<SPSCEnforcer*>> _queues;
     boost::lockfree::queue<ProcessSignal*, boost::lockfree::fixed_sized<true>>* _freePorts;
+    boost::thread_specific_ptr<ScheduleThread> _thisThread;
+    std::atomic<bool> _globalIsShutdown;
+    std::atomic<bool> _globalAllPortsClosed;
+
+    // Scheduler threads that found no work and wait for a producer to wake them (waitForWork),
+    // most recently idle last. _idleCount is the size of _idleThreads, for the producers' check.
+    // Written when a thread goes idle or is woken.
+    alignas(cacheLineSize) Distillery::Mutex _idleMutex;
+    std::vector<ScheduleThread*> _idleThreads; // guarded by _idleMutex
+    std::atomic<uint32_t> _idleCount;
+
+    // Start-up, shutdown and elasticity (the adaptation thread, every ADAPT_PERIOD). _queuePorts:
+    // the port of each queue, same index as _queues.
+    alignas(cacheLineSize) std::vector<ProcessSignal*> _queuePorts;
     std::vector<ProcessSignal*> _startupFreePorts;
     std::vector<ScheduleThread*> _threads;
     std::list<ScheduleThread*> _suspended;
@@ -526,7 +549,6 @@ class ScheduledQueue
     uint32_t _activeThreads;
     uint32_t _prevThreadLevel; // thread level after the previous thread count adaptation
     uint32_t _unSuspendableThreads;
-    boost::thread_specific_ptr<ScheduleThread> _thisThread;
 
     ElasticThreadAdapter _adapter;
     AdaptThread* _adaptThread;
@@ -534,16 +556,8 @@ class ScheduledQueue
     Distillery::CV _cv;
     Distillery::Mutex _cvMutex;
 
-    // Scheduler threads that found no work and wait for a producer to wake them (waitForWork),
-    // most recently idle last. _idleCount is the size of _idleThreads, for the producers' check.
-    Distillery::Mutex _idleMutex;
-    std::vector<ScheduleThread*> _idleThreads; // guarded by _idleMutex
-    std::atomic<uint32_t> _idleCount;
-
     volatile size_t _portsClosed; // only accessed when _cvMutex is acquired
     uint32_t _allInputPorts;
-    std::atomic<bool> _globalIsShutdown;
-    std::atomic<bool> _globalAllPortsClosed;
     uint64_t _prevNTuples;
     double _prevThroughput;
 

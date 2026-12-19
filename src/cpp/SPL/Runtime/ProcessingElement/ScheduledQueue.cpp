@@ -182,6 +182,9 @@ ScheduledQueue::ScheduledQueue(uint32_t minThreads,
                                bool adaptOn,
                                uint32_t allInputPorts)
   : _freePorts(NULL)
+  , _globalIsShutdown(false)
+  , _globalAllPortsClosed(false)
+  , _idleCount(0)
   , _minThreads(minThreads)
   , _maxThreads(maxThreads)
   , _activeThreads(activeThreads)
@@ -189,11 +192,8 @@ ScheduledQueue::ScheduledQueue(uint32_t minThreads,
   , _unSuspendableThreads(0)
   , _adapter()
   , _adaptThread(NULL)
-  , _idleCount(0)
   , _portsClosed(0)
   , _allInputPorts(allInputPorts)
-  , _globalIsShutdown(false)
-  , _globalAllPortsClosed(false)
   , _prevNTuples(0)
   , _portAdapter(NULL)
   , _adaptCount(0)
@@ -304,8 +304,8 @@ ScheduledQueue::~ScheduledQueue()
     for (size_t i = 0; i < _threads.size(); ++i) {
         delete _threads[i];
     }
-    for (std::vector<SPSCEnforcer*>::iterator it = _queues.begin(); it != _queues.end(); ++it) {
-        (*it)->freeQueue();
+    for (size_t i = 0; i < _queues.size(); ++i) {
+        delete _queues[i];
     }
     if (_freePorts != NULL) {
         delete _freePorts;
