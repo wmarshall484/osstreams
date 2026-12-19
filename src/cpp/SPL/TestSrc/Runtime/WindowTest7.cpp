@@ -70,7 +70,7 @@ class WindowTest7 : public WindowTestBase
         SlidingWindow<TType> win(oper, 0, evict, trigger);
 #else
         SlidingWindow<TType, int32_t, SPL::IncrDeque<TType>,
-                      SPL::IncrUnorderedMap<int32_t, SPL::IncrDeque<TType> > >
+                      SPL::IncrUnorderedMap<int32_t, SPL::IncrDeque<TType>>>
           win(oper, 0, evict, trigger);
 #endif
         SlidingDeltaCountHandler handler(this->winSize, this->trigSize);
@@ -175,7 +175,7 @@ class WindowTest7 : public WindowTestBase
         SlidingWindow<TType> win(oper, 0, evict, trigger);
 #else
         SlidingWindow<TType, int32_t, SPL::IncrDeque<TType>,
-                      SPL::IncrUnorderedMap<int32_t, SPL::IncrDeque<TType> > >
+                      SPL::IncrUnorderedMap<int32_t, SPL::IncrDeque<TType>>>
           win(oper, 0, evict, trigger);
 #endif
         SlidingDeltaCountHandler handler(this->winSize, this->trigSize);

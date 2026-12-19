@@ -40,7 +40,7 @@ void MultipleConnectionChecker::checkForSingleStaticConnection()
         for (uint32_t j = 0; j < numInputPorts; ++j) {
             const Connections& connections = node.getUpstreamConnections(j);
             if (connections.size() > 1) {
-                unordered_set<pair<const OperatorGraphNode*, uint32_t> > nodesSeen;
+                unordered_set<pair<const OperatorGraphNode*, uint32_t>> nodesSeen;
                 for (Connections::const_iterator it = connections.begin(),
                                                  itEnd = connections.end();
                      it != itEnd; ++it) {

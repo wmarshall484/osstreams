@@ -204,7 +204,7 @@ class DLL_PUBLIC FileSystemDataStoreEntry : public DataStoreEntryImpl
     /// @throws DataStoreException if the value referenced by the key cannot be retrieved from the
     /// Data Store Entry
     void get(const std::string& key,
-             std::vector<std::pair<char*, uint64_t> >& values,
+             std::vector<std::pair<char*, uint64_t>>& values,
              bool& isExisting)
     {
         std::pair<char*, uint64_t> pr;

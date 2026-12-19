@@ -252,8 +252,8 @@ class PEMetricsImpl : public PEMetrics
     PEImpl& pe_;
 
     // Metric objects
-    std::vector<std::vector<SystemMetricImpl*> > inputMetrics_;  // per port
-    std::vector<std::vector<SystemMetricImpl*> > outputMetrics_; // per port
+    std::vector<std::vector<SystemMetricImpl*>> inputMetrics_;  // per port
+    std::vector<std::vector<SystemMetricImpl*>> outputMetrics_; // per port
 
     // Structures to hold perf. sensitive metrics, per-port
     struct InputPortMetricBlock

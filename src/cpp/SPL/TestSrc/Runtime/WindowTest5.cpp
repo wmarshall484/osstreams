@@ -68,7 +68,7 @@ class WindowTest5 : public WindowTestBase
         SlidingWindow<TType> win(oper, 0, evict, trigger);
 #else
         SlidingWindow<TType, int32_t, SPL::IncrDeque<TType>,
-                      SPL::IncrUnorderedMap<int32_t, SPL::IncrDeque<TType> > >
+                      SPL::IncrUnorderedMap<int32_t, SPL::IncrDeque<TType>>>
           win(oper, 0, evict, trigger);
 #endif
         SlidingCountCountHandler handler(this->winSize, this->trigSize);
@@ -150,7 +150,7 @@ class WindowTest5 : public WindowTestBase
         SlidingWindow<TType> win(oper, 0, evict, trigger);
 #else
         SlidingWindow<TType, int32_t, SPL::IncrDeque<TType>,
-                      SPL::IncrUnorderedMap<int32_t, SPL::IncrDeque<TType> > >
+                      SPL::IncrUnorderedMap<int32_t, SPL::IncrDeque<TType>>>
           win(oper, 0, evict, trigger);
 #endif
 
@@ -224,7 +224,7 @@ class WindowTest5 : public WindowTestBase
         SlidingWindow<TType*> win(oper, 0, evict, trigger);
 #else
         SlidingWindow<TType*, int32_t, SPL::IncrDeque<TType*>,
-                      SPL::IncrUnorderedMap<int32_t, SPL::IncrDeque<TType*> > >
+                      SPL::IncrUnorderedMap<int32_t, SPL::IncrDeque<TType*>>>
           win(oper, 0, evict, trigger);
 #endif
         SlidingCountCountHandler2 handler(this->winSize, this->trigSize);

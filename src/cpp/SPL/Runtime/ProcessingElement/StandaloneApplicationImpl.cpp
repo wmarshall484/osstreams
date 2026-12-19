@@ -398,7 +398,7 @@ static string makeAbsolutePath(string const& opath, string const& root)
     return op.string();
 }
 
-static jobject buildProperties(JVMEnv& jvmEnv, vector<pair<string, string> > subTimePairs)
+static jobject buildProperties(JVMEnv& jvmEnv, vector<pair<string, string>> subTimePairs)
 {
     jclass propertiesClass = jvmEnv->FindClass("java/util/Properties");
     if (jvmEnv->ExceptionCheck()) {
@@ -418,8 +418,8 @@ static jobject buildProperties(JVMEnv& jvmEnv, vector<pair<string, string> > sub
         JTHROW(jvmEnv.get(), "Properties building"); // Internal error if this can't be found
     }
 
-    for (vector<pair<string, string> >::const_iterator it = subTimePairs.begin(),
-                                                       itEnd = subTimePairs.end();
+    for (vector<pair<string, string>>::const_iterator it = subTimePairs.begin(),
+                                                      itEnd = subTimePairs.end();
          it != itEnd; ++it) {
         SPL::JNI::JString key(jvmEnv.get(), it->first);
         SPL::JNI::JString value(jvmEnv.get(), it->second);

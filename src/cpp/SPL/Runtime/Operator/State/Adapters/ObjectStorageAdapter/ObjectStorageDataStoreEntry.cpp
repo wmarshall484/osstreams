@@ -112,7 +112,7 @@ void ObjectStorageDataStoreEntry::get(const std::string& key,
 }
 
 void ObjectStorageDataStoreEntry::get(const std::string& key,
-                                      std::vector<std::pair<char*, uint64_t> >& values,
+                                      std::vector<std::pair<char*, uint64_t>>& values,
                                       bool& isExisting)
 {
     APPTRC(L_DEBUG, "ObjectStorageDataStoreEntry::get 3 " << key, SPL_CKPT);

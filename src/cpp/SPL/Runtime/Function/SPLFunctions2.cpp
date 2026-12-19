@@ -81,7 +81,7 @@ class RegularExpressionCache
     uint32_t rbufCsz_;
     uint32_t rbufCap_;
     std::unordered_map<Input, uint32_t> regexMap_;
-    vector<pair<PatternPtr, Input> > regexBuf_;
+    vector<pair<PatternPtr, Input>> regexBuf_;
     Distillery::Mutex regexMutex_;
     PatternPtr compile(const Input& patt);
 

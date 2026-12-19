@@ -75,7 +75,7 @@ class DLL_PUBLIC PEImpl
     // non-virtual thunk in receiveMessage call (perf. critical)
 
     // map of seen streams: <port, <peId, <operIndex, portIndex> > >
-    typedef std::pair<uint32_t, std::pair<uint32_t, std::pair<uint32_t, uint32_t> > > StreamType;
+    typedef std::pair<uint32_t, std::pair<uint32_t, std::pair<uint32_t, uint32_t>>> StreamType;
 
   public:
     /// Constructor for mockup tests
@@ -1389,18 +1389,18 @@ class DLL_PUBLIC PEImpl
     std::vector<SubmitSignal*> outputPortToOperPort_;
 
     // operatorIndex -> (modelSplitterIndex -> splitterIndex)
-    std::unordered_map<uint32_t, std::unordered_map<uint32_t, uint32_t> >
+    std::unordered_map<uint32_t, std::unordered_map<uint32_t, uint32_t>>
       modelSplitterIndexToSplitterIndex_;
 
     // operatorIndex -> (splitterIndex -> (modelChannelIndex -> channelIndex)); note that that's the
     // PE's splitterIndex, not model
     std::unordered_map<uint32_t,
-                       std::unordered_map<uint32_t, std::unordered_map<uint32_t, uint32_t> > >
+                       std::unordered_map<uint32_t, std::unordered_map<uint32_t, uint32_t>>>
       modelChannelIndexToChannelIndex_;
 
     // operatorIndex -> (oPortIndex -> ( splitterIndex -> splitter) )
     std::unordered_map<uint32_t,
-                       std::unordered_map<uint32_t, std::unordered_map<uint32_t, Splitter*> > >
+                       std::unordered_map<uint32_t, std::unordered_map<uint32_t, Splitter*>>>
       splitterMap_;
 
     std::vector<bool> autoRetryAfterReconnect_;
@@ -1489,7 +1489,7 @@ class DLL_PUBLIC PEImpl
     ViewPropertiesMap viewProperties_;
 
     // Java VM and SPL runtime
-    std::unique_ptr<std::vector<std::string> > javaVMArgs_;
+    std::unique_ptr<std::vector<std::string>> javaVMArgs_;
     std::unique_ptr<SPL::JNI::JVMFactory> javaVMFactory_;
     std::unique_ptr<JavaSPLRuntime> javaSPLRuntime_;
 

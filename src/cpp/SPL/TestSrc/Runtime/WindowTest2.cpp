@@ -66,7 +66,7 @@ class WindowTest2 : public WindowTestBase
         TumblingWindow<TType> win(oper, 0, evict);
 #else
         TumblingWindow<TType, int32_t, SPL::IncrDeque<TType>,
-                       SPL::IncrUnorderedMap<int32_t, SPL::IncrDeque<TType> > >
+                       SPL::IncrUnorderedMap<int32_t, SPL::IncrDeque<TType>>>
           win(oper, 0, evict);
 #endif
         TumblingCountHandler handler(n);
@@ -126,7 +126,7 @@ class WindowTest2 : public WindowTestBase
         TumblingWindow<TType> win(oper, 0, evict); // summarized variant
 #else
         TumblingWindow<TType, int32_t, SPL::IncrDeque<TType>,
-                       SPL::IncrUnorderedMap<int32_t, SPL::IncrDeque<TType> > >
+                       SPL::IncrUnorderedMap<int32_t, SPL::IncrDeque<TType>>>
           win(oper, 0, evict);
 #endif
         TumblingSumHandler handler(n);
@@ -179,7 +179,7 @@ class WindowTest2 : public WindowTestBase
         TumblingWindow<TType> win(oper, 0, evict);
 #else
         TumblingWindow<TType, int32_t, SPL::IncrDeque<TType>,
-                       SPL::IncrUnorderedMap<int32_t, SPL::IncrDeque<TType> > >
+                       SPL::IncrUnorderedMap<int32_t, SPL::IncrDeque<TType>>>
           win(oper, 0, evict);
 #endif
         TumblingCountHandler handler(n);
@@ -256,7 +256,7 @@ class WindowTest2 : public WindowTestBase
         TumblingWindow<TType> win(oper, 0, evict); // summarized variant
 #else
         TumblingWindow<TType, int32_t, SPL::IncrDeque<TType>,
-                       SPL::IncrUnorderedMap<int32_t, SPL::IncrDeque<TType> > >
+                       SPL::IncrUnorderedMap<int32_t, SPL::IncrDeque<TType>>>
           win(oper, 0, evict);
 #endif
         TumblingSumHandler handler(n);

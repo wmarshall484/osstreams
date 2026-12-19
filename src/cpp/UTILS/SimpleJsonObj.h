@@ -73,8 +73,8 @@ class SimpleJsonObj
 
     std::map<std::string, std::string> _properties;
     std::map<std::string, SimpleJsonObj> _childrenJson;
-    std::map<std::string, std::vector<std::string> > _childrenArrayStr;
-    std::map<std::string, std::vector<SimpleJsonObj> > _childrenArrayJson;
+    std::map<std::string, std::vector<std::string>> _childrenArrayStr;
+    std::map<std::string, std::vector<SimpleJsonObj>> _childrenArrayJson;
 };
 
 UTILS_NAMESPACE_END

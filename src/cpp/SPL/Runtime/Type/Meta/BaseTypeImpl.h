@@ -561,7 +561,7 @@ class TupleTypeImpl
   , public CompositeTypeImpl
 {
   public:
-    typedef std::vector<std::pair<std::string, BaseTypeImpl const*> > Attributes;
+    typedef std::vector<std::pair<std::string, BaseTypeImpl const*>> Attributes;
     typedef std::unordered_map<std::string, uint32_t> Name2Index;
     TupleTypeImpl(Name2Index*, Attributes*);
     uint32_t getNumberOfAttributes() const { return attrs_->size(); }

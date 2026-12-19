@@ -993,7 +993,7 @@ void MakefileGenerator::recursivelyAddDirectory(const bf::path& srcDir,
                                                 const bf::path& tgtDir,
                                                 const vector<string>& includeRegExs,
                                                 const vector<string>& excludeRegExs,
-                                                vector<pair<bf::path, bf::path> >& files) const
+                                                vector<pair<bf::path, bf::path>>& files) const
 {
     bf::path newSrcDir = bf::canonical(srcDir);
     SPLDBG("recursivelyAddDirectory: adding directory " << newSrcDir.string(),
@@ -1046,7 +1046,7 @@ void MakefileGenerator::copyToolkit(const bf::path& toolkitRoot,
     bf::path toolkitTgtPath = toolkitRoot / toolkit.name();
     Utility::createDirectory(toolkitTgtPath);
     bf::path toolkitSrcPath = bf::canonical(toolkit.path());
-    vector<pair<bf::path, bf::path> > files;
+    vector<pair<bf::path, bf::path>> files;
 
     vector<string> includeRegExs;
     vector<string>& toolkitRegExs = (isAppToolkit) ? applicationRegExs : includeRegExs;
@@ -1095,8 +1095,8 @@ void MakefileGenerator::copyToolkit(const bf::path& toolkitRoot,
         unique_ptr<toolkitType> tkType(
           new toolkitType(toolkit.name(), toolkit.version(), toolkitPath.string()));
 
-        for (vector<pair<bf::path, bf::path> >::const_iterator it2 = files.begin(),
-                                                               it2End = files.end();
+        for (vector<pair<bf::path, bf::path>>::const_iterator it2 = files.begin(),
+                                                              it2End = files.end();
              it2 != it2End; ++it2) {
             const bf::path& file = it2->first;
             unique_ptr<fileType> ft(new fileType(file.string().substr(len)));

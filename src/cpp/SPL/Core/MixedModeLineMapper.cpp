@@ -39,7 +39,7 @@ using namespace std;
 template class SPL::Singleton<
   SPL::MixedModeLineMapper>; // Explicitly instantiate the singleton code here
 
-template class std::unordered_map<int, std::vector<int> >;
+template class std::unordered_map<int, std::vector<int>>;
 template class std::unordered_map<std::string, int>;
 
 using namespace SPL;

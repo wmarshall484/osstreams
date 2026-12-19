@@ -2084,7 +2084,7 @@ class SimpleAnnotationSym : public SymbolTableEntry
 {
     AstNode& _astNode;
     std::string _name;
-    std::vector<std::pair<AstNode*, AstNode*> > _keyValuePairs;
+    std::vector<std::pair<AstNode*, AstNode*>> _keyValuePairs;
     Scope* _heldScope;
 
   public:
@@ -2123,7 +2123,7 @@ class SimpleAnnotationSym : public SymbolTableEntry
     void addKeyValuePair(const std::pair<AstNode*, AstNode*>& p) { _keyValuePairs.push_back(p); }
 
     /// Access the key value ast pairs
-    const std::vector<std::pair<AstNode*, AstNode*> >& keyValuePairs() const
+    const std::vector<std::pair<AstNode*, AstNode*>>& keyValuePairs() const
     {
         return _keyValuePairs;
     }
