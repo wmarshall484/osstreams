@@ -75,22 +75,25 @@ using namespace SPL;
 // a PE that cannot back them, allocations beyond 1 GiB throw (FUZZING.md,
 // Contracts). Memory actually used is limited by libFuzzer's -rss_limit_mb.
 // (libFuzzer allocates with the nothrow forms: replace those too, so that
-// every allocation is paired with the delete below.)
+// every allocation is paired with the delete below. They are not inlined:
+// gcc would see malloc and free paired with new and delete in the callers.)
 namespace {
 const size_t maxAllocation = size_t(1) << 30;
 }
 
-void* operator new(size_t n, const std::nothrow_t&) noexcept
+#define FUZZ_ALLOCATION __attribute__((noinline))
+
+FUZZ_ALLOCATION void* operator new(size_t n, const std::nothrow_t&) noexcept
 {
     return n <= maxAllocation ? std::malloc(n != 0 ? n : 1) : NULL;
 }
 
-void* operator new[](size_t n, const std::nothrow_t&) noexcept
+FUZZ_ALLOCATION void* operator new[](size_t n, const std::nothrow_t&) noexcept
 {
     return operator new(n, std::nothrow);
 }
 
-void* operator new(size_t n)
+FUZZ_ALLOCATION void* operator new(size_t n)
 {
     void* p = operator new(n, std::nothrow);
     if (p == NULL) {
@@ -99,37 +102,37 @@ void* operator new(size_t n)
     return p;
 }
 
-void* operator new[](size_t n)
+FUZZ_ALLOCATION void* operator new[](size_t n)
 {
     return operator new(n);
 }
 
-void operator delete(void* p, const std::nothrow_t&) noexcept
+FUZZ_ALLOCATION void operator delete(void* p, const std::nothrow_t&) noexcept
 {
     std::free(p);
 }
 
-void operator delete[](void* p, const std::nothrow_t&) noexcept
+FUZZ_ALLOCATION void operator delete[](void* p, const std::nothrow_t&) noexcept
 {
     std::free(p);
 }
 
-void operator delete(void* p) noexcept
+FUZZ_ALLOCATION void operator delete(void* p) noexcept
 {
     std::free(p);
 }
 
-void operator delete[](void* p) noexcept
+FUZZ_ALLOCATION void operator delete[](void* p) noexcept
 {
     std::free(p);
 }
 
-void operator delete(void* p, size_t) noexcept
+FUZZ_ALLOCATION void operator delete(void* p, size_t) noexcept
 {
     std::free(p);
 }
 
-void operator delete[](void* p, size_t) noexcept
+FUZZ_ALLOCATION void operator delete[](void* p, size_t) noexcept
 {
     std::free(p);
 }
