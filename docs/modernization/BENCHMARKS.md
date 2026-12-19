@@ -1,0 +1,464 @@
+# Runtime benchmarks
+
+The SPL runtime's speed (operator fusion into direct calls, generated typed and
+facade tuples, threaded ports, the dynamic threading model) is the project's main
+asset. Every modernization change is gated on these benchmarks not regressing.
+They live in `benchmarks/`:
+
+| path | what |
+|---|---|
+| `benchmarks/spl/` | SPL toolkit with the benchmark applications (`bench::*`) and a header-only native helper (`impl/include/BenchNative.h`) |
+| `benchmarks/run.sh` | build + run + summarize, normally inside a container |
+| `benchmarks/lib/inner.sh` | the part of the runner that executes next to the Streams install |
+| `benchmarks/lib/analyze.py` | turns raw run output into `results.json` and a Markdown table |
+| `benchmarks/compare.py` | regression gate: compares two `results.json` files |
+
+## Quick start
+
+```sh
+# Official numbers (idle machine only; takes about 10-15 minutes):
+benchmarks/run.sh --label baseline --require-idle --cpus 1-3
+
+# Check that the harness works (seconds per benchmark, numbers meaningless):
+benchmarks/run.sh --profile smoke --reps 1
+
+# Gate a candidate against a baseline run:
+benchmarks/compare.py benchmarks/results/<baseline-dir> benchmarks/results/<candidate-dir>
+# or in one go:
+benchmarks/run.sh --label candidate --cpus 1-3 --compare benchmarks/results/<baseline-dir>
+```
+
+`run.sh --help` lists every option. Python 3 (standard library only) is needed on
+the host for the analysis; nothing else outside the container.
+
+## The benchmarks
+
+Every application is compiled with `sc -a` (optimized) and runs in standalone
+mode, which fuses the whole graph into one PE. Each one times itself and prints
+exactly one JSON line. Throughput benchmarks count *source* tuples per second
+(a Filter that drops tuples does not distort the number); latency benchmarks
+report percentiles in nanoseconds.
+
+| name | graph | exercises | why it matters |
+|---|---|---|---|
+| `fused_pipeline` | Custom source -> Functor -> Filter -> Custom sink, one thread, `SmallT` (int64, int64, float64, int32), built with `-k` | per-tuple cost of fused submit/process calls with facade tuples | the core fused hot path: port dispatch, operator call overhead, facade tuple construction and copy |
+| `fused_pipeline_nofacade` | same source, built without `-k` | same path with regular generated (typed) tuple classes | the default code generation most applications get |
+| `fused_pipeline_strings` | same shape, `StrT` with a 22-char `rstring` and `list<int32>`; the Functor appends to the string | heap allocation, `std::string`/`std::vector` copies, tuple deep copies | sensitive to the standard library and allocator (e.g. copy-on-write strings in the old libstdc++ ABI vs SSO strings in the new one) |
+| `threaded_port` | `fused_pipeline` with `config threadedPort: queue(Src, Sys.Wait, 1000)` on the Functor | thread hand-off through the threaded port queue (`SPL::ActiveQueue`), tuple clone into the queue | the standard way to add pipeline parallelism |
+| `threaded_dynamic` | `fused_pipeline` under `@threading(model=dynamic, threads=2, elastic=false)` | `SPL::ScheduledQueue` (boost lock-free queues), scheduler threads, per-port locking | the dynamic/adaptive threading model; elastic is off so the thread count is fixed and the result repeatable |
+| `windowed_aggregate` | source -> Aggregate (`sliding, count(16), count(1), partitioned`, `partitionBy` over 4096 keys, `aggregateIncompleteWindows`) -> sink | window library, partition map lookups, per-trigger aggregation over 16 tuples | windowed operators are the most common stateful workload |
+| `latency_fused` | paced source (50k tuples/s) -> Functor -> Filter -> sink, fused | end-to-end latency of the direct-call path, p50/p99/p99.9 | latency must not regress even if throughput is unchanged |
+| `latency_threaded` | same with a threaded port on the Functor | wake-up latency of the queue consumer thread | cross-thread hand-off latency at moderate load |
+| `tcp_hop` | process 1: source -> TCPSink (bin) ; process 2: TCPSource (bin) -> sink, on localhost | serialization, socket I/O, deserialization between two standalone processes | approximates the PE-to-PE network hop, see below |
+| `latency_tcp` | `tcp_hop` with a paced source (50k tuples/s) and `flush: 1u` | per-tuple latency over a TCP connection | |
+
+### Method
+
+* **Fixed work.** Each run processes a fixed number of tuples (the `count`
+  submission-time value), so two builds do exactly the same work. Counts are in the
+  table in `benchmarks/lib/inner.sh`; they target roughly 2-5 s of timed work per
+  run on current server hardware. `--profile smoke` divides them by 50 and
+  `--scale X` multiplies them.
+* **Warm-up.** The sinks ignore the first 10% of the source tuples (by sequence
+  number), which covers operator start-up, page faults, window fill and cache
+  warm-up. The clock starts at the first tuple past the warm-up and stops at the
+  final punctuation, which the runtime sends after the source's last tuple.
+* **Clocks.** `CLOCK_MONOTONIC` via a native function (`bench::nowNanos`),
+  comparable across threads and across the two processes of the TCP benchmarks.
+  The runtime's own `getCPUCounterInNanoSeconds()` was not used: it divides the TSC
+  by the `cpu MHz` from `/proc/cpuinfo`, which is wrong on CPUs with frequency
+  scaling.
+* **Latency.** The paced source busy-waits until each tuple's scheduled send time
+  and stamps the tuple with that *intended* time, not the actual time. If the
+  pipeline falls behind, the queueing delay is charged to the measurement (no
+  coordinated omission). The sink stores every sample in a preallocated list and
+  sorts it at the end; percentiles are exact. The source spins, so the latency
+  benchmarks use one core fully.
+* **CPU time.** Throughput results also report process CPU time per tuple
+  (`cpu_ns_per_tuple`, all threads). It is informational, not gated, but it shows
+  spinning threads and changes in work per tuple that wall-clock throughput hides.
+* **Threading model.** Every application states `@threading(model = manual)`
+  (or `dynamic` for `threaded_dynamic`). The runtime default is `automatic`,
+  which picks manual or dynamic from the number of operators, threads and logical
+  CPUs (`PEImpl::resolveThreadingModel`), so without the annotation the same
+  benchmark could exercise different code on different machines.
+* **Repetitions.** Benchmarks run round-robin (`rep 1: all benchmarks, rep 2: all
+  ...`) so slow drifts such as thermal throttling or background load spread over
+  all benchmarks. Default R=5. Every run is a fresh process.
+* **Start-up is not measured.** A standalone run starts a JVM (bundle launcher and
+  the PE's Java runtime) and takes about 3 s before the first tuple (over 10 s on
+  the first run after a reboot, with cold caches); this is outside the timed
+  interval.
+
+### Standalone mode and the network hop
+
+Standalone mode runs the whole application in one PE
+(`StandaloneApplicationImpl::createPE` creates a single `SplPE`), and distributed
+mode needs the Kubernetes platform, so the PE-to-PE transport (`src/cpp/TRANS`)
+cannot be exercised by a standalone benchmark. `tcp_hop` approximates the hop with
+`TCPSink` -> `TCPSource` (binary format) between two standalone processes on
+localhost; the receiver listens with `reconnectionPolicy: NoRetry`, so it emits
+the final punctuation when the sender disconnects. This covers serialization,
+the kernel socket path and deserialization, but not TRANS's own framing, buffer
+management and threading. **Follow-up:** a TRANS-layer microbenchmark (a small C++
+driver linking the transport library directly, or a two-PE run on a local
+Kubernetes cluster).
+
+## Running against a given install or image
+
+`run.sh` runs everything in a container (`docker run --rm --init --network host`).
+The benchmark sources are mounted read-only and the output directory read-write,
+both at their host paths.
+
+* **Prebuilt release image** (default):
+  `benchmarks/run.sh` uses `openstreams/streams-runtime:6.x86_64.release` and its
+  install at `/usr/local/streams`.
+* **An install built from source**, e.g. the legacy baseline: give the install
+  directory and an image that has its runtime dependencies (the legacy builder):
+
+  ```sh
+  benchmarks/run.sh --image openstreams/streams-builder:6.x86_64 \
+      --streams-install /path/to/install --install-commit <sha> --label baseline \
+      --require-idle --cpus 1-3
+  ```
+
+  The install is mounted read-only at the same path and `STREAMS_INSTALL` is set
+  to it.
+* **The modern toolchain build:** the same, with the modern builder or runtime
+  image and the modern install.
+* **No container:** `--image none --streams-install DIR` runs `lib/inner.sh`
+  directly; the machine needs the install's runtime dependencies, `g++`, `java`
+  (`JAVA_HOME` or on `PATH`) and `taskset` if pinning.
+
+Requirements inside the image: bash, coreutils, grep, sed, awk, `timeout`, and
+`taskset` for `--cpus`. The CentOS 7 legacy images and Ubuntu images both qualify.
+
+The environment is recorded with every run: harness git commit and dirty flag,
+image ID and digest, `STREAMS_INSTALL`, the SHA-256 of
+`libstreams-spl-runtime.so` (identifies the runtime build), the install's
+`build.json` if present, compiler and Java versions, the `-std` used for the
+generated code, OS, kernel, CPU model, CPU count, pinning, frequency governor,
+and the load average at start and end.
+
+### Known issue: standalone PEs fail to start in the Streams 6 build
+
+`streams.operator.internal-*.jar` does not contain
+`com/ibm/streams/operator/internal/schema/tupleTypeModel.xsd` because
+`src/java/spl/com.ibm.streams.operator.impl/pom.xml` points its resource at
+`${project.basedir}/../../schema/SPL`, which does not exist (the file is
+`src/schema/SPL/Core/tupleTypeModel.xsd`). Every standalone PE then exits with
+status 1 and no message right after starting the SPL Java runtime. Until that is
+fixed, `inner.sh` detects the missing resource and puts the install's own copy of
+the XSD on the PE JVM's boot class path (`JAVA_TOOL_OPTIONS=-Xbootclasspath/a:...`).
+This only affects JVM start-up, never the measured path; `xsd_shim=yes` in the
+metadata records it.
+
+## Output
+
+`benchmarks/results/<UTC time>-<label>/` (gitignored) by default:
+
+| file | content |
+|---|---|
+| `raw.jsonl` | one line per run: the app's JSON plus `rep`, `count`, `warmup`, `wall_s` |
+| `results.json` | per benchmark and metric: values, median, min, max, mean, stdev, CV, unit, direction, gated flag; workload; environment |
+| `summary.md` | the Markdown table that is also printed |
+| `env.host.txt`, `env.inner.txt` | raw environment probes |
+| `logs/` | build logs and the full output of every run |
+| `build/` | the compiled applications (`--skip-build` reuses them) |
+
+## Comparing and the regression gate
+
+```sh
+benchmarks/compare.py [--threshold 5] [--noise-k 1] [--gate p50_ns,...] BASE NEW
+```
+
+For each benchmark it compares the medians. A **gated** metric fails when it is
+worse by more than
+
+    limit = threshold + noise_k * sqrt(CV_base^2 + CV_new^2)
+
+Gated by default: median throughput (`tuples_per_sec`) of the throughput
+benchmarks and median p99 latency (`p99_ns`) of the latency benchmarks, except
+`latency_fused` and `latency_tcp`, which gate p90 (`p90_ns`); their p99 measures
+OS scheduling noise rather than the runtime. `latency_fused`'s direct-call path takes
+about 120 ns: across runs of one install its p99 ranged from 659 ns to 67 us (CV 141%),
+and two same-boot runs of the same install differed by +348%. `latency_tcp`'s p99
+ranged from 308 us to 2.0 ms across same-boot runs of one install, while its p90 stayed
+within 21-27 us. The overrides are `GATE_OVERRIDES` in `lib/analyze.py`; p99 is still
+reported.
+
+### Gating a change: A/B/A
+
+The noise band protects against flaky failures but is wide: a real 7% loss on a
+benchmark with a 1% CV can pass it. A change to the runtime or to code generation is
+therefore measured A/B/A in one boot on an idle machine (A = the current install, B = the
+candidate, A2 = A again), with `compare.py` for B against A and for A2 against A. A2
+against A shows the actual drift. A candidate whose gated throughput is consistently
+below A by clearly more than that drift is treated as a regression even when
+`compare.py` passes. It takes three `run.sh` calls per install, `--build-only` first and
+`--skip-build` after:
+
+```sh
+# A_INST, B_INST: the two installs; A_SHA, B_SHA: their commits; TAG: a name for the gate.
+R=benchmarks/results; common="--image openstreams/streams-builder-modern:7.x86_64 --cpus 1-3"
+for x in "A $A_INST $A_SHA" "B $B_INST $B_SHA" "A2 $A_INST $A_SHA"; do set -- $x
+  benchmarks/run.sh $common --streams-install $2 --install-commit $3 --label $TAG-$1 --out $R/$TAG-$1 --build-only; done
+# once the load average has stayed below 0.4 for a minute:
+benchmarks/run.sh $common --streams-install $A_INST --install-commit $A_SHA --label $TAG-A  --out $R/$TAG-A  --skip-build
+benchmarks/run.sh $common --streams-install $B_INST --install-commit $B_SHA --label $TAG-B  --out $R/$TAG-B  --skip-build --compare $R/$TAG-A
+benchmarks/run.sh $common --streams-install $A_INST --install-commit $A_SHA --label $TAG-A2 --out $R/$TAG-A2 --skip-build --compare $R/$TAG-A
+```
+
+What else the result sections below taught:
+
+- **Idle means idle.** The 1-minute load average shows a busy machine late: no build or
+  Valgrind run next to a timed run, and one benchmark at a time.
+
+`--gate` adds more (`p50_ns`, `p999_ns`, `cpu_ns_per_tuple`, ...). With the
+defaults and a CV of 2% on both sides the limit is 5% + 2.8% = 7.8%.
+
+A benchmark that NEW did not select (`run.sh --bench`) is reported as skipped;
+one that was selected but crashed, timed out or is missing fails the gate.
+
+Exit status: 0 pass; 1 regression, or a benchmark failed or is missing in NEW
+(`--allow-missing` relaxes that); 2 incomparable inputs (different counts, rate,
+profile or scale; `--force` overrides). Differences in host, CPU, pinning or
+kernel are printed as warnings.
+
+## Results
+
+The sections below record what was measured for each change that touched the hot path: the
+method, the summary tables and the conclusion. The raw results behind the tables (the
+`results.json` of every run) are not part of this tree: they are kept in
+`docs/modernization/benchmark-results` on the `modernization` branch of the fork where the
+work was done (`github.com/wmarshall484/osstreams`), and the commit IDs these sections name
+are commits of that branch.
+
+## Reference numbers: legacy baseline
+
+Recorded 2026-12-08 on the legacy toolchain (CentOS 7, gcc 4.8.5, generated code
+`-std=gnu++98`) from an install of release 6.0.0.0 (`c6287bd`, plus two fixes of its
+Maven build metadata, without which it no longer builds and its standalone applications
+do not start: the version ranges of the Eclipse platform bundles pinned, and
+`tupleTypeModel.xsd` packaged into the operator runtime's jar). Default profile, 5 runs
+each, pinned to CPUs 1-3 of a 4 vCPU cloud VM (Intel Xeon @ 2.30 GHz), machine otherwise
+idle (load average 0.08 at start).
+
+These numbers are for orientation. A regression check must compare a baseline and a
+candidate measured on the same machine in the same boot (see "Noise" below); these numbers
+are not a substitute for re-running the baseline next to the candidate.
+
+| benchmark | metric | median | min | max | CV | runs |
+|---|---|---:|---:|---:|---:|---:|
+| fused_pipeline | throughput * | 7.138 M/s | 5.588 M/s | 7.500 M/s | 11.4% | 5 |
+| fused_pipeline | CPU/tuple | 140.4 ns | 133.8 ns | 180.0 ns | 12.6% | 5 |
+| fused_pipeline_nofacade | throughput * | 9.885 M/s | 9.587 M/s | 10.025 M/s | 1.9% | 5 |
+| fused_pipeline_nofacade | CPU/tuple | 100.6 ns | 100.2 ns | 105.0 ns | 2.0% | 5 |
+| fused_pipeline_strings | throughput * | 2.848 M/s | 2.676 M/s | 2.898 M/s | 3.2% | 5 |
+| fused_pipeline_strings | CPU/tuple | 351.3 ns | 343.4 ns | 373.9 ns | 3.4% | 5 |
+| threaded_port | throughput * | 3.778 M/s | 3.278 M/s | 4.256 M/s | 11.2% | 5 |
+| threaded_port | CPU/tuple | 513.6 ns | 399.5 ns | 593.8 ns | 15.9% | 5 |
+| threaded_dynamic | throughput * | 1.962 M/s | 1.944 M/s | 2.099 M/s | 3.1% | 5 |
+| threaded_dynamic | CPU/tuple | 1325.1 ns | 1220.4 ns | 1342.2 ns | 3.9% | 5 |
+| windowed_aggregate | throughput * | 3.637 M/s | 3.446 M/s | 3.815 M/s | 4.3% | 5 |
+| windowed_aggregate | CPU/tuple | 276.2 ns | 261.8 ns | 286.6 ns | 4.0% | 5 |
+| latency_fused | p50 | 136 ns | 136 ns | 142 ns | 1.9% | 5 |
+| latency_fused | p99 * | 11.2 us | 659 ns | 67.2 us | 141.0% | 5 |
+| latency_fused | p99.9 | 686.2 us | 18.9 us | 1.50 ms | 98.4% | 5 |
+| latency_threaded | p50 | 19.2 us | 16.1 us | 20.1 us | 8.8% | 5 |
+| latency_threaded | p99 * | 117.5 us | 47.7 us | 403.1 us | 89.6% | 5 |
+| latency_threaded | p99.9 | 1.62 ms | 444.1 us | 2.18 ms | 42.7% | 5 |
+| tcp_hop | throughput * | 6.723 M/s | 4.966 M/s | 7.054 M/s | 13.3% | 5 |
+| tcp_hop | CPU/tuple | 133.8 ns | 108.7 ns | 139.6 ns | 10.7% | 5 |
+| latency_tcp | p50 | 19.6 us | 19.0 us | 20.7 us | 3.4% | 5 |
+| latency_tcp | p99 * | 2.56 ms | 1.76 ms | 3.65 ms | 26.6% | 5 |
+| latency_tcp | p99.9 | 3.96 ms | 3.89 ms | 32.01 ms | 129.9% | 5 |
+
+`*` = gated by `compare.py` (median throughput, median p99 latency). CV = stdev/mean over
+the runs.
+
+Observations worth following up:
+
+- **Fixed-layout ("facade") tuples are slower than regular tuples in a fused pipeline**
+  (7.1 M/s vs 9.9 M/s, with the facade run noisier). Facade tuples exist to make
+  serialization a single memcpy; in a fused pipeline nothing is serialized, and attribute
+  access goes through an extra indirection into a heap buffer. Worth profiling before
+  recommending `-k` (prefer facade tuples) for fused-heavy applications.
+- **Tail latency is very noisy on this VM** (p99 CV 27-141%). The p99 gate is therefore
+  weak here; trustworthy tail-latency comparisons need dedicated, isolated hardware.
+
+## Result: C++ port to the modern toolchain
+
+Same-boot comparison on 2026-12-09: the legacy baseline install (gcc 4.8.5, generated
+code `-std=gnu++98`) against the ported install at `c9daf49` (gcc 13.3, generated code
+`-std=gnu++17`), both with identical optimization flags (runtime `-O3` without `NDEBUG`,
+generated code `-O3 -DNDEBUG`, no hardening flags). Default profile, 5 runs each, pinned
+to CPUs 1-3, machine otherwise idle. `compare.py` result: **PASS**.
+
+| benchmark | metric | base median | new median | delta | limit | status |
+|---|---|---:|---:|---:|---:|---|
+| fused_pipeline | tuples_per_sec * | 5.044 M/s | 7.373 M/s | +46.2% | 15.0% | improved |
+| fused_pipeline | cpu_ns_per_tuple | 198.6 ns | 135.6 ns | -31.7% | 15.0% | improved |
+| fused_pipeline_nofacade | tuples_per_sec * | 7.453 M/s | 8.769 M/s | +17.7% | 12.5% | improved |
+| fused_pipeline_nofacade | cpu_ns_per_tuple | 134.1 ns | 113.8 ns | -15.1% | 12.2% | improved |
+| fused_pipeline_strings | tuples_per_sec * | 2.048 M/s | 3.095 M/s | +51.1% | 16.7% | improved |
+| fused_pipeline_strings | cpu_ns_per_tuple | 488.7 ns | 318.4 ns | -34.8% | 17.2% | improved |
+| threaded_port | tuples_per_sec * | 3.577 M/s | 4.387 M/s | +22.6% | 13.9% | improved |
+| threaded_port | cpu_ns_per_tuple | 538.6 ns | 408.5 ns | -24.2% | 18.9% | improved |
+| threaded_dynamic | tuples_per_sec * | 1.558 M/s | 1.968 M/s | +26.3% | 18.4% | improved |
+| threaded_dynamic | cpu_ns_per_tuple | 1704.4 ns | 1303.5 ns | -23.5% | 20.3% | improved |
+| windowed_aggregate | tuples_per_sec * | 2.644 M/s | 3.372 M/s | +27.5% | 17.9% | improved |
+| windowed_aggregate | cpu_ns_per_tuple | 380.1 ns | 296.2 ns | -22.1% | 18.3% | improved |
+| latency_fused | p50_ns | 226 ns | 188 ns | -16.8% | 29.8% | ok |
+| latency_fused | p90_ns | 613 ns | 513 ns | -16.3% | 27.1% | ok |
+| latency_fused | p99_ns * | 58.4 us | 114.6 us | +96.4% | 168.3% | ok (within noise) |
+| latency_fused | p999_ns | 2.61 ms | 2.38 ms | -9.0% | 113.7% | ok |
+| latency_fused | max_ns | 5.76 ms | 4.30 ms | -25.4% | 93.0% | ok |
+| latency_fused | mean_ns | 8.8 us | 10.7 us | +20.8% | 114.1% | ok (within noise) |
+| latency_threaded | p50_ns | 19.8 us | 20.0 us | +0.8% | 13.6% | ok |
+| latency_threaded | p90_ns | 27.8 us | 27.0 us | -2.9% | 9.9% | ok |
+| latency_threaded | p99_ns * | 311.9 us | 217.8 us | -30.2% | 122.3% | ok |
+| latency_threaded | p999_ns | 2.13 ms | 2.04 ms | -4.4% | 146.9% | ok |
+| latency_threaded | max_ns | 5.22 ms | 4.52 ms | -13.3% | 106.9% | ok |
+| latency_threaded | mean_ns | 28.3 us | 25.2 us | -10.9% | 74.6% | ok |
+| tcp_hop | tuples_per_sec * | 5.169 M/s | 6.093 M/s | +17.9% | 16.3% | improved |
+| tcp_hop | cpu_ns_per_tuple | 174.7 ns | 145.9 ns | -16.5% | 13.1% | improved |
+| latency_tcp | p50_ns | 22.5 us | 21.5 us | -4.1% | 9.8% | ok |
+| latency_tcp | p90_ns | 49.4 us | 41.7 us | -15.5% | 82.1% | ok |
+| latency_tcp | p99_ns * | 2.65 ms | 2.54 ms | -3.9% | 34.6% | ok |
+| latency_tcp | p999_ns | 4.33 ms | 4.38 ms | +1.1% | 131.2% | ok |
+| latency_tcp | max_ns | 7.30 ms | 7.37 ms | +0.9% | 120.0% | ok |
+| latency_tcp | mean_ns | 114.1 us | 107.1 us | -6.2% | 64.9% | ok |
+
+Every throughput benchmark improved (+18% to +51%), and no latency metric regressed
+beyond its noise band. The gain comes from the newer compiler alone: the port changed no
+hot-path code and kept the optimization flags. The legacy baseline measured in this boot
+is slower than the reference numbers above from the previous day; the CPU reported a
+different clock after a reboot, which is why only same-boot comparisons are meaningful.
+
+## Result: auto_ptr/Boost migration and code layout
+
+This migration replaces `std::auto_ptr` with `std::unique_ptr`, and Boost smart pointers,
+`bind` and atomics with `std` (see [API-CHANGES.md](API-CHANGES.md)). It does not change the
+C++ that `sc` generates. Its first A/B/A gate still measured it 4-10% slower on three
+throughput benchmarks. Only `fused_pipeline_strings` was consistently slower, and that
+is caused by code placement, not added work. With both runtimes built so that function
+and loop alignment no longer depends on the code before them, its difference is gone.
+
+Same-boot A/B/A runs, pinned to CPUs 1-3, 5 runs per install (7 for the aligned runs).
+Throughput medians in M tuples/s; "B vs A, A2" is B against the mean of A and A2. Absolute
+numbers differ between boots, because the VM landed on different hosts. The gate and the
+aligned runs ran on a 2.30 GHz Xeon, the base runs on a 2.10 GHz one. So the unaligned gap
+and its absence with aligned runtimes were both seen on the same kind of host.
+
+| run | A | B | `fused_pipeline_strings` A / B / A2 | B vs A, A2 |
+|---|---|---|---|---:|
+| gate, 2026-12-10 | `c9daf49` | `77a5fbe` | 4.436 / 4.124 / 4.459 | -7.3% |
+| base, 2026-12-10 | `f109b20` | `77a5fbe` | 3.735 / 3.479 / 3.714 | -6.6% |
+| base, idle re-run, 2026-12-11 | `f109b20` | `77a5fbe` | 3.688 / 3.528 / 3.972 | -7.9% |
+| aligned, 2026-12-12 | `f109b20` aligned | `77a5fbe` aligned | 3.964 / 4.124 / 4.261 | +0.3% |
+| aligned, re-run, 2026-12-12 | `f109b20` aligned | `77a5fbe` aligned | 4.322 / 4.275 / 4.326 | -1.1% |
+
+| run | `windowed_aggregate` A / B / A2 | B vs A, A2 | `fused_pipeline_nofacade` A / B / A2 | B vs A, A2 |
+|---|---|---:|---|---:|
+| gate | 4.727 / 4.277 / 4.827 | -10.5% | 11.912 / 11.440 / 12.122 | -4.8% |
+| base | 4.121 / 3.881 / 4.006 | -4.5% | 10.003 / 9.850 / 10.283 | -2.9% |
+| base, idle re-run | 4.210 / 4.084 / 4.052 | -1.1% | 10.103 / 10.377 / 10.279 | +1.8% |
+| aligned | 3.858 / 3.635 / 4.473 | -12.7% | 10.873 / 10.862 / 10.869 | -0.1% |
+| aligned, re-run | 4.507 / 4.441 / 4.591 | -2.4% | not run | |
+
+- `c9daf49` is the install that was current at the gate; `f109b20` is the branch's merge
+  base. B is the branch's merge commit `77a5fbe`; nothing in `src/cpp` changed after it.
+  The base and aligned installs were built in worktrees whose paths have the same length
+  as the branch's, because `__FILE__` strings end up in the code (the gate's A path was
+  4 characters shorter).
+- "Aligned" runtimes were built with `-falign-functions=64 -falign-loops=32`
+  (`CXXFLAGS`/`CFLAGS` set for the first CMake configure of a fresh build directory). That
+  grows `libstreams-spl-runtime.so` by 2.2%. Applications were compiled by `sc` as usual.
+- `fused_pipeline_strings` is the only benchmark that was clearly slower: in all three
+  unaligned runs, by 6.6-7.9%, with B below both A and A2 in every run. With aligned
+  runtimes the difference is +0.3% and -1.1%.
+- `windowed_aggregate` and `fused_pipeline_nofacade` scatter by about as much as the
+  differences. Over the five runs, B against A and A2 ranges from -12.7% to -1.1% for
+  `windowed_aggregate` and from -4.8% to +1.8% for `fused_pipeline_nofacade`. CVs reached
+  10-27% in the gate and in the first aligned run (other work on the
+  machine). In the two `windowed_aggregate` runs where B's CV is under 3%, B is 4.5% below
+  (unaligned; drift -2.8%) and 2.4% below (aligned; drift +1.8%). Cachegrind finds the same
+  instructions per tuple (below). That is at the limit of what these runs resolve, and
+  not a consistent loss like the one in `fused_pipeline_strings`.
+
+The VM exposes no hardware performance counters ("no PMU driver"), so the following
+evidence comes from Cachegrind. It ran the native PE of each benchmark application under
+Valgrind, twice per install with different tuple counts; the difference divided by the
+count difference gives per-tuple numbers. The functions of the embedded JVM (JIT, GC) are
+excluded: they vary from run to run.
+
+- **Same work.** For all three benchmarks, every function of the runtime, the operators,
+  libc and libstdc++ executes the same number of instructions per tuple, with two
+  exceptions. `Operator::submit(Tuple&)` goes from 228 to 224 instructions, and
+  `Operator::submit(Punctuation const&)` from 33 to 31. The branch drops the null check
+  that `boost::shared_ptr::operator->` asserts, because the runtime is built without
+  `NDEBUG`. In `fused_pipeline_strings` that is 2862 against 2858 instructions per tuple
+  (`memcpy`/`memset` excluded, which the JVM uses too). Apart from that check and block
+  order, the runtime's submit path is the same code. The compiled operators are
+  byte-identical apart from path strings and the build ID, with one exception:
+  `windowed_aggregate`'s Aggregate, whose window code comes from runtime headers. There
+  only window construction, destruction, printing, checkpoint/reset and time-based
+  eviction code changed. The per-tuple insert and aggregate code is the same.
+- **Different placement.** With the cache and branch simulation on, the branch's
+  unaligned build has 1.7 more simulated L1 instruction cache misses per tuple in
+  `fused_pipeline_strings` (base: 0.0). They all fall in the `process` functions of
+  the generated `Src` and `Mapped` operators. It also has 2.1 more simulated branch
+  mispredictions per tuple (9.0 against 6.9). The operator code is the same, so this is runtime code that
+  now maps to the same cache sets. The L1i set index comes from address bits 6-11, which
+  address space randomization does not change, so every run is hit the same way. With
+  aligned runtimes the extra instruction cache misses are gone (0.0 per tuple on both
+  sides), and the extra mispredictions drop to 0.5 per tuple (6.3 against 5.8).
+
+Any change that
+shifts the runtime's hot code can move these fused benchmarks by several percent either
+way. The migration was adopted on this evidence. Building the runtime with
+`-falign-functions=64` by default would make such comparisons less sensitive to layout;
+that is a separate change, to be measured on its own.
+
+## Noise and how to get trustworthy numbers
+
+* **Absolute numbers need dedicated hardware.** On a shared or virtualized machine,
+  use only relative comparisons: run BASE and NEW on the same machine, close
+  together in time, with the same options, and preferably alternate them
+  (base, new, base, new) when the result is borderline.
+* **Same machine, same boot.** On a cloud VM the underlying host can change
+  across a reboot: the development container reported a 2.10 GHz Xeon before one
+  reboot and a 2.30 GHz Xeon after it. `compare.py` warns when the CPU model,
+  host name, kernel, CPU count or pinning differ; treat such a comparison as
+  invalid and re-run the baseline.
+* **Idle machine.** `run.sh` warns loudly when the 1-minute load average is above
+  `--max-load` (0.5) and `--require-idle` aborts instead. Official runs should use
+  `--require-idle`. The load at the end of the run is recorded too.
+* **Pinning.** `--cpus 1-3` pins all benchmark processes with `taskset`. Give
+  at least three CPUs: `threaded_dynamic` has three busy threads (source and two
+  workers), the threaded-port and latency benchmarks two, the TCP benchmarks two
+  processes. Avoid CPU 0 (interrupts) and SMT siblings of busy cores. Use the
+  same list for BASE and NEW.
+* **Frequency scaling.** Use the `performance` governor where you can; the governor
+  is recorded. Turbo boost makes short runs faster than long ones.
+* **Watch the CV.** A CV above a few percent means the machine is noisy; more
+  repetitions (`--reps 10`) or longer runs (`--scale 2`) narrow the noise band.
+* **Latency tails are the noisiest metric.** p99.9 and max depend on scheduler
+  preemption and are not gated by default; p99 is (p90 for `latency_fused` and
+  `latency_tcp`).
+* **Container overhead.** The container uses the host network (`--network host`)
+  and no CPU or memory limits, so the overhead should be negligible, but it has not
+  been measured: keep BASE and NEW in the same mode (container vs `--image none`).
+
+## Adding a benchmark
+
+1. Write a main composite in `benchmarks/spl/bench/` that uses the shared sources
+   and sinks in `Common.spl` (`SmallSource`, `PacedSource`, `ThroughputSink`,
+   `LatencySink`), or prints the same JSON fields.
+2. Add a line to `BENCH_TABLE` in `benchmarks/lib/inner.sh`: name, `single` or
+   `pair`, main composite(s), sc flags, count, warm-up, extra submission-time
+   values.
+3. Smoke-test it: `benchmarks/run.sh --profile smoke --reps 1 --bench <name>`.
+
+A new benchmark is reported as "new" by `compare.py` until the baseline is re-run.
