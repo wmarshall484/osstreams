@@ -243,32 +243,7 @@ public class PodSpecBuilderTlsTest {
             .build();
     assertEquals(
         "on:app-data-tls-0123456789", com.ibm.streams.controller.tls.DataPlaneTls.stampOf(pod));
-    /*
-     * The CRLs: the config map, read-only, mounted by the PE container alone, whose variable names
-     * the file.
-     */
-    var crl =
-        pod.getVolumes().stream()
-            .filter(v -> v.getName().equals("data-tls-crl"))
-            .findFirst()
-            .orElseThrow();
-    assertEquals("streams-data-plane-crl", crl.getConfigMap().getName());
-    assertEquals(Integer.valueOf(0444), crl.getConfigMap().getDefaultMode());
-    assertEquals("ca.crl", crl.getConfigMap().getItems().get(0).getKey());
-    var pe = pod.getContainers().get(0);
-    assertTrue(
-        pe.getVolumeMounts().stream()
-            .anyMatch(
-                m ->
-                    m.getName().equals("data-tls-crl")
-                        && m.getMountPath().equals("/etc/streams/data-tls-crl")
-                        && Boolean.TRUE.equals(m.getReadOnly())));
-    assertTrue(
-        pe.getEnv().stream()
-            .anyMatch(
-                e ->
-                    e.getName().equals("STREAMS_DATA_TLS_CRL")
-                        && e.getValue().equals("/etc/streams/data-tls-crl/ca.crl")));
+    /* No init container mounts the job's secret. */
     for (var init :
         pod.getInitContainers() == null
             ? java.util.List.<io.fabric8.kubernetes.api.model.Container>of()
@@ -278,15 +253,6 @@ public class PodSpecBuilderTlsTest {
               || init.getVolumeMounts().stream()
                   .noneMatch(m -> m.getName().startsWith("data-tls")));
     }
-    /* A pod of an earlier controller, without the CRLs: another stamp, launched again. */
-    pod.getVolumes().removeIf(v -> v.getName().equals("data-tls-crl"));
-    assertEquals(
-        "on:app-data-tls-0123456789,no-crl",
-        com.ibm.streams.controller.tls.DataPlaneTls.stampOf(pod));
-    assertTrue(
-        com.ibm.streams.controller.tls.DataPlaneTls.mismatch(
-            com.ibm.streams.controller.tls.DataPlaneTls.stampOf(pod),
-            "on:app-data-tls-0123456789"));
     env.setDataPlaneTls(false);
     assertEquals("off", com.ibm.streams.controller.tls.DataPlaneTls.stampOf(build(job(null), env)));
     /* The transport security of Streams (an earlier controller): no job's secret. */

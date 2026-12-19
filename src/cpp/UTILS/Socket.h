@@ -160,7 +160,7 @@ class InetSocket : public Socket
     /**
      * Whether the peer's certificate, verified at the handshake, still verifies with the TLS
      * files of now (TlsContext::stillTrusted()), if they changed since: a CA that left ca.crt,
-     * a certificate expired or revoked does not. Call it from the thread that owns the socket.
+     * a certificate that expired does not. Call it from the thread that owns the socket.
      * Always true for a plain socket.
      * @param why why not, otherwise
      */

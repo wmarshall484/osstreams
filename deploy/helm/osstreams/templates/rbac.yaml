@@ -66,8 +66,7 @@ rules:
   # of them is checked at once: two watches, one with a field selector on
   # the jobs' secrets' type, one on the CA's secret's name; RBAC cannot grant
   # a watch by type, so `watch` covers the namespace's secrets). No list or
-  # delete. tls.dataPlane.admissionPolicy keeps the data plane's secrets to
-  # the controller.
+  # delete.
   - apiGroups: [""]
     resources: ["secrets"]
     {{- if .Values.tls.dataPlane.enabled }}

@@ -702,7 +702,7 @@ InetSocket::AcceptStatus SecureInetSocket::acceptStep()
                         : TlsContext::lastError();
     ERR_clear_error();
     if (verified != X509_V_OK) {
-        /* The client's certificate: revoked, expired, of another CA... */
+        /* The client's certificate: expired, of another CA... */
         THROW(CertificateValidationFailed, "TLS peer refused: its certificate is not trusted: "
                                              << X509_verify_cert_error_string(verified));
     }

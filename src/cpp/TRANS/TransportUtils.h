@@ -61,12 +61,6 @@ class TransportUtils
      */
     static std::string getTransportSecurityDirectory(void);
 
-    /**
-     * The file of the data plane's CRLs, which a PE needs with TLS: STREAMS_DATA_TLS_CRL, by
-     * default /etc/streams/data-tls-crl/ca.crl (the controller's config map).
-     */
-    static std::string getTransportCrlFile(void);
-
     static const uint32_t MIN_WAIT_TIME_US = 10000;
     static const uint32_t MAX_WAIT_TIME_US = 10000000;
 

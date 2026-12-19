@@ -49,12 +49,9 @@
 #    deleted after the switch fetches the bundle (the new CA) and runs.
 # 6. Upgrades with tls.dataPlane.enabled=true (the connections between
 #    PEs: until then in clear), certificates valid 20 minutes and renewed
-#    17 minutes before they expire, and the admission policy that lets only
-#    the controller write the data plane's secrets
-#    (tls.dataPlane.admissionPolicy): the controller makes the data-plane CA
-#    (its secret, which no pod mounts), its CRL (a config map every PE
-#    mounts) and the job's certificate (a secret the job owns), and launches
-#    every PE again with it (stamp
+#    17 minutes before they expire: the controller makes the data-plane CA
+#    (its secret, which no pod mounts) and the job's certificate (a secret
+#    the job owns), and launches every PE again with it (stamp
 #    "on:<the secret's name>", a DataTlsRelaunch event each, no failure
 #    counted). The job is the same, the regions reset and checkpoint, the
 #    sinks stay consistent: the PEs that ran in clear and those with TLS
@@ -62,15 +59,14 @@
 # 7. kind.sh's checks of the data plane: the job's secret and certificate,
 #    the mounts, a data port that refuses plain clients, TLS clients without
 #    a certificate, TLS 1.2 and another CA's certificate; no key leaks.
-# 8. Renewal and rotation of the data plane, in place, under the admission
-#    policy: the job's certificate is issued again in its secret (same UID)
-#    while every PE pod stays, and the one it replaced is in the CRL after
-#    the switch delay; then deleting the CA's secret is refused (the policy),
-#    and an upgrade with a new tls.dataPlane.caRotation rotates the CA: a new
-#    CA, trusted at once with the previous one in the job's ca.crt, issues
-#    the job's certificate after the switch delay (DATA_SWITCH_DELAY); no PE
-#    pod is replaced, the regions checkpoint, and a PE whose pod is deleted
-#    after each step connects again with the new certificate.
+# 8. Renewal and rotation of the data plane, in place: the job's
+#    certificate is issued again in its secret (same UID) while every PE
+#    pod stays; then an upgrade with a new tls.dataPlane.caRotation rotates
+#    the CA: a new CA, trusted at once with the previous one in the job's
+#    ca.crt, issues the job's certificate after the switch delay
+#    (DATA_SWITCH_DELAY); no PE pod is replaced, the regions checkpoint, and
+#    a PE whose pod is deleted after each step connects again with the new
+#    certificate.
 # 9. Upgrades with tls.dataPlane.enabled=false: every PE launched again
 #    (stamp "off"), the job goes on.
 # 10. Upgrades with tls.enabled=false: the controller pod is replaced, the
@@ -113,10 +109,8 @@ DATA_SWITCH_DELAY=${DATA_SWITCH_DELAY:-150}
 export CHART_SET="${CHART_SET:+$CHART_SET }tls.caSwitchDelaySeconds=$CA_SWITCH_DELAY"
 CHART_SET+=" tls.dataPlane.certDuration=20m tls.dataPlane.renewBefore=17m"
 CHART_SET+=" tls.dataPlane.caSwitchDelaySeconds=$DATA_SWITCH_DELAY"
-# The connections between PEs in clear until step 6; then with the admission
-# policy of the data plane's secrets.
+# The connections between PEs in clear until step 6.
 export DATA_TLS=false
-export DATA_TLS_POLICY=true
 
 # shellcheck source=tests/e2e/consistent.sh
 source "$ROOT/tests/e2e/consistent.sh"
@@ -558,14 +552,6 @@ data_tls_serial_changed() {
   [ "$(data_tls_serial)" != "$1" ]
 }
 
-# The CRL that the controller publishes lists the serial $1 (serial=HEX).
-data_tls_revoked() {
-  local crl
-  crl=$(kn get configmap "$RELEASE-data-plane-crl" -o jsonpath='{.data.ca\.crl}' \
-    | openssl crl -noout -text 2> /dev/null) || return 1
-  grep -qi "Serial Number: *${1#serial=}" <<< "$crl"
-}
-
 data_tls_ca() {
   kn get secret "$RELEASE-data-plane-ca" -o jsonpath='{.data.ca\.crt}' 2> /dev/null || true
 }
@@ -635,7 +621,7 @@ data_tls_checks() {
 
 # 8. Renewal and rotation of the data plane, in place.
 data_tls_renewal_rotation() {
-  local counts pods secret secret_uid serial before max_p max_d old_ca new_ca out since
+  local counts pods secret secret_uid serial before max_p max_d old_ca new_ca since
   counts=$(pe_launch_counts)
   pods=$(pe_pod_names)
   secret=$(data_tls_secret)
@@ -654,9 +640,6 @@ data_tls_renewal_rotation() {
   wait_for_progress "$max_p" "$max_d"
   check_no_pe_refused
   report "8. renewal: the job's certificate $serial -> $(data_tls_serial) in its secret $secret (same UID) $((SECONDS - before)) s later; no PE pod replaced, every PE connected; $(regions_line)"
-  wait_for "the CRL to list the replaced certificate $serial (after the switch delay)" \
-    $((DATA_SWITCH_DELAY + TIMEOUT)) data_tls_revoked "$serial"
-  report "8. renewal: the replaced certificate $serial in the published CRL $((SECONDS - before)) s after the renewal (switch delay $DATA_SWITCH_DELAY s)"
   relaunch_pe Numbers "$REGION_P" Sink
   report "8. after the renewal: $RELAUNCH_RESULT"
 
@@ -665,12 +648,6 @@ data_tls_renewal_rotation() {
   max_p=$(sink_last Sink)
   max_d=$(sink_last DrivenSink)
   old_ca=$(data_tls_ca)
-  log "8. Deleting the data-plane CA's secret $RELEASE-data-plane-ca: refused by the admission policy"
-  if out=$(kn delete secret "$RELEASE-data-plane-ca" 2>&1); then
-    fail "the admission policy let the cluster's admin delete the data-plane CA's secret"
-  fi
-  grep -q "denied request" <<< "$out" || fail "the CA secret's deletion was not refused by the policy: $out"
-  [ "$(data_tls_ca)" = "$old_ca" ] || fail "the data-plane CA changed"
   log "8. Upgrading with tls.dataPlane.caRotation: a new CA"
   # From the upgrade on: the new controller may make the CA before it is ready.
   before=$SECONDS
@@ -680,7 +657,7 @@ data_tls_renewal_rotation() {
   new_ca=$(data_tls_ca)
   wait_for "the job's secret to trust both CAs" "$TIMEOUT" data_tls_trusts 2
   data_tls_cert_of "$old_ca" || fail "the job's certificate is not of the previous CA before the switch delay"
-  report "8. rotation: deleting the CA's secret refused by the admission policy; a new data-plane CA $((SECONDS - before)) s after the upgrade with tls.dataPlane.caRotation; the job's ca.crt trusts it and the previous one, and its certificate is of the previous CA still"
+  report "8. rotation: a new data-plane CA $((SECONDS - before)) s after the upgrade with tls.dataPlane.caRotation; the job's ca.crt trusts it and the previous one, and its certificate is of the previous CA still"
   # When the controller made the new CA (its clock: the nodes' and this host's).
   since=$(kn get secret "$RELEASE-data-plane-ca" -o jsonpath='{.metadata.annotations.streams\.ibm\.com/data-tls-ca-since}')
   wait_for "the job's certificate of the new CA" $((DATA_SWITCH_DELAY + TIMEOUT)) data_tls_cert_of "$new_ca"

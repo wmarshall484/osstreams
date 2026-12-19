@@ -65,8 +65,6 @@ public interface ICustomResourceEvents {
   String DATA_TLS_CA_REFUSED = "DataTlsCaRefused";
   String DATA_TLS_CA_RESUMED = "DataTlsCaRotationResumed";
   String DATA_TLS_CA_HELD = "DataTlsCaDeletionHeld";
-  String DATA_TLS_REVOCATIONS_NOT_KEPT = "DataTlsRevocationsNotKept";
-  String DATA_TLS_REVOCATIONS_LARGE = "DataTlsRevocationsLarge";
   String BUNDLE_PIN_IGNORED = "BundlePinIgnored";
 
   /*

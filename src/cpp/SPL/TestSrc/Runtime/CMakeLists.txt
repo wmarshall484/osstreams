@@ -39,7 +39,7 @@ foreach(SOURCE ${SOURCES})
 endforeach()
 
 #
-# The data plane's TLS: the test makes its certificates and CRLs with
+# The data plane's TLS: the test makes its certificates with
 # OpenSSL, at run time, and runs a sender and a receiver per case (each case
 # waits a few seconds for what must not arrive; those of new TLS files wait
 # for the runtime to read them again, every 10 s at most).

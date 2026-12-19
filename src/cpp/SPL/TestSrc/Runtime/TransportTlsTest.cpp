@@ -13,14 +13,11 @@
  * - a plain sender gets nothing to a TLS receiver, a TLS sender nothing to a plain one;
  * - a sender must be of the job it says in its connection handshake, and of the receiver's job
  *   unless the port imports streams; a receiver must be of the job of the port the sender dials;
- * - revocation: a certificate that a CRL lists is refused, both ways; no CRL, an expired one, one
- *   of no CA of ca.crt or not signed by its CA, and no connection is made (fail closed); a CRL
- *   that expires while the PE runs refuses the connections made from then on; an open connection
- *   whose peer a new CRL lists is closed, by the receiver and by the sender, and not made again;
- *   a receiver waiting for its senders (wait()) checks those connected so far when the files
- *   change, and keeps waiting; a sender's connection that completes after the files changed is
- *   checked with the new ones; a file of CRLs cannot take a CA back to an older CRL, or take its
- *   CRL away, and keeps back no new certificate or CA (CRL numbers of any width);
+ * - the TLS files of a running process change (a CA leaves ca.crt, as at the end of a rotation):
+ *   an open connection whose peer no longer verifies is closed, by the receiver and by the
+ *   sender, and not made again; a receiver waiting for its senders (wait()) checks those
+ *   connected so far when the files change, and keeps waiting; a sender's connection that
+ *   completes after the files changed is checked with the new ones;
  * - the connections past TLS in their connection handshake are capped, by address and by job.
  */
 
@@ -39,7 +36,6 @@
 #include <UTILS/Socket.h>
 #include <UTILS/TlsContext.h>
 
-#include <openssl/bn.h>
 #include <openssl/err.h>
 #include <openssl/evp.h>
 #include <openssl/pem.h>
@@ -149,78 +145,6 @@ std::string jobUri(uint64_t job,
            (uid.empty() ? "0b6c6d3e-0000-4000-8000-00000000000" + std::to_string(job % 10) : uid);
 }
 
-/*
- * A CRL of the CA, listing the certificates, valid from `from` to `to` seconds from now, numbered,
- * signed by `signer` (the CA's key by default), written (atomically: a new file renamed) to the
- * path.
- */
-void writeCrl(const std::string& path,
-              const Pki& ca,
-              const std::vector<const Pki*>& revoked,
-              long from = -300,
-              long to = 3600,
-              long number = 1,
-              const Pki* signer = nullptr,
-              const char* bigNumber = nullptr)
-{
-    X509_CRL* crl = X509_CRL_new();
-    FASSERT(crl != nullptr);
-    X509_CRL_set_version(crl, 1);
-    X509_CRL_set_issuer_name(crl, X509_get_subject_name(ca.cert));
-    ASN1_TIME* t = X509_gmtime_adj(nullptr, from);
-    X509_CRL_set1_lastUpdate(crl, t);
-    for (const Pki* p : revoked) {
-        X509_REVOKED* r = X509_REVOKED_new();
-        X509_REVOKED_set_serialNumber(r, X509_get_serialNumber(p->cert));
-        X509_REVOKED_set_revocationDate(r, t);
-        X509_CRL_add0_revoked(crl, r);
-    }
-    X509_gmtime_adj(t, to);
-    X509_CRL_set1_nextUpdate(crl, t);
-    ASN1_TIME_free(t);
-    ASN1_INTEGER* n = ASN1_INTEGER_new();
-    ASN1_INTEGER_set(n, number);
-    if (bigNumber != nullptr) {
-        BIGNUM* bn = nullptr;
-        FASSERT(BN_dec2bn(&bn, bigNumber) > 0);
-        ASN1_INTEGER_free(n);
-        n = BN_to_ASN1_INTEGER(bn, nullptr);
-        BN_free(bn);
-        FASSERT(n != nullptr);
-    }
-    X509_CRL_add1_ext_i2d(crl, NID_crl_number, n, 0, 0);
-    ASN1_INTEGER_free(n);
-    X509_CRL_sort(crl);
-    FASSERT(X509_CRL_sign(crl, signer != nullptr ? signer->key : ca.key, EVP_sha256()) > 0);
-    std::string tmp = path + ".new";
-    FILE* f = fopen(tmp.c_str(), "w");
-    FASSERT(f != nullptr);
-    PEM_write_X509_CRL(f, crl);
-    fclose(f);
-    FASSERT(rename(tmp.c_str(), path.c_str()) == 0);
-    X509_CRL_free(crl);
-}
-
-/* The files given, one after the other, written (atomically) to the path. */
-void concatenate(const std::string& path, const std::vector<std::string>& files)
-{
-    std::string tmp = path + ".new";
-    FILE* out = fopen(tmp.c_str(), "w");
-    FASSERT(out != nullptr);
-    for (const auto& file : files) {
-        FILE* in = fopen(file.c_str(), "r");
-        FASSERT(in != nullptr);
-        char buf[4096];
-        size_t n;
-        while ((n = fread(buf, 1, sizeof(buf), in)) > 0) {
-            FASSERT(fwrite(buf, 1, n, out) == n);
-        }
-        fclose(in);
-    }
-    fclose(out);
-    FASSERT(rename(tmp.c_str(), path.c_str()) == 0);
-}
-
 /* The files of an end: its certificate and key, and the CAs it trusts. */
 std::string writeFiles(const std::string& name, const Pki& leaf, const std::vector<Pki*>& cas)
 {
@@ -245,6 +169,22 @@ std::string writeFiles(const std::string& name, const Pki& leaf, const std::vect
 }
 
 /*
+ * The CAs that an end trusts, written again while it runs (atomically: a new file renamed), as
+ * the kubelet gives a PE the ca.crt of a rotation.
+ */
+void writeCas(const std::string& dir, const std::vector<const Pki*>& cas)
+{
+    std::string tmp = dir + "/ca.crt.new";
+    FILE* f = fopen(tmp.c_str(), "w");
+    FASSERT(f != nullptr);
+    for (const Pki* ca : cas) {
+        PEM_write_X509(f, ca->cert);
+    }
+    fclose(f);
+    FASSERT(rename(tmp.c_str(), (dir + "/ca.crt").c_str()) == 0);
+}
+
+/*
  * The two ends.
  */
 struct End
@@ -252,7 +192,6 @@ struct End
     std::string dir;         // the TLS files, or empty for plain
     uint64_t job = 5;        // the job the sender says it is of (handshake), the receiver's port's
     bool imports = false;    // the receiver's port imports streams
-    std::string crl;         // the CRLs, or none
     bool heartbeat = false;  // a sender's heartbeats (and its checks of its receivers)
     bool waits = false;      // the receiver waits for its senders (wait()) before it runs
     std::string alsoWaitFor; // a receiver's other required sender (one that never comes)
@@ -267,9 +206,6 @@ void configure(const End& end)
 {
     if (!end.dir.empty()) {
         TCPInstance::instance()->setSecurityDirectory(end.dir);
-        if (!end.crl.empty()) {
-            TCPInstance::instance()->setCrlFile(end.crl);
-        }
         TCPInstance::instance()->setSecureMethod("TLSv1.3");
     }
 }
@@ -1110,127 +1046,44 @@ class TransportTlsTest : public DistilleryApplication
         }
 
         /*
-         * Revocation. The CRLs of an end: its CA's (empty, or listing certificates). A peer that
-         * its CA's CRL lists is refused, both ways; with an empty CRL the tuples flow.
+         * The TLS files of a running process change. A rotation ends with the previous CA
+         * leaving ca.crt: the peers whose certificate is of that CA no longer verify. Here
+         * `other` is the CA that leaves, and `ca` the one that stays.
+         *
+         * A connection open when its sender's CA leaves the receiver's ca.crt: the receiver (its
+         * acceptor reads its files again, at most every RELOAD_SECONDS) closes it, and the
+         * sender, which connects again, is refused. 8000 tuples, one every 2 ms (16 s or more):
+         * ca.crt changes after 2 s.
          */
-        std::string crlDir = g_root + "/crl";
-        FASSERT(mkdir(crlDir.c_str(), 0700) == 0);
-        auto crlFile = [&](const std::string& name) { return crlDir + "/" + name + ".crl"; };
-        writeCrl(crlFile("empty"), ca, {});
-        writeCrl(crlFile("tx-revoked"), ca, { &job5b });
-        writeCrl(crlFile("rx-revoked"), ca, { &job5 });
-        End rxCrl = rx;
-        rxCrl.crl = crlFile("empty");
-        End txCrl = tx;
-        txCrl.crl = crlFile("empty");
-        r = exchange(rxCrl, txCrl, 2000, 64, 6);
-        CHECK("TLS with CRLs: 2000 small tuples", r.count == 2000 && r.bad == 0);
-        End rxRevokesTx = rx;
-        rxRevokesTx.crl = crlFile("tx-revoked");
-        r = exchange(rxRevokesTx, txCrl, 100, 64, 3);
-        CHECK("a sender whose certificate the receiver's CRL lists is refused (" +
-                describe(r.stats) + ")",
-              r.count == 0 && r.stats.refused >= 1);
-        End txRevokesRx = tx;
-        txRevokesRx.crl = crlFile("rx-revoked");
-        r = exchange(rxCrl, txRevokesRx, 100, 64, 3);
-        CHECK("a receiver whose certificate the sender's CRL lists is refused (" +
-                describe(r.stats) + ")",
-              r.count == 0 && !r.senderDone && r.stats.refused >= 1);
-
-        /* No CRL, a CRL that cannot be used: no context (fail closed). */
-        auto refusedWith = [&](const std::string& crl, bool pe) {
-            TlsContext::reset();
-            try {
-                if (pe) {
-                    TlsContext::configure(rx.dir, INSTALLATION, 5, crl);
-                } else {
-                    TlsContext::configure(rx.dir, INSTALLATION, crl);
-                }
-            } catch (SecureLocationErrorException const& e) {
-                return true;
-            }
-            return false;
-        };
-        CHECK("a PE without CRLs is refused", refusedWith("", true));
-        CHECK("a missing CRL file is refused", refusedWith(crlDir + "/none.crl", true));
-        writeCrl(crlFile("expired"), ca, {}, -7200, -3600);
-        CHECK("an expired CRL is refused", refusedWith(crlFile("expired"), false));
-        writeCrl(crlFile("of-another-ca"), other, {});
-        CHECK("a CRL of no CA of ca.crt alone is refused",
-              refusedWith(crlFile("of-another-ca"), false));
-        writeCrl(crlFile("forged"), ca, {}, -300, 3600, 1, &other);
-        CHECK("a CRL not signed by its CA is refused", refusedWith(crlFile("forged"), false));
-        {
-            /* No nextUpdate: a CRL that would never expire. */
-            X509_CRL* crl = X509_CRL_new();
-            X509_CRL_set_version(crl, 1);
-            X509_CRL_set_issuer_name(crl, X509_get_subject_name(ca.cert));
-            ASN1_TIME* t = X509_gmtime_adj(nullptr, -300);
-            X509_CRL_set1_lastUpdate(crl, t);
-            ASN1_TIME_free(t);
-            FASSERT(X509_CRL_sign(crl, ca.key, EVP_sha256()) > 0);
-            FILE* f = fopen(crlFile("forever").c_str(), "w");
-            PEM_write_X509_CRL(f, crl);
-            fclose(f);
-            X509_CRL_free(crl);
-        }
-        CHECK("a CRL without nextUpdate is refused", refusedWith(crlFile("forever"), false));
-        TlsContext::reset();
-        CHECK("a PE with its CRLs is accepted", !refusedWith(crlFile("empty"), true));
-        TlsContext::reset();
-
-        /*
-         * A CRL that expires while the receiver runs (6 s after it is written; the receiver
-         * starts with it at once): the connections made then (8 s) are refused.
-         */
-        writeCrl(crlFile("short"), ca, {}, -300, 6);
-        End rxShort = rx;
-        rxShort.crl = crlFile("short");
-        r = exchange(rxShort, tx, 100, 64, 14, 0, 0.5, 0, 0, 0, 8);
-        CHECK("a receiver whose CRL expired refuses new connections (" + describe(r.stats) + ")",
-              r.count == 0 && r.stats.refused >= 1);
-
-        /*
-         * A connection open when a new CRL lists its peer: the receiver (its acceptor reads its
-         * files again, at most every RELOAD_SECONDS) closes it, and the sender, which connects
-         * again, is refused. 8000 tuples, one every 2 ms (16 s or more): the CRL changes after 2 s.
-         */
-        std::string rxLive = crlDir + "/rx-live.crl";
-        writeCrl(rxLive, ca, {}, -300, 3600, 1);
-        End rxLiveEnd = rx;
-        rxLiveEnd.crl = rxLive;
+        End rxRotates{ writeFiles("rx-rotates", job5, { &ca, &other }) };
         auto start = std::chrono::steady_clock::now();
-        r = exchange(rxLiveEnd, tx, 8000, 64, 20, 0, 0.5, 2000, 0, 0, 0, [&](uint16_t) {
+        r = exchange(rxRotates, txTrustsBoth, 8000, 64, 20, 0, 0.5, 2000, 0, 0, 0, [&](uint16_t) {
             usleep(2000000);
-            writeCrl(rxLive, ca, { &job5b }, -300, 3600, 2);
+            writeCas(rxRotates.dir, { &ca });
         });
         double took =
           std::chrono::duration<double>(std::chrono::steady_clock::now() - start).count();
-        CHECK("the receiver closes an open connection whose sender a new CRL lists, and refuses it "
-              "then (" +
+        CHECK("the receiver closes an open connection whose sender's CA left ca.crt, and refuses "
+              "it then (" +
                 std::to_string(r.count) + " tuples; " + describe(r.stats) + ")",
               r.count > 0 && r.count < 8000 && r.bad == 0 && r.stats.untrusted == 1 &&
                 r.stats.refused >= 1 && took < 40);
         /*
          * The same from the sender's end: its heartbeat thread reads its files again, closes the
-         * connection whose receiver a new CRL lists, and does not connect again; the receiver
-         * closed nothing.
+         * connection whose receiver's CA left its ca.crt, and does not connect again; the
+         * receiver closed nothing.
          */
-        std::string txLive = crlDir + "/tx-live.crl";
-        writeCrl(txLive, ca, {}, -300, 3600, 1);
-        End txLiveEnd = tx;
-        txLiveEnd.crl = txLive;
-        txLiveEnd.heartbeat = true;
+        End txRotates{ writeFiles("tx-rotates", job5b, { &ca, &other }) };
+        txRotates.heartbeat = true;
         bool senderClosed = false;
         r = exchange(
-          rxCrl, txLiveEnd, 8000, 64, 20, 0, 0.5, 2000, 0, 0, 0,
+          rxOtherCa, txRotates, 8000, 64, 20, 0, 0.5, 2000, 0, 0, 0,
           [&](uint16_t) {
               usleep(2000000);
-              writeCrl(txLive, ca, { &job5 }, -300, 3600, 2);
+              writeCas(txRotates.dir, { &ca });
           },
           &senderClosed);
-        CHECK("the sender closes an open connection whose receiver a new CRL lists, and does not "
+        CHECK("the sender closes an open connection whose receiver's CA left ca.crt, and does not "
               "connect again (" +
                 std::to_string(r.count) + " tuples, the sender " +
                 (senderClosed ? "closed it" : "closed none") + ", the receiver saw " +
@@ -1240,56 +1093,50 @@ class TransportTlsTest : public DistilleryApplication
 
         /*
          * A receiver that waits for its senders (wait(), before run()) when the TLS files
-         * change: it checks those connected so far, and keeps waiting. A CRL that revokes no one
-         * (1.5 s in; the acceptor sees it within RELOAD_SECONDS), then the sender (14 s in): the
-         * tuples flow. A CRL that revokes the sender, connected already, while the receiver
-         * waits for another one: the connection is closed, and the sender refused.
+         * change: it checks those connected so far, and keeps waiting. A ca.crt that takes no
+         * one's CA away (another CA added, as a rotation starts; 1.5 s in; the acceptor sees it
+         * within RELOAD_SECONDS), then the sender (14 s in): the tuples flow. A ca.crt without
+         * the CA of the sender, connected already, while the receiver waits for another one:
+         * the connection is closed, and the sender refused.
          */
         /* The parent forks the ends: it starts no thread (ThreadSanitizer). */
-        auto laterCrl = [&](const std::string& file, const std::vector<const Pki*>& revoked) {
-            return [file, revoked, &ca]() {
+        auto laterCas = [&](const std::string& dir, const std::vector<const Pki*>& cas) {
+            return [dir, cas]() {
                 usleep(1500000);
-                writeCrl(file, ca, revoked, -300, 3600, 2);
+                writeCas(dir, cas);
             };
         };
-        std::string waitLive = crlDir + "/wait-live.crl";
-        writeCrl(waitLive, ca, {}, -300, 3600, 1);
-        End rxWaits = rx;
-        rxWaits.crl = waitLive;
+        End rxWaits{ writeFiles("rx-waits", job5, { &ca }) };
         rxWaits.waits = true;
         r = exchange(rxWaits, tx, 100, 64, 30, 0, 0.5, 0, 0, 0, 14, nullptr, nullptr,
-                     laterCrl(waitLive, {}));
+                     laterCas(rxWaits.dir, { &ca, &other }));
         CHECK("a receiver waiting for its senders checks them when the TLS files change, and "
               "keeps waiting (" +
                 std::to_string(r.count) + " tuples, wait " + std::to_string(r.waitState) + "; " +
                 describe(r.stats) + ")",
               r.count == 100 && r.bad == 0 && r.waitState == WAITED && r.stats.rechecks >= 1 &&
                 r.stats.untrusted == 0);
-        std::string waitRevoked = crlDir + "/wait-revoked.crl";
-        writeCrl(waitRevoked, ca, {}, -300, 3600, 1);
-        End rxWaitsForTwo = rxWaits;
-        rxWaitsForTwo.crl = waitRevoked;
+        End rxWaitsForTwo{ writeFiles("rx-waits-for-two", job5, { &ca, &other }) };
+        rxWaitsForTwo.waits = true;
         rxWaitsForTwo.alsoWaitFor = "2.4@5";
         /*
-         * The other required sender (port 4, a certificate the CRL does not list) comes 13.5 s
+         * The other required sender (port 4, a certificate of the CA that stays) comes 13.5 s
          * in, after the first was closed: the receiver still waits for the first one's place.
          */
         pid_t second = -1;
         auto waitedFrom = std::chrono::steady_clock::now();
         r = exchange(
-          rxWaitsForTwo, tx, 100, 64, 18, 0, 0.5, 150000, 0, 0, 0,
+          rxWaitsForTwo, txTrustsBoth, 100, 64, 18, 0, 0.5, 150000, 0, 0, 0,
           [&](uint16_t port) {
               std::this_thread::sleep_until(waitedFrom + std::chrono::milliseconds(13500));
-              End other = rx;
-              other.crl = crlFile("empty");
-              second = startSender(other, port, 5, 100, 64, 10, 14, 50000, -1, 4);
+              second = startSender(rx, port, 5, 100, 64, 10, 14, 50000, -1, 4);
           },
-          nullptr, laterCrl(waitRevoked, { &job5b }));
+          nullptr, laterCas(rxWaitsForTwo.dir, { &ca }));
         if (second > 0) {
             kill(second, SIGKILL);
             waitpid(second, nullptr, 0);
         }
-        CHECK("a receiver waiting for its senders closes a connected one that a new CRL lists, "
+        CHECK("a receiver waiting for its senders closes a connected one whose CA left ca.crt, "
               "refuses it then, and still waits for its place when the other one comes (" +
                 std::to_string(r.count) + " tuples, wait " + std::to_string(r.waitState) + "; " +
                 describe(r.stats) + ")",
@@ -1299,16 +1146,16 @@ class TransportTlsTest : public DistilleryApplication
         /*
          * A sender's connection whose TLS handshake completes after the files changed (made with
          * the context of before: a non-blocking connect that took long): its receiver is checked
-         * with the new files. Two receivers that answer 11 s after the files were read, the CRL
-         * changed meanwhile: it lists the first one's certificate, not the second one's.
+         * with the new files. Two receivers that answer 11 s after the files were read, ca.crt
+         * changed meanwhile: the CA of the first one's certificate left it, the second one's
+         * did not.
          */
         {
             TlsContext::reset();
-            std::string late = crlDir + "/late.crl";
-            writeCrl(late, ca, {}, -300, 3600, 1);
-            TlsContext::configure(tx.dir, INSTALLATION, late);
+            End late{ writeFiles("tx-late", job5b, { &ca, &other }) };
+            TlsContext::configure(late.dir, INSTALLATION);
             auto read = std::chrono::steady_clock::now();
-            writeCrl(late, ca, { &job5 }, -300, 3600, 2);
+            writeCas(late.dir, { &ca });
             /* Joined before the next fork (ThreadSanitizer). */
             std::vector<std::thread> servers;
             auto serve = [&](const End& end, double at, int& fd) {
@@ -1354,14 +1201,14 @@ class TransportTlsTest : public DistilleryApplication
                 });
                 return port;
             };
-            int fdRevoked = -1;
+            int fdGone = -1;
             int fdKept = -1;
-            uint16_t revokedPort = serve(rx, 11.5, fdRevoked);
+            uint16_t gonePort = serve(rxOtherCa, 11.5, fdGone);
             uint16_t keptPort = serve(rx7, 11, fdKept);
             /* Both sockets made with the files read first (RELOAD_SECONDS not passed yet). */
             std::this_thread::sleep_until(read + std::chrono::seconds(9));
             std::unique_ptr<SecureInetSocket> kept(new SecureInetSocket(false));
-            std::unique_ptr<SecureInetSocket> revoked(new SecureInetSocket(false));
+            std::unique_ptr<SecureInetSocket> gone(new SecureInetSocket(false));
             uint64_t firstGeneration = TlsContext::generation();
             auto connect = [](SecureInetSocket& sock, uint16_t port, uint64_t job,
                               std::string& why) {
@@ -1381,84 +1228,24 @@ class TransportTlsTest : public DistilleryApplication
                 return false;
             };
             std::string keptWhy;
-            std::string revokedWhy;
+            std::string goneWhy;
             bool keptOk = connect(*kept, keptPort, 7, keptWhy);
-            bool revokedOk = connect(*revoked, revokedPort, 5, revokedWhy);
+            bool goneOk = connect(*gone, gonePort, 5, goneWhy);
             CHECK("a connection whose TLS handshake completes after the files changed checks its "
-                  "receiver with the new files: refused if a new CRL lists it, kept otherwise (" +
-                    (revokedOk ? std::string("connected") : revokedWhy) + "; " +
+                  "receiver with the new files: refused if its CA left ca.crt, kept otherwise (" +
+                    (goneOk ? std::string("connected") : goneWhy) + "; " +
                     (keptOk ? std::string("connected") : keptWhy) + ")",
-                  !revokedOk && revokedWhy.find("no longer verifies") != std::string::npos &&
-                    keptOk && TlsContext::generation() > firstGeneration);
+                  !goneOk && goneWhy.find("no longer verifies") != std::string::npos && keptOk &&
+                    TlsContext::generation() > firstGeneration);
             kept.reset();
-            revoked.reset();
+            gone.reset();
             for (auto& t : servers) {
                 t.join();
             }
-            ::close(fdRevoked);
+            ::close(fdGone);
             ::close(fdKept);
             TlsContext::reset();
         }
-        /*
-         * The CRL of each CA of ca.crt stays until a newer one comes, whatever the file has
-         * meanwhile: two CAs (a rotation), the file read again every RELOAD_SECONDS. The CA's
-         * CRL #5 lists a certificate; then a file without a CRL of that CA, one with a CRL of it
-         * not signed by it, one with its older CRL #4 (a rollback): the certificate stays
-         * refused, and each of these files gives a new context all the same (the CRLs keep
-         * nothing else back). CRL numbers beyond 64 bits are compared in full: #2^64+1, which
-         * lists nothing, frees it; then #2^63 (lower), which lists it, is not read.
-         */
-        TlsContext::reset();
-        {
-            End both{ writeFiles("rx-both", job5, { &ca, &other }) };
-            std::string floors = crlDir + "/floors.crl";
-            std::string ofCa = crlDir + "/floors-ca.crl";
-            std::string ofOther = crlDir + "/floors-other.crl";
-            std::string forged = crlDir + "/floors-forged.crl";
-            writeCrl(ofCa, ca, { &job5b }, -300, 3600, 5);
-            writeCrl(ofOther, other, {}, -300, 3600, 1);
-            concatenate(floors, { ofCa, ofOther });
-            TlsContext::configure(both.dir, INSTALLATION, floors);
-            std::string why;
-            auto revokedNow = [&]() {
-                why.clear();
-                return !TlsContext::stillTrusted(job5b.cert, false, why) &&
-                       why.find("revoked") != std::string::npos;
-            };
-            bool newContexts = true;
-            auto readAgain = [&](const std::vector<std::string>& files) {
-                uint64_t before = TlsContext::generation();
-                concatenate(floors, files);
-                sleep(TlsContext::RELOAD_SECONDS);
-                newContexts = TlsContext::refresh() > before && newContexts;
-            };
-            bool revokedFirst = revokedNow();
-            writeCrl(ofOther, other, {}, -300, 3600, 2);
-            readAgain({ ofOther });
-            bool keptWithout = revokedNow();
-            writeCrl(forged, ca, {}, -300, 3600, 9, &other);
-            readAgain({ forged, ofOther });
-            bool keptForged = revokedNow();
-            writeCrl(ofCa, ca, {}, -300, 3600, 4);
-            readAgain({ ofCa, ofOther });
-            bool keptOlder = revokedNow();
-            writeCrl(ofCa, ca, {}, -300, 3600, 0, nullptr, "18446744073709551617");
-            readAgain({ ofCa, ofOther });
-            bool freedWide = !revokedNow();
-            writeCrl(ofCa, ca, { &job5b }, -300, 3600, 0, nullptr, "9223372036854775808");
-            readAgain({ ofCa, ofOther });
-            bool keptWide = !revokedNow();
-            CHECK("the CRL of a CA stays until a newer one comes: without one, with a forged one, "
-                  "with an older one, the certificate it lists stays refused; numbers beyond 64 "
-                  "bits compared in full; each file gives a new context (" +
-                    std::to_string(revokedFirst) + std::to_string(keptWithout) +
-                    std::to_string(keptForged) + std::to_string(keptOlder) +
-                    std::to_string(freedWide) + std::to_string(keptWide) +
-                    std::to_string(newContexts) + ")",
-                  revokedFirst && keptWithout && keptForged && keptOlder && freedWide && keptWide &&
-                    newContexts);
-        }
-        TlsContext::reset();
 
         /*
          * Connections past TLS, in their connection handshake: capped by address (4 here: the
@@ -1490,7 +1277,7 @@ class TransportTlsTest : public DistilleryApplication
         /* A PE's files must be of its job. */
         bool refused = false;
         try {
-            TlsContext::configure(rx.dir, INSTALLATION, 7, crlFile("empty"));
+            TlsContext::configure(rx.dir, INSTALLATION, 7);
         } catch (SecureLocationErrorException const& e) {
             refused = true;
         }
@@ -1498,7 +1285,7 @@ class TransportTlsTest : public DistilleryApplication
         TlsContext::reset();
         bool taken = true;
         try {
-            TlsContext::configure(rx.dir, INSTALLATION, 5, crlFile("empty"));
+            TlsContext::configure(rx.dir, INSTALLATION, 5);
         } catch (SecureLocationErrorException const& e) {
             taken = false;
         }

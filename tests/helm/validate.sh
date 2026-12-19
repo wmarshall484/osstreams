@@ -40,8 +40,8 @@ mkdir -p "$OUT/rendered" "$OUT/schemas" "$CACHE_DIR"
 # Value sets: the defaults, every optional part turned on, existing secrets
 # and service accounts, an existing TLS secret shared with the consistent
 # region operators, TLS from cert-manager, TLS turned off, job tokens
-# turned off, data-plane TLS turned on, and telemetry turned on (with every
-# option, and metrics only).
+# turned off, data-plane TLS turned on (and with a rotation of its CA asked
+# for), and telemetry turned on (with every option, and metrics only).
 declare -A VALUE_SETS=(
   [default]=""
   [all]="--set metrics.serviceMonitor.enabled=true
@@ -97,18 +97,11 @@ declare -A VALUE_SETS=(
                        --set telemetry.otlp.endpoint=http://otel-collector.observability:4318
                        --set telemetry.otlp.ca.secret=otel-ca
                        --set telemetry.traces.enabled=false"
-  [dataplanepolicy]="--set tls.dataPlane.enabled=true
-                     --set tls.dataPlane.certDuration=48h
-                     --set tls.dataPlane.renewBefore=16h
-                     --set tls.dataPlane.crlDuration=24h
-                     --set tls.dataPlane.caRotation=2026-12-16
-                     --set tls.dataPlane.admissionPolicy.enabled=true"
+  [dataplanerotation]="--set tls.dataPlane.enabled=true
+                       --set tls.dataPlane.certDuration=48h
+                       --set tls.dataPlane.renewBefore=16h
+                       --set tls.dataPlane.caRotation=2026-12-16"
 )
-
-# Whether Kubernetes $1 serves ValidatingAdmissionPolicy (v1 from 1.30).
-serves_policies() {
-  [ "$(printf '%s\n' 1.30.0 "$1" | sort -V | sed -n 1p)" = 1.30.0 ]
-}
 
 echo "== helm lint"
 for set in "${!VALUE_SETS[@]}"; do
@@ -164,18 +157,6 @@ for version in $K8S_VERSIONS; do
   echo "== Kubernetes $version"
   for set in "${!VALUE_SETS[@]}"; do
     file=$OUT/rendered/$set-$version.yaml
-    # The admission policy: the chart fails where Kubernetes does not serve it.
-    if [ "$set" = dataplanepolicy ] && ! serves_policies "$version"; then
-      # shellcheck disable=SC2086
-      if out=$("$HELM" template osstreams "$CHART" --namespace streams \
-          --kube-version "$version" ${VALUE_SETS[$set]} 2>&1); then
-        echo "the chart renders tls.dataPlane.admissionPolicy for Kubernetes $version" >&2
-        exit 1
-      fi
-      grep -q "ValidatingAdmissionPolicy" <<<"$out" || { echo "$out" >&2; exit 1; }
-      echo "-- $set: refused (Kubernetes $version serves no ValidatingAdmissionPolicy)"
-      continue
-    fi
     # shellcheck disable=SC2086
     "$HELM" template osstreams "$CHART" --namespace streams --include-crds \
       --kube-version "$version" ${VALUE_SETS[$set]} > "$file"
@@ -270,58 +251,19 @@ for path in sys.argv[1:]:
     dataplane = "true" if "dataplane" in path else "false"
     assert env["STREAMS_DATA_TLS"]["value"] == dataplane, path + ": STREAMS_DATA_TLS"
     assert env["STREAMS_DATA_TLS_CA_SECRET"]["value"] == "osstreams-data-plane-ca", path
-    assert env["STREAMS_DATA_TLS_CRL_CONFIG_MAP"]["value"] == "osstreams-data-plane-crl", path
     assert "osstreams-data-plane-ca" not in secrets, path + ": the chart renders the data-plane CA"
-    assert not any(
-        d["kind"] == "ConfigMap" and d["metadata"]["name"] == "osstreams-data-plane-crl" for d in docs
-    ), path + ": the chart renders the CRLs' config map (the controller's)"
-    policy = "dataplanepolicy" in path
+    rotation = "dataplanerotation" in path
     if dataplane == "true":
         assert env["STREAMS_DATA_TLS_CERT_DURATION"]["value"] == "48h", path
         assert env["STREAMS_DATA_TLS_RENEW_BEFORE"]["value"] == "16h", path
-        crl = "24h" if policy else "168h"
-        assert env["STREAMS_DATA_TLS_CRL_DURATION"]["value"] == crl, path
-        if policy:
+        # A rotation of the CA: only where asked for.
+        if rotation:
             assert env["STREAMS_DATA_TLS_CA_ROTATION"]["value"] == "2026-12-16", path
         else:
             assert "STREAMS_DATA_TLS_CA_ROTATION" not in env, path
     else:
         assert "STREAMS_DATA_TLS_CERT_DURATION" not in env, path
-        assert "STREAMS_DATA_TLS_CRL_DURATION" not in env, path
-    # The admission policy of the data plane's secrets: only where asked for;
-    # the controller's service account alone writes them (the garbage
-    # collector and the namespace controller delete them), in the release's
-    # namespace.
-    policies = [d for d in docs if d["kind"] == "ValidatingAdmissionPolicy"]
-    bindings = [d for d in docs if d["kind"] == "ValidatingAdmissionPolicyBinding"]
-    if policy:
-        [vap] = policies
-        [binding] = bindings
-        name = "streams-osstreams-data-plane-secrets"
-        assert vap["metadata"]["name"] == name and binding["metadata"]["name"] == name, path
-        assert vap["spec"]["failurePolicy"] == "Fail", path
-        [rule] = vap["spec"]["matchConstraints"]["resourceRules"]
-        assert sorted(rule["operations"]) == ["CREATE", "DELETE", "UPDATE"], path
-        assert sorted(rule["resources"]) == ["configmaps", "secrets"], path
-        match = vap["spec"]["matchConditions"][0]["expression"]
-        for needle in ("streams.ibm.com/data-tls", "streams.ibm.com/data-tls-ca", "osstreams-data-plane-crl"):
-            assert needle in match, path + ": " + needle
-        [validation] = vap["spec"]["validations"]
-        rule = validation["expression"]
-        assert "'system:serviceaccount:streams:osstreams'" in rule, path
-        assert "generic-garbage-collector" in rule and "namespace-controller" in rule, path
-        # The garbage collector may also take the owner references off, nothing else.
-        [owners] = vap["spec"]["variables"]
-        assert owners["name"] == "ownersOnly" and "variables.ownersOnly" in rule, path
-        for needle in ("object.data == oldObject.data", "object.metadata.labels == oldObject"):
-            assert needle in owners["expression"], path + ": " + needle
-        assert binding["spec"]["policyName"] == name, path
-        assert binding["spec"]["validationActions"] == ["Deny"], path
-        assert binding["spec"]["matchResources"]["namespaceSelector"] == {
-            "matchLabels": {"kubernetes.io/metadata.name": "streams"}
-        }, path
-    else:
-        assert not policies and not bindings, path + ": an admission policy not asked for"
+        assert "STREAMS_DATA_TLS_CA_ROTATION" not in env, path
 
     print(
         "  %s: secrets %s, %s; job tokens %s; data-plane TLS %s"
@@ -651,13 +593,6 @@ for bad in "renewBefore=720h" "caDuration=960h" "caDuration=1920h" "caDuration=1
   grep -q "tls.dataPlane" <<<"$out" || { echo "$out" >&2; exit 1; }
   echo "  tls.dataPlane.$bad: refused"
 done
-if out=$("$HELM" template osstreams "$CHART" --namespace streams \
-    --set tls.dataPlane.enabled=true --set tls.dataPlane.crlDuration=9m 2>&1); then
-  echo "the chart accepts tls.dataPlane.crlDuration=9m" >&2
-  exit 1
-fi
-grep -q "crlDuration" <<<"$out" || { echo "$out" >&2; exit 1; }
-echo "  tls.dataPlane.crlDuration=9m: refused"
 # Twice the sum (720h + 240h + 300 s) is enough; caOverlap 0s (an emergency rotation) too.
 "$HELM" template osstreams "$CHART" --namespace streams --set tls.dataPlane.enabled=true \
   --set tls.dataPlane.caDuration=115210m --set tls.dataPlane.caOverlap=0s >/dev/null

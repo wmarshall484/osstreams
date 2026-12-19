@@ -206,21 +206,11 @@ public class MockEnvironment extends CommonEnvironment {
     return dataTlsCaOverlap != null ? dataTlsCaOverlap : super.getDataTlsCaOverlap();
   }
 
-  /* The CRLs' validity, the chart's value of a CA rotation: the controller's unless set. */
-  private volatile java.time.Duration dataTlsCrlDuration;
+  /* The chart's value of a CA rotation: the controller's unless set. */
   private volatile String dataTlsCaRotation;
-
-  public void setDataTlsCrlDuration(java.time.Duration duration) {
-    this.dataTlsCrlDuration = duration;
-  }
 
   public void setDataTlsCaRotation(String value) {
     this.dataTlsCaRotation = value;
-  }
-
-  @Override
-  public java.time.Duration getDataTlsCrlDuration() {
-    return dataTlsCrlDuration != null ? dataTlsCrlDuration : super.getDataTlsCrlDuration();
   }
 
   @Override

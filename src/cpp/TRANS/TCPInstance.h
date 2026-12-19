@@ -139,16 +139,6 @@ class TCPInstance : private boost::noncopyable
     std::string getSecurityDirectory() { return securityDirectory_; }
 
     /**
-     * The file of the CRLs (PEM); call before setSecureMethod(). Otherwise, in a PE,
-     * TransportUtils::getTransportCrlFile(), and none (no revocation) in the transport's tools.
-     */
-    void setCrlFile(const std::string& file)
-    {
-        crlFile_ = file;
-        crlFileSet_ = true;
-    }
-
-    /**
      * Returns a new DataSender instance.
      * @param portId
      * @param pds  vector of descriptions of remote ports the sender will
@@ -239,8 +229,6 @@ class TCPInstance : private boost::noncopyable
     Security::Type securityType_;
     bool securityDirectorySet_;
     std::string securityDirectory_;
-    bool crlFileSet_;
-    std::string crlFile_;
     // The generation of the TLS files that the senders' connections were last checked with
     uint64_t checkedGeneration_;
 
@@ -263,9 +251,9 @@ class TCPInstance : private boost::noncopyable
                      streams_time_t beforeTime,
                      streams_time_t curTime);
 
-    // With TLS, by the same thread: when the TLS files changed (a new CRL, a CA that left
-    // ca.crt), the receivers of the senders' connections are checked again, and the connections
-    // to those that no longer verify are made again
+    // With TLS, by the same thread: when the TLS files changed (a CA that left ca.crt, a
+    // renewed certificate), the receivers of the senders' connections are checked again, and
+    // the connections to those that no longer verify are made again
     void recheckPeers();
 
     TCPInstance();

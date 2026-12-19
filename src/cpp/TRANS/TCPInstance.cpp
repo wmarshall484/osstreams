@@ -58,8 +58,6 @@ TCPInstance::TCPInstance()
   , securityType_(Security::None)
   , securityDirectorySet_(false)
   , securityDirectory_()
-  , crlFileSet_(false)
-  , crlFile_()
   , checkedGeneration_(0)
   , heartBeatOn_(TransportUtils::configureHeartbeatOn())
   , monitor_(this)
@@ -85,22 +83,16 @@ void TCPInstance::setSecureMethod(const std::string& method)
     if (type == Security::TLS) {
         std::string dir = securityDirectorySet_ ? securityDirectory_
                                                 : TransportUtils::getTransportSecurityDirectory();
-        /*
-         * In a PE (its ID is set), the certificate must be of its job, and the peers' are checked
-         * against the CRLs of the installation (none: no connection).
-         */
+        /* In a PE (its ID is set), the certificate must be of its job. */
         if (id_.peId != std::numeric_limits<uint64_t>::max()) {
-            std::string crl = crlFileSet_ ? crlFile_ : TransportUtils::getTransportCrlFile();
-            TlsContext::configure(dir, Distillery::getInstanceId(), id_.jobId, crl);
+            TlsContext::configure(dir, Distillery::getInstanceId(), id_.jobId);
         } else {
-            TlsContext::configure(dir, Distillery::getInstanceId(),
-                                  crlFileSet_ ? crlFile_ : std::string());
+            TlsContext::configure(dir, Distillery::getInstanceId());
         }
         if (!isSecure()) {
             SPCDBG(L_INFO,
-                   "The connections between PEs use TLS 1.3 ("
-                     << method << "), with the files of " << dir
-                     << (TlsContext::checksRevocation() ? ", and the CRLs" : ", no CRL"),
+                   "The connections between PEs use TLS 1.3 (" << method << "), with the files of "
+                                                               << dir,
                    CORE_TRANS_TCP);
         }
     }

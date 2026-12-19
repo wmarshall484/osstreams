@@ -225,27 +225,19 @@ tls:
   # more (0s and caSwitchDelaySeconds 0 for an emergency rotation, see
   # docs/modernization/KUBERNETES.md). The Secret stays when this is turned
   # off and at helm uninstall: delete it then. Whoever may write the
-  # namespace's Secrets controls the data plane (see admissionPolicy).
+  # namespace's Secrets controls the data plane: keep that right to the
+  # controller.
   #
-  # Revocation: the controller keeps a CRL of the CA (valid crlDuration,
-  # signed again whenever it changes and once a quarter of crlDuration has
-  # passed) in the ConfigMap <fullname>-data-plane-crl, which every PE pod
-  # mounts (a CRL is public). It lists the certificates of deleted jobs at
-  # once, and those the controller replaced (renewals, repairs, a job's
-  # Secret deleted) after caSwitchDelaySeconds, until they expire. A PE refuses a peer whose
-  # certificate it lists, closes its open connections to such peers when
-  # its files change, and makes no connection at all with a CRL past its
-  # nextUpdate: a controller stopped for more than three quarters of
-  # crlDuration stops new connections between PEs (fail closed). The
-  # ConfigMap stays at helm uninstall, as the CA's Secret.
+  # There is no revocation of a certificate. To cut a job off, delete it
+  # (its Secret goes with it), or rotate the CA: a PE closes its open
+  # connections to the peers that no longer verify when its files change.
   #
   # caRotation: any value; each new value rotates the CA once at the next
-  # upgrade, as deleting its Secret does (the way to rotate when
-  # admissionPolicy is on).
+  # upgrade, as deleting its Secret does.
   #
   # Durations: a number and h, m or s; caDuration must be at least twice
   # certDuration + renewBefore + caSwitchDelaySeconds, renewBefore less than
-  # certDuration, crlDuration at least 10m.
+  # certDuration.
   dataPlane:
     enabled: false
     certDuration: 720h
@@ -253,26 +245,7 @@ tls:
     caDuration: 87600h
     caOverlap: 24h
     caSwitchDelaySeconds: 300
-    crlDuration: 168h
     caRotation: ""
-    # A ValidatingAdmissionPolicy (cluster-scoped, bound to the release's
-    # namespace) that lets only the controller's service account create,
-    # update or delete the Secrets of the types streams.ibm.com/data-tls and
-    # streams.ibm.com/data-tls-ca and the ConfigMap of the CRLs (and the
-    # garbage collector and the namespace controller delete them, the
-    # garbage collector takes their owner references off: as the service
-    # accounts of kube-system that kube-controller-manager uses with
-    # --use-service-account-credentials, as kubeadm and kind set it). It keeps
-    # whoever else may write the namespace's Secrets from forging or
-    # deleting the data plane's certificates and CA. It does not protect
-    # against whoever may edit the policy or its binding, use the
-    # controller's service account (pods or tokens of it, impersonation),
-    # or edit the controller's Deployment. Off by default: it needs
-    # Kubernetes 1.30 or later (the chart fails on clusters without the
-    # API), and installing it needs the right to create cluster-scoped
-    # admission policies. With it on, rotate the CA with caRotation.
-    admissionPolicy:
-      enabled: false
 
 # Bundle repository: a redis-server container next to the controller that
 # holds the application bundles (.sab) by name. The controller stores the

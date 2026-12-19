@@ -139,22 +139,6 @@ The data-plane CA's Secret: the controller makes it (no pod mounts it).
 {{- end -}}
 
 {{/*
-The ConfigMap of the data plane's CRLs: the controller makes it, every PE pod
-mounts it (a CRL is public).
-*/}}
-{{- define "osstreams.dataPlaneCRLConfigMapName" -}}
-{{- printf "%s-data-plane-crl" (include "osstreams.fullname" .) -}}
-{{- end -}}
-
-{{/*
-The ValidatingAdmissionPolicy of the data plane's Secrets, and its binding
-(cluster-scoped: of the release's namespace too).
-*/}}
-{{- define "osstreams.dataPlanePolicyName" -}}
-{{- printf "%s-%s-data-plane-secrets" .Release.Namespace (include "osstreams.fullname" .) | trunc 63 | trimSuffix "-" -}}
-{{- end -}}
-
-{{/*
 A duration of the chart's values (a number and h, m or s), in seconds.
 */}}
 {{- define "osstreams.seconds" -}}
@@ -180,10 +164,6 @@ too often; it uses twice that sum then).
 {{- end -}}
 {{- if lt $ca (mul 2 (add $cert $before $switch)) -}}
 {{- fail "tls.dataPlane.caDuration must be at least twice certDuration + renewBefore + caSwitchDelaySeconds: the CA must outlive the certificates it issues" -}}
-{{- end -}}
-{{- $crl := include "osstreams.seconds" $dp.crlDuration | int64 -}}
-{{- if lt $crl 600 -}}
-{{- fail "tls.dataPlane.crlDuration must be at least 10m: the PEs need the next CRL before it expires" -}}
 {{- end -}}
 {{- end -}}
 
@@ -417,8 +397,6 @@ them in the Deployment).
   value: {{ .Values.tls.dataPlane.enabled | quote }}
 - name: STREAMS_DATA_TLS_CA_SECRET
   value: {{ include "osstreams.dataPlaneCASecretName" . | quote }}
-- name: STREAMS_DATA_TLS_CRL_CONFIG_MAP
-  value: {{ include "osstreams.dataPlaneCRLConfigMapName" . | quote }}
 {{- if .Values.tls.dataPlane.enabled }}
 {{- include "osstreams.checkDataPlane" . }}
 - name: STREAMS_DATA_TLS_CERT_DURATION
@@ -431,8 +409,6 @@ them in the Deployment).
   value: {{ .Values.tls.dataPlane.caOverlap | quote }}
 - name: STREAMS_DATA_TLS_SWITCH_DELAY
   value: {{ .Values.tls.dataPlane.caSwitchDelaySeconds | quote }}
-- name: STREAMS_DATA_TLS_CRL_DURATION
-  value: {{ .Values.tls.dataPlane.crlDuration | quote }}
 {{- with .Values.tls.dataPlane.caRotation }}
 - name: STREAMS_DATA_TLS_CA_ROTATION
   value: {{ . | quote }}

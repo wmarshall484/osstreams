@@ -12,7 +12,6 @@ import java.security.GeneralSecurityException;
 import java.security.PrivateKey;
 import java.security.cert.CertificateException;
 import java.security.cert.CertificateFactory;
-import java.security.cert.X509CRL;
 import java.security.cert.X509Certificate;
 import java.util.List;
 import java.util.stream.Collectors;
@@ -52,22 +51,6 @@ public final class Pem {
       throw new CertificateException("no certificate");
     }
     return certificates;
-  }
-
-  /**
-   * The CRLs of a PEM file, in their order (none if it has none).
-   *
-   * @throws GeneralSecurityException if one is invalid
-   */
-  public static List<X509CRL> crls(byte[] pem) throws GeneralSecurityException {
-    try {
-      return CertificateFactory.getInstance("X.509").generateCRLs(new ByteArrayInputStream(pem))
-          .stream()
-          .map(c -> (X509CRL) c)
-          .collect(Collectors.toList());
-    } catch (java.security.cert.CRLException e) {
-      throw new java.security.cert.CRLException("invalid CRL: " + e.getMessage(), e);
-    }
   }
 
   /**

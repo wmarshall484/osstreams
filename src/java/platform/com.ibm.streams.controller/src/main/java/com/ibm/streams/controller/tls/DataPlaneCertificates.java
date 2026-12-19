@@ -13,7 +13,6 @@ import java.security.KeyPair;
 import java.security.KeyPairGenerator;
 import java.security.PrivateKey;
 import java.security.SecureRandom;
-import java.security.cert.X509CRL;
 import java.security.cert.X509Certificate;
 import java.security.spec.ECGenParameterSpec;
 import java.time.Duration;
@@ -23,12 +22,10 @@ import java.util.Collection;
 import java.util.Date;
 import java.util.List;
 import java.util.Optional;
-import org.bouncycastle.asn1.ASN1Integer;
 import org.bouncycastle.asn1.x500.X500Name;
 import org.bouncycastle.asn1.x500.X500NameBuilder;
 import org.bouncycastle.asn1.x500.style.BCStyle;
 import org.bouncycastle.asn1.x509.BasicConstraints;
-import org.bouncycastle.asn1.x509.CRLNumber;
 import org.bouncycastle.asn1.x509.ExtendedKeyUsage;
 import org.bouncycastle.asn1.x509.Extension;
 import org.bouncycastle.asn1.x509.GeneralName;
@@ -37,10 +34,8 @@ import org.bouncycastle.asn1.x509.KeyPurposeId;
 import org.bouncycastle.asn1.x509.KeyUsage;
 import org.bouncycastle.cert.CertIOException;
 import org.bouncycastle.cert.X509v3CertificateBuilder;
-import org.bouncycastle.cert.jcajce.JcaX509CRLConverter;
 import org.bouncycastle.cert.jcajce.JcaX509CertificateConverter;
 import org.bouncycastle.cert.jcajce.JcaX509ExtensionUtils;
-import org.bouncycastle.cert.jcajce.JcaX509v2CRLBuilder;
 import org.bouncycastle.cert.jcajce.JcaX509v3CertificateBuilder;
 import org.bouncycastle.openssl.jcajce.JcaPEMWriter;
 import org.bouncycastle.openssl.jcajce.JcaPKCS8Generator;
@@ -286,85 +281,6 @@ public final class DataPlaneCertificates {
     }
   }
 
-  /** A certificate revoked, as a CRL lists it: its serial, since when, and why (RFC 5280). */
-  public static final class Revocation {
-    private final BigInteger serial;
-    private final Instant since;
-    private final int reason;
-
-    public Revocation(BigInteger serial, Instant since, int reason) {
-      this.serial = serial;
-      this.since = since;
-      this.reason = reason;
-    }
-
-    public BigInteger getSerial() {
-      return serial;
-    }
-
-    public Instant getSince() {
-      return since;
-    }
-
-    public int getReason() {
-      return reason;
-    }
-  }
-
-  /**
-   * A CRL of the CA (X.509 v2): the certificates revoked, valid from a little before now (the
-   * clocks of the nodes differ a little) until nextUpdate, numbered (the CRL number extension: a
-   * later CRL of the CA has a greater one). The runtime refuses a peer whose certificate it lists,
-   * and makes no connection with a CRL past its nextUpdate.
-   */
-  public static X509CRL newCrl(
-      Issued ca, List<Revocation> revoked, BigInteger number, Instant now, Instant nextUpdate)
-      throws GeneralSecurityException {
-    var caCert = ca.getCertificate();
-    var builder =
-        new JcaX509v2CRLBuilder(caCert.getSubjectX500Principal(), Date.from(now.minus(BACKDATE)));
-    builder.setNextUpdate(Date.from(nextUpdate));
-    for (var r : revoked) {
-      builder.addCRLEntry(r.getSerial(), Date.from(r.getSince()), r.getReason());
-    }
-    try {
-      var utils = new JcaX509ExtensionUtils();
-      builder.addExtension(Extension.cRLNumber, false, new CRLNumber(number));
-      builder.addExtension(
-          Extension.authorityKeyIdentifier, false, utils.createAuthorityKeyIdentifier(caCert));
-      var signer = new JcaContentSignerBuilder("SHA256withECDSA").build(ca.getKey());
-      return new JcaX509CRLConverter().getCRL(builder.build(signer));
-    } catch (CertIOException | OperatorCreationException e) {
-      throw new GeneralSecurityException("cannot sign a CRL: " + e.getMessage(), e);
-    }
-  }
-
-  /** The CRL number of a CRL (0 if it has none). */
-  public static BigInteger crlNumber(X509CRL crl) {
-    var value = crl.getExtensionValue(Extension.cRLNumber.getId());
-    if (value == null) {
-      return BigInteger.ZERO;
-    }
-    try {
-      return ASN1Integer.getInstance(JcaX509ExtensionUtils.parseExtensionValue(value)).getValue();
-    } catch (IOException | IllegalArgumentException e) {
-      return BigInteger.ZERO;
-    }
-  }
-
-  /** Whether the CRL is the CA's: of its name, and signed by its key. */
-  public static boolean crlOf(X509CRL crl, X509Certificate ca) {
-    if (!crl.getIssuerX500Principal().equals(ca.getSubjectX500Principal())) {
-      return false;
-    }
-    try {
-      crl.verify(ca.getPublicKey());
-      return true;
-    } catch (GeneralSecurityException e) {
-      return false;
-    }
-  }
-
   private static final byte[] ROTATION_CONTEXT =
       "osstreams data-plane CA rotation\0".getBytes(StandardCharsets.US_ASCII);
 
@@ -394,19 +310,6 @@ public final class DataPlaneCertificates {
     } catch (GeneralSecurityException | IllegalArgumentException e) {
       return false;
     }
-  }
-
-  /** CRLs in PEM. */
-  public static String crlPem(List<X509CRL> crls) {
-    var out = new StringWriter();
-    try (var writer = new JcaPEMWriter(out)) {
-      for (var crl : crls) {
-        writer.writeObject(crl);
-      }
-    } catch (IOException e) {
-      throw new IllegalStateException("cannot write a CRL: " + e.getMessage(), e);
-    }
-    return out.toString();
   }
 
   /** Certificates in PEM. */

@@ -61,9 +61,10 @@ UTILS_NAMESPACE_BEGIN
 /// of their own, MAX_PAST_TLS in all, MAX_PAST_TLS_PER_JOB of one peer job and
 /// MAX_PAST_TLS_PER_PEER of one address, with the same eviction.
 ///
-/// With TLS, when the TLS files change (a new CRL, a CA that leaves ca.crt), the acceptor tells
-/// the receive loop, which checks the peer of each of its connections again and closes those that
-/// no longer verify (revoked, expired, of a CA no longer trusted); their sender connects again.
+/// With TLS, when the TLS files change (a CA that leaves ca.crt, a renewed certificate), the
+/// acceptor tells the receive loop, which checks the peer of each of its connections again and
+/// closes those that no longer verify (expired, of a CA no longer trusted); their sender connects
+/// again.
 class TCPReceiver : public DataReceiver
 {
   public:

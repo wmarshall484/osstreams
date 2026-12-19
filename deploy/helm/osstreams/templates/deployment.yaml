@@ -31,7 +31,7 @@ spec:
       # The service account's token goes to the controller's container only
       # (the volume serviceaccount-token): the bundle repository's container
       # gets none, so a Redis compromised does not act as the controller (its
-      # RBAC, and the exemption of tls.dataPlane.admissionPolicy).
+      # RBAC).
       automountServiceAccountToken: false
       {{- with .Values.imagePullSecrets }}
       imagePullSecrets:

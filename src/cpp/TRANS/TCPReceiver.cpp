@@ -1007,7 +1007,7 @@ void TCPReceiver::advance(pending_connection_t* pc)
                  << QT(label) << ", connection handshake exception : " << ex.getExplanation(),
                CORE_TRANS_TCP);
     } catch (const CertificateValidationFailedException& ex) {
-        // A client whose certificate does not verify: revoked, expired, of another CA...
+        // A client whose certificate does not verify: expired, of another CA...
         SPCDBG(L_ERROR,
                "Refusing a TLS connection on input port "
                  << QT(label) << " from " << addressOf(pc->peer) << ": " << ex.getExplanation(),
