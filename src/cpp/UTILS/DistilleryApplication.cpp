@@ -1424,7 +1424,10 @@ int DistilleryApplication::runSafeCatchDst(const arg_vector_t& remains)
 
         // check to ensure that the current encoding of the locale is UTF-8
         encoding = nl_langinfo(CODESET);
-        if (boost::iequals(encoding, utf8, locale("en_US")) != true) {
+        // Codeset names are ASCII: compare them in the classic locale, which
+        // every system has (Ubuntu, unlike CentOS, does not provide the
+        // ISO-8859-1 en_US locale unless asked to).
+        if (boost::iequals(encoding, utf8, locale::classic()) != true) {
             error("Current locale is not UTF-8 encoding. Locale name is ")
               << localename << ". exiting..." << endl;
             return 131;
