@@ -172,33 +172,57 @@ endif()
 
 #
 # Hardening; see docs/modernization/HARDENING.md. The flags are set explicitly
-# so that every toolchain gets them, not only those that turn them on by
-# default (Ubuntu's GCC turns on all but full RELRO for shared objects).
+# so that every toolchain gets the same code, whatever it turns on by default.
 # Applications that sc compiles get the same set (see
-# cpp/SPL/CodeGen/CMakeLists.txt).
+# cpp/SPL/CodeGen/CMakeLists.txt). Levels:
 #
-# HARDENING=OFF builds as Streams 6 was built: without hardening, also turning
-# off the defaults of Ubuntu's GCC.
+#   ON (default)  _FORTIFY_SOURCE=3, PIE, full RELRO, non-executable stack:
+#                 nothing on the per-tuple path. The stack protector, stack
+#                 clash protection and CET stay off (Ubuntu's GCC turns them
+#                 on by default): they cost instructions in every function a
+#                 tuple passes through.
+#   FULL          ON plus -fstack-protector-strong, -fstack-clash-protection
+#                 and -fcf-protection=full.
+#   OFF           as Streams 6 was built: no hardening flags, and Ubuntu's
+#                 defaults (including _FORTIFY_SOURCE) turned off.
 #
-option(HARDENING "Build with hardening flags (fortify, stack protector, CET, full RELRO)" ON)
+set(HARDENING ON CACHE STRING "Hardening level: OFF, ON or FULL")
+set_property(CACHE HARDENING PROPERTY STRINGS OFF ON FULL)
 option(HARDENING_GLIBCXX_ASSERTIONS
        "Also check C++ standard library preconditions (-D_GLIBCXX_ASSERTIONS)" OFF)
 option(HARDENING_AUTO_VAR_INIT
        "Also zero-initialize automatic variables (-ftrivial-auto-var-init=zero)" OFF)
+
+string(TOUPPER "${HARDENING}" HARDENING_LEVEL)
+if(HARDENING_LEVEL MATCHES "^(1|TRUE|YES|Y)$")
+  set(HARDENING_LEVEL ON)
+elseif(HARDENING_LEVEL MATCHES "^(0|FALSE|NO|N)$")
+  set(HARDENING_LEVEL OFF)
+endif()
+if(NOT HARDENING_LEVEL MATCHES "^(OFF|ON|FULL)$")
+  message(FATAL_ERROR "HARDENING must be OFF, ON or FULL, not '${HARDENING}'")
+endif()
 
 include(CheckCXXCompilerFlag)
 
 set(HARDENING_FLAGS "")
 set(HARDENING_FORTIFY OFF)
 set(HARDENING_LINK_FLAGS "")
-if(HARDENING)
-  foreach(FLAG -fstack-protector-strong -fstack-clash-protection -fcf-protection=full)
-    string(MAKE_C_IDENTIFIER "HAVE${FLAG}" FLAG_VAR)
-    check_cxx_compiler_flag(${FLAG} ${FLAG_VAR})
-    if(${FLAG_VAR})
-      set(HARDENING_FLAGS "${HARDENING_FLAGS} ${FLAG}")
-    endif()
-  endforeach()
+if(HARDENING_LEVEL STREQUAL "FULL")
+  set(HARDENING_CODEGEN_FLAGS -fstack-protector-strong -fstack-clash-protection -fcf-protection=full)
+else()
+  set(HARDENING_CODEGEN_FLAGS -fno-stack-protector -fno-stack-clash-protection -fcf-protection=none)
+endif()
+foreach(FLAG ${HARDENING_CODEGEN_FLAGS})
+  string(MAKE_C_IDENTIFIER "HAVE${FLAG}" FLAG_VAR)
+  check_cxx_compiler_flag(${FLAG} ${FLAG_VAR})
+  if(${FLAG_VAR})
+    set(HARDENING_FLAGS "${HARDENING_FLAGS} ${FLAG}")
+  endif()
+endforeach()
+if(HARDENING_LEVEL STREQUAL "OFF")
+  set(HARDENING_FLAGS " -U_FORTIFY_SOURCE${HARDENING_FLAGS}")
+else()
   #
   # _FORTIFY_SOURCE needs optimization (glibc warns about it at -O0, and Debug
   # builds -O0). Level 3 needs GCC 12 or clang 9 and glibc 2.34; older ones
@@ -237,15 +261,10 @@ if(HARDENING)
     set(CMAKE_SHARED_LINKER_FLAGS "${CMAKE_SHARED_LINKER_FLAGS} ${HARDENING_LINK_FLAGS}")
     set(CMAKE_MODULE_LINKER_FLAGS "${CMAKE_MODULE_LINKER_FLAGS} ${HARDENING_LINK_FLAGS}")
   endif()
-elseif(CMAKE_CXX_COMPILER_ID STREQUAL "GNU" AND
-       CMAKE_CXX_COMPILER_VERSION VERSION_GREATER_EQUAL "8")
-  set(HARDENING_FLAGS "-U_FORTIFY_SOURCE -fno-stack-protector")
-  set(HARDENING_FLAGS "${HARDENING_FLAGS} -fno-stack-clash-protection")
-  set(HARDENING_FLAGS "${HARDENING_FLAGS} -fcf-protection=none")
 endif()
 set(CMAKE_C_FLAGS "${CMAKE_C_FLAGS} ${HARDENING_FLAGS}")
 set(CMAKE_CXX_FLAGS "${CMAKE_CXX_FLAGS} ${HARDENING_FLAGS}")
-message(STATUS "Hardening: ${HARDENING} (fortify: ${HARDENING_FORTIFY},"
+message(STATUS "Hardening: ${HARDENING_LEVEL} (fortify: ${HARDENING_FORTIFY},"
                " assertions: ${HARDENING_GLIBCXX_ASSERTIONS}):${HARDENING_FLAGS} ${HARDENING_LINK_FLAGS}")
 
 #

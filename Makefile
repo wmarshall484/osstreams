@@ -93,8 +93,9 @@ BUILD_ARGS += $(foreach v,$(FUZZ_VARS),$(if $($(v)),$(v)=$(call shell_quote,$($(
 
 
 # Runtime build settings, also passed to the in-container make:
-#  HARDENING   ON (default) or OFF: hardening flags for the runtime and for the
-#              applications sc compiles (docs/modernization/HARDENING.md).
+#  HARDENING   hardening level of the runtime and of the applications sc
+#              compiles: ON (default), FULL or OFF
+#              (docs/modernization/HARDENING.md).
 #  CMAKE_ARGS  extra CMake arguments for the runtime, e.g.
 #              CMAKE_ARGS=-DHARDENING_GLIBCXX_ASSERTIONS=ON.
 HARDENING ?= ON

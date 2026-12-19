@@ -28,10 +28,10 @@ NPROC ?= 12
 DST_BUILD_DIR ?= $(shell $(BUILD_INFO) --gendir)/objects
 BUILD_TYPE ?= Debug
 
-# Hardening flags for the runtime and for the applications sc compiles, ON or
-# OFF (docs/modernization/HARDENING.md). Always passed, so that leaving it out
-# resets a build directory configured with HARDENING=OFF; -DHARDENING=... in
-# CMAKE_ARGS wins.
+# Hardening level of the runtime and of the applications sc compiles: ON, FULL
+# or OFF (docs/modernization/HARDENING.md). Always passed, so that leaving it
+# out resets a build directory configured with another level; -DHARDENING=...
+# in CMAKE_ARGS wins.
 HARDENING ?= ON
 
 # Extra CMake arguments for `configure` (e.g. -DWARNINGS_AS_ERRORS=OFF) and

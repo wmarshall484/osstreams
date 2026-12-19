@@ -285,16 +285,18 @@ jobs:
           make shell CMD='STREAMS_INSTALL=$(tools/build-info --installdir) tools/hashcheck/run.sh' \
             2>&1 | tee "$LOG_DIR/hashcheck.log"
 
-      # Hardening (docs/modernization/HARDENING.md): every ELF file of the
-      # install and of an application that sc compiles has full RELRO and a
-      # non-executable stack, executables are position-independent, and the
-      # application runs.
+      # Hardening (docs/modernization/HARDENING.md), default level: every ELF
+      # file of the install and of an application that sc compiles has full
+      # RELRO and a non-executable stack, executables are position-independent,
+      # fortified calls are there, sc passes the level's flags and the
+      # application runs. The OFF and FULL levels are only configured (CMake),
+      # not built, and their flags checked.
       - name: Check hardening
         id: hardening
         if: ${{ !cancelled() && steps.runtime.outcome == 'success' }}
         timeout-minutes: 20
         run: |
-          make shell CMD='STREAMS_INSTALL=$(tools/build-info --installdir) tools/hardening/run.sh' \
+          make shell CMD='STREAMS_INSTALL=$(tools/build-info --installdir) tools/hardening/run.sh && tools/hardening/check-levels' \
             2>&1 | tee "$LOG_DIR/hardening.log"
 
       # Toolkit message sets: index tests/toolkits/messageset with the
