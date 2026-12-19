@@ -912,9 +912,9 @@ void Literal::generate(ostream& ostr, bool justInitializer, bool genTemplate) co
                 tmp << *_primitives;
                 float32 val = _primitives->get_float32();
                 string res;
-                if (isnan(val)) {
+                if (std::isnan(val)) {
                     res = (val < 0) ? "-NAN" : "NAN";
-                } else if (isinf(val)) {
+                } else if (std::isinf(val)) {
                     res = (val < 0) ? "-INFINITY" : "INFINITY";
                 } else {
                     if (tmp.str().find(".") == string::npos &&
@@ -937,9 +937,9 @@ void Literal::generate(ostream& ostr, bool justInitializer, bool genTemplate) co
                 tmp << *_primitives;
                 float64 val = _primitives->get_float64();
                 string res;
-                if (isnan(val)) {
+                if (std::isnan(val)) {
                     res = (val < 0) ? "-NAN" : "NAN";
-                } else if (isinf(val)) {
+                } else if (std::isinf(val)) {
                     res = (val < 0) ? "-INFINITY" : "INFINITY";
                 } else {
                     if (tmp.str().find(".") == string::npos &&
