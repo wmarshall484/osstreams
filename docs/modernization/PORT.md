@@ -22,12 +22,12 @@ and Boost in place (separate migrations).
 | Hash values | `SPL::hash` (`SPL/Runtime/Type/Hash.h`) keeps the TR1 values; `SPL::map`/`SPL::set` keep the TR1 hash table. See [Hash values](#hash-values). | 25 files |
 | OpenSSL 3 | `EVP_MD_CTX_new/free`; no SSLv3 methods (asking for one throws `InvalidSecureMethod`); no `FIPS_mode_set` (it only ever turned FIPS mode off). | 5 files |
 | aws-sdk-cpp 1.11 | Pass the `S3Client` arguments that 1.0 defaulted. | 1 file |
-| C++17 / gcc 13 errors | Dynamic exception specification, `make_pair` with explicit arguments (2), stream-to-bool and stream-to-pointer conversions (2), a narrowing case label, ICU's `FALSE`, checkpointing of `const` shared pointers. | 8 files |
+| C++11, C++17 and gcc 13 errors | Dynamic exception specification, `make_pair` with explicit arguments (3), stream-to-bool and stream-to-pointer conversions (2), a narrowing case label, ICU's `FALSE`, checkpointing of `const` shared pointers, unqualified `isnan`/`isinf`, an ambiguous `rstring` concatenation in a test. | 9 files |
 | JNI, Java 17 | Find `libjvm.so` in `$JAVA_HOME/lib/server` (or `lib/j9vm`); decide J9-only options from the VM instead of the path; also pass HotSpot's `-XX:+DisableAttachMechanism`. | 3 files |
 | Generated applications | `sc` compiles generated code as `-std=gnu++17` (`--c++std` 98/11 still accepted and ignored, as before); `-O3 -DNDEBUG` unchanged; `-Wno-deprecated-declarations` for `auto_ptr` (dropped since, see [API-CHANGES.md](API-CHANGES.md)). | 5 files |
 | Perl 5.38 | Escape literal braces in two code-generator regexes. | 1 file |
 | CMake 3.28 | xsd's `.ixx` files are headers, not C++ module units. | 1 file |
-| Lint | clang-tidy runs as C++17 (37 targets asked for C++03). | 37 files |
+| Lint | clang-tidy runs as C++17 (37 targets named an earlier standard). | 37 files |
 | Docs | `doxy.pl` uses HTML Tidy where tidyp is missing; the builder image gets DITA-OT 1.5.4 (checksummed, identical to the legacy image's), which `spl-make-doc` runs on Java 17 to generate the standard toolkit's SPLDOC. | 3 files |
 | Code generation flags | Ubuntu's default hardening off, as in the legacy build. See [Decisions](#decisions). | 2 files |
 | Run paths | Link with `--disable-new-dtags` (runtime and generated code), so run paths are `DT_RPATH` as with the legacy linker, not Ubuntu's default `DT_RUNPATH`, which the PE's `dlopen()` of operators does not inherit (applications with a TCPSource stopped: `libstreams-stdtk-runtime.so.6` not found). | 2 files |
@@ -55,15 +55,14 @@ switch would have changed them.
 - The `std::hash` specializations of the SPL types moved from `std::tr1` to
   `std`, in the headers and in generated tuple, enum and xml code.
 
-Checked two ways: `SPL::hash` equals `std::tr1::hash` on 220,025 values
-(integers, floating-point edge cases, strings); and an SPL application that
-prints the `hashCode()` of every SPL type (36 lines: primitives, strings,
-blobs, xml, enums, collections, optionals, nested tuples), `map`/`set`
-values with 50 entries with their `hashCode()`, and the channel that each of
-40 tuples takes in five `partitionBy` regions (200 lines) gives
-byte-identical output with the legacy and the modern install. That
-application is `tools/hashcheck`, with the Streams 6 output in
-`tools/hashcheck/expected`; `tools/hashcheck/run.sh` compares against it.
+Checked with an SPL application that prints the `hashCode()` of every SPL type
+(36 lines: primitives, strings, blobs, xml, enums, collections, optionals,
+nested tuples), `map`/`set` values with 50 entries with their `hashCode()`, and
+the channel that each of 40 tuples takes in five `partitionBy` regions (200
+lines): its output is byte-identical with the legacy and the modern install.
+That application is `tools/hashcheck`, with the Streams 6 output in
+`tools/hashcheck/expected`; `tools/hashcheck/run.sh` compares against it, and
+CI runs it.
 
 What may change order: the other unordered containers now use the standard
 library's tables. Partitioned windows (Aggregate, Join, Sort, ...) keep their
@@ -109,6 +108,10 @@ depends on it.
   C++17. `std::tr1::hash<SPL type>` is gone: use `std::hash` for the SPL
   types, and `SPL::hash` where the Streams 6 value of a `float64`, `float32`
   or `std::string` hash matters.
+- **Checkpoints of windows of shared pointers**: the checkpoint `operator<<`
+  for shared pointers took a non-const reference, so an element of a `const`
+  container did not match it and, converting implicitly to a boolean, was
+  written as a `bool`. It now takes a const reference and writes the object.
 - **Bugs that never had an effect, kept as they behaved**: `AutoErrorTrap
   aet();` declared a function and never trapped errors (removed); `canCast()`
   accepted every `int8` cast through a stray `|| MetaType::UINT64`; a
@@ -125,9 +128,9 @@ depends on it.
 
 ## Warnings
 
-gcc 13 warns about much more than gcc 4.8: the first build of the unchanged
-sources had 376 distinct warnings. All are fixed or, where they are false positives or come
-from generated or third-party code, turned off narrowly:
+gcc 13 warns about much more than gcc 4.8: 376 distinct warnings in a first
+build. All are fixed or, where they are false positives or come from
+generated or third-party code, turned off narrowly:
 
 | Warning | Distinct | Resolution |
 |---|---|---|

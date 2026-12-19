@@ -6,42 +6,16 @@ its unit tests on OpenJDK 17. There is no Java 8 compatibility scaffolding:
 the code uses Java 10+ `var`, `java.util.HexFormat` (Java 17) and
 `javax.annotation.processing.Generated` (Java 9).
 
-Scope: the Java side. The C++ runtime still finds `libjvm.so` with the Java 8
-directory layout. That code belongs to the toolchain work and is described in
-[Notes for the C++ runtime](#notes-for-the-c-runtime).
+Scope: the Java side. The C++ side, including how the runtime finds and
+configures the Java 17 VM through JNI, is in [PORT.md](PORT.md).
 
 ## Building on Java 17
 
-Until the modern builder image lands, build the reactor in the Maven 3.9 /
-Temurin 17 image plus `icu-devtools` (for `genrb`, which
-`tools/gen-message-dat` runs for the message modules):
-
-```dockerfile
-FROM maven:3.9-eclipse-temurin-17
-RUN apt-get update \
- && apt-get install -y --no-install-recommends icu-devtools \
- && rm -rf /var/lib/apt/lists/*
-```
-
-The two Maven commands mirror the in-container `platform` and `platform-test`
-targets of `src/Makefile`:
-
-```bash
-docker build -t osstreams-mvn17 - < Dockerfile.mvn17   # the Dockerfile above
-run17() {
-  docker run --rm -v "$PWD:$PWD" -w "$PWD" -v "$HOME/.m2:/root/.m2" \
-    -e SOURCE_PATH="$PWD" -e DOCKER=1 osstreams-mvn17 mvn -ntp "$@"
-}
-run17 package                                                 # platform
-run17 -DskipTests=false -Dassembly.skipAssembly=true package  # platform-test
-```
-
-Behind a proxy, add the settings described in
-[BUILDING.md](BUILDING.md#corporate-proxies-and-custom-cas).
-
-Maven 3.6.3 or later works; every plugin is pinned in the root
-`pluginManagement`, so the result does not depend on the Maven version's
-default plugin versions.
+The builder image `streams-builder-modern` has OpenJDK 17 and Maven 3.8:
+`make platform` and `make platform-test` are all it takes, see
+[BUILDING.md](BUILDING.md). Maven 3.6.3 or later works; every plugin is pinned
+in the root `pluginManagement`, so the result does not depend on the Maven
+version's default plugin versions.
 
 After changing dependencies, build from clean (`make clean` or
 `mvn clean`). The JAR plugin does not rebuild a module JAR whose classes did
@@ -139,8 +113,8 @@ been found" without these entries and passes with them.
 ### Build scripts
 
 - `tools/make-symlinks` declares `#!/bin/sh` but used the bash-only `function`
-  keyword. It failed where `/bin/sh` is dash (Debian, Ubuntu, and so the
-  Temurin images). It is POSIX sh now.
+  keyword. It failed where `/bin/sh` is dash (Debian, Ubuntu). It is POSIX sh
+  now.
 
 ## Dependency and plugin changes
 
@@ -167,16 +141,15 @@ been found" without these entries and passes with them.
 | `org.glassfish.jersey.connectors:jersey-apache-connector` | none | 2.27 (test) | PATCH without JDK reflection |
 | `org.osgi:org.eclipse.osgi` | 3.10.100.v20150529-1857 | removed; `org.eclipse.platform:org.eclipse.osgi` 3.16.200 only | same classes in two JARs |
 
-The Eclipse platform bundles are pinned too (`org.eclipse.platform:*`,
-replacing the open version ranges, which now resolve to releases built for
-Java 17 and later, and the `maven.averbis.com` repository, which is gone).
+The Eclipse platform bundles (`org.eclipse.platform:*`) were pinned before
+this port, replacing open version ranges and the dead `maven.averbis.com`
+repository.
 
 ## Test totals
 
 `mvn -DskipTests=false -Dassembly.skipAssembly=true package` (the
-`platform-test` target). Java 8: release 6.0.0.0 in the legacy builder
-image. Java 17: after `mvn clean` and `mvn package`, in
-the Temurin 17 image described above.
+`platform-test` target). Java 8: the legacy builder image, before the port.
+Java 17: the modern builder image.
 
 | Module | Java 8 | Java 17 |
 |---|---|---|
@@ -189,63 +162,13 @@ The two skipped tests are `@Ignore`d in the source
 same on both JDKs. No test was disabled or changed apart from the client
 connector in `SubscriptionsTest`.
 
-### SPLDOC
-
-`spldoc` has no unit tests, so `spl-make-doc` was run for real on Java 17: the
-legacy (Java 8) install tree with its Java JARs (`ext/lib`,
-`system/impl/lib`) replaced by the Java 17 build's, in the legacy builder
-image with `JAVA_HOME` set to a Temurin 17 JDK. It generated the standard
-toolkit's SPLDOC with the same command line as the runtime build
-(`--output-directory .../toolkits/spl/doc/en_US/spldoc -t .../toolkits/spl`),
-including the HTML step, which runs DITA-OT 1.5.4 through Ant 1.9.6 on the same
-JDK. All 128 output files match the Java 8 output except:
-
-- `html/dita.list` and `html/dita.xml.properties`: timestamp, the output
-  path, and the order of entries in comma-separated lists (same sets);
-- one SVG diagram (`op$spl.utility$Beacon.svg`): a line break inside an
-  embedded base64 image attribute.
-
-## Notes for the C++ runtime
-
-The PE and `spl-make-toolkit` start the JVM through JNI and still assume the
-Java 8 directory layout. These need changing in the C++ code; the Java side
-is ready.
-
-- `src/cpp/SPL/Runtime/Utility/JNIUtils.cpp`, `getJVMLibDirPath()` (line 83),
-  and `src/cpp/SPL/Core/MakeToolkit.cpp`, `getJavaLibPath()` (line 560),
-  append `jre/lib` to `$JAVA_HOME` and search `<arch>/{j9vm,server}`. On Java
-  9+ there is no `jre/` and no architecture directory: `libjvm.so` is
-  `$JAVA_HOME/lib/server/libjvm.so` (HotSpot) or `$JAVA_HOME/lib/j9vm/`
-  (OpenJ9). `libawt.so` and friends are in `$JAVA_HOME/lib`, the parent of
-  `lib/server`, so anything that derives them from the libjvm directory works
-  once that is fixed.
-- `-Dcom.ibm.tools.attach.enable=no` (JNIUtils.cpp line 203, MakeToolkit.cpp
-  line 591) only affects the IBM J9 VM. On HotSpot the attach API stays on;
-  the equivalent is `-XX:+DisableAttachMechanism`.
-- `-Xrs`, `-Djava.awt.headless=true`, `JNI_VERSION_1_4` and
-  `ignoreUnrecognized = JNI_TRUE` are fine on Java 17.
-  `-Xquickstart`/`-Xshareclasses` (CodeGenHelper.cpp) are only added for IBM
-  Java.
-- `-Djava.class.path` stays the bootstrap JAR only; JAXB reaches the system
-  class path through that JAR's manifest (see [JAXB](#jaxb)).
-- `MakeToolkit.cpp` kept its `JavaVMOption` array in a `std::auto_ptr`,
-  which deleted it with `delete` instead of `delete[]`; it is a
-  `std::unique_ptr<JavaVMOption[]>` now.
-- `docker/images/builder/Dockerfile` and `docker/images/runtime/Dockerfile`
-  add `${JAVA_HOME}/jre/lib/amd64{,/compressedrefs,/j9vm}` to `ld.so.conf`;
-  for Java 17 that is `${JAVA_HOME}/lib` and `${JAVA_HOME}/lib/server`.
-- `StreamsInstall.isJCEInstalled` (Java) still looks for the Java 8 JCE policy
-  JARs in `jre/lib/security`. Java 9+ ships unlimited crypto, so this only
-  affects a diagnostic.
-
 ## Follow-ups
 
 These, and the vulnerable dependencies below, are addressed in
 [JAVA-DEPS.md](JAVA-DEPS.md).
 
 - **fabric8 6.x**: the controller uses fabric8 4.11.1 (Kubernetes model of
-  2020). Moving to 6.x is an API migration; the roadmap replaces the Java
-  controller with a Go controller anyway.
+  2020). Moving to 6.x is an API migration.
 - **Jersey 2.27 / HK2 2.5.0**: old but working on 17. Jersey 2.4x is the
   minimal upgrade (CVE below).
 - **Deprecated-for-removal APIs** (77 javac warnings in a clean build): 73

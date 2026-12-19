@@ -11,9 +11,8 @@ runs it:
 - `make platform` and `make runtime BUILD_TYPE=Release` pass; the latter
   generates the standard toolkit's SPLDOC, whose 38 operator diagrams Batik
   draws.
-- `make platform-test`: 131 run, 0 failed, 2 skipped (45 in
-  `spl.expressions`, 86 in the controller): the 128 of release 6.0.0.0 on
-  its own toolchain and 3 that the Kubernetes work added.
+- `make platform-test`: 128 run, 0 failed, 2 skipped (45 in
+  `spl.expressions`, 83 in the controller), as before.
 - `make runtime-test`: 42/42.
 - `sc -T` standalone applications run: Beacon -> Custom without Java;
   Beacon -> `JavaOp` (the `PassThrough` sample) -> `JavaOp` (an operator that
@@ -228,8 +227,8 @@ which only `spl-make-doc` had on its class path. Two ways out were
 evaluated:
 
 - **Move the set to fixed releases.** Current Eclipse bundles depend on
-  each other through exact versions, so the open ranges that broke the build
-  of 6.0.0.0 are gone, and `core.runtime` 3.35.100 and most companions
+  each other through exact versions, so the open ranges that the root POM
+  had to pin are gone, and `core.runtime` 3.35.100 and most companions
   are built for Java 17. But `core.resources` 3.25.0 and `core.filesystem`
   1.12.0 require Java 25, so these two would stay at 3.24.100 and 1.11.500,
   and the set brings JNA 5.19.1, `jna-platform` and
@@ -251,8 +250,7 @@ The eleven jars were removed: `core.runtime`, `core.contenttype`,
 `core.jobs`, `core.resources`, `core.expressions`, `core.filesystem`,
 `equinox.app`, `equinox.common`, `equinox.preferences`, `equinox.registry`
 and `osgi`, from the spldoc module, the root `dependencyManagement` (with
-their Java 8 pins) and `ext/lib`. The legacy reference build is not
-affected: it builds pristine `main`.
+their Java 8 pins) and `ext/lib`.
 
 Checked with the install trees from before and after, in the builder image:
 
@@ -353,7 +351,7 @@ Checked with [OSV](https://osv.dev) (one batch query per artifact list, no
 local database): the jars of the install tree mapped to their Maven
 coordinates, and every artifact of `mvn dependency:tree` (all scopes).
 
-Before, the baseline install tree had 23 artifacts with advisories: 3
+Before, the install tree had 23 artifacts with advisories: 3
 critical, 37 high, 28 moderate and 1 low.
 
 | Artifact | Version | Critical | High | Moderate | Low | Critical and high |
@@ -459,5 +457,3 @@ configuration](#operator-runtime-log4j-configuration)).
   CRDs through `apiextensions.k8s.io/v1beta1`, so it cannot start on
   Kubernetes 1.22 or later, and its role lacks `secrets`. It needs a current
   prometheus-operator release; out of scope here.
-- The roadmap replaces the Java controller with a Go controller; the vendored
-  microbean code goes with it.

@@ -298,7 +298,7 @@ the push to the last workflow's result.
 
 | Workflow | Runs on | Jobs (side by side unless marked) |
 |---|---|---|
-| `build` | every push and pull request, except documentation-only changes | `Platform tests`: platform build and `make platform-test`. `Build and test`: platform and Release runtime build, the formatting check (C++ and Java), `make runtime-test` (ctest), the hash values, hardening, build options, the hello sample, message sets, threading models, tuple types, Java operators. |
+| `build` | every push and pull request, except documentation-only changes | `Platform tests`: platform build and `make platform-test`. `Build and test`: platform and Release runtime build, the formatting check (C++ and Java), `make runtime-test` (ctest), the [hash check](#hash-check), hardening, build options, the hello sample, message sets, threading models, tuple types, Java operators. |
 | `sanitizers` | pushes to the branches its trigger names, weekly, on demand | The runtime built with ASan+UBSan and with TSan, and ctest under each (see [SANITIZERS.md](SANITIZERS.md)). |
 | `e2e-kind` | pushes to the branches its trigger names, on demand (`gh workflow run e2e-kind.yml --ref <branch>`) | `chart` (Helm lint, schema validation, the sink and pipefail checks); `build`, then the scenario shards (after `build`), then `summary` (after the shards). |
 
@@ -399,6 +399,18 @@ To reproduce a CI run locally:
 ```bash
 make builder
 BUILD_TYPE=Release make platform runtime platform-test runtime-test
+```
+
+## Hash check
+
+`hashCode()`, the order of `map` and `set` values and the channel that a
+`partitionBy` parallel region picks for a tuple are visible to applications,
+so they must not change. `tools/hashcheck/run.sh` compiles three applications
+with `sc`, runs them standalone and compares what they print with the output
+of Streams 6 in `tools/hashcheck/expected`:
+
+```bash
+make shell CMD='STREAMS_INSTALL=$(tools/build-info --installdir) tools/hashcheck/run.sh'
 ```
 
 ## Known issues
