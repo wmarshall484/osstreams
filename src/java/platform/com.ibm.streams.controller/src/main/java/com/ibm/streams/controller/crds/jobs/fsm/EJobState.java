@@ -38,6 +38,7 @@ enum EJobState {
   WAIT_FOR_PARALLEL_REGIONS("parallel region"),
   WAIT_FOR_PES("processing element"),
   WAIT_FOR_PODS("pod"),
+  WAIT_FOR_LIVE_WIDTH_CHANGE("live width change"),
   WAIT_FOR_DELETED_PES("deleted processing element"),
   WAIT_FOR_DELETED_IMPORTS("deleted import"),
   WAIT_FOR_DELETED_EXPORTS("deleted export"),

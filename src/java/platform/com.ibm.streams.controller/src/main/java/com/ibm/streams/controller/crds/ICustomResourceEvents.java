@@ -84,6 +84,11 @@ public interface ICustomResourceEvents {
 
   String PARALLEL_REGION_WIDTH_CHANGE_SUCCESS = "ParallelRegionWidthChangeSuccess";
   String PARALLEL_REGION_WIDTH_CHANGE_FAILURE = "ParallelRegionWidthChangeFailure";
+  /*
+   * A width change asked to be live: done live, or done as a restart (with the reason).
+   */
+  String PARALLEL_REGION_WIDTH_CHANGE_LIVE = "ParallelRegionWidthChangeLive";
+  String PARALLEL_REGION_WIDTH_CHANGE_RESTART = "ParallelRegionWidthChangeRestart";
 
   String TESTSUITE_SELECTION_SUCCESS = "SelectionSucceeded";
   String TESTSUITE_SELECTION_FAILURE = "SelectionFailed";

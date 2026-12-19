@@ -247,4 +247,22 @@ public class PodFactory {
         .resource(newPod)
         .createOr(NonDeletingOperation::update);
   }
+
+  /*
+   * The pod of a PE that applied a live width change runs the PE's new content now
+   * (LiveWidthChanges): its content annotation says so.
+   */
+  public void updatePodContentId(Pod pod, String contentId) {
+    var annotations = new HashMap<String, String>(pod.getMetadata().getAnnotations());
+    annotations.put(STREAMS_CONTENT_ID_ANNOTATION_KEY, contentId);
+    client
+        .pods()
+        .inNamespace(pod.getMetadata().getNamespace())
+        .withName(pod.getMetadata().getName())
+        .edit(
+            p -> {
+              p.getMetadata().setAnnotations(annotations);
+              return p;
+            });
+  }
 }

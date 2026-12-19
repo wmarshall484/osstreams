@@ -103,6 +103,17 @@ public interface ICustomResourceCommons {
   String STREAMS_PARALLEL_REGION_WIDTHS_ANNOTATION_KEY = GROUP("parallelRegionWidths");
   String STREAMS_PARALLEL_REGION_CHANGE_ANNOTATION_KEY = GROUP("parallelRegionWidthChange");
   /*
+   * On a Job whose generation changes a width live (LiveWidthChanges): the plan (LivePlan, JSON).
+   * On a PE that keeps running through it: where the PE is in it (LivePeState, JSON). On a PE: what
+   * the runtime of its launch registered (PeRuntime, JSON). On a config map of such a PE: the
+   * content it replaced, and the AADL of that content (data key).
+   */
+  String STREAMS_LIVE_WIDTH_CHANGE_ANNOTATION_KEY = GROUP("liveWidthChange");
+  String STREAMS_LIVE_PE_ANNOTATION_KEY = GROUP("liveChange");
+  String STREAMS_PE_RUNTIME_ANNOTATION_KEY = GROUP("runtime");
+  String STREAMS_PREVIOUS_CONTENT_ID_ANNOTATION_KEY = GROUP("previousContentId");
+  String STREAMS_PREVIOUS_AADL_DATA_KEY = "previous.aadl";
+  /*
    * On a Job whose bundle comes from an OCI registry: what the bundle is pinned to (BundlePin, JSON),
    * which every PE pod of the job pulls.
    */

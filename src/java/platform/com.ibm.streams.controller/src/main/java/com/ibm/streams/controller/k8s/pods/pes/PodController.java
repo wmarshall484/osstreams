@@ -28,6 +28,7 @@ import static com.ibm.streams.controller.k8s.pods.EPodPhase.Failed;
 import static com.ibm.streams.controller.k8s.pods.EPodPhase.Succeeded;
 
 import com.ibm.streams.controller.crds.jobs.JobStore;
+import com.ibm.streams.controller.crds.pes.LivePeState;
 import com.ibm.streams.controller.crds.pes.ProcessingElement;
 import com.ibm.streams.controller.crds.pes.ProcessingElementStore;
 import com.ibm.streams.controller.events.GenericEventQueueConsumer;
@@ -105,10 +106,12 @@ public class PodController extends GenericEventQueueConsumer<Pod> {
                 this));
   }
 
+  /*
+   * A pod launched with another content than the PE's is of an older launch, unless the PE keeps
+   * running through a live width change from that content (LivePeState).
+   */
   private boolean peAndPodHashDiffer(ProcessingElement pe, Pod pod) {
-    var peHash = pe.getSpec().getContentId();
-    var podHash = pod.getMetadata().getAnnotations().get(STREAMS_CONTENT_ID_ANNOTATION_KEY);
-    return !peHash.equals(podHash);
+    return !LivePeState.podHasContentOf(pe, pod);
   }
 
   /*

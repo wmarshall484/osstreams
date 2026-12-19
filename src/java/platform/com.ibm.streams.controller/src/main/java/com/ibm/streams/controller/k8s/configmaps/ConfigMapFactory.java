@@ -24,6 +24,8 @@ import static com.ibm.streams.controller.crds.ICustomResourceCommons.STREAMS_CRD
 import static com.ibm.streams.controller.crds.ICustomResourceCommons.STREAMS_GENERATION_LABEL_KEY;
 import static com.ibm.streams.controller.crds.ICustomResourceCommons.STREAMS_JOB_LABEL_KEY;
 import static com.ibm.streams.controller.crds.ICustomResourceCommons.STREAMS_PE_LABEL_KEY;
+import static com.ibm.streams.controller.crds.ICustomResourceCommons.STREAMS_PREVIOUS_AADL_DATA_KEY;
+import static com.ibm.streams.controller.crds.ICustomResourceCommons.STREAMS_PREVIOUS_CONTENT_ID_ANNOTATION_KEY;
 import static com.ibm.streams.controller.crds.ICustomResourceCommons.STREAMS_SVC_LABEL_KEY;
 import static com.ibm.streams.controller.crds.ICustomResourceCommons.STREAMS_SVC_PE_LABEL_VALUE;
 
@@ -39,6 +41,7 @@ import java.math.BigInteger;
 import java.util.Collections;
 import java.util.HashMap;
 import java.util.Map;
+import java.util.Optional;
 import java.util.concurrent.ConcurrentHashMap;
 import org.apache.commons.lang3.RandomStringUtils;
 import org.slf4j.Logger;
@@ -169,6 +172,45 @@ public class ConfigMapFactory {
      * Build the config map.
      */
     addConfigMap(name, job.getMetadata().getNamespace(), or, annotations, labels, data);
+  }
+
+  /*
+   * The config map of a PE that keeps running through a live width change (LiveWidthChanges):
+   * replaced in place, so that the pod that mounts it keeps it, with the AADL it replaces kept
+   * (STREAMS_PREVIOUS_AADL_DATA_KEY), and moved to the job's generation. A config map that holds the
+   * content already is left as it is.
+   */
+  public void replaceConfigMapAadl(
+      Job job, ConfigMap cm, String aadl, String hash, String previousAadl, String previousHash) {
+    var annotations =
+        new HashMap<String, String>(
+            Optional.ofNullable(cm.getMetadata().getAnnotations()).orElse(Map.of()));
+    var labels = new HashMap<String, String>(cm.getMetadata().getLabels());
+    var data = new HashMap<String, String>();
+    ConfigMapUtils.setAadl(data, aadl);
+    if (previousAadl != null) {
+      data.put(STREAMS_PREVIOUS_AADL_DATA_KEY, previousAadl);
+      annotations.put(STREAMS_PREVIOUS_CONTENT_ID_ANNOTATION_KEY, previousHash);
+    } else {
+      annotations.remove(STREAMS_PREVIOUS_CONTENT_ID_ANNOTATION_KEY);
+    }
+    annotations.put(STREAMS_CONTENT_ID_ANNOTATION_KEY, hash);
+    labels.put(STREAMS_GENERATION_LABEL_KEY, job.getSpec().getGenerationId().toString());
+    var meta = new ObjectMeta();
+    meta.setName(cm.getMetadata().getName());
+    meta.setNamespace(cm.getMetadata().getNamespace());
+    meta.setOwnerReferences(cm.getMetadata().getOwnerReferences());
+    meta.setAnnotations(annotations);
+    meta.setLabels(labels);
+    var map = new ConfigMap();
+    map.setMetadata(meta);
+    map.setData(data);
+    LOGGER.debug("UPD {} in place", meta.getName());
+    client
+        .configMaps()
+        .inNamespace(meta.getNamespace())
+        .resource(map)
+        .createOr(NonDeletingOperation::update);
   }
 
   private void addConfigMap(

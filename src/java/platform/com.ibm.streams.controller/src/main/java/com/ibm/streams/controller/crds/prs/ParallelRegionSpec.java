@@ -28,6 +28,24 @@ public class ParallelRegionSpec implements KubernetesResource {
   @Getter @Setter private BigInteger index;
   @Getter @Setter private String alias;
   @Getter @Setter private BigInteger width;
+  /*
+   * How a width change is applied: Restart (the default: the job is resubmitted and the PEs whose
+   * AADL changes are launched again) or Live (a scale-up keeps the running PEs where the region
+   * allows it, see LiveWidthChanges; anything else is a restart).
+   */
+  @Getter @Setter private String widthChange;
+  /*
+   * The width the region may grow to without launching the PEs that hold its split again: their
+   * port tables have room for it. At least max(16, 2 x width) (LiveWidthChanges.splitCapacity).
+   */
+  @Getter @Setter private BigInteger maxWidth;
+  /*
+   * How long a live width change may take before it completes as a restart.
+   */
+  @Getter @Setter private Integer activationTimeoutSeconds;
+
+  public static final String WIDTH_CHANGE_RESTART = "Restart";
+  public static final String WIDTH_CHANGE_LIVE = "Live";
 
   public ParallelRegionSpec() {}
 
@@ -35,5 +53,15 @@ public class ParallelRegionSpec implements KubernetesResource {
     index = spec.index;
     alias = spec.alias;
     width = spec.width;
+    widthChange = spec.widthChange;
+    maxWidth = spec.maxWidth;
+    activationTimeoutSeconds = spec.activationTimeoutSeconds;
+  }
+
+  /*
+   * True if width changes of the region may keep the running PEs.
+   */
+  public boolean isLive() {
+    return WIDTH_CHANGE_LIVE.equals(widthChange);
   }
 }

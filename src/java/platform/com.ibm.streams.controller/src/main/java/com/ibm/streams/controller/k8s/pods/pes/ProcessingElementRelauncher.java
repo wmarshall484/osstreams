@@ -10,6 +10,7 @@ import static com.ibm.streams.controller.crds.ICustomResourceCommons.STREAMS_LAU
 import static com.ibm.streams.controller.crds.ICustomResourceEvents.PE_RELAUNCH_BACKOFF;
 
 import com.ibm.streams.controller.crds.jobs.JobStore;
+import com.ibm.streams.controller.crds.pes.LivePeState;
 import com.ibm.streams.controller.crds.pes.ProcessingElement;
 import com.ibm.streams.controller.crds.pes.ProcessingElementStore;
 import com.ibm.streams.controller.crds.pes.instance.IProcessingElementCoordinator;
@@ -576,11 +577,7 @@ public class ProcessingElementRelauncher {
         (EPodPhase.Failed.name().equals(phase)
                 && Boolean.TRUE.equals(pe.getSpec().getRestartFailedPod()))
             || (EPodPhase.Succeeded.name().equals(phase) && pe.getSpec().isRestartCompletedPod());
-    var annotations = pod.get().getMetadata().getAnnotations();
-    if (restart
-        && annotations != null
-        && pe.getSpec().getContentId() != null
-        && pe.getSpec().getContentId().equals(annotations.get(STREAMS_CONTENT_ID_ANNOTATION_KEY))) {
+    if (restart && pe.getSpec().getContentId() != null && LivePeState.podHasContentOf(pe, pod.get())) {
       podEnded(pe, pod.get());
     }
   }

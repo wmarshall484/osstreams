@@ -45,6 +45,27 @@ spec:
                     Number of channels asked for. The controller resubmits the
                     job with it; the scale subresource (kubectl scale,
                     HorizontalPodAutoscaler, KEDA) sets it.
+                widthChange:
+                  type: string
+                  enum: [Restart, Live]
+                  description: >-
+                    How a width change is applied. Restart (the default)
+                    resubmits the job and launches again the PEs whose model
+                    changes. Live keeps the running PEs when the region widens
+                    and allows it, and restarts otherwise.
+                maxWidth:
+                  type: integer
+                  minimum: 1
+                  description: >-
+                    Width the region may grow to live without launching again
+                    the PEs that hold its split (at least 16 and twice the
+                    width).
+                activationTimeoutSeconds:
+                  type: integer
+                  minimum: 1
+                  description: >-
+                    Seconds a live width change may take; then it completes as
+                    a restart (default 300).
             status:
               type: object
               properties:

@@ -88,6 +88,10 @@ public class JobStateMachine implements Runnable, IEventConsumerDelegate<HasMeta
   private final IExecutor executor;
 
   private AtomicBoolean keepRunning;
+  /*
+   * True while a job's generation changes a width live (LiveWidthChanges::inProgress).
+   */
+  private volatile java.util.function.Predicate<Job> liveWidthChanges;
   private Map<String, JobProgress> states;
   private LinkedBlockingQueue<HasMetadata> eventQueue;
 
@@ -222,6 +226,22 @@ public class JobStateMachine implements Runnable, IEventConsumerDelegate<HasMeta
    * A job that the controller found being submitted when it started, and whose generation was
    * submitted again (JobLauncher.resume): start over, every count is checked again.
    */
+  public void setLiveWidthChanges(java.util.function.Predicate<Job> inProgress) {
+    this.liveWidthChanges = inProgress;
+  }
+
+  /*
+   * Check the job's progress again: something the state machine waits for, and that has no event
+   * of its own, happened (a live width change completed).
+   */
+  public void poke(Job job) {
+    try {
+      eventQueue.put(job);
+    } catch (InterruptedException e) {
+      Thread.currentThread().interrupt();
+    }
+  }
+
   public void resume(Job job) {
     var name = job.getMetadata().getName();
     var timeOut = Duration.ofSeconds(job.getSpec().getSubmissionTimeOutInSeconds());
@@ -362,6 +382,19 @@ public class JobStateMachine implements Runnable, IEventConsumerDelegate<HasMeta
          */
       case WAIT_FOR_PODS:
         waitForCondition(job, podStore::countPodsWithJob, stats::getProcessingElementCount);
+        /*
+         * NOTE(xrg) the fall-through is intended.
+         */
+      case WAIT_FOR_LIVE_WIDTH_CHANGE:
+        /*
+         * A generation that changes a width live: until its PEs applied it, or it completed as a
+         * restart (LiveWidthChanges pokes the state machine then).
+         */
+        if (liveWidthChanges != null && liveWidthChanges.test(job)) {
+          LOGGER.debug("({}, {}) - Waiting for the live width change", name, generationId);
+          throw new OperationInProgressException();
+        }
+        next(name, generationId);
         /*
          * NOTE(xrg) the fall-through is intended.
          */
@@ -512,7 +545,14 @@ public class JobStateMachine implements Runnable, IEventConsumerDelegate<HasMeta
      * a job status reversion which may require changing resources.
      */
     try {
-      if (JobStatusTransitions.revertedToSubmitting(pri, cur)) {
+      if (JobStatusTransitions.revertedToSubmitting(pri, cur)
+          || (cur.getSpec().getStatus() == Submitting
+              && pri.getSpec().getGenerationId() != null
+              && !pri.getSpec().getGenerationId().equals(cur.getSpec().getGenerationId()))) {
+        /*
+         * A new generation while the job is being submitted: a live width change that a newer width
+         * superseded (LiveWidthChanges). Its resources are counted again.
+         */
         resetStates(cur.getMetadata().getName());
         eventQueue.put(cur);
       } else if (JobStatusTransitions.gainedId(pri, cur)) {

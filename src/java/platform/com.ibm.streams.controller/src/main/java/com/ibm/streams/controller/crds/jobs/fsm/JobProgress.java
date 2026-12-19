@@ -75,6 +75,9 @@ class JobProgress {
         this.state = EJobState.WAIT_FOR_PODS;
         break;
       case WAIT_FOR_PODS:
+        this.state = EJobState.WAIT_FOR_LIVE_WIDTH_CHANGE;
+        break;
+      case WAIT_FOR_LIVE_WIDTH_CHANGE:
         this.state = EJobState.DELETE_PES;
         break;
       case DELETE_PES:

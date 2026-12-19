@@ -27,6 +27,7 @@ import com.ibm.streams.controller.crds.hostpools.HostPool;
 import com.ibm.streams.controller.crds.hostpools.HostPoolStore;
 import com.ibm.streams.controller.crds.jobs.Job;
 import com.ibm.streams.controller.crds.jobs.JobStore;
+import com.ibm.streams.controller.crds.pes.LivePeState;
 import com.ibm.streams.controller.crds.pes.ProcessingElement;
 import com.ibm.streams.controller.crds.pes.ProcessingElementStore;
 import com.ibm.streams.controller.events.IEventConsumerDelegate;
@@ -843,7 +844,12 @@ public class PodStateMachine implements Runnable, IEventConsumerDelegate<HasMeta
     var curContentId = cur.getSpec().getContentId();
     var preGenerationId = pre.getMetadata().getLabels().get(STREAMS_GENERATION_LABEL_KEY);
     var curGenerationId = cur.getMetadata().getLabels().get(STREAMS_GENERATION_LABEL_KEY);
-    if (preLaunchCount == curLaunchCount && preContentId.equals(curContentId)) {
+    /*
+     * A PE that keeps running through a live width change (LivePeState) changes its content, or
+     * changes it back, in the same launch: its pod stays, and moves to the PE's generation.
+     */
+    var live = LivePeState.of(cur).isPresent();
+    if (preLaunchCount == curLaunchCount && (preContentId.equals(curContentId) || live)) {
       if (!preGenerationId.equals(curGenerationId)) {
         podStore
             .getPodForProcessingElement(pre)
