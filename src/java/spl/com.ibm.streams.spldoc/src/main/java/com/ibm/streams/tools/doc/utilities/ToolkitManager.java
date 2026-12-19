@@ -16,6 +16,8 @@
 
 package com.ibm.streams.tools.doc.utilities;
 
+import static com.ibm.streams.tools.doc.utilities.Constants.PATH_SEPARATOR;
+
 import com.ibm.streams.spl.messages.Message;
 import com.ibm.streams.spl.messages.doc.StreamsSPLDOCMessagesKey.Key;
 import com.ibm.streams.tools.doc.messages.Messages;
@@ -35,7 +37,6 @@ import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
-import org.eclipse.core.runtime.Path;
 import org.eclipse.emf.common.util.EList;
 import org.eclipse.emf.ecore.EObject;
 
@@ -232,7 +233,7 @@ public class ToolkitManager {
         // Default namespace
         return name + ".xml";
       }
-      return opPath + Path.SEPARATOR + name + ".xml";
+      return opPath + PATH_SEPARATOR + name + ".xml";
     }
   }
 

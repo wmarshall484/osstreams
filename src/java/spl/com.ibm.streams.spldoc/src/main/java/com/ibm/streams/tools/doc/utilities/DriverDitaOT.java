@@ -16,6 +16,8 @@
 
 package com.ibm.streams.tools.doc.utilities;
 
+import static com.ibm.streams.tools.doc.utilities.Constants.PATH_SEPARATOR;
+
 import com.ibm.streams.spl.messages.doc.StreamsSPLDOCMessagesKey.Key;
 import java.io.BufferedReader;
 import java.io.File;
@@ -25,7 +27,6 @@ import java.util.HashMap;
 import java.util.Map;
 import java.util.Vector;
 import java.util.regex.Pattern;
-import org.eclipse.core.runtime.Path;
 
 public class DriverDitaOT {
 
@@ -65,7 +66,7 @@ public class DriverDitaOT {
   static Logger logger = Logger.getInstance();
   static String DITA_HOME = Constants.getDitaHomePath();
   static final String DitaCommandRoot = "java -jar " + DITA_HOME + "/lib/dost.jar";
-  static final String DitaTempDir = Path.SEPARATOR + "dita" + Path.SEPARATOR + "temp";
+  static final String DitaTempDir = PATH_SEPARATOR + "dita" + PATH_SEPARATOR + "temp";
   static String topLevelDocument = null;
 
   // Directory for SPLDOC control files
@@ -148,9 +149,9 @@ public class DriverDitaOT {
   public static String getDitaMapFileName() {
     String outputDir = InputParameters.getInputParameters().getOutputDir();
     return outputDir
-        + Path.SEPARATOR
+        + PATH_SEPARATOR
         + "dita"
-        + Path.SEPARATOR
+        + PATH_SEPARATOR
         + FileOutput.AllToolkitsFileName
         + "."
         + FileOutput.DitaMapFileExt;
@@ -162,9 +163,9 @@ public class DriverDitaOT {
     String outputDir = inputParams.getOutputDir();
     String transType = inputParams.getTransType();
     return outputDir
-        + Path.SEPARATOR
+        + PATH_SEPARATOR
         + transDirMap.get(transType)
-        + Path.SEPARATOR
+        + PATH_SEPARATOR
         + FileOutput.TopIndexFileName
         + "."
         + transExtMap.get(transType);
@@ -179,7 +180,7 @@ public class DriverDitaOT {
     InputParameters inputParams = InputParameters.getInputParameters();
     String docdir = inputParams.getOutputDir();
     String transtype = inputParams.getTransType();
-    String outdir = docdir + Path.SEPARATOR + transDirMap.get(transtype);
+    String outdir = docdir + PATH_SEPARATOR + transDirMap.get(transtype);
     String builddir = IBMSpldocPath + File.separator + "build";
 
     File outdirFile = new File(outdir);
@@ -216,12 +217,12 @@ public class DriverDitaOT {
     InputParameters inputParams = InputParameters.getInputParameters();
     String docdir = inputParams.getOutputDir();
     String transtype = inputParams.getTransType();
-    String outdir = docdir + Path.SEPARATOR + transDirMap.get(transtype);
+    String outdir = docdir + PATH_SEPARATOR + transDirMap.get(transtype);
     String cssdir = IBMSpldocPath + File.separator + "css";
 
     // TODO: fix - dita subdirectory seems to be required to produce *.pdf - which
     // isn't obvious.  Try to fix.
-    File outdirFile = new File(outdir + Path.SEPARATOR + "dita");
+    File outdirFile = new File(outdir + PATH_SEPARATOR + "dita");
     if (!outdirFile.exists()) {
       outdirFile.mkdirs();
     }
