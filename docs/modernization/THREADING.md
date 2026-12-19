@@ -83,8 +83,8 @@ Source operators and PE input ports always run on threads of their own.
     `max` (`max(max input ports + 1, logical CPUs)`, or `threads=N` if that is more);
     surplus threads are suspended (`notifySuspended` sets a flag; the thread waits in
     `suspend()` when it next passes the top of its loop) or woken (`notifyWakeup`). An
-    increase adds at most one thread for each CPU that the PE left idle in the last period
-    (see *Thread elasticity's limit* below);
+    increase to a thread count not measured yet adds at most one thread for each CPU that the
+    PE left idle in the last period (see *Thread elasticity's limit* below);
   - *queue elasticity* (`ElasticPortAdapter`): turns the queues of chosen operators off
     (the port is then called directly: the producer takes the producer lock and runs the
     downstream operator while it holds it, once the queue has drained) or on again.
@@ -134,17 +134,35 @@ on three CPUs, 35-43% less throughput for the 40-50 s until it went back to two.
 
 So the adaptation thread reads the PE's CPU time
 (`CLOCK_PROCESS_CPUTIME_ID`, all of its threads) every period (`sampleCPUUsage`), and the
-CPUs that it left idle are the logical CPUs minus that time per second. An increase may add
-at most one thread for each idle CPU, counting a CPU from a quarter idle on
-(`threadLimit`: `active + floor(idle + 0.75)`, at most `max`). The PE's other busy threads
-count against the maximum without being named, and so do its scheduler threads while they
-are busy; a source that blocks (on I/O, say) counts only for the CPU time it uses. When all
-scheduler threads are busy this is the maximum minus the CPUs the other threads keep busy;
-when they are not, adding threads cannot help either way, and the throughput trend decides
-as before. Decreases, and the trial and error between `min` and the limit, are unchanged.
-The host-wide check that adds threads only while the machine's CPUs are at most 80% busy
-(`/proc/stat`, `isCPUUsageAcceptable`) stays; it did not stop the trial in `elastic_adapt`,
-where the PE may use 3 of the host's 4 CPUs.
+CPUs that it left idle are the PE's CPU budget minus that time per second. The budget
+(`processCPUBudget`, `Runtime/Utility/CPUBudget.h`) is the number of CPUs in the PE's
+affinity mask, at most its cgroup's CPU quota, and at least 1, and it may be fractional (a
+quota of 2.5 CPUs gives 2.5). The quota is the smallest of the quotas of the PE's cgroup and
+the cgroups above it, from cgroup v2's `cpu.max` (`docker --cpus`, Kubernetes CPU limits on
+current nodes; `max` means none) or cgroup v1's `cpu.cfs_quota_us` / `cpu.cfs_period_us`
+(`-1` means none); a cgroup path that is not under the mount, as in a container whose cgroup is
+mounted as the root, is read from the mount's root. (`min` and `max` still come from
+`getNumberOfLogicalProcessors`, which reads only the v1 quota, as a whole number.)
+
+An increase to a thread count that was not measured yet may add at most one thread for each
+idle CPU, counting a CPU from a quarter idle on (`ElasticThreadAdapter::threadLimit`:
+`active + floor(idle + 0.75)`, at most `max`). A thread count that was measured, and measured
+better, may always be taken again: the adaptation may step down to try fewer threads while
+the CPUs are busy (with `threads=8` on two CPUs that a source and a parser keep busy, it goes
+from 8 to 6), and must be able to return. The PE's other busy threads count against the
+maximum without being named, and so do its scheduler threads while they are busy; a source
+that blocks (on I/O, say) counts only for the CPU time it uses. When all scheduler threads are
+busy this is the maximum minus the CPUs the other threads keep busy; when they are not, adding
+threads cannot help either way, and the throughput trend decides as before. Decreases are
+unchanged. The host-wide check that adds threads only while the machine's CPUs are at most 80%
+busy (`/proc/stat`, `isCPUUsageAcceptable`) stays; it did not stop the trial in
+`elastic_adapt`, where the PE may use 3 of the host's 4 CPUs.
+
+`elastic-thread-adapter-test` (ctest) runs the adapter's decisions with a given throughput and
+idle CPU per thread count: the third thread of `elastic_adapt` is not tried while the CPUs are
+busy and is with a CPU idle, and the step from 8 to 6 threads is undone although no CPU is
+idle. `cpu-budget-test` reads cgroup v1 and v2 quotas from file systems it writes into a
+temporary directory.
 
 ## Memory layout: what each thread writes
 
