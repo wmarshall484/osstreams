@@ -31,7 +31,6 @@ import java.util.UUID;
 import java.util.concurrent.Delayed;
 import java.util.concurrent.TimeUnit;
 import lombok.Getter;
-import lombok.var;
 
 class ResourceLog implements Delayed {
   private static final Integer GRACE_PERIOD_IN_SECS = 1;

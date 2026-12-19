@@ -28,7 +28,6 @@ import com.ibm.streams.mock.instance.MockResource;
 import io.fabric8.kubernetes.api.model.ObjectMeta;
 import java.math.BigInteger;
 import java.util.HashMap;
-import lombok.var;
 
 public class ImportUtils {
 

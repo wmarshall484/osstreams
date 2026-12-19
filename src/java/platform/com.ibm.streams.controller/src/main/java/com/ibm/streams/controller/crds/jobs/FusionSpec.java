@@ -22,7 +22,6 @@ import java.util.Optional;
 import java.util.Properties;
 import lombok.Getter;
 import lombok.Setter;
-import lombok.var;
 
 @JsonDeserialize
 public class FusionSpec implements KubernetesResource {

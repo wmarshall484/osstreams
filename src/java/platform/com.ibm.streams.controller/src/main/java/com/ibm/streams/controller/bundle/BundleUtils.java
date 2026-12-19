@@ -19,7 +19,6 @@ package com.ibm.streams.controller.bundle;
 import java.io.ByteArrayOutputStream;
 import java.io.IOException;
 import java.util.Optional;
-import lombok.var;
 import okhttp3.OkHttpClient;
 import okhttp3.Request;
 import okio.Okio;

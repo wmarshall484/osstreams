@@ -17,7 +17,6 @@
 package com.ibm.streams.controller.executor;
 
 import java.util.Properties;
-import lombok.var;
 
 public class PropertyExecutor implements IExecutor {
   private Properties properties;

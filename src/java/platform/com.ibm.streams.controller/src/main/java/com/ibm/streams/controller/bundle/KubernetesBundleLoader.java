@@ -20,7 +20,6 @@ import com.ibm.streams.controller.crds.jobs.BundleSpec;
 import io.fabric8.kubernetes.client.KubernetesClient;
 import java.util.Base64;
 import java.util.Optional;
-import lombok.var;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
