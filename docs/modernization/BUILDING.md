@@ -53,7 +53,7 @@ you, so files in `build/` stay owned by your user.
 | `platform` | Builds the Java modules with Maven (`mvn package`). |
 | `runtime` | Configures CMake/ninja in `build/objects`, builds the C++ compiler and runtime, installs into `build/install/Streams/<version>`, indexes the SPL standard toolkit (`spl-make-toolkit`) and generates its SPLDOC (`spl-make-doc`). Needs `platform` first. |
 | `platform-test` | Runs the Maven unit tests. Tests use the install tree, so build the runtime first. |
-| `runtime-test` | Runs the C++ tests (`ninja test`, i.e. CTest) in `build/objects`. |
+| `runtime-test` | Runs the C++ tests (`ninja test`, i.e. CTest) in `build/objects`. A test that sets no `TIMEOUT` of its own gets 300 s (the CMake cache variable `TEST_TIMEOUT`); ctest has no default. |
 | `runtime-doc` | Generates the SPL and C++ API documentation. |
 | `java-test` | Compiles `tests/runtime/java` (an annotated Java primitive operator that uses AWT, Java functions, `JavaOp`), with typed and facade tuples, and runs it standalone with each heap allocator (`STREAMS_ALLOCATOR=glibc` and `mimalloc`); the output must match `expected.txt`. See [Heap allocator](#heap-allocator). |
 | `messages-test` | Indexes the test toolkit `tests/toolkits/messageset` with the install's `spl-make-toolkit`, which turns its XLIFF message files into a C++ header, a Perl module and an ICU bundle (`spl-make-resource`), and checks all three; needs `runtime` first. |
@@ -81,6 +81,7 @@ environment.
 | `DOCKER_TTY` | `-it` if stdin is a terminal, else empty | Terminal flags for `docker run`. |
 | `AS_UID`, `AS_GID` | your uid and gid | Identity the build runs as in the container. With uid 0 the build runs directly as root. |
 | `M2_DIR` | `~/.m2` | Host Maven directory mounted into the container (repository cache and `settings.xml`). |
+| `CCACHE_DIR` | empty | Host directory of a ccache cache: it is mounted into the container at the same path, and the runtime's C and C++ compilations go through ccache (the builder image has it). CI sets it. |
 | `CMD` | empty | Command line for `make shell`. It reaches the container shell unchanged, so `$VAR` refers to the container's environment. |
 | `HARDENING` | `ON` | Hardening level of the runtime and of the applications `sc` compiles: `ON` (fortify, PIE, full RELRO), `FULL` (also stack protector, stack clash protection, CET) or `OFF` (as Streams 6). See [HARDENING.md](HARDENING.md). |
 | `CMAKE_ARGS` | empty | Extra CMake arguments for the runtime, e.g. `CMAKE_ARGS=-DHARDENING_GLIBCXX_ASSERTIONS=ON`, or the [build options for speed](#build-options-for-speed) (`-DLTO=ON`, `-DTLS_MODEL=...`, ...). |
@@ -292,14 +293,108 @@ image is `make -C docker runtime`.
 
 ## Continuous integration
 
-`.github/workflows/build.yml` runs on every push and pull request (except
-documentation-only changes). It builds the builder image from
-`docker/images/builder-modern` with the GitHub Actions cache as layer cache
-(an unchanged image is all cache hits), then builds the platform and a Release
-runtime and runs both test suites in it through the targets above. It caches
-`~/.m2/repository` and uploads the logs and test reports as the
-`build-reports` artifact. On a fork, enable GitHub Actions in the repository's
-Actions tab first.
+Three workflows run on a push (`.github/workflows`); a round is the time from
+the push to the last workflow's result.
+
+| Workflow | Runs on | Jobs (side by side unless marked) |
+|---|---|---|
+| `build` | every push and pull request, except documentation-only changes | `Platform tests`: platform build and `make platform-test`. `Build and test`: platform and Release runtime build, the formatting check (C++ and Java), `make runtime-test` (ctest), hardening, build options, the hello sample, message sets, threading models, tuple types, Java operators, Python. |
+| `sanitizers` | pushes to `modernization` and `mod/**`, weekly, on demand | The runtime built with ASan+UBSan and with TSan, and ctest under each (see [SANITIZERS.md](SANITIZERS.md)). |
+| `e2e-kind` | pushes to `modernization` and `mod/k8s`, on demand (`gh workflow run e2e-kind.yml --ref <branch>`) | `chart` (Helm lint, schema validation, the sink and pipefail checks); `build`, then the scenario shards (after `build`), then `summary` (after the shards). |
+
+`e2e-kind`'s `build` job builds the platform, the Release runtime, the Python
+toolkit and the runtime image once, and hands the install tree (with
+`build/pkgconfig`) and the runtime image to the shards as the artifact
+`e2e-build` (zstd tar files, about 80 and 230 MB, kept 3 days). Each shard
+runs its scenarios one after the other on kind clusters of their own; a
+scenario that fails fails its shard, and the shard's other scenarios still
+run. The shards are balanced by the scenarios' measured times; the mapping
+is the `scenarios` job's matrix:
+
+| Shard | Scenarios |
+|---|---|
+| 1 | `tls` |
+| 2 | `autoscale`, `placement`, `otel` |
+| 3 | `restart`, `importexport`, `consistent` |
+| 4 | `current`, `oldest`, `python`, `oci`, `parallel`, `oci-pin` |
+
+Each scenario step runs in the shard whose `scenarios` name it, and is
+skipped in the others; a scenario whose bundle another one compiled
+(`SAB`, `CR_SAB`) compiles it itself when that one ran in another shard.
+Each shard uploads `e2e-kind-<shard>` (`build/ci-logs`, `build/e2e`: logs,
+diagnostics, summaries) and `e2e-results-<shard>` (the outcome of every
+scenario step). `summary` fails unless every scenario ran in exactly one
+shard and passed, and lists them in the job summary. To move a scenario,
+change its shard's `scenarios`.
+
+### Caches
+
+Everything is in the GitHub Actions cache (no image registry). A branch
+reads its own entries and those of the default branch (`main`, which has
+none), so the first run on a new branch fills them; pull requests read
+their own and the base branch's.
+
+| Cache | Key | What is in it | Written |
+|---|---|---|---|
+| Builder image | `builder-modern-v<N>-<hash>`: N is `KEY_VERSION` in `.github/actions/builder-image/action.yml`, the hash is of `docker/images/builder-modern/Dockerfile`, its `scripts/`, `docker/images/builder/doas` and `docker/packages/decnumber/` | The image's `docker save` tar (2.2 GB; 640 MB in the cache, loaded in about a minute) | By a job that missed it, after building the image with buildx; jobs that miss it at once all build it, the first to finish saves it |
+| Builder layers | buildx's `type=gha,scope=builder-modern` | The image's layers, every stage's (`mode=max`) | Only when the builder image is built |
+| ccache | `ccache-<kind>-<builder key>-<commit>`, kind `release` (`build` and `e2e-kind`), `asan`, `tsan`; restored from the newest entry of its kind and builder key | The objects of one runtime build: 47 MB (release), 570 MB (asan), 347 MB (tsan) in the cache | After a runtime build that succeeded, unless its entry came from this commit; first the entries this build did not use are dropped |
+| Maven | `m2-Linux-<hash of the pom.xml files>` | `~/.m2/repository` (120 MB) | By `actions/cache` at the end of a job that missed it |
+
+ccache decides itself what is a hit, with no sloppiness: the compiler (its
+size and time, within one builder image: the builder's key is part of the
+cache's), every option, and the preprocessed source with every header it
+reads. A hit gives the object the compiler would give. Checked on one
+runner per kind of build, one commit, each build from empty `build/objects`
+and `build/install`: built without ccache (A), through an empty cache (B,
+every compilation a miss), through the cache B filled (C, every one a hit)
+and, for release, without ccache again (D). The 561 object files and the 20
+ELF files of the install tree were byte-identical in all of them, for
+release, ASan+UBSan and TSan. Other installed files differ between any two
+builds, with or without ccache, and ccache makes none of them: `.product`
+(`Build=` the time of the build), the jars of the platform build (the times
+in their zip entries), spldoc's `dita.list`, and four code generators that
+the build makes from `.cgt` templates with two includes (`TCPSource_cpp.pm`,
+`UDPSource_cpp.pm`, `FileSource_cpp.pm`, `Parse_cpp.pm`), whose `#
+SPL_CGT_INCLUDE:` comment lines come in Perl's hash order, which changes from
+run to run.
+The `build` jobs report the hit rate in their summary (`ccache (release):
+... hits`). `make` uses ccache when `CCACHE_DIR` names a cache directory on
+the host (see Variables), as CI does.
+
+A cancelled or failed job saves nothing: the saves come after the build
+step succeeded, and an interrupted upload is never committed.
+
+To clear a cache: delete its entries in the repository's Actions tab
+(Caches; filter by the key's prefix) or with `gh cache delete <key>` (`gh
+cache list` shows them), or change its key: `KEY_VERSION` for the builder
+image (and with it every ccache), a `pom.xml` for Maven. A new builder key
+starts with an empty ccache.
+
+### Times
+
+Minutes, from GitHub's job records; the round's wall clock runs from the
+push to the last workflow's result.
+
+| | Before (1fe8b46, one workflow job per workflow, e2e in one job) | First round on a new branch (a0087af: every cache empty, three shards) | Warm (1dfc098, the push of the final layout) |
+|---|---|---|---|
+| Round (wall clock) | 68.1 | 46.6 | 18.8 |
+| `build`: platform tests | (in the job below) | 25.1 | 18.7 |
+| `build`: runtime build and tests | 44.6 | 27.4 | 10.7 |
+| `sanitizers`: ASan+UBSan | 38.8 | 41.2 | 8.1 |
+| `sanitizers`: TSan | 30.3 | 29.8 | 8.6 |
+| `e2e-kind`: build | (in the job below) | 23.6 | 3.5 |
+| `e2e-kind`: scenarios | 68.0 (one job, 13 scenarios) | 18.4-22.9 (3 shards) | 12.6-14.2 (4 shards) |
+
+Where the warm round's time goes: loading the builder image 0.6-1.1
+minutes (3.4 once), the release runtime 0.5 minutes with every compilation
+a ccache hit (10.8 before), ASan+UBSan 0.8 (27.0), TSan 0.7 (14.5);
+the platform tests 14.6 minutes, in two JVMs at a time (the slowest classes:
+`DataPlaneTlsTest` 446 s, `ControllerRestartTest` 311 s); the e2e shards
+12.6-14.2 minutes each, `tls.sh` alone 11-13. The platform tests now set
+the round. A new builder image (its key changed, or a new branch) costs each
+job that misses it 5-8 minutes to build it, and a build through an empty
+ccache takes 4-9% longer than one without (the check above: A against B).
 
 To reproduce a CI run locally:
 

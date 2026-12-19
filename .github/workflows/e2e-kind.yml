@@ -73,8 +73,23 @@
 #         running PEs again with their job's token); no private key (the
 #         data plane's included) and no token may leak. Diagnostics are uploaded when it fails.
 #
-# The builder image is built as in build.yml, with the same GitHub Actions
-# cache scope. Tools are pinned and checked against their sha256.
+# How the e2e part runs (docs/modernization/BUILDING.md, Continuous
+# integration):
+#
+#  build      loads the builder image from the GitHub Actions cache (or
+#             builds it, .github/actions/builder-image), builds the platform,
+#             the runtime (through ccache, the cache that build.yml uses too)
+#             and the runtime image, and hands the install tree and the
+#             runtime image to the scenarios as the artifact e2e-build.
+#  scenarios  runs the scenarios in shards, each on runners of its own, its
+#             scenarios one after the other on kind clusters of their own, as
+#             the steps below say. The shards are balanced by the scenarios'
+#             measured times. A scenario that fails fails its shard, and the
+#             shard's other scenarios still run. Each shard uploads its logs
+#             and diagnostics (e2e-kind-<shard>) and its scenarios' results.
+#  summary    fails unless every scenario ran in exactly one shard and passed.
+#
+# Tools are pinned and checked against their sha256.
 #
 name: e2e-kind
 
@@ -153,10 +168,10 @@ jobs:
       - name: Check the pipelines of the scripts under pipefail
         run: tests/e2e/pipefail-check.sh
 
-  e2e:
-    name: kind end-to-end test
+  build:
+    name: Build for the end-to-end tests
     runs-on: ubuntu-24.04
-    timeout-minutes: 300
+    timeout-minutes: 200
     env:
       BUILDER_IMAGE: docker.io/openstreams/streams-builder-modern:7.x86_64
       RUNTIME_IMAGE: docker.io/openstreams/streams-runtime:7.x86_64.release
@@ -197,47 +212,18 @@ jobs:
           restore-keys: |
             m2-${{ runner.os }}-
 
-      # A separate builder for the cached image build, so that the plain
-      # `docker build` of the runtime image below still uses the Docker
-      # engine, which sees the builder image loaded into it.
-      - name: Set up Docker Buildx
-        id: buildx
-        uses: docker/setup-buildx-action@v4
-        with:
-          use: false
-
-      - name: Build builder image
+      - name: Builder image
         id: builder
-        continue-on-error: true
-        timeout-minutes: 150
-        uses: docker/build-push-action@v7
+        uses: ./.github/actions/builder-image
         with:
-          builder: ${{ steps.buildx.outputs.name }}
-          context: docker
-          file: docker/images/builder-modern/Dockerfile
-          build-args: |
-            NPROC=4
-          tags: ${{ env.BUILDER_IMAGE }}
-          load: true
-          push: false
-          cache-from: type=gha,scope=builder-modern
-          cache-to: type=gha,scope=builder-modern,mode=max
+          image: ${{ env.BUILDER_IMAGE }}
 
-      - name: Build builder image (retry)
-        if: steps.builder.outcome == 'failure'
-        timeout-minutes: 150
-        uses: docker/build-push-action@v7
+      # The same compilations as build.yml's runtime job: the same cache.
+      - name: Restore the ccache
+        uses: ./.github/actions/ccache-restore
         with:
-          builder: ${{ steps.buildx.outputs.name }}
-          context: docker
-          file: docker/images/builder-modern/Dockerfile
-          build-args: |
-            NPROC=4
-          tags: ${{ env.BUILDER_IMAGE }}
-          load: true
-          push: false
-          cache-from: type=gha,scope=builder-modern
-          cache-to: type=gha,scope=builder-modern,mode=max
+          kind: release
+          toolchain: ${{ steps.builder.outputs.key }}
 
       # Maven Central answers shared CI runners with HTTP 429 at times; read it
       # through Google's mirror (the container sees ~/.m2 through M2_DIR).
@@ -247,12 +233,19 @@ jobs:
           cp .github/maven-settings.xml ~/.m2/settings.xml
 
       - name: Build platform and runtime
-        timeout-minutes: 200
+        id: build
+        timeout-minutes: 150
         run: |
           mkdir -p "$LOG_DIR"
           docker image inspect "$BUILDER_IMAGE" > /dev/null
           make platform 2>&1 | tee "$LOG_DIR/platform.log"
           make runtime 2>&1 | tee "$LOG_DIR/runtime.log"
+
+      - name: Save the ccache
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
+        uses: ./.github/actions/ccache-save
+        with:
+          kind: release
 
       # The image build fetches from outside: Ubuntu's archives, which briefly
       # serve indexes that do not match their files while they sync or
@@ -276,8 +269,90 @@ jobs:
           done
           docker image ls "${RUNTIME_IMAGE%:*}"
 
+      # What the scenarios need of the build: the install tree (sc) with the
+      # pkg-config files of build/pkgconfig, and the runtime image.
+      - name: Pack the build for the scenarios
+        run: |
+          mkdir -p build/e2e-build
+          tar -C build -cf - install pkgconfig | zstd -T0 -3 -q -o build/e2e-build/install.tar.zst
+          docker save "$RUNTIME_IMAGE" | zstd -T0 -3 -q -o build/e2e-build/runtime-image.tar.zst
+          ls -l build/e2e-build
+
+      - name: Upload the build for the scenarios
+        uses: actions/upload-artifact@v7
+        with:
+          name: e2e-build
+          path: build/e2e-build/
+          compression-level: 0
+          retention-days: 3
+          if-no-files-found: error
+
+      - name: Upload logs
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@v7
+        with:
+          name: e2e-kind-build
+          overwrite: true
+          if-no-files-found: warn
+          retention-days: 14
+          path: build/ci-logs/
+
+  # The scenarios in shards, balanced by their measured times (minutes, in
+  # shards on CI): tls 11.2-12.7; autoscale 8.9, placement 1.4, otel 1.9;
+  # consistent 5.8, restart 3.8, importexport 2.9; current 1.8, oldest 1.9,
+  # oci 2.3, parallel 2.4, oci-pin 2.1. Each step below runs in the shard whose
+  # scenarios name it. A scenario that reads a bundle another one compiled
+  # (SAB, CR_SAB) compiles it itself when that one ran in another shard.
+  scenarios:
+    name: kind end-to-end tests ${{ matrix.shard }} (${{ matrix.scenarios }})
+    needs: build
+    runs-on: ubuntu-24.04
+    timeout-minutes: 150
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - shard: 1
+            scenarios: tls
+          - shard: 2
+            scenarios: autoscale placement otel
+          - shard: 3
+            scenarios: restart importexport consistent
+          - shard: 4
+            scenarios: current oldest oci parallel oci-pin
+    env:
+      BUILDER_IMAGE: docker.io/openstreams/streams-builder-modern:7.x86_64
+      RUNTIME_IMAGE: docker.io/openstreams/streams-runtime:7.x86_64.release
+      LOG_DIR: build/ci-logs
+      # ' <scenario> ' is in it when the shard runs that scenario.
+      SCENARIOS: " ${{ matrix.scenarios }} "
+    steps:
+      - name: Check out sources
+        uses: actions/checkout@v7
+
+      # sc runs in the builder image (make shell).
+      - name: Builder image
+        uses: ./.github/actions/builder-image
+        with:
+          image: ${{ env.BUILDER_IMAGE }}
+
+      - name: Download the build
+        uses: actions/download-artifact@v8
+        with:
+          name: e2e-build
+          path: build/e2e-build
+
+      - name: Unpack the build
+        run: |
+          mkdir -p "$LOG_DIR"
+          zstd -dc build/e2e-build/install.tar.zst | tar -C build -xf -
+          zstd -dc build/e2e-build/runtime-image.tar.zst | docker load
+          rm -rf build/e2e-build
+          docker image inspect "$RUNTIME_IMAGE" > /dev/null
+
       # Pinned and checked downloads, tried again after a transient HTTP error.
       - name: Install kind, kubectl, helm and oras
+        id: tools
         run: |
           mkdir -p "$RUNNER_TEMP/bin" "$RUNNER_TEMP/dl"
           cd "$RUNNER_TEMP/dl"
@@ -299,6 +374,7 @@ jobs:
 
       - name: End-to-end test, current Kubernetes
         id: e2e-current
+        if: ${{ !cancelled() && steps.tools.outcome == 'success' && contains(env.SCENARIOS, ' current ') }}
         timeout-minutes: 30
         env:
           KIND_NODE_IMAGE: ${{ env.NODE_IMAGE_CURRENT }}
@@ -311,33 +387,36 @@ jobs:
         run: tests/e2e/kind.sh
 
       - name: End-to-end test, oldest supported Kubernetes
-        if: ${{ !cancelled() && steps.e2e-current.conclusion != 'skipped' }}
+        id: e2e-oldest
+        if: ${{ !cancelled() && steps.tools.outcome == 'success' && contains(env.SCENARIOS, ' oldest ') }}
         timeout-minutes: 30
         env:
           KIND_NODE_IMAGE: ${{ env.NODE_IMAGE_OLDEST }}
           CLUSTER: e2e-oldest
           ARTIFACTS: build/e2e/oldest
-          # The bundle the first run compiled.
+          # The bundle the current Kubernetes compiled, in its shard.
           SAB: build/e2e/app/output/e2e.Main.sab
         run: |
           [ -f "$SAB" ] || unset SAB
           tests/e2e/kind.sh
 
       - name: End-to-end test, bundles in OCI registries
-        if: ${{ !cancelled() && steps.e2e-current.conclusion != 'skipped' }}
+        id: e2e-oci
+        if: ${{ !cancelled() && steps.tools.outcome == 'success' && contains(env.SCENARIOS, ' oci ') }}
         timeout-minutes: 30
         env:
           KIND_NODE_IMAGE: ${{ env.NODE_IMAGE_CURRENT }}
           CLUSTER: e2e-oci
           ARTIFACTS: build/e2e/oci
-          # The bundle the first run compiled.
+          # The bundle the current Kubernetes compiled, in its shard.
           SAB: build/e2e/app/output/e2e.Main.sab
         run: |
           [ -f "$SAB" ] || unset SAB
           tests/e2e/oci.sh
 
       - name: End-to-end test, parallel region widths
-        if: ${{ !cancelled() && steps.e2e-current.conclusion != 'skipped' }}
+        id: e2e-parallel
+        if: ${{ !cancelled() && steps.tools.outcome == 'success' && contains(env.SCENARIOS, ' parallel ') }}
         timeout-minutes: 30
         env:
           KIND_NODE_IMAGE: ${{ env.NODE_IMAGE_CURRENT }}
@@ -346,7 +425,8 @@ jobs:
         run: tests/e2e/parallel.sh
 
       - name: End-to-end test, autoscaling on Prometheus metrics
-        if: ${{ !cancelled() && steps.e2e-current.conclusion != 'skipped' }}
+        id: e2e-autoscale
+        if: ${{ !cancelled() && steps.tools.outcome == 'success' && contains(env.SCENARIOS, ' autoscale ') }}
         timeout-minutes: 30
         env:
           KIND_NODE_IMAGE: ${{ env.NODE_IMAGE_CURRENT }}
@@ -355,20 +435,22 @@ jobs:
         run: tests/e2e/autoscale.sh
 
       - name: End-to-end test, bundles pinned in an OCI registry
-        if: ${{ !cancelled() && steps.e2e-current.conclusion != 'skipped' }}
+        id: e2e-oci-pin
+        if: ${{ !cancelled() && steps.tools.outcome == 'success' && contains(env.SCENARIOS, ' oci-pin ') }}
         timeout-minutes: 30
         env:
           KIND_NODE_IMAGE: ${{ env.NODE_IMAGE_CURRENT }}
           CLUSTER: e2e-oci-pin
           ARTIFACTS: build/e2e/oci-pin
-          # The bundle the parallel region step compiled.
+          # The bundle the parallel region step compiled, in its shard.
           SAB: build/e2e/parallel-app/output/e2e.parallel.Main.sab
         run: |
           [ -f "$SAB" ] || unset SAB
           tests/e2e/oci-pin.sh
 
       - name: End-to-end test, controller restarts
-        if: ${{ !cancelled() && steps.e2e-current.conclusion != 'skipped' }}
+        id: e2e-restart
+        if: ${{ !cancelled() && steps.tools.outcome == 'success' && contains(env.SCENARIOS, ' restart ') }}
         timeout-minutes: 30
         env:
           KIND_NODE_IMAGE: ${{ env.NODE_IMAGE_CURRENT }}
@@ -376,14 +458,15 @@ jobs:
           ARTIFACTS: build/e2e/restart
           # The chart's default, as the current Kubernetes above.
           DATA_TLS: "false"
-          # The bundle the parallel region step compiled.
+          # The bundle the parallel region step compiled, in its shard.
           SAB: build/e2e/parallel-app/output/e2e.parallel.Main.sab
         run: |
           [ -f "$SAB" ] || unset SAB
           tests/e2e/restart.sh
 
       - name: End-to-end test, placement in tagged host pools
-        if: ${{ !cancelled() && steps.e2e-current.conclusion != 'skipped' }}
+        id: e2e-placement
+        if: ${{ !cancelled() && steps.tools.outcome == 'success' && contains(env.SCENARIOS, ' placement ') }}
         timeout-minutes: 30
         env:
           KIND_NODE_IMAGE: ${{ env.NODE_IMAGE_CURRENT }}
@@ -392,7 +475,8 @@ jobs:
         run: tests/e2e/placement.sh
 
       - name: End-to-end test, import and export
-        if: ${{ !cancelled() && steps.e2e-current.conclusion != 'skipped' }}
+        id: e2e-importexport
+        if: ${{ !cancelled() && steps.tools.outcome == 'success' && contains(env.SCENARIOS, ' importexport ') }}
         timeout-minutes: 30
         env:
           KIND_NODE_IMAGE: ${{ env.NODE_IMAGE_CURRENT }}
@@ -401,7 +485,8 @@ jobs:
         run: tests/e2e/importexport.sh
 
       - name: End-to-end test, consistent regions
-        if: ${{ !cancelled() && steps.e2e-current.conclusion != 'skipped' }}
+        id: e2e-consistent
+        if: ${{ !cancelled() && steps.tools.outcome == 'success' && contains(env.SCENARIOS, ' consistent ') }}
         timeout-minutes: 30
         env:
           KIND_NODE_IMAGE: ${{ env.NODE_IMAGE_CURRENT }}
@@ -410,26 +495,29 @@ jobs:
         run: tests/e2e/consistent.sh
 
       - name: End-to-end test, TLS upgrades, renewal and CA rotation, data plane included
-        if: ${{ !cancelled() && steps.e2e-current.conclusion != 'skipped' }}
+        id: e2e-tls
+        if: ${{ !cancelled() && steps.tools.outcome == 'success' && contains(env.SCENARIOS, ' tls ') }}
         timeout-minutes: 90
         env:
           KIND_NODE_IMAGE: ${{ env.NODE_IMAGE_CURRENT }}
           CLUSTER: e2e-tls
           ARTIFACTS: build/e2e/tls
-          # The bundle that the consistent region test compiled.
+          # The bundle that the consistent region test compiled, in its shard.
           SAB: build/e2e/consistent-app/output/e2e.consistent.Main.sab
         run: |
           [ -f "$SAB" ] || unset SAB
           tests/e2e/tls.sh
 
       - name: End-to-end test, telemetry (OpenTelemetry)
-        if: ${{ !cancelled() && steps.e2e-current.conclusion != 'skipped' }}
+        id: e2e-otel
+        if: ${{ !cancelled() && steps.tools.outcome == 'success' && contains(env.SCENARIOS, ' otel ') }}
         timeout-minutes: 30
         env:
           KIND_NODE_IMAGE: ${{ env.NODE_IMAGE_CURRENT }}
           CLUSTER: e2e-otel
           ARTIFACTS: build/e2e/otel
-          # The bundles the first run and the consistent region test compiled.
+          # The bundles the current Kubernetes and the consistent region test
+          # compiled, in their shards.
           SAB: build/e2e/app/output/e2e.Main.sab
           CR_SAB: build/e2e/consistent-app/output/e2e.consistent.Main.sab
         run: |
@@ -437,14 +525,98 @@ jobs:
           [ -f "$CR_SAB" ] || unset CR_SAB
           tests/e2e/otel.sh
 
+      # The outcome of every scenario step (skipped where another shard runs
+      # it), for the summary job.
+      - name: Record the scenarios' results
+        if: always()
+        env:
+          STEPS: ${{ toJSON(steps) }}
+          SHARD: ${{ matrix.shard }}
+        run: |
+          mkdir -p build/e2e-results
+          python3 - > "build/e2e-results/shard-$SHARD.json" <<'EOF'
+          import json
+          import os
+
+          steps = json.loads(os.environ["STEPS"])
+          print(json.dumps({"shard": int(os.environ["SHARD"]),
+                            "scenarios": {k[len("e2e-"):]: v["outcome"]
+                                          for k, v in steps.items() if k.startswith("e2e-")}},
+                           indent=1, sort_keys=True))
+          EOF
+          cat "build/e2e-results/shard-$SHARD.json"
+
+      - name: Upload the scenarios' results
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: e2e-results-${{ matrix.shard }}
+          overwrite: true
+          retention-days: 14
+          path: build/e2e-results/
+
       - name: Upload logs and diagnostics
         if: ${{ !cancelled() }}
         uses: actions/upload-artifact@v7
         with:
-          name: e2e-kind
+          name: e2e-kind-${{ matrix.shard }}
           overwrite: true
           if-no-files-found: warn
           retention-days: 14
           path: |
             build/ci-logs/
             build/e2e/
+
+  summary:
+    name: kind end-to-end tests
+    needs: [build, scenarios]
+    if: ${{ !cancelled() }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - name: Download the scenarios' results
+        uses: actions/download-artifact@v8
+        with:
+          pattern: e2e-results-*
+          merge-multiple: true
+          path: results
+
+      # Every scenario step is in every shard, skipped but in one: each must
+      # have run in exactly one shard, and passed.
+      - name: Check that every scenario ran once and passed
+        env:
+          BUILD: ${{ needs.build.result }}
+          SCENARIOS: ${{ needs.scenarios.result }}
+        run: |
+          python3 - <<'EOF'
+          import glob
+          import json
+          import os
+          import sys
+
+          ran = {}
+          for path in sorted(glob.glob("results/shard-*.json")):
+              result = json.load(open(path))
+              for name, outcome in result["scenarios"].items():
+                  ran.setdefault(name, [])
+                  if outcome != "skipped":
+                      ran[name].append((result["shard"], outcome))
+          lines = ["| Scenario | Shard | Outcome |", "|---|---|---|"]
+          bad = []
+          for name in sorted(ran):
+              runs = ran[name]
+              if len(runs) != 1 or runs[0][1] != "success":
+                  bad.append(name)
+              shards = ", ".join(str(s) for s, _ in runs) or "none"
+              outcomes = ", ".join(o for _, o in runs) or "did not run"
+              lines.append("| %s | %s | %s |" % (name, shards, outcomes))
+          passed = len(ran) - len(bad)
+          lines.append("")
+          lines.append("%d scenarios, %d passed once; build %s, shards %s"
+                       % (len(ran), passed, os.environ["BUILD"], os.environ["SCENARIOS"]))
+          print("\n".join(lines))
+          with open(os.environ["GITHUB_STEP_SUMMARY"], "a") as summary:
+              summary.write("### kind end-to-end tests\n\n" + "\n".join(lines) + "\n")
+          if not ran or bad or os.environ["BUILD"] != "success" or os.environ["SCENARIOS"] != "success":
+              sys.exit("not every scenario ran once and passed: %s" % (", ".join(bad) or "no results"))
+          EOF
