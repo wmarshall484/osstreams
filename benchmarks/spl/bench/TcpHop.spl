@@ -8,6 +8,7 @@
 // latency_tcp uses the same pair with a paced source and a per-tuple flush.
 namespace bench;
 
+@threading(model = manual)
 public composite TcpHopSender {
     param
         expression<int64> $count : (int64)getSubmissionTimeValue("count", "10000000");
@@ -21,6 +22,7 @@ public composite TcpHopSender {
         }
 }
 
+@threading(model = manual)
 public composite TcpHopReceiver {
     param
         expression<int64> $count  : (int64)getSubmissionTimeValue("count", "10000000");
@@ -35,6 +37,7 @@ public composite TcpHopReceiver {
         }
 }
 
+@threading(model = manual)
 public composite TcpLatencySender {
     param
         expression<int64> $count : (int64)getSubmissionTimeValue("count", "250000");
@@ -49,6 +52,7 @@ public composite TcpLatencySender {
         }
 }
 
+@threading(model = manual)
 public composite TcpLatencyReceiver {
     param
         expression<int64> $count  : (int64)getSubmissionTimeValue("count", "250000");

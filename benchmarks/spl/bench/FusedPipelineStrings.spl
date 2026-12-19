@@ -4,6 +4,7 @@
 // exercises the allocator, std::string/std::vector and tuple copy code.
 namespace bench;
 
+@threading(model = manual)
 public composite FusedPipelineStrings {
     param
         expression<int64> $count  : (int64)getSubmissionTimeValue("count", "5000000");

@@ -3,6 +3,7 @@
 // Built once with -k (facade tuples) and once without (regular typed tuples).
 namespace bench;
 
+@threading(model = manual)
 public composite FusedPipeline {
     param
         expression<int64> $count  : (int64)getSubmissionTimeValue("count", "20000000");

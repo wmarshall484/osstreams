@@ -4,6 +4,7 @@
 // sink run on the queue's consumer thread.
 namespace bench;
 
+@threading(model = manual)
 public composite ThreadedPort {
     param
         expression<int64> $count  : (int64)getSubmissionTimeValue("count", "10000000");
