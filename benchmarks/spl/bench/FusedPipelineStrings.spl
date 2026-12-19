@@ -1,0 +1,41 @@
+// fused_pipeline_strings: same shape as FusedPipeline, but with rstring and
+// list<int32> attributes. The tuples are not facade-eligible; every hop copies
+// heap-allocated members, and the Functor builds a new string per tuple, so this
+// exercises the allocator, std::string/std::vector and tuple copy code.
+namespace bench;
+
+public composite FusedPipelineStrings {
+    param
+        expression<int64> $count  : (int64)getSubmissionTimeValue("count", "5000000");
+        expression<int64> $warmup : (int64)getSubmissionTimeValue("warmup", "500000");
+    graph
+        stream<StrT> Src = Custom() {
+            logic
+                onProcess : {
+                    // 22-character names: longer than any small-string buffer.
+                    mutable list<rstring> names = [];
+                    for (int32 k in range(1024)) {
+                        appendM(names, "sensor-location-" + (rstring)(100000 + k));
+                    }
+                    int64 n = $count;
+                    mutable int64 i = 0l;
+                    while (i < n) {
+                        int32 k = (int32)(i & 1023l);
+                        submit({seq = i, key = (int64)k, name = names[k], vals = [k, k + 1, k + 2, k + 3],
+                                val = (float64)i, flag = 0}, Src);
+                        i++;
+                    }
+                }
+        }
+        stream<StrT> Mapped = Functor(Src) {
+            output Mapped : name = Src.name + "/f",
+                            flag = (int32)length(Src.name) + size(Src.vals),
+                            val = Src.val * 1.5 + 1.0;
+        }
+        stream<StrT> Kept = Filter(Mapped) {
+            param filter : (key % 7l) != 3l;
+        }
+        () as Sink = ThroughputSink(Kept) {
+            param bench : "fused_pipeline_strings"; count : $count; warmup : $warmup;
+        }
+}

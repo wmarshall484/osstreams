@@ -1,0 +1,33 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<functionModel
+       xmlns="http://www.ibm.com/xmlns/prod/streams/spl/function"
+       xmlns:cmn="http://www.ibm.com/xmlns/prod/streams/spl/common"
+       xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+       xsi:schemaLocation="http://www.ibm.com/xmlns/prod/streams/spl/function functionModel.xsd">
+  <functionSet>
+    <headerFileName>BenchNative.h</headerFileName>
+    <cppNamespaceName>osstreams_bench</cppNamespaceName>
+    <functions>
+      <function>
+        <description>CLOCK_MONOTONIC in nanoseconds.</description>
+        <prototype><![CDATA[ public stateful int64 nowNanos() ]]></prototype>
+      </function>
+      <function>
+        <description>Process CPU time (all threads) in nanoseconds.</description>
+        <prototype><![CDATA[ public stateful int64 cpuNanos() ]]></prototype>
+      </function>
+      <function>
+        <description>Busy-wait until CLOCK_MONOTONIC reaches the target; returns the time observed.</description>
+        <prototype><![CDATA[ public stateful int64 spinUntil(int64 target) ]]></prototype>
+      </function>
+    </functions>
+    <dependencies>
+      <library>
+        <cmn:description>Benchmark native helpers (header only)</cmn:description>
+        <cmn:managedLibrary>
+          <cmn:includePath>../../impl/include</cmn:includePath>
+        </cmn:managedLibrary>
+      </library>
+    </dependencies>
+  </functionSet>
+</functionModel>

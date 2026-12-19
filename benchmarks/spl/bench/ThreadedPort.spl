@@ -1,0 +1,25 @@
+// threaded_port: the FusedPipeline graph with a threaded input port on the
+// Functor, so every tuple crosses a thread boundary through the port's queue
+// (SPL::ActiveQueue). The source runs on its own thread; Functor, Filter and
+// sink run on the queue's consumer thread.
+namespace bench;
+
+public composite ThreadedPort {
+    param
+        expression<int64> $count  : (int64)getSubmissionTimeValue("count", "10000000");
+        expression<int64> $warmup : (int64)getSubmissionTimeValue("warmup", "1000000");
+    graph
+        stream<SmallT> Src = SmallSource() {
+            param count : $count;
+        }
+        stream<SmallT> Mapped = Functor(Src) {
+            output Mapped : val = Src.val * 1.5 + 1.0, flag = (int32)(Src.key % 7l);
+            config threadedPort : queue(Src, Sys.Wait, 1000);
+        }
+        stream<SmallT> Kept = Filter(Mapped) {
+            param filter : flag != 3;
+        }
+        () as Sink = ThroughputSink(Kept) {
+            param bench : "threaded_port"; count : $count; warmup : $warmup;
+        }
+}
