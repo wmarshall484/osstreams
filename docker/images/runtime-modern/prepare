@@ -14,8 +14,10 @@ INSTALLDIR=$(${REPO_ROOT}/tools/build-info --installdir)
 HERE=$(cd "$(dirname "$0")" && pwd)
 
 umask 0022
-mkdir -p ${WORKDIR}/install
+mkdir -p ${WORKDIR}
 cp -f ${HERE}/Dockerfile ${WORKDIR}/Dockerfile
 cp -f ${HERE}/../runtime/doas ${WORKDIR}/doas
-rsync -a --delete --exclude=*.swp ${INSTALLDIR}/ ${WORKDIR}/install
+rm -rf ${WORKDIR}/install
+cp -a ${INSTALLDIR} ${WORKDIR}/install
+find ${WORKDIR}/install -name '*.swp' -delete
 ${HERE}/../../tools/buildinfo ${WORKDIR}
