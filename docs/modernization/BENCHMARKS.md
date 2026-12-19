@@ -401,49 +401,6 @@ hot-path code and kept the optimization flags. The legacy baseline measured in t
 is slower than the reference numbers above from the previous day; the CPU reported a
 different clock after a reboot, which is why only same-boot comparisons are meaningful.
 
-## Result: runtime built with NDEBUG (not adopted)
-
-The Release runtime is built `-O3` without `-DNDEBUG`, as in Streams 6, so its
-`assert`s stay on, and `ALWAYS_INLINE` (`SPL/Runtime/Operator/Port/Inline.h`), which
-forces inlining of the port submit path only under `NDEBUG`, expands to nothing.
-The experiment on branch `mod/ndebug` built it with `-O3 -DNDEBUG`.
-
-Same-boot A/B/A on 2026-12-10, measured in this order: A = the modern install at
-`c9daf49` (no `NDEBUG`), B = the same sources with `-DNDEBUG` (`44163e8`), A2 = A
-again. Each install was built separately, with 5 runs per install, pinned to CPUs
-1-3. A2 against A gives the drift between two runs of the same install. Gated
-metrics, deltas against A.
-
-| benchmark | metric | A median | B (NDEBUG) | B delta | A2 delta (drift) |
-|---|---|---:|---:|---:|---:|
-| fused_pipeline | throughput | 9.476 M/s | 9.237 M/s | -2.5% | -2.4% |
-| fused_pipeline_nofacade | throughput | 11.855 M/s | 11.232 M/s | -5.3% | +0.8% |
-| fused_pipeline_strings | throughput | 4.396 M/s | 4.219 M/s | -4.0% | -0.1% |
-| threaded_port | throughput | 5.528 M/s | 5.120 M/s | -7.4% | +10.7% |
-| threaded_dynamic | throughput | 2.212 M/s | 2.514 M/s | +13.6% | -8.1% |
-| windowed_aggregate | throughput | 4.591 M/s | 4.741 M/s | +3.3% | +1.8% |
-| tcp_hop | throughput | 8.324 M/s | 8.390 M/s | +0.8% | -0.5% |
-| latency_fused | p90 | 271 ns | 280 ns | +3.3% | -1.5% |
-| latency_threaded | p99 | 61.2 us | 72.6 us | +18.6% | -14.3% |
-| latency_tcp | p99 | 1.34 ms | 1.02 ms | -24.5% | -36.7% |
-
-`NDEBUG` bought nothing measurable. The fused pipelines, where the inlined submit
-path matters most, were 2.5-5.3% *slower* (within the noise band), and everything else
-moved within noise in both directions. GCC 13 already inlines the submit path at `-O3`.
-Forcing it with `always_inline` mostly grows the code, and the runtime's asserts are not
-on any path hot enough to measure. Since asserts catch real bugs in production, the
-runtime keeps them. The branch's two fixes stay, so `-DNDEBUG` still builds cleanly
-with `-Werror`:
-- `XmlInternal.h` hides SPL's `Assert` macro from Xerces-C.
-- The window implementations re-expose `insert(Punctuation const&)`.
-
-`sc -a` still compiles applications with `-O3 -DNDEBUG`, as before. The window templates
-are header-only, so a window's checkpoint format (debug builds add markers and hashes)
-follows the application's flags, not the runtime's.
-
-The first gate run of this experiment also failed `latency_fused` p99 for A2 against
-A (+348%). That metric is noise, which is why `latency_fused` now gates p90 (see above).
-
 ## Result: auto_ptr/Boost migration and code layout
 
 This migration replaces `std::auto_ptr` with `std::unique_ptr`, and Boost smart pointers,
@@ -523,8 +480,7 @@ excluded: they vary from run to run.
   aligned runtimes the extra instruction cache misses are gone (0.0 per tuple on both
   sides), and the extra mispredictions drop to 0.5 per tuple (6.3 against 5.8).
 
-The NDEBUG experiment above shows the same sensitivity. Removing code made
-`fused_pipeline_strings` 4.0% and `fused_pipeline_nofacade` 5.3% slower. Any change that
+Any change that
 shifts the runtime's hot code can move these fused benchmarks by several percent either
 way. The migration was adopted on this evidence. Building the runtime with
 `-falign-functions=64` by default would make such comparisons less sensitive to layout;
@@ -694,7 +650,7 @@ same plus the flag), same boot, 5 runs per install. They are opt-ins at either l
   `threaded_port` and `threaded_dynamic` and by +41% on `latency_threaded` p99, the
   same scatter as above.
 
-## Result: build options (semantic interposition, alignment, LTO, PGO)
+## Result: build options (TLS model, semantic interposition, alignment, LTO)
 
 Which compiler and linker options make the runtime's hot path faster? Each
 candidate was built on its own and measured against the same base,
@@ -715,17 +671,16 @@ tuple, and the fused benchmarks run 19-97% faster, `windowed_aggregate` 26-32%
 (with the window header). It is the default now (`TLS_MODEL=initial-exec`).
 The threaded benchmarks stay within their scatter, except that
 `threaded_dynamic`, which a mere shift of the code moves by 17%, measured
-lower in more of its runs (below). PGO gains up to 14% on every
-benchmark, also on those it was not trained on; it needs a training run and
-fresh profiles whenever the code changes, so it is an opt-in build
-(`tools/pgo/build.sh`). Semantic interposition, function alignment and LTO
+lower in more of its runs (below). Semantic interposition, function alignment and LTO
 add instructions or leave them unchanged and are not adopted; neither are
-the same options for the applications `sc` compiles.
+the same options for the applications `sc` compiles. (Profile-guided
+optimization, measured the same way, made the fused and windowed benchmarks
+4-10% faster on top of the TLS model; it needs a training run and fresh
+profiles whenever the code changes, and is not part of the build.)
 
 | option | instructions per tuple, `fused_pipeline` | fused benchmarks, A/B/A | verdict |
 |---|---:|---|---|
 | `TLS_MODEL=initial-exec` | 1483 → 1111 (-25%) | +19% to +97%, every run | **default** |
-| PGO (`tools/pgo/build.sh`) | 1483 → 1403 (-5%); on the new default 1110 → 1003 (-10%) | +5% to +14% (old default), +4% to +10% (new default), every run | opt-in |
 | `SEMANTIC_INTERPOSITION=OFF` | 1483 → 1527 (+3%) | -0.4% to +5.3% (code layout) | not adopted |
 | `ALIGN_FUNCTIONS=64 ALIGN_LOOPS=32` | 1483 → 1484 | +0.5% to +4.3% | not adopted |
 | `LTO=ON` | 1483 → 1603 (+8%) | -1.4% to +2.0% | not adopted |
@@ -754,8 +709,6 @@ the same options for the applications `sc` compiles.
 | base (A, `96b197b`) | 1483 | 1121 | 3315 | 1698 | 2715 |
 | `TLS_MODEL=initial-exec` (`d062fc0`) | 1111 (-25.1%) | 749 (-33.2%) | 2942 (-11.2%) | 1282 (-24.5%) | 2325 (-14.4%) |
 | the new default: TLS model and window header (`a294ac6`) | 1110 (-25.1%) | 751 (-33.0%) | 2942 (-11.2%) | 1406 (-17.2%) | 2300 (-15.3%) |
-| the new default with PGO | 1003 (-32.4%) | 641 (-42.8%) | 2828 (-14.7%) | 1295 (-23.8%) | 2180 (-19.7%) |
-| PGO, old TLS model (`73a14a6`) | 1403 (-5.4%) | 1041 (-7.1%) | 3229 (-2.6%) | 1694 (-0.2%) | 2628 (-3.2%) |
 | `SEMANTIC_INTERPOSITION=OFF` (`ecb476e`) | 1527 (+3.0%) | 1167 (+4.1%) | 3358 (+1.3%) | 1753 (+3.2%) | 2743 (+1.0%) |
 | `ALIGN_FUNCTIONS=64 ALIGN_LOOPS=32` (`ecb476e`) | 1484 (+0.0%) | 1121 (+0.0%) | 3319 (+0.1%) | 1692 (-0.3%) | 2717 (+0.1%) |
 | `LTO=ON` (`3a2679c`) | 1603 (+8.1%) | 1244 (+10.9%) | 3437 (+3.7%) | 1803 (+6.2%) | 2800 (+3.1%) |
@@ -1037,64 +990,6 @@ A = base, B = `LTO=ON` (`3a2679c`):
 | tcp_hop | throughput | 8.785 M/s | 8.874 M/s | 8.897 M/s | +0.4% | +1.3% | 4.4 / 4.0 / 11.6% | 2 / 2 of 5 |
 | latency_tcp | p90 | 20.2 us | 20.7 us | 19.4 us | -4.3% | +4.0% | 2.6 / 8.4 / 11.9% | 1 / 3 of 5 |
 
-### PGO (opt-in build)
-
-`tools/pgo/build.sh` builds the runtime with `-fprofile-generate`
-(`-fprofile-update=prefer-atomic`, the runtime is multi-threaded), compiles
-and runs `fused_pipeline`, `threaded_port`, `windowed_aggregate` and
-`tcp_hop` at a fifth of their size as the training, and rebuilds with
-`-fprofile-use -fprofile-partial-training -fprofile-correction`. Three things
-had to be fixed for it: the shared libraries exported the profiling runtime
-(`libgcov`), so that test executables bound their profiling calls to
-`libstreams-spl-runtime-nrgdb.so` and then failed to resolve that library's
-undefined symbols (`-Wl,--exclude-libs,libgcov.a`); the counts around
-`fork()` in `ProcessLauncher` are not flow-consistent ("corrupted profile
-info", `-fprofile-correction`); and code the training does not run must not
-be optimized for size (`-fprofile-partial-training`).
-
-Against the base (PGO with the old TLS model, `73a14a6`), the untrained
-benchmarks gain as much as the trained ones:
-
-A = base, B = PGO (`73a14a6`):
-
-| benchmark | metric | A | B | A2 | B vs A, A2 | A2 drift | CV A / B / A2 | B runs above / below both |
-|---|---|---:|---:|---:|---:|---:|---:|---:|
-| fused_pipeline | throughput | 9.442 M/s | 10.300 M/s | 9.147 M/s | +10.8% | -3.1% | 1.6 / 0.7 / 2.0% | 5 / 0 of 5 |
-| fused_pipeline_nofacade | throughput | 11.496 M/s | 12.891 M/s | 11.099 M/s | +14.1% | -3.5% | 1.7 / 1.0 / 1.3% | 5 / 0 of 5 |
-| fused_pipeline_strings | throughput | 4.497 M/s | 4.670 M/s | 4.425 M/s | +4.7% | -1.6% | 0.8 / 1.3 / 2.9% | 5 / 0 of 5 |
-| threaded_port | throughput | 5.217 M/s | 5.436 M/s | 5.095 M/s | +5.4% | -2.4% | 14.5 / 8.8 / 22.7% | 4 / 1 of 5 |
-| threaded_dynamic | throughput | 2.218 M/s | 2.323 M/s | 2.014 M/s | +9.8% | -9.2% | 14.4 / 24.6 / 23.2% | 3 / 1 of 5 |
-| windowed_aggregate | throughput | 4.820 M/s | 5.141 M/s | 4.551 M/s | +9.7% | -5.6% | 3.9 / 4.0 / 5.3% | 4 / 0 of 5 |
-| latency_fused | p90 | 254 ns | 225 ns | 265 ns | +13.3% | -4.3% | 10.8 / 12.5 / 10.5% | 4 / 1 of 5 |
-| latency_threaded | p99 | 36.0 us | 31.9 us | 38.0 us | +13.7% | -5.3% | 13.5 / 16.5 / 9.6% | 3 / 1 of 5 |
-| tcp_hop | throughput | 8.726 M/s | 9.017 M/s | 8.296 M/s | +5.9% | -4.9% | 14.2 / 5.3 / 5.9% | 4 / 0 of 5 |
-| latency_tcp | p90 | 21.2 us | 20.7 us | 20.7 us | +1.0% | +2.6% | 4.2 / 5.2 / 7.6% | 2 / 0 of 5 |
-
-On top of the new default (A = default `a294ac6`, B = the same built with
-`tools/pgo/build.sh`, end to end, A2 = default):
-
-| benchmark | metric | A | B | A2 | B vs A, A2 | A2 drift | CV A / B / A2 | B runs above / below both |
-|---|---|---:|---:|---:|---:|---:|---:|---:|
-| fused_pipeline | throughput | 15.004 M/s | 16.432 M/s | 14.917 M/s | +9.8% | -0.6% | 1.0 / 2.3 / 2.2% | 5 / 0 of 5 |
-| fused_pipeline_nofacade | throughput | 21.908 M/s | 23.365 M/s | 21.393 M/s | +7.9% | -2.4% | 1.4 / 0.5 / 1.8% | 5 / 0 of 5 |
-| fused_pipeline_strings | throughput | 5.322 M/s | 5.515 M/s | 5.321 M/s | +3.6% | -0.0% | 1.6 / 1.6 / 4.5% | 5 / 0 of 5 |
-| threaded_port | throughput | 6.608 M/s | 7.069 M/s | 5.933 M/s | +12.7% | -10.2% | 21.0 / 12.5 / 17.1% | 3 / 1 of 5 |
-| threaded_dynamic | throughput | 2.017 M/s | 1.720 M/s | 1.594 M/s | -4.8% | -21.0% | 20.5 / 13.2 / 29.2% | 1 / 0 of 5 |
-| windowed_aggregate | throughput | 5.621 M/s | 6.154 M/s | 5.768 M/s | +8.1% | +2.6% | 5.0 / 4.6 / 5.2% | 4 / 0 of 5 |
-| latency_fused | p90 | 237 ns | 224 ns | 226 ns | +3.2% | +4.6% | 5.3 / 5.3 / 3.8% | 4 / 1 of 5 |
-| latency_threaded | p99 | 41.2 us | 44.7 us | 36.8 us | -14.6% | +10.9% | 10.7 / 16.9 / 18.1% | 1 / 4 of 5 |
-| tcp_hop | throughput | 9.495 M/s | 9.254 M/s | 8.947 M/s | +0.4% | -5.8% | 6.1 / 8.4 / 2.0% | 2 / 1 of 5 |
-| latency_tcp | p90 | 20.3 us | 22.3 us | 21.5 us | -6.9% | -6.0% | 14.1 / 8.3 / 9.5% | 1 / 4 of 5 |
-
-With the TLS model in place PGO still removes 4-15% of the instructions per
-tuple (the table above) and makes the fused and windowed benchmarks 4-10%
-faster in every run; the threaded and TCP benchmarks moved within their
-scatter, both ways. The script took 20 minutes on 4 cores (two full builds
-and one minute of training; the first build ran alongside the platform
-tests). PGO stays an opt-in: its profiles describe one version of the code
-and one workload, they must be regenerated whenever the runtime changes,
-and a release build would need the training in CI.
-
 ### Generated applications (not adopted)
 
 `sc` puts its flags into `SPL_CXXFLAGS`, which every compile and link of an
@@ -1123,7 +1018,6 @@ at the start):
 | `SEMANTIC_INTERPOSITION=OFF` | 5,200,469 (-0.7%) | 4,434,498 (-3.8%) | |
 | `ALIGN_FUNCTIONS=64 ALIGN_LOOPS=32` | 5,451,973 (+4.1%) | 4,884,802 (+6.0%) | |
 | `LTO=ON` | 4,509,447 (-13.9%) | 3,930,738 (-14.7%) | 424 s; links of 30 s (`libstreams-spl-runtime.so`), 23 s (`libstreams-runtime.so`), 58 s (`libstreams-spl-compiler.so`) |
-| PGO (old TLS model) | 5,142,197 (-1.8%) | 4,593,186 (-0.4%) | `tools/pgo/build.sh`: 20 min (two builds and the training) |
 
 The semantic interposition, alignment and TLS builds compile the same
 sources with one more flag; their build times were not measured separately.

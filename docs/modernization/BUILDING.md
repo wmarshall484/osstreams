@@ -112,9 +112,9 @@ and linked, not what it does. Pass them with `CMAKE_ARGS`, e.g.
 opt-ins they are CMake cache options: they stay set in a build directory
 until it is configured with another value or removed (`make clean`). The
 configure step prints them (`-- Build options: semantic interposition: ON,
-TLS model: initial-exec, LTO: OFF, PGO: OFF: -ftls-model=initial-exec`).
+TLS model: initial-exec, LTO: OFF: -ftls-model=initial-exec`).
 Each was measured on its own against the build without it; the numbers are in
-[BENCHMARKS.md](BENCHMARKS.md#result-build-options-semantic-interposition-alignment-lto-pgo).
+[BENCHMARKS.md](BENCHMARKS.md#result-build-options-tls-model-semantic-interposition-alignment-lto).
 
 | CMake option | Default | Effect |
 |---|---|---|
@@ -122,9 +122,8 @@ Each was measured on its own against the build without it; the numbers are in
 | `SEMANTIC_INTERPOSITION` | `ON` | `OFF` builds with `-fno-semantic-interposition`. Not a gain: the per-tuple calls cross source files, and it lets GCC inline cold code into the per-tuple functions (3% more instructions). |
 | `ALIGN_FUNCTIONS`, `ALIGN_LOOPS` | empty (compiler default) | `-falign-functions=N`, `-falign-loops=N`. With 64 and 32 the placement of hot code in the instruction cache no longer depends on the code before it: no faster, 4-6% more `.text`, but the fused benchmarks stay within 1% when the code moves (3.7% without); use it on both sides of an A/B comparison when layout is in doubt. |
 | `LTO` | `OFF` | Link-time optimization within each library and executable (`-flto=auto -fno-fat-lto-objects`). 14% less `.text`, but 3-11% more instructions per tuple and slower links; warnings at the LTO link are not errors. |
-| `PGO`, `PGO_DIR` | `OFF`, `build/objects/pgo` | Profile-guided optimization: `GENERATE` builds with instrumentation that writes profiles to `PGO_DIR`, `USE` builds with them. Up to 14% faster on every benchmark, also those not in the training; an opt-in build because the profiles must be regenerated when the code changes. See below. |
 
-Sanitizer builds (`SANITIZE=`) go without LTO and PGO.
+Sanitizer builds (`SANITIZE=`) go without LTO.
 
 ### Initial-exec TLS and dlopen
 
@@ -142,24 +141,6 @@ processing element loads the operator's shared object. The one runtime
 variable that application code reads directly,
 `WindowTracker::currentWindowStack_` (window operators), is declared
 initial-exec in its header instead.
-
-### Profile-guided builds
-
-A PGO build needs a training run between two builds, so it is a separate
-script rather than a `make` variable. In the builder, after `make platform`:
-
-```bash
-make shell CMD='tools/pgo/build.sh NPROC=4'
-```
-
-It builds the runtime with `PGO=GENERATE`, compiles and runs the training
-benchmarks (`fused_pipeline`, `threaded_port`, `windowed_aggregate` and
-`tcp_hop` at a fifth of their default size; `--train`, `--scale`) with that
-install, which writes the profiles, and builds and installs the runtime again
-with `PGO=USE`. The profiles name the object files by their absolute path, so
-both builds use the same build directory. Profiles go stale when the sources
-change: GCC then warns (`-Wcoverage-mismatch`) and ignores the profile of
-that function; rerun the script.
 
 ## Heap allocator
 
@@ -270,7 +251,10 @@ Everything is generated under `build/` at the top of the tree:
 `sc` compiles the C++ it generates as C++17 (`-std=gnu++17`), with `-O3
 -DNDEBUG` for optimized builds as before, and with the hardening level the
 runtime was built with (by default `_FORTIFY_SOURCE`, PIE and full RELRO; see
-[HARDENING.md](HARDENING.md)). A toolkit with C++ code that is not
+[HARDENING.md](HARDENING.md)). The runtime itself is built `-O3` without
+`-DNDEBUG`, as in Streams 6: its asserts stay on. The window templates are
+header-only, so a window's checkpoint format (debug builds add markers and
+hashes) follows the application's flags, not the runtime's. A toolkit with C++ code that is not
 C++17 compatible (for example `std::tr1` or `register`) has to be ported; see
 [PORT.md](PORT.md). Applications get the compiler's default TLS model and no
 LTO or `-fno-semantic-interposition`: those were measured and execute the

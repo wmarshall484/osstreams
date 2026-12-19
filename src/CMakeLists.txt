@@ -296,12 +296,8 @@ message(STATUS "Hardening: ${HARDENING_LEVEL} (fortify: ${HARDENING_FORTIFY},"
 #                           TLS) takes them from glibc's static TLS surplus.
 #   LTO                     link-time optimization within each library and
 #                           executable (-flto=auto -fno-fat-lto-objects).
-#   PGO                     profile-guided optimization: GENERATE builds with
-#                           instrumentation that writes profiles to PGO_DIR,
-#                           USE builds with them (tools/pgo/build.sh does both
-#                           and the training run in between).
 #
-# Sanitizer builds (SANITIZE=...) go without LTO and PGO.
+# Sanitizer builds (SANITIZE=...) go without LTO.
 #
 option(SEMANTIC_INTERPOSITION
        "Let functions of the runtime libraries be interposed (OFF: -fno-semantic-interposition)" ON)
@@ -310,9 +306,6 @@ set(ALIGN_LOOPS "" CACHE STRING "Loop alignment in bytes (-falign-loops); empty:
 set(TLS_MODEL initial-exec CACHE STRING "TLS model (-ftls-model): global-dynamic, local-dynamic or initial-exec; empty: the compiler's default")
 set_property(CACHE TLS_MODEL PROPERTY STRINGS "" global-dynamic local-dynamic initial-exec)
 option(LTO "Link-time optimization (-flto=auto -fno-fat-lto-objects)" OFF)
-set(PGO OFF CACHE STRING "Profile-guided optimization: OFF, GENERATE or USE")
-set_property(CACHE PGO PROPERTY STRINGS OFF GENERATE USE)
-set(PGO_DIR "${CMAKE_BINARY_DIR}/pgo" CACHE PATH "Directory of the PGO profiles (.gcda files)")
 
 set(SPEED_FLAGS "")
 if(NOT SEMANTIC_INTERPOSITION)
@@ -364,54 +357,6 @@ if(LTO)
   endif()
 endif()
 
-string(TOUPPER "${PGO}" PGO_MODE)
-if(PGO_MODE MATCHES "^(0|FALSE|NO|N|)$")
-  set(PGO_MODE OFF)
-endif()
-if(NOT PGO_MODE MATCHES "^(OFF|GENERATE|USE)$")
-  message(FATAL_ERROR "PGO must be OFF, GENERATE or USE, not '${PGO}'")
-endif()
-set(PGO_STATUS ${PGO_MODE})
-set(PGO_LINK_FLAGS "")
-if(SANITIZE AND NOT PGO_MODE STREQUAL "OFF")
-  set(PGO_STATUS "OFF (not with SANITIZE)")
-elseif(PGO_MODE STREQUAL "GENERATE")
-  #
-  # The runtime is multi-threaded: atomic counter updates keep the profile
-  # consistent.
-  #
-  set(SPEED_FLAGS "${SPEED_FLAGS} -fprofile-generate=${PGO_DIR} -fprofile-update=prefer-atomic")
-  set(PGO_LINK_FLAGS "-fprofile-generate=${PGO_DIR}")
-  #
-  # Each library has its own copy of the profiling runtime (libgcov.a); do
-  # not export it, or an executable binds its own profiling calls to the
-  # first library that has them, which can pull in a library (such as
-  # streams-spl-runtime-nrgdb) whose undefined symbols the executable's link
-  # does not resolve.
-  #
-  set(PGO_SHARED_LINK_FLAGS "-Wl,--exclude-libs,libgcov.a")
-  set(PGO_STATUS "GENERATE (${PGO_DIR})")
-elseif(PGO_MODE STREQUAL "USE")
-  if(NOT IS_DIRECTORY "${PGO_DIR}")
-    message(FATAL_ERROR "PGO=USE, but there are no profiles in ${PGO_DIR}: build with PGO=GENERATE and run the training first (tools/pgo/build.sh)")
-  endif()
-  #
-  # -fprofile-partial-training: code the training did not run is optimized as
-  # without profiles, not for size. -fprofile-correction: counts around
-  # fork() (ProcessLauncher) and threads are not flow-consistent; smooth
-  # them instead of failing. A source without a profile (none of its code
-  # ran in training) is not an error; a profile that does not match its
-  # source (changed since the training) is a warning, not an error.
-  #
-  set(SPEED_FLAGS "${SPEED_FLAGS} -fprofile-use=${PGO_DIR} -fprofile-partial-training -fprofile-correction -Wno-missing-profile -Wno-error=coverage-mismatch")
-  set(PGO_STATUS "USE (${PGO_DIR})")
-endif()
-if(PGO_LINK_FLAGS)
-  set(CMAKE_EXE_LINKER_FLAGS "${CMAKE_EXE_LINKER_FLAGS} ${PGO_LINK_FLAGS}")
-  set(CMAKE_SHARED_LINKER_FLAGS "${CMAKE_SHARED_LINKER_FLAGS} ${PGO_LINK_FLAGS} ${PGO_SHARED_LINK_FLAGS}")
-  set(CMAKE_MODULE_LINKER_FLAGS "${CMAKE_MODULE_LINKER_FLAGS} ${PGO_LINK_FLAGS} ${PGO_SHARED_LINK_FLAGS}")
-endif()
-
 set(CMAKE_C_FLAGS "${CMAKE_C_FLAGS}${SPEED_FLAGS}")
 set(CMAKE_CXX_FLAGS "${CMAKE_CXX_FLAGS}${SPEED_FLAGS}")
 set(TLS_MODEL_STATUS "${TLS_MODEL}")
@@ -419,7 +364,7 @@ if(TLS_MODEL_STATUS STREQUAL "")
   set(TLS_MODEL_STATUS "default")
 endif()
 message(STATUS "Build options: semantic interposition: ${SEMANTIC_INTERPOSITION}, TLS model: ${TLS_MODEL_STATUS},"
-               " LTO: ${LTO_STATUS}, PGO: ${PGO_STATUS}:${SPEED_FLAGS}")
+               " LTO: ${LTO_STATUS}:${SPEED_FLAGS}")
 
 #
 # Ubuntu's linker writes run paths as DT_RUNPATH by default; the legacy one

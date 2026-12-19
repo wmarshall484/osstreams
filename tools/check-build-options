@@ -69,9 +69,9 @@ reject() {
 }
 
 configure default || { tail -20 "$WORK/default.log"; fail "default configuration failed"; }
-expect default 'semantic interposition: ON, TLS model: initial-exec, LTO: OFF, PGO: OFF' \
+expect default 'semantic interposition: ON, TLS model: initial-exec, LTO: OFF' \
   -ftls-model=initial-exec
-! grep -qe '-flto\|-fprofile-\|-fno-semantic-interposition\|-falign-' <<< "$(compile_flags default)" ||
+! grep -qe '-flto\|-fno-semantic-interposition\|-falign-' <<< "$(compile_flags default)" ||
   fail "default: an opt-in flag is set"
 
 configure options -DSEMANTIC_INTERPOSITION=OFF -DALIGN_FUNCTIONS=64 -DALIGN_LOOPS=32 -DTLS_MODEL=global-dynamic
@@ -83,21 +83,12 @@ expect tls-default 'TLS model: default'
 ! grep -qe '-ftls-model' <<< "$(compile_flags tls-default)" || fail "TLS_MODEL= sets -ftls-model"
 
 configure lto -DLTO=ON
-expect lto 'LTO: ON,' -flto=auto -fno-fat-lto-objects
+expect lto 'LTO: ON:' -flto=auto -fno-fat-lto-objects
 
-configure pgo-generate -DPGO=generate
-expect pgo-generate "PGO: GENERATE ($WORK/pgo-generate/pgo)" "-fprofile-generate=$WORK/pgo-generate/pgo"
+configure sanitize -DLTO=ON -DSANITIZE=address
+expect sanitize 'LTO: OFF (not with SANITIZE)'
+! grep -qe '-flto' <<< "$(compile_flags sanitize)" || fail "sanitize: LTO flags set"
 
-mkdir -p "$WORK/profiles"
-configure pgo-use -DPGO=USE "-DPGO_DIR=$WORK/profiles"
-expect pgo-use "PGO: USE ($WORK/profiles)" "-fprofile-use=$WORK/profiles" -fprofile-partial-training
-
-configure sanitize -DLTO=ON -DPGO=GENERATE -DSANITIZE=address
-expect sanitize 'LTO: OFF (not with SANITIZE), PGO: OFF (not with SANITIZE)'
-! grep -qe '-flto\|-fprofile-' <<< "$(compile_flags sanitize)" || fail "sanitize: LTO or PGO flags set"
-
-reject pgo-use-nodir "no profiles in" -DPGO=USE "-DPGO_DIR=$WORK/none"
-reject pgo-bogus "PGO must be OFF, GENERATE or USE" -DPGO=bogus
 reject tls-bogus "TLS_MODEL must be" -DTLS_MODEL=local-exec
 reject align-bogus "ALIGN_FUNCTIONS must be a number" -DALIGN_FUNCTIONS=x
 
