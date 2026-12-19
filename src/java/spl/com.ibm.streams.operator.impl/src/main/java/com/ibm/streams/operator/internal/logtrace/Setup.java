@@ -61,7 +61,7 @@ public class Setup {
 
   private static final Logger jvmTrace = Logger.getLogger("java");
   private static final Logger jvmxTrace = Logger.getLogger("javax");
-  private static final Logger jaxbTrace = Logger.getLogger("com.sun.xml.internal");
+  private static final Logger jaxbTrace = Logger.getLogger("com.sun.xml");
 
   /** Aspect for messages related to the Java runtime. */
   static final String SPL_JAVART_ASPECT = "spl_javart";
