@@ -35,10 +35,7 @@ make fuzz-run FUZZ_TIME=600 FUZZ_TARGETS=filter-expression-fuzzer
 inputs to `build/fuzz/corpus/<target>/` and failing inputs to
 `build/fuzz/artifacts/<target>/`, and fails if a target found one. It uses the
 target's dictionary (`<target>.dict`) and extra flags (`<target>.options`) from
-`src/cpp/SPL/TestSrc/Fuzz/`. UBSan reports in third-party code that are known
-and documented below are suppressed (`ubsan.supp`; only checks that can recover,
-which `tools/fuzz/build.sh` makes signed overflow, can be suppressed). To
-reproduce a failing input, run the libFuzzer
+`src/cpp/SPL/TestSrc/Fuzz/`. To reproduce a failing input, run the libFuzzer
 binary on it (`build/fuzz/bin/<target> <file>`), or the replay binary of the
 regular build (`build/objects/cpp/SPL/TestSrc/Fuzz/<target> <file>`), which
 also works under gdb.
@@ -141,6 +138,11 @@ note in its commit message.
 | UBSan null pointer passed to `memcpy` | `Blob.h` | Serializing an empty blob, whose data pointer is null, copied 0 bytes from it. | Fixed: nothing to copy for an empty blob. **Hot path** (blob serialization per tuple): one compare and branch on the size, which the loop before it already compares. |
 | review | `Blob.h` | `serialize(VirtualByteBuffer&)` keeps the blob's size in 32 bits: a blob of 4 GiB or more is written truncated (consistently, so it reads back shorter). The `ByteBuffer` overload uses 64 bits. | Documented. |
 | round-trip check | `Complex.h` | A complex value with a `nan` or `inf` part printed as `(nan,-inf)`, which the text reader (`std::complex`'s `operator>>`) does not read. | Fixed: `deserializeWithNanAndInfs` reads the parts as for `float32` and `float64`. |
-| UBSan signed overflow | decNumber++ `decIO.h` (`docker/packages/decnumber`) | Reading a decimal with a long exponent accumulates the exponent in an `int`, which overflows. | Documented and suppressed (`ubsan.supp`): third-party code, built into the builder image; a fix belongs in `docker/packages/decnumber`. |
+| ASan stack buffer overflow (write) | decNumber++ `decIO.h` (`docker/packages/decnumber`) | Reading a decimal of more than 45 digits from text (`operator>>`, as the txt and csv formats do) wrote the digits past the number, on the stack. | Fixed in the in-tree copy: the digits beyond the 44th become one digit that is not 0 if any of them is not, so rounding to the format gives the same result. decNumber++ is part of the builder image, which CI builds from the tree; rebuild it locally (`make builder`). |
+| UBSan signed overflow | decNumber++ `decIO.h` | Reading a decimal with a long exponent accumulated the exponent in an `int`, which overflowed. | Fixed in the in-tree copy: the exponent stops growing beyond any a decimal can have. |
+| round-trip check | decNumber++ `decIO.h` | `0.00` read as `0`: a zero lost the exponent of its digits. | Fixed in the in-tree copy. |
+| round-trip check | `TypeHelper.h` (`parseWithNanAndInfs`) | `-0` read as positive zero, for float32, float64 and the decimal types (txt and csv formats). | Fixed. |
+| round-trip check | `String.cpp` (`makeRStringLiteral`) | Printing an rstring that is not UTF-8 wrote the bytes after the first of an invalid sequence twice. Whether a non-ASCII character printed as itself or as `\u` escapes depended on an uninitialized variable when `mbstowcs` could not decode it: always in a locale that is not UTF-8 (a PE without `LANG`), and for surrogates; the escapes changed the bytes. | Fixed: an invalid sequence is copied once, and a character that `mbstowcs` cannot decode is copied as it is. A UTF-8 locale prints valid characters as before. |
+| round-trip check | float64 text | The few float64 values closest to the largest print, with 15 significant digits, as `1.79769313486232e+308`, which is beyond the largest and does not read back. | Documented: more digits would change the txt and csv output. The fuzzer accepts it. |
 | UBSan reference binding to null | `FrontEnd/ParserContexts.cpp` | When the parser tested a syntactic predicate over a parenthesized expression (backtracking), or the expression in it did not parse, the context built a node from a null expression. | Fixed: no node then; the result stays the error node. Compiler only. |
 | reparse check | `SubscriptionExpression.cpp` | As for filters, a real literal beyond the range of float64 read as infinity and printed as `inf`. | Fixed: `SPLRuntimeSubscriptionInvalidLiteral`. |
