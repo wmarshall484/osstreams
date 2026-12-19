@@ -30,7 +30,7 @@
 using namespace std;
 using namespace SPL;
 using namespace SPL::Common;
-using boost::shared_ptr;
+using std::shared_ptr;
 namespace bf = boost::filesystem;
 
 PUSH_DLL_PUBLIC

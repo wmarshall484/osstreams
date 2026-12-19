@@ -15,7 +15,7 @@
  */
 
 #include <SPL/Runtime/Serialization/NativeByteBuffer.h>
-#include <boost/scoped_array.hpp>
+#include <memory>
 
 #include <SPL/Runtime/Utility/PayloadContainer.h>
 
@@ -178,7 +178,7 @@ USTRING_BB_TYPE
 NativeByteBuffer::getUnicodeString()
 {
     uint32_t stlen = deserializeLength();
-    boost::scoped_array<UChar> uch(new UChar[stlen]);
+    std::unique_ptr<UChar[]> uch(new UChar[stlen]);
     for (uint32_t i = 0; i < stlen; ++i) {
         uch[i] = getUInt16();
     }

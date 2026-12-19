@@ -21,7 +21,6 @@
 #define BOOST_SPIRIT_USE_OLD_NAMESPACE
 #define BOOST_SPIRIT_THREADSAFE
 #include <boost/algorithm/string/trim.hpp>
-#include <boost/bind.hpp>
 #include <boost/spirit/include/classic.hpp>
 
 #include <stack>
@@ -1262,8 +1261,13 @@ struct ParserState
 
 boost::spirit::int_parser<long long> const longlong_p = boost::spirit::int_parser<long long>();
 
-#define BIND1(x) boost::bind(&ParserState::x, &const_cast<OrParser&>(self).state, _1)
-#define BIND2(x) boost::bind(&ParserState::x, &const_cast<OrParser&>(self).state, _1, _2)
+// Semantic actions. Spirit calls an action with the parsed value, or with the
+// first and last iterators of the matched text; the action passes on as many
+// arguments as the member function takes and ignores the rest.
+#define BIND1(x)                                                                                   \
+    ([st = &const_cast<OrParser&>(self).state](auto&& a1, auto&&...) { st->x(a1); })
+#define BIND2(x)                                                                                   \
+    ([st = &const_cast<OrParser&>(self).state](auto&& a1, auto&& a2, auto&&...) { st->x(a1, a2); })
 
 struct OrParser : public grammar<OrParser>
 {

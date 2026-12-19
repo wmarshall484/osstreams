@@ -34,9 +34,7 @@
 #include <boost/lexical_cast.hpp>
 #include <boost/property_tree/json_parser.hpp>
 #include <boost/property_tree/ptree.hpp>
-#include <boost/scoped_array.hpp>
-#include <boost/scoped_ptr.hpp>
-#include <boost/shared_ptr.hpp>
+#include <memory>
 #include <exception>
 #include <hiredis/hiredis.h>
 #include <map>
@@ -73,7 +71,7 @@ RedisServerPoolActiveReplica::RedisServerPoolActiveReplica(
         for (std::vector<RedisServerConfig>::const_iterator it = servers.begin();
              it != servers.end(); ++it) {
             servers_.push_back(
-              boost::shared_ptr<RedisServer>(new RedisServer(it->host, it->port, it->password)));
+              std::shared_ptr<RedisServer>(new RedisServer(it->host, it->port, it->password)));
         }
         majorityNumReplicas_ = numReplicas_ / 2 + 1;
     } catch (DataStoreException const& e) {
@@ -110,7 +108,7 @@ void RedisServerPoolActiveReplica::put(const std::string& storeName,
         THROW(DataStore, "put() failed on key " << key << ": cannot format Redis command");
     }
     if (batch == NULL) {
-        boost::shared_ptr<char> packCmdPtr(packedCmd, free);
+        std::shared_ptr<char> packCmdPtr(packedCmd, free);
         put(packedCmd, uint64_t(cmdLength), NULL, NULL, shardID, server);
     } else {
         put(packedCmd, uint64_t(cmdLength), batch, packedCmd, shardID, server);
@@ -321,7 +319,7 @@ void RedisServerPoolActiveReplica::get(const std::string& storeName,
     if (cmdLength == -1 || packedCmd == NULL) {
         THROW(DataStore, "get() failed on key " << key << ": cannot format Redis command");
     }
-    boost::shared_ptr<char> packCmdPtr(packedCmd, free);
+    std::shared_ptr<char> packCmdPtr(packedCmd, free);
     std::vector<enum RedisCmdType> cmdTypes(1, REDIS_CMD_HGET);
     RedisCommandSet cmdSet(packedCmd, uint64_t(cmdLength), cmdTypes, numReplicas_);
     uint32_t minServerID = shardID;
@@ -409,7 +407,7 @@ void RedisServerPoolActiveReplica::remove(const std::string& storeName,
     uint32_t maxServerID = minServerID + numShards_ * (numReplicas_ - 1);
     uint32_t numSuccess = 0;
     if (batch == NULL) {
-        boost::shared_ptr<char> packCmdPtr(packedCmd, free);
+        std::shared_ptr<char> packCmdPtr(packedCmd, free);
         std::vector<enum RedisCmdType> cmdTypes(1, REDIS_CMD_HDEL);
         RedisCommandSet cmdSet(packedCmd, uint64_t(cmdLength), cmdTypes, numReplicas_);
         for (uint32_t i = minServerID; i <= maxServerID; i += numShards_) {
@@ -474,7 +472,7 @@ void RedisServerPoolActiveReplica::remove(const std::string& storeName,
     uint32_t maxServerID = minServerID + numShards_ * (numReplicas_ - 1);
     uint32_t numSuccess = 0;
     if (batch == NULL) {
-        boost::scoped_array<char> packCmdPtr(packedCmd);
+        std::unique_ptr<char[]> packCmdPtr(packedCmd);
         std::vector<enum RedisCmdType> cmdTypes(1, REDIS_CMD_HDEL);
         RedisCommandSet cmdSet(packedCmd, uint64_t(cmdLength), cmdTypes, numReplicas_);
         for (uint32_t i = minServerID; i <= maxServerID; i += numShards_) {
@@ -606,7 +604,7 @@ void RedisServerPoolActiveReplica::getKeys(const std::string& storeName,
     if (cmdLength == -1 || packedCmd == NULL) {
         THROW(DataStore, "getKeys() failed: cannot format Redis command");
     }
-    boost::shared_ptr<char> packCmdPtr(packedCmd, free);
+    std::shared_ptr<char> packCmdPtr(packedCmd, free);
     std::vector<enum RedisCmdType> cmdTypes(1, REDIS_CMD_HKEYS);
     RedisCommandSet cmdSet(packedCmd, uint64_t(cmdLength), cmdTypes, numReplicas_);
     uint32_t minServerID = shardID;

@@ -27,7 +27,7 @@
 #include <UTILS/Mutex.h>
 #include <UTILS/UTILSTypes.h>
 
-#include <boost/shared_ptr.hpp>
+#include <memory>
 #include <cassert>
 #include <vector>
 
@@ -73,7 +73,7 @@ class PETransportIPort
   private:
     Distillery::DataReceiver* receiver_;
     std::vector<Distillery::DataReceiver::port_data_t> pdata_;
-    boost::shared_ptr<SPL::Thread> waiter_;
+    std::shared_ptr<SPL::Thread> waiter_;
     std::vector<std::string> staticConnectionLabels_;
 };
 

@@ -21,7 +21,7 @@
 #include <SPL/Runtime/Type/SPLType.h>
 #include <SPL/Runtime/Utility/Visibility.h>
 #include <UTILS/Mutex.h>
-#include <boost/shared_ptr.hpp>
+#include <memory>
 
 namespace SPL {
 namespace Meta {
@@ -31,7 +31,7 @@ class BaseTypeImpl;
 class DLL_PUBLIC BaseTypeFactory
 {
   public:
-    typedef boost::shared_ptr<BaseTypeImpl> P;
+    typedef std::shared_ptr<BaseTypeImpl> P;
     typedef std::unordered_map<std::string, P> TypeMap;
 
     /// Construct a meta-type from an spl type

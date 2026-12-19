@@ -32,7 +32,7 @@
 #include <SPL/Runtime/Utility/LogTraceMessage.h>
 #include <UTILS/Mutex.h>
 #include <UTILS/Thread.h>
-#include <boost/scoped_ptr.hpp>
+#include <memory>
 /// Type of a notification that indicates that sources of a consistent region must start the
 /// propagation of a Punctuation.DrainMarker.
 #define TRIGGER_DRAIN "triggerDrain"
@@ -306,7 +306,7 @@ class ConsistentRegionContextImpl : public ConsistentRegionContext
     ConsistentRegionEventHandler caEvHandler_;
 
     // Intrnal checkpoint context handle
-    boost::scoped_ptr<CheckpointContextImpl> ckptContext_;
+    std::unique_ptr<CheckpointContextImpl> ckptContext_;
 
     // PE-level consistent region services
     PEConsistentRegionService& peCRegionService_;

@@ -25,7 +25,7 @@
 #include <UTILS/DistilleryException.h>
 
 #include <boost/noncopyable.hpp>
-#include <boost/shared_ptr.hpp>
+#include <memory>
 
 #include <unordered_map>
 #include <vector>
@@ -156,7 +156,7 @@ class TCPSender
   protected:
     friend class TCPInstance; // TCPSender factory, calls doHeartbeat()
 
-    typedef boost::shared_ptr<ConnectionHelper> ConnectionHelperRef;
+    typedef std::shared_ptr<ConnectionHelper> ConnectionHelperRef;
     typedef std::unordered_map<ConnectionId, TCPConnection*> ConnectionMap;
     typedef std::list<TCPConnection*> Connections;
 

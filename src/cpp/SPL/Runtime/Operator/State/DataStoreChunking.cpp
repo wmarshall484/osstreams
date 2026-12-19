@@ -22,7 +22,7 @@
 #include <SPL/Runtime/Operator/State/DataStoreEntryImpl.h>
 #include <SPL/Runtime/Operator/State/DataStoreException.h>
 #include <assert.h>
-#include <boost/scoped_array.hpp>
+#include <memory>
 #include <exception>
 #include <sstream>
 

@@ -63,8 +63,7 @@
 #include <boost/iostreams/stream.hpp>
 #include <boost/iostreams/stream_buffer.hpp>
 #include <boost/numeric/ublas/matrix.hpp>
-#include <boost/scoped_array.hpp>
-#include <boost/shared_ptr.hpp>
+#include <memory>
 
 #include <unicode/numfmt.h>
 #include <unicode/parseerr.h>
@@ -804,7 +803,7 @@ SPL::rstring getHostName()
         hnsz = 1024;
     }
 
-    boost::scoped_array<char> hn(new char[hnsz]);
+    std::unique_ptr<char[]> hn(new char[hnsz]);
     // We want the real hostname here, not HostInfo::THIS_HOST
     int rc = gethostname(hn.get(), hnsz);
     if (rc) {
@@ -2086,7 +2085,7 @@ SPL::rstring convertToUtf8(const SPL::list<SPL::uint8>& val, const SPL::rstring&
 {
     icu::UnicodeString ustr((char*)&val[0], val.size(), enc.c_str());
     unsigned bs = 4 * ustr.countChar32() + 1;
-    boost::scoped_array<char> rc(new char[bs]);
+    std::unique_ptr<char[]> rc(new char[bs]);
     ustr.extract(0, ustr.length(), rc.get(), bs, "UTF-8");
     return SPL::rstring(rc.get());
 }
@@ -2095,7 +2094,7 @@ SPL::rstring convertToUtf8(const SPL::rstring& val, const SPL::rstring& enc)
 {
     icu::UnicodeString ustr(val.c_str(), val.size(), enc.c_str());
     unsigned bs = 4 * ustr.countChar32() + 1;
-    boost::scoped_array<char> rc(new char[bs]);
+    std::unique_ptr<char[]> rc(new char[bs]);
     ustr.extract(0, ustr.length(), rc.get(), bs, "UTF-8");
     return SPL::rstring(rc.get());
 }
@@ -2104,7 +2103,7 @@ SPL::list<SPL::uint8> convertFromUtf8(const SPL::rstring& str, const SPL::rstrin
 {
     icu::UnicodeString ustr(str.data(), str.size(), "UTF-8");
     unsigned bs = 4 * ustr.countChar32() + 1;
-    boost::scoped_array<char> rc(new char[bs]);
+    std::unique_ptr<char[]> rc(new char[bs]);
     int32_t len = ustr.extract(0, ustr.length(), rc.get(), bs, enc.c_str());
     SPL::list<SPL::uint8> res;
     res.reserve(len);
@@ -2116,7 +2115,7 @@ SPL::rstring convertToUtf8(char* data, uint32_t size, const SPL::rstring& enc)
 {
     icu::UnicodeString ustr(data, size, "UTF-8");
     unsigned bs = 4 * ustr.countChar32() + 1;
-    boost::scoped_array<char> rc(new char[bs]);
+    std::unique_ptr<char[]> rc(new char[bs]);
     ustr.extract(0, ustr.length(), rc.get(), bs, enc.c_str());
     return SPL::rstring(rc.get());
 }
@@ -2125,7 +2124,7 @@ SPL::rstring convertFromUtf8ToString(const SPL::rstring& str, const SPL::rstring
 {
     icu::UnicodeString ustr(str.data(), str.size(), "UTF-8");
     unsigned bs = 4 * ustr.countChar32() + 1;
-    boost::scoped_array<char> rc(new char[bs]);
+    std::unique_ptr<char[]> rc(new char[bs]);
     int32_t len = ustr.extract(0, ustr.length(), rc.get(), bs, enc.c_str());
     return SPL::rstring(rc.get(), len);
 }

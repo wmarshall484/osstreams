@@ -23,7 +23,7 @@
 #include <UTILS/ThreadPool.h>
 #include <UTILS/WorkerThread.h>
 
-#include <boost/shared_ptr.hpp>
+#include <memory>
 
 namespace SPL {
 class Tuple;
@@ -64,7 +64,7 @@ class PECallbackRegistery
     /// @param callFirst 'true' if this should be added to the hed of the chain, rather than the
     /// tail
     /// @return the hook id associated with this probe point
-    uint32_t registerProbePoint(boost::shared_ptr<DebugHook> hndl,
+    uint32_t registerProbePoint(std::shared_ptr<DebugHook> hndl,
                                 std::string const& opname,
                                 PortType pt,
                                 uint32_t pidx,

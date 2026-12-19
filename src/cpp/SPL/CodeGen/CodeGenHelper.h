@@ -296,7 +296,7 @@ class CodeGenHelper : public SPL::Singleton<CodeGenHelper>
     /// @return Returns the string that needs to be passed to the spl-mixedmode-processor.
     static const char* scriptArg(Model model);
 
-    static boost::shared_ptr<SPL::Operator::Instance::Parameter> getParameterByName(
+    static std::shared_ptr<SPL::Operator::Instance::Parameter> getParameterByName(
       const OperatorInstanceModel& oim,
       std::string paramName);
 

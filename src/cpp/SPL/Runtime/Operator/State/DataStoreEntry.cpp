@@ -27,7 +27,6 @@
 #include <SPL/Runtime/Type/SPLType.h>
 #include <UTILS/HostToNetwork.h>
 #include <assert.h>
-#include <boost/scoped_ptr.hpp>
 #include <memory>
 #include <new>
 #include <string>
