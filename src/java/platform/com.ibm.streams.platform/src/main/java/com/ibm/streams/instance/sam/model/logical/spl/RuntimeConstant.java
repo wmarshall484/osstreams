@@ -18,7 +18,6 @@ package com.ibm.streams.instance.sam.model.logical.spl;
 
 import com.ibm.streams.instance.sam.model.ModelDumper;
 import java.math.BigInteger;
-import org.apache.commons.lang.StringEscapeUtils;
 
 public class RuntimeConstant {
   private String name;
@@ -61,7 +60,7 @@ public class RuntimeConstant {
     dumper.startLine("<runtimeConstant name=\"" + name + "\"");
     if (submissionTimeValueIndex != null)
       dumper.append(" submissionTimeValueIndex=\"" + submissionTimeValueIndex + "\"");
-    else dumper.append(" value=\"" + StringEscapeUtils.escapeXml(value) + "\"");
+    else dumper.append(" value=\"" + ModelDumper.escapeXml(value) + "\"");
     dumper.append("/>").end();
     return dumper.toString();
   }
