@@ -20,6 +20,10 @@
         <description>Busy-wait until CLOCK_MONOTONIC reaches the target; returns the time observed.</description>
         <prototype><![CDATA[ public stateful int64 spinUntil(int64 target) ]]></prototype>
       </function>
+      <function>
+        <description>Fixed CPU work: rounds of a 64-bit mixing function; returns the mixed value.</description>
+        <prototype><![CDATA[ public int64 burn(int64 x, int32 rounds) ]]></prototype>
+      </function>
     </functions>
     <dependencies>
       <library>

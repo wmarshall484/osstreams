@@ -90,9 +90,11 @@ fused_pipeline_nofacade|single|bench::FusedPipeline||30000000|3000000|bench=fuse
 fused_pipeline_strings|single|bench::FusedPipelineStrings||8000000|800000||default
 threaded_port|single|bench::ThreadedPort|-k|20000000|2000000||default,scheduler
 threaded_dynamic|single|bench::ThreadedDynamic|-k|10000000|1000000||default,scheduler
+threaded_elastic|single|bench::ThreadedElastic|-k|30000000|3000000||default,scheduler
 windowed_aggregate|single|bench::WindowedAggregate|-k|10000000|1000000|keys=4096|default
 latency_fused|single|bench::LatencyFused|-k|250000|25000|rate=50000|default
 latency_threaded|single|bench::LatencyThreaded|-k|250000|25000|rate=50000|default,scheduler
+elastic_adapt|single|bench::ElasticAdapt|-k|8500000|3000000|rounds=1000|scheduler
 tcp_hop|pair|bench::TcpHopReceiver,bench::TcpHopSender|-k|20000000|2000000||default
 latency_tcp|pair|bench::TcpLatencyReceiver,bench::TcpLatencySender|-k|250000|25000|rate=50000|default
 '
