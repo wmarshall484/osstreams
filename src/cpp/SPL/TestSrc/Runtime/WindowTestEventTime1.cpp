@@ -25,7 +25,6 @@
 
 #include <Runtime/Operator/EventTime/EventTimeContextImpl.h>
 #include <SPL/Runtime/Operator/Port/Punctuation.h>
-#include <SPL/TestSrc/Runtime/UnusedOperator.h>
 
 using namespace std;
 using namespace Distillery;
@@ -79,7 +78,7 @@ class WindowTestEventTime1 : public WindowTestBase
 
     void runTests()
     {
-        Operator& oper = unusedOperator();
+        Operator& oper = BaseWindow::noOperator();
 
         {
             // Time values represent number of milliseconds

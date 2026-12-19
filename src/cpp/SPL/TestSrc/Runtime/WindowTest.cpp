@@ -22,7 +22,6 @@
 #include <SPL/Runtime/Window/Window.h>
 #include <SPL/Runtime/Window/WindowEvent.h>
 #include <UTILS/DistilleryApplication.h>
-#include <SPL/TestSrc/Runtime/UnusedOperator.h>
 
 using namespace std;
 using namespace Distillery;
@@ -47,7 +46,7 @@ class WindowTest : public DistilleryApplication
 
     virtual int run(const std::vector<std::string>& /*remains*/)
     {
-        Operator& oper = unusedOperator();
+        Operator& oper = BaseWindow::noOperator();
 
         // Partition Eviction policies
         PartitionAgePartitionEvictionPolicy ageEviction(1.3);
