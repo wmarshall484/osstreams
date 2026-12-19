@@ -45,7 +45,7 @@ using namespace std;
 
 RootTyp const& RootTyp::fromRuntimeRepresentation(Meta::BaseType const& btype)
 {
-    typedef std::unordered_map<uintptr_t, boost::shared_ptr<RootTyp const> > Map;
+    typedef std::unordered_map<uintptr_t, std::shared_ptr<RootTyp const> > Map;
     static Map map;
     uintptr_t ptr = reinterpret_cast<uintptr_t>(&btype);
     Map::iterator it = map.find(ptr);
@@ -53,7 +53,7 @@ RootTyp const& RootTyp::fromRuntimeRepresentation(Meta::BaseType const& btype)
         return *it->second.get();
     }
     RootTyp const& type = constructType(btype);
-    map.insert(std::make_pair(ptr, boost::shared_ptr<RootTyp const>(&type)));
+    map.insert(std::make_pair(ptr, std::shared_ptr<RootTyp const>(&type)));
     return type;
 }
 

@@ -26,9 +26,8 @@
 #include <SPL/Runtime/Operator/State/DataStoreUpdateBatchImpl.h>
 #include <UTILS/HostToNetwork.h>
 #include <assert.h>
-#include <boost/scoped_ptr.hpp>
-#include <exception>
 #include <memory>
+#include <exception>
 #include <string>
 #include <vector>
 
@@ -56,7 +55,7 @@ void DataStoreEntryImpl::remove(const std::unordered_set<std::string>& keys,
 
 void DataStoreEntryImpl::removeByteBuffer(const std::string& key, DataStoreUpdateBatchImpl* batch)
 {
-    boost::scoped_ptr<DataStoreChunkHeader> header(NULL);
+    std::unique_ptr<DataStoreChunkHeader> header;
     if (batch == NULL) {
         try {
             header.reset(DataStoreChunking::getChunkHeader(key, this));

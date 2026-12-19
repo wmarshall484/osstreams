@@ -41,7 +41,7 @@
 #include <boost/algorithm/string/regex.hpp>
 #include <boost/regex.hpp>
 #include <boost/regex/icu.hpp>
-#include <boost/shared_ptr.hpp>
+#include <memory>
 
 #define WARNANDTHROW(x, y)                                                                         \
     {                                                                                              \
@@ -59,7 +59,7 @@ template<class Input, class Pattern>
 class RegularExpressionCache
 {
   public:
-    typedef boost::shared_ptr<Pattern> PatternPtr;
+    typedef std::shared_ptr<Pattern> PatternPtr;
     RegularExpressionCache()
       : rbufPos_(0)
       , rbufCsz_(0)

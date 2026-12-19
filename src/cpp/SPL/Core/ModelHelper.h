@@ -17,7 +17,7 @@
 #ifndef SPL_MODEL_HELPER_H
 #define SPL_MODEL_HELPER_H
 
-#include <boost/shared_ptr.hpp>
+#include <memory>
 #include <boost/type_traits.hpp>
 #include <istream>
 #include <string>

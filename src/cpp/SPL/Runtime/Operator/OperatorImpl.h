@@ -32,11 +32,11 @@
 #include <typeinfo>
 
 namespace SPL {
-typedef boost::shared_ptr<OperatorInputPortImpl> OperatorInputPortImplPtr;
-typedef boost::shared_ptr<OperatorOutputPortImpl> OperatorOutputPortImplPtr;
-typedef boost::shared_ptr<OperatorThread> OperatorThreadPtr;
-typedef boost::shared_ptr<ProcessSignal> ProcessSignalPtr;
-typedef boost::shared_ptr<SubmitSignal> SubmitSignalPtr;
+typedef std::shared_ptr<OperatorInputPortImpl> OperatorInputPortImplPtr;
+typedef std::shared_ptr<OperatorOutputPortImpl> OperatorOutputPortImplPtr;
+typedef std::shared_ptr<OperatorThread> OperatorThreadPtr;
+typedef std::shared_ptr<ProcessSignal> ProcessSignalPtr;
+typedef std::shared_ptr<SubmitSignal> SubmitSignalPtr;
 
 class ViewProperties;
 
@@ -587,8 +587,8 @@ class OperatorImpl
     friend class ProcessSignal;
 
   public:
-    std::vector<boost::shared_ptr<ProcessSignal> > process_; ///< Process signals for the operator
-    std::vector<boost::shared_ptr<SubmitSignal> > submit_;   ///< Submit signals for the operator
+    std::vector<std::shared_ptr<ProcessSignal> > process_; ///< Process signals for the operator
+    std::vector<std::shared_ptr<SubmitSignal> > submit_;   ///< Submit signals for the operator
     bool connected_; /// Ports have been connected between operators
 
     void visualizeTuple(uint32_t port, const NativeByteBuffer& rawTuple);

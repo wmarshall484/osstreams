@@ -232,7 +232,7 @@ class datasender : public DistilleryApplication
             if (remainings_args.size() == 0 && _entries.size() > 0) {
                 if (_entries.size() == 1) {
                     DataSender::PortDescription pd(
-                      _entries[0], boost::shared_ptr<DataSender::ConnectionCallback>(
+                      _entries[0], std::shared_ptr<DataSender::ConnectionCallback>(
                                      new ConnectionCallback(_entries[0], _callbacks)));
                     TCPInstance::instance()->setSecureMethod(_secure ? "TLSv1.2" : "none");
                     TCPInstance::instance()->setSecurityDirectory("./");
@@ -242,7 +242,7 @@ class datasender : public DistilleryApplication
                     vector<DataSender::PortDescription> pds;
                     for (unsigned i = 0; i < _entries.size(); i++) {
                         DataSender::PortDescription pd(
-                          _entries[i], boost::shared_ptr<DataSender::ConnectionCallback>(
+                          _entries[i], std::shared_ptr<DataSender::ConnectionCallback>(
                                          new ConnectionCallback(_entries[i], _callbacks)));
                         pds.push_back(pd);
                     }
@@ -289,7 +289,7 @@ class datasender : public DistilleryApplication
                         abort();
                     }
                     DataSender::PortDescription pd(
-                      lbl, boost::shared_ptr<DataSender::ConnectionCallback>(
+                      lbl, std::shared_ptr<DataSender::ConnectionCallback>(
                              new ConnectionCallback(lbl, _callbacks)));
                     DataSender::ConnectionId id = s->addConnection(pd);
 

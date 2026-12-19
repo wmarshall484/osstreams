@@ -28,7 +28,7 @@
 #include <stdint.h>
 #include <typeinfo>
 
-#include <boost/shared_ptr.hpp>
+#include <memory>
 
 using namespace std;
 
@@ -192,7 +192,7 @@ class DirectPortSignal : public PortSignal
     /// @param callFirst if the hook is to be installed as a call-first hook
     /// @return true if the registration succeeds
     bool registerHook(uint32_t hookId,
-                      boost::shared_ptr<DebugHook> handler,
+                      std::shared_ptr<DebugHook> handler,
                       bool callFirst = false);
 
     /// Unregister a debug hook on this port

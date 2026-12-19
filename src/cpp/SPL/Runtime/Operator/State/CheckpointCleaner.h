@@ -26,7 +26,7 @@
 #include <SPL/Runtime/Utility/Mutex.h>
 #include <SPL/Runtime/Utility/Visibility.h>
 #include <boost/noncopyable.hpp>
-#include <boost/scoped_ptr.hpp>
+#include <memory>
 #include <stdint.h>
 #include <string>
 #include <unordered_set>
@@ -101,8 +101,8 @@ class DLL_PUBLIC CheckpointCleaner : private boost::noncopyable
     /// @throws DataStoreException if a CheckpointCleaner instance cannot be created
     CheckpointCleaner(const std::string& backendType, const std::string& backendConfig);
 
-    boost::scoped_ptr<DataStoreAdapterFactory> storeAdapterFactory_; // factory for DataStoreAdapter
-    boost::scoped_ptr<DataStoreAdapter> storeAdapter_;               // Data Store Adapter instance
+    std::unique_ptr<DataStoreAdapterFactory> storeAdapterFactory_; // factory for DataStoreAdapter
+    std::unique_ptr<DataStoreAdapter> storeAdapter_;               // Data Store Adapter instance
 
     static CheckpointCleaner* instance_; // singleton instance
     static SPL::Mutex mutex_;            // for thread safety
