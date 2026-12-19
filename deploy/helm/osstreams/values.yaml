@@ -229,8 +229,11 @@ tls:
   # controller.
   #
   # There is no revocation of a certificate. To cut a job off, delete it
-  # (its Secret goes with it), or rotate the CA: a PE closes its open
-  # connections to the peers that no longer verify when its files change.
+  # (its Secret goes with it). To cut off a key that is out, rotate the CA
+  # with caSwitchDelaySeconds 0 and caOverlap 0s: the previous CA stays
+  # trusted until the switch delay and the overlap have passed (300 s and
+  # 24h by default), and when it leaves a PE's files, the PE closes its open
+  # connections to the peers that no longer verify.
   #
   # caRotation: any value; each new value rotates the CA once at the next
   # upgrade, as deleting its Secret does.

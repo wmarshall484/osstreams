@@ -70,8 +70,10 @@ job's certificate is in a secret of its own, mounted by its PEs only, of the
 data-plane CA that the controller keeps in {{ include "osstreams.dataPlaneCASecretName" . }} (no pod mounts it).
 The controller renews them in place. Deleting that secret rotates the CA
 (or a new value of tls.dataPlane.caRotation). There is no revocation: a
-deleted job's secret goes with it, and a rotation of the CA cuts off every
-certificate of the previous one.
+deleted job's secret goes with it, and a rotation of the CA cuts off the
+certificates of the previous one only once tls.dataPlane.caSwitchDelaySeconds
+and tls.dataPlane.caOverlap have passed (300 s and 24h by default; at once
+with both at 0: the emergency rotation of docs/modernization/KUBERNETES.md).
 {{- else }}
 The connections between PEs carry the tuples in clear (tls.dataPlane.enabled
 is false): whoever reaches the pod network can read them, and send tuples to

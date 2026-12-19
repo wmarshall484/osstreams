@@ -47,7 +47,9 @@ UTILS_NAMESPACE_BEGIN
  * job deleted, its ID given again) is refused.
  *
  * There is no revocation: a certificate is good until it expires or its CA leaves ca.crt. To cut
- * a job off, delete it (its secret goes with it) or rotate the CA.
+ * a job off, delete it (its secret goes with it) or rotate the CA: the controller takes the
+ * previous CA out of ca.crt once its switch delay and its overlap have passed (at once with both
+ * at 0).
  *
  * The files are read again, for new connections, when they change (a renewal of the
  * certificate, a rotation of the CA): the context checks them at most every
