@@ -548,7 +548,7 @@ public class SPLMeta {
 
     public SPLBoolean(boolean value) {
       super(SPLType.BOOLEAN);
-      this.value = new Boolean(value);
+      this.value = Boolean.valueOf(value);
     }
 
     public SPLBoolean(Boolean value) {
@@ -675,7 +675,7 @@ public class SPLMeta {
 
     public SPLFloat64(double value) {
       super(SPLType.FLOAT64);
-      this.value = new Double(value);
+      this.value = Double.valueOf(value);
     }
 
     public SPLFloat64(Double value) {

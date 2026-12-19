@@ -16,6 +16,6 @@
 
 package com.ibm.streams.controller.crds.jobs;
 
-import io.fabric8.kubernetes.client.CustomResourceList;
+import io.fabric8.kubernetes.api.model.DefaultKubernetesResourceList;
 
-public class JobList extends CustomResourceList<Job> {}
+public class JobList extends DefaultKubernetesResourceList<Job> {}

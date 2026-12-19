@@ -16,6 +16,6 @@
 
 package com.ibm.streams.controller.crds.pes;
 
-import io.fabric8.kubernetes.client.CustomResourceList;
+import io.fabric8.kubernetes.api.model.DefaultKubernetesResourceList;
 
-public class ProcessingElementList extends CustomResourceList<ProcessingElement> {}
+public class ProcessingElementList extends DefaultKubernetesResourceList<ProcessingElement> {}

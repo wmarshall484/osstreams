@@ -21,6 +21,7 @@ import static org.junit.Assert.assertEquals;
 import com.ibm.streams.controller.crds.jobs.Job;
 import com.ibm.streams.controller.instance.utils.JobUtils;
 import com.ibm.streams.mock.instance.MockResource;
+import io.fabric8.kubernetes.client.dsl.NonDeletingOperation;
 import org.junit.Rule;
 import org.junit.Test;
 
@@ -34,7 +35,7 @@ public class CaptureConverterTest {
      * Create a new basic job.
      */
     var job = JobUtils.makeJob("basicParallel", JobUtils.parallelSab, 2);
-    mock.getJobClient().createOrReplace(job);
+    mock.getJobClient().resource(job).createOr(NonDeletingOperation::update);
     mock.assertJobSubmitted("basicParallel", 600);
     /*
      * Capture the state.
@@ -50,7 +51,7 @@ public class CaptureConverterTest {
      * Create a new host pool job.
      */
     Job job = JobUtils.makeJob("test", "apps.hostpools.HostPools.sab", 1);
-    mock.getJobClient().createOrReplace(job);
+    mock.getJobClient().resource(job).createOr(NonDeletingOperation::update);
     mock.assertJobSubmitted("test", 600);
     /*
      * Capture the state.
@@ -66,7 +67,7 @@ public class CaptureConverterTest {
      * Create the exporting job.
      */
     Job exp = JobUtils.makeJob("exporter", "apps.pubsub.Exporter.sab", 1);
-    mock.getJobClient().createOrReplace(exp);
+    mock.getJobClient().resource(exp).createOr(NonDeletingOperation::update);
     mock.assertJobSubmitted("exporter", 600);
     /*
      * Capture the state.

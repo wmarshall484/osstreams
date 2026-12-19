@@ -16,6 +16,6 @@
 
 package com.ibm.streams.controller.crds.prs;
 
-import io.fabric8.kubernetes.client.CustomResourceList;
+import io.fabric8.kubernetes.api.model.DefaultKubernetesResourceList;
 
-public class ParallelRegionList extends CustomResourceList<ParallelRegion> {}
+public class ParallelRegionList extends DefaultKubernetesResourceList<ParallelRegion> {}
