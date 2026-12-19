@@ -353,17 +353,28 @@ their own and the base branch's.
 
 | Cache | Key | What is in it | Written |
 |---|---|---|---|
-| Builder image | `builder-modern-v<N>-<hash>`: N is `KEY_VERSION` in `.github/actions/builder-image/action.yml`, the hash is of `docker/images/builder-modern/Dockerfile`, its `scripts/`, `docker/images/builder/doas` and `docker/packages/decnumber/` | The image's `docker save` tar (about 2.2 GB, 0.7 GB in the cache) | By a job that missed it, after building the image with buildx; jobs that miss it at once all build it, the first to finish saves it |
+| Builder image | `builder-modern-v<N>-<hash>`: N is `KEY_VERSION` in `.github/actions/builder-image/action.yml`, the hash is of `docker/images/builder-modern/Dockerfile`, its `scripts/`, `docker/images/builder/doas` and `docker/packages/decnumber/` | The image's `docker save` tar (2.2 GB; 640 MB in the cache, loaded in about a minute) | By a job that missed it, after building the image with buildx; jobs that miss it at once all build it, the first to finish saves it |
 | Builder layers | buildx's `type=gha,scope=builder-modern` | The image's layers, every stage's (`mode=max`) | Only when the builder image is built |
-| ccache | `ccache-<kind>-<builder key>-<commit>`, kind `release` (`build` and `e2e-kind`), `asan`, `tsan`; restored from the newest entry of its kind and builder key | The objects of one runtime build (about 0.1 GB) | After a runtime build that succeeded, unless its entry came from this commit; first the entries this build did not use are dropped |
-| Maven | `m2-Linux-<hash of the pom.xml files>` | `~/.m2/repository` | By `actions/cache` at the end of a job that missed it |
+| ccache | `ccache-<kind>-<builder key>-<commit>`, kind `release` (`build` and `e2e-kind`), `asan`, `tsan`; restored from the newest entry of its kind and builder key | The objects of one runtime build: 47 MB (release), 570 MB (asan), 347 MB (tsan) in the cache | After a runtime build that succeeded, unless its entry came from this commit; first the entries this build did not use are dropped |
+| Maven | `m2-Linux-<hash of the pom.xml files>` | `~/.m2/repository` (120 MB) | By `actions/cache` at the end of a job that missed it |
 
 ccache decides itself what is a hit, with no sloppiness: the compiler (its
 size and time, within one builder image: the builder's key is part of the
 cache's), every option, and the preprocessed source with every header it
-reads. A hit gives the object the compiler would give: one commit built
-without ccache, through an empty cache and through the cache that filled
-gave byte-identical objects and ELF files, for the three kinds of build.
+reads. A hit gives the object the compiler would give. Checked on one
+runner per kind of build, one commit, each build from empty `build/objects`
+and `build/install`: built without ccache (A), through an empty cache (B,
+every compilation a miss), through the cache B filled (C, every one a hit)
+and, for release, without ccache again (D). The 561 object files and the 20
+ELF files of the install tree were byte-identical in all of them, for
+release, ASan+UBSan and TSan. Other installed files differ between any two
+builds, with or without ccache, and ccache makes none of them: `.product`
+(`Build=` the time of the build), the jars of the platform build (the times
+in their zip entries), spldoc's `dita.list`, and four code generators that
+the build makes from `.cgt` templates with two includes (`TCPSource_cpp.pm`,
+`UDPSource_cpp.pm`, `FileSource_cpp.pm`, `Parse_cpp.pm`), whose `#
+SPL_CGT_INCLUDE:` comment lines come in Perl's hash order, which changes from
+run to run.
 The `build` jobs report the hit rate in their summary (`ccache (release):
 ... hits`). `make` uses ccache when `CCACHE_DIR` names a cache directory on
 the host (see Variables), as CI does.
@@ -379,7 +390,28 @@ starts with an empty ccache.
 
 ### Times
 
-TIMES_PLACEHOLDER
+Minutes, from GitHub's job records; the round's wall clock runs from the
+push to the last workflow's result.
+
+| | Before (1fe8b46, one workflow job per workflow, e2e in one job) | First round on a new branch (a0087af: every cache empty, three shards) | Warm (1dfc098, the push of the final layout) |
+|---|---|---|---|
+| Round (wall clock) | 68.1 | 46.6 | 18.8 |
+| `build`: platform tests | (in the job below) | 25.1 | 18.7 |
+| `build`: runtime build and tests | 44.6 | 27.4 | 10.7 |
+| `sanitizers`: ASan+UBSan | 38.8 | 41.2 | 8.1 |
+| `sanitizers`: TSan | 30.3 | 29.8 | 8.6 |
+| `e2e-kind`: build | (in the job below) | 23.6 | 3.5 |
+| `e2e-kind`: scenarios | 68.0 (one job, 13 scenarios) | 18.4-22.9 (3 shards) | 12.6-14.2 (4 shards) |
+
+Where the warm round's time goes: loading the builder image 0.6-1.1
+minutes (3.4 once), the release runtime 0.5 minutes with every compilation
+a ccache hit (10.8 before), ASan+UBSan 0.8 (27.0), TSan 0.7 (14.5);
+the platform tests 14.6 minutes, in two JVMs at a time (the slowest classes:
+`DataPlaneTlsTest` 446 s, `ControllerRestartTest` 311 s); the e2e shards
+12.6-14.2 minutes each, `tls.sh` alone 11-13. The platform tests now set
+the round. A new builder image (its key changed, or a new branch) costs each
+job that misses it 5-8 minutes to build it, and a build through an empty
+ccache takes 4-9% longer than one without (the check above: A against B).
 
 To reproduce a CI run locally:
 
