@@ -453,7 +453,7 @@ namespace SPL
         {
             uint32_t stlen = ustr.length();
             serializeLength(stlen);
-            const uint16_t * ptr = ustr.getBuffer();
+            const UChar * ptr = ustr.getBuffer();
             for (uint32_t i = 0; i < stlen; ++i) {
                 addUInt16(ptr[i]);
             }
