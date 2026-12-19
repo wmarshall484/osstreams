@@ -281,6 +281,16 @@ message(STATUS "Hardening: ${HARDENING_LEVEL} (fortify: ${HARDENING_FORTIFY},"
 #   ALIGN_LOOPS             the placement of hot code in the instruction cache
 #                           does not depend on the code before it. Empty: the
 #                           compiler's default.
+#   TLS_MODEL               -ftls-model=MODEL for the thread-local variables
+#                           of the runtime. The default of shared libraries,
+#                           global-dynamic, calls __tls_get_addr for every
+#                           access; initial-exec reads them at a fixed offset
+#                           from the thread pointer. A library with
+#                           initial-exec TLS that is loaded with dlopen (Java
+#                           loads libstreams-spl-runtime.so, which has 72
+#                           bytes of TLS, to evaluate subscription
+#                           expressions) takes them from glibc's static TLS
+#                           surplus. Empty: the compiler's default.
 #   LTO                     link-time optimization within each library and
 #                           executable (-flto=auto -fno-fat-lto-objects).
 #
@@ -290,6 +300,8 @@ option(SEMANTIC_INTERPOSITION
        "Let functions of the runtime libraries be interposed (OFF: -fno-semantic-interposition)" ON)
 set(ALIGN_FUNCTIONS "" CACHE STRING "Function alignment in bytes (-falign-functions); empty: the compiler's default")
 set(ALIGN_LOOPS "" CACHE STRING "Loop alignment in bytes (-falign-loops); empty: the compiler's default")
+set(TLS_MODEL "" CACHE STRING "TLS model (-ftls-model): global-dynamic, local-dynamic or initial-exec; empty: the compiler's default")
+set_property(CACHE TLS_MODEL PROPERTY STRINGS "" global-dynamic local-dynamic initial-exec)
 option(LTO "Link-time optimization (-flto=auto -fno-fat-lto-objects)" OFF)
 
 set(SPEED_FLAGS "")
@@ -305,6 +317,13 @@ foreach(ALIGN FUNCTIONS LOOPS)
     set(SPEED_FLAGS "${SPEED_FLAGS} -falign-${ALIGN_KIND}=${ALIGN_${ALIGN}}")
   endif()
 endforeach()
+
+if(NOT "${TLS_MODEL}" STREQUAL "")
+  if(NOT TLS_MODEL MATCHES "^(global-dynamic|local-dynamic|initial-exec)$")
+    message(FATAL_ERROR "TLS_MODEL must be global-dynamic, local-dynamic or initial-exec, not '${TLS_MODEL}'")
+  endif()
+  set(SPEED_FLAGS "${SPEED_FLAGS} -ftls-model=${TLS_MODEL}")
+endif()
 
 set(LTO_STATUS OFF)
 if(LTO)
@@ -326,7 +345,12 @@ endif()
 
 set(CMAKE_C_FLAGS "${CMAKE_C_FLAGS}${SPEED_FLAGS}")
 set(CMAKE_CXX_FLAGS "${CMAKE_CXX_FLAGS}${SPEED_FLAGS}")
-message(STATUS "Build options: semantic interposition: ${SEMANTIC_INTERPOSITION}, LTO: ${LTO_STATUS}:${SPEED_FLAGS}")
+set(TLS_MODEL_STATUS "${TLS_MODEL}")
+if(TLS_MODEL_STATUS STREQUAL "")
+  set(TLS_MODEL_STATUS "default")
+endif()
+message(STATUS "Build options: semantic interposition: ${SEMANTIC_INTERPOSITION}, TLS model: ${TLS_MODEL_STATUS},"
+               " LTO: ${LTO_STATUS}:${SPEED_FLAGS}")
 
 #
 # Ubuntu's linker writes run paths as DT_RUNPATH by default; the legacy one
