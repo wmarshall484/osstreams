@@ -21,5 +21,23 @@ file(GLOB SOURCES RELATIVE ${CMAKE_CURRENT_SOURCE_DIR} *.cpp *.h)
 add_format_target(spl_codegen_format SOURCES)
 add_lint_target(spl_codegen_lint gnu++17 SOURCES)
 
+#
+# sc compiles applications with the hardening flags of the runtime (see the
+# top-level CMakeLists.txt and MakefileGenerator::createHeader).
+#
+string(STRIP "${HARDENING_FLAGS}" APP_HARDENING_CXXFLAGS)
+if(HARDENING AND HARDENING_GLIBCXX_ASSERTIONS)
+  set(APP_HARDENING_CXXFLAGS "${APP_HARDENING_CXXFLAGS} -D_GLIBCXX_ASSERTIONS")
+endif()
+foreach(VAR HARDENING HARDENING_FORTIFY)
+  if(${VAR})
+    set(APP_${VAR} 1)
+  else()
+    set(APP_${VAR} 0)
+  endif()
+endforeach()
+set_source_files_properties(MakefileGenerator.cpp PROPERTIES COMPILE_DEFINITIONS
+  "STREAMS_HARDENING=${APP_HARDENING};STREAMS_HARDENING_FORTIFY=${APP_HARDENING_FORTIFY};STREAMS_HARDENING_CXXFLAGS=\"${APP_HARDENING_CXXFLAGS}\";STREAMS_HARDENING_LDFLAGS=\"${HARDENING_LINK_FLAGS}\"")
+
 add_library(spl_codegen OBJECT ${SOURCES})
 add_dependencies(spl_codegen schema_xsd streams_messages)
