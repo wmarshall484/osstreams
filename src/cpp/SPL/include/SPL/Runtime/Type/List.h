@@ -51,9 +51,17 @@ namespace SPL
         /// @param x STL vector to use
         list(const std::vector<T> & x) : std::vector<T>(x) {}
 
+        /// Move constructor from an STL vector
+        /// @param x STL vector to move from; left empty
+        list(std::vector<T> && x) noexcept : std::vector<T>(std::move(x)) {}
+
         /// Copy constructor
         /// @param x list to construct from
         list(const list<T> & x) : std::vector<T>(x) {}
+
+        /// Move constructor
+        /// @param x list to move from; left empty
+        list(list<T> && x) noexcept : std::vector<T>(std::move(x)) {}
 
         /// Construct from a sequence
         /// @param first begin iterator, inclusive
@@ -147,6 +155,22 @@ namespace SPL
         const list<T> & operator =(const std::vector<T> & o)
         {
             std::vector<T>::operator =(o); return *this;
+        }
+
+        /// Move assignment operator
+        /// @param o list to move from; left empty
+        /// @return self
+        const list<T> & operator =(list<T> && o) noexcept
+        {
+            std::vector<T>::operator =(std::move(o)); return *this;
+        }
+
+        /// Move assignment operator (from an STL vector)
+        /// @param o STL vector to move from; left empty
+        /// @return self
+        const list<T> & operator =(std::vector<T> && o) noexcept
+        {
+            std::vector<T>::operator =(std::move(o)); return *this;
         }
 
         /// Equality comparison
