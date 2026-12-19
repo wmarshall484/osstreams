@@ -27,6 +27,7 @@ if(XSD_EXECUTABLE)
 else(XSD_EXECUTABLE)
   find_program(XSD_EXECUTABLE
     NAMES
+    xsdcxx
     xsd
     PATHS
     /usr/bin
