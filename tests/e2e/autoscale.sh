@@ -247,8 +247,7 @@ install_prometheus_operator() {
   k apply --server-side -f "$ARTIFACTS/prometheus-operator.yaml" > "$ARTIFACTS/prometheus-operator-apply.txt"
   # Not "kubectl wait --for condition=Established": it fails at once
   # (".status.conditions accessor error: <nil> is of the type <nil>") when it
-  # reads a CRD whose conditions are still null, just after its creation (a
-  # local run on mod/e2e-flakes did).
+  # reads a CRD whose conditions are still null, just after its creation.
   local crd
   for crd in servicemonitors.monitoring.coreos.com prometheuses.monitoring.coreos.com; do
     wait_for "the CRD $crd to be established" "$TIMEOUT" crd_established "$crd"

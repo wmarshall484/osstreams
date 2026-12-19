@@ -7,8 +7,8 @@
 # scenario; tests/e2e/sink-check-test.sh checks it without a cluster.
 #
 # A PE's standard output carries the application's lines and the PE's trace
-# (ConsoleTracer), written by different threads. Runtimes before
-# mod/e2e-flakes wrote the text of a line and its newline in two parts, so
+# (ConsoleTracer), written by different threads. The runtime of release
+# 6.0.0.0 wrote the text of a line and its newline in two parts, so
 # the text of one line could come between the text of another and its
 # newline: kind runs saw "...pendCkpt=0CR received seq=1719 ..." and
 # "...count=272216 Dec 2026 07:00:31.076+0000 [51] INFO ...". A line can also

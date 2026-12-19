@@ -8,9 +8,9 @@
 #  - the records of every scenario's sink (the SINK_RECORD of each script, read
 #    from the script), and the other lines that importexport.sh and
 #    consistent.sh read: each is read wherever it starts on a line of the
-#    log, also when a record and a line of the PE's trace share a line (runtimes
-#    before mod/e2e-flakes wrote the text of a line and its newline in two
-#    parts, and two runs on kind saw it), and when the logs of two pods meet on
+#    log, also when a record and a line of the PE's trace share a line (the
+#    runtime of release 6.0.0.0 wrote the text of a line and its newline in two
+#    parts), and when the logs of two pods meet on
 #    a line; a record must be whole: one cut short, or followed by anything
 #    but a trace line or another record, is not read;
 #  - what consistent.sh's sink_check accepts (every tuple in order, a replay

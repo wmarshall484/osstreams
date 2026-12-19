@@ -128,8 +128,7 @@ jobs:
         uses: actions/checkout@v7
 
       # The downloads are pinned and checked against their sha256; curl tries
-      # again after a transient HTTP error (get.helm.sh answered 504 once, run
-      # 49062921512).
+      # again after a transient HTTP error (get.helm.sh answered 504 once).
       - name: Install helm and kubeconform
         run: |
           mkdir -p "$RUNNER_TEMP/bin" "$RUNNER_TEMP/dl"
@@ -261,10 +260,9 @@ jobs:
       # The image build fetches from outside: Ubuntu's archives, which briefly
       # serve indexes that do not match their files while they sync or
       # publish (apt: "File has unexpected size ... Mirror sync in
-      # progress?", runs 49574726762 and 49889140750; "404 Not Found" for a
-      # package the index lists, run 49851084320), and Docker Hub, for the
-      # base image (no token, run 49893457350). On those failures only, build
-      # the image again, after 1, 2 and 4 minutes (49889140750 still saw the
+      # progress?"; "404 Not Found" for a package the index lists), and
+      # Docker Hub, for the base image (no token). On those failures only,
+      # build the image again, after 1, 2 and 4 minutes (a run still saw the
       # same index a minute later); any other failure fails the step at once.
       - name: Build runtime image
         timeout-minutes: 30
