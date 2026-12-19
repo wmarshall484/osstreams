@@ -211,9 +211,9 @@ namespace SPL
         void print(std::ostream& ostream) const;
 
     protected:
-        std::auto_ptr<WindowImpl<T,G,D,S> > impl_;
-        std::auto_ptr<WindowPolicy> evict_;
-        std::auto_ptr<WindowPolicy> trigger_;
+        std::unique_ptr<WindowImpl<T,G,D,S> > impl_;
+        std::unique_ptr<WindowPolicy> evict_;
+        std::unique_ptr<WindowPolicy> trigger_;
         WindowEventType * onWindowTrigger_;
         WindowEventType * onWindowInitialFull_;
         WindowEventType * beforeTupleEviction_;

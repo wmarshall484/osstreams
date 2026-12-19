@@ -16,4 +16,4 @@
 
 class Attribute;
 
-typedef boost::shared_ptr<Attribute> AttributePtr;
+typedef std::shared_ptr<Attribute> AttributePtr;

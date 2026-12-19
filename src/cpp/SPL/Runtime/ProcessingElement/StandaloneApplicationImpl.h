@@ -155,9 +155,9 @@ class StandaloneApplicationImpl : public Distillery::DistilleryApplication
     bool _logLevelSet;
     bool _traceLevelSet;
     bool _stderrLoggerSet;
-    std::auto_ptr<PEModel> _theModel;
+    std::unique_ptr<PEModel> _theModel;
     SplPE* _thePE;
-    std::auto_ptr<PlatformAdapter> _thePlatform;
+    std::unique_ptr<PlatformAdapter> _thePlatform;
     double _shutdownTimer;
     std::string _dataDirectory;
     Distillery::debug::Tracer* _appLogger;
@@ -169,7 +169,7 @@ class StandaloneApplicationImpl : public Distillery::DistilleryApplication
     std::unordered_map<std::string, std::string>
       _optionalArgs; // names/values of optional args
     std::vector<std::pair<std::string, std::string> > _namedArgValues; // values of named args
-    std::auto_ptr<xmlns::prod::streams::application::v4200::applicationSetType> _applicationSet;
+    std::unique_ptr<xmlns::prod::streams::application::v4200::applicationSetType> _applicationSet;
 };
 }
 

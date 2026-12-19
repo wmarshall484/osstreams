@@ -612,23 +612,38 @@ namespace SPL
 {
 #ifndef DOXYGEN_SKIP_FOR_USERS
     template<class T>
-    struct _and : public std::binary_function<T, T, T> {
+    struct _and {
+        typedef T first_argument_type;
+        typedef T second_argument_type;
+        typedef T result_type;
         T operator()(const T& l, const T& r) const { return l & r; }
     };
     template<class T>
-    struct _or : public std::binary_function<T, T, T> {
+    struct _or {
+        typedef T first_argument_type;
+        typedef T second_argument_type;
+        typedef T result_type;
         T operator()(const T& l, const T& r) const { return l | r; }
     };
     template<class T>
-    struct lshift : public std::binary_function<T, T, T> {
+    struct lshift {
+        typedef T first_argument_type;
+        typedef T second_argument_type;
+        typedef T result_type;
         T operator()(const T& l, const T& r) const { return l << r; }
     };
     template<class T>
-    struct rshift : public std::binary_function<T, T, T> {
+    struct rshift {
+        typedef T first_argument_type;
+        typedef T second_argument_type;
+        typedef T result_type;
         T operator()(const T& l, const T& r) const { return l >> r; }
     };
     template<class T>
-    struct _xor : public std::binary_function<T, T, T> {
+    struct _xor {
+        typedef T first_argument_type;
+        typedef T second_argument_type;
+        typedef T result_type;
         T operator()(const T& l, const T& r) const { return l ^ r; }
     };
 #endif /* DOXYGEN_SKIP_FOR_USERS */

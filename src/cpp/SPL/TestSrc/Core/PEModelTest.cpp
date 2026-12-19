@@ -36,7 +36,7 @@ class PEModelTest : public UTILS_NAMESPACE::DistilleryApplication
     {
         PEModel model;
         populateModel(model);
-        auto_ptr<peModelType> modelXml = model.toXsdInstance();
+        unique_ptr<peModelType> modelXml = model.toXsdInstance();
         xml_schema::namespace_infomap map;
         map[""].name = "http://www.ibm.com/xmlns/prod/streams/spl/pe";
         map["xsi"].name = "http://www.w3.org/2001/XMLSchema-instance";

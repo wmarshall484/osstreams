@@ -31,8 +31,11 @@ PUSH_DLL_PUBLIC
  * BlockingQueue::try_pop while the queue is shutdown.
  */
 template<typename arg_>
-struct unary_handler : public std::unary_function<arg_, void>
+struct unary_handler
 {
+    typedef arg_ argument_type;
+    typedef void result_type;
+
     void operator()(arg_) const {}
 };
 

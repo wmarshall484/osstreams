@@ -493,7 +493,7 @@ void fromString(EXCEPTION_XMLNS::additionalExceptionDataType& additionalData, co
 {
 
     SPCDBG(L_INFO, "additional data XML is-- " << s, CORE_UTILS);
-    auto_ptr<EXCEPTION_XMLNS::additionalExceptionDataType> adt(NULL);
+    unique_ptr<EXCEPTION_XMLNS::additionalExceptionDataType> adt;
     try {
         stringstream ss(s);
         adt = EXCEPTION_XMLNS::additionalExceptionData(ss, xml_schema::flags::dont_validate |
@@ -628,7 +628,7 @@ void DistilleryExceptionInstantiator::instantiateAndThrow(const string& xmlStrin
 {
     if (xmlString != DistilleryException::NO_EXCEPTION) {
         SPCDBG(L_INFO, "exception is " << xmlString, CORE_UTILS);
-        auto_ptr<EXCEPTION_XMLNS::exceptionType> eap(NULL);
+        unique_ptr<EXCEPTION_XMLNS::exceptionType> eap;
         try {
             stringstream ss(xmlString);
             eap = EXCEPTION_XMLNS::exception(ss, xml_schema::flags::dont_validate |

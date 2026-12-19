@@ -24,7 +24,7 @@
 #include <SPL/Runtime/Operator/State/Checkpoint.h>
 #include <SPL/Runtime/Window/PartitionEvictionImpl.h>
 #include <SPL/Runtime/Window/PartitionEvictionPolicy.h>
-#include <boost/atomic/atomic.hpp>
+#include <atomic>
 #include <boost/shared_ptr.hpp>
 #include <stdexcept>
 #include <functional>
@@ -661,11 +661,11 @@ class WindowImpl
     }
 
   protected:
-    boost::atomic<bool> isShutdown_;
+    std::atomic<bool> isShutdown_;
     WindowType& window_;
     StorageType& data_;
-    std::auto_ptr<PartitionEvictionImpl<T, G, D, S> > partitionEviction_;
-    std::auto_ptr<PartitionEvictionPolicy> partionEvictionPolicy_;
+    std::unique_ptr<PartitionEvictionImpl<T, G, D, S> > partitionEviction_;
+    std::unique_ptr<PartitionEvictionPolicy> partionEvictionPolicy_;
     typedef typename WindowEventType::TimeOrderedPartition TimeOrderedPartition;
     typedef std::unordered_map<PartitionType, typename TimeOrderedPartition::iterator>
       OrderedPartitionMapType;

@@ -125,7 +125,7 @@ FilterExpressionPtr OperatorInputPortImpl::getFilterExpression() const
 {
     checkIsImported();
     const string& filter = oper_->getContextImpl().getFilterExpression(index_);
-    auto_ptr<Tuple> tuple(createTuple());
+    unique_ptr<Tuple> tuple(createTuple());
     return FilterExpression::fromString(*tuple, filter);
 }
 

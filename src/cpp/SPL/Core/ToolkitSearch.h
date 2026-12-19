@@ -56,9 +56,9 @@ class DLL_PUBLIC ToolkitSearch
   private:
     void readMetaFile(std::vector<std::string>& paths);
     std::string checkStreamsInstallation();
-    std::auto_ptr<CompilerConfiguration> _config;
-    std::auto_ptr<PathSearch> _pathSearch;
-    std::auto_ptr<FrontEndDriver> _frontEnd;
+    std::unique_ptr<CompilerConfiguration> _config;
+    std::unique_ptr<PathSearch> _pathSearch;
+    std::unique_ptr<FrontEndDriver> _frontEnd;
 };
 }
 

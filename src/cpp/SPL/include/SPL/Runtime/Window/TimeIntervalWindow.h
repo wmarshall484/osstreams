@@ -232,7 +232,7 @@ private:
   friend class TimeIntervalWindowImpl<T,G,D,S>;
   TimeIntervalWindowImpl<T,G,D,S> * getImplPointer();
 
-  std::auto_ptr<WindowImpl<T,G,D,S> > impl_;
+  std::unique_ptr<WindowImpl<T,G,D,S> > impl_;
   TimeIntervalWindowOptions const options_;
   WindowEventType * onWindowTrigger_;
   WindowEventType * onWindowInitialFull_;

@@ -43,7 +43,7 @@ class ToolkitModelTest : public UTILS_NAMESPACE::DistilleryApplication
     void setFilename(const option_t* /*option*/, const char* value) { fileName_ = value; }
     virtual int run(const std::vector<std::string>& /*remains*/)
     {
-        auto_ptr<toolkitModelType> rawModel;
+        unique_ptr<toolkitModelType> rawModel;
         ifstream istr(fileName_.c_str(), fstream::in);
         if (!istr) {
             cerr << "ERROR: Cannot open file '" << fileName_ << "'" << endl;
@@ -66,7 +66,7 @@ class ToolkitModelTest : public UTILS_NAMESPACE::DistilleryApplication
             cerr << "ERROR: " << e.what() << endl;
             exit(EXIT_FAILURE);
         }
-        auto_ptr<ToolkitModel> model;
+        unique_ptr<ToolkitModel> model;
         try {
             model.reset(new ToolkitModel(*rawModel));
         } catch (SPLCompilerException& e) {

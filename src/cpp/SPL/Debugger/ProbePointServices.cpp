@@ -689,7 +689,7 @@ void ProbePointServices::saveCfg(const string& cfgName)
     outputFileName.append("/").append(cfgName).append("_debug.cfg");
 
     ofstream of;
-    auto_ptr<ostream> o;
+    unique_ptr<ostream> o;
 
     of.open(outputFileName.c_str());
     if (!of) {
@@ -1029,7 +1029,7 @@ void ProbePointServices::writeTraceRecords(const string& oFileName,
     cout << "writing to file " << outputFileName << endl << flush;
 
     ofstream of;
-    auto_ptr<ostream> o;
+    unique_ptr<ostream> o;
 
     of.open(outputFileName.c_str());
     if (!of) {

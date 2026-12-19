@@ -18,7 +18,7 @@
 #define IPERSISTENCESTATELISTENER_H_
 
 #include <UTILS/UTILSTypes.h>
-#include <boost/shared_ptr.hpp>
+#include <memory>
 
 UTILS_NAMESPACE_BEGIN
 

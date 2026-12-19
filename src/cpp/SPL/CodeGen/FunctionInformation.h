@@ -19,7 +19,7 @@
 
 #include <CodeGen/Statement.h>
 #include <UTILS/HashMapHelpers.h>
-#include <boost/shared_ptr.hpp>
+#include <memory>
 #include <string>
 #include <vector>
 
@@ -94,7 +94,7 @@ class FunctionInformation
 
       private:
         const FunctionHeadSym* _header;
-        boost::shared_ptr<BlockStatement> _body;
+        std::shared_ptr<BlockStatement> _body;
     };
 
     /// Return the overloaded functions

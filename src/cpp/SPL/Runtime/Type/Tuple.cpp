@@ -772,7 +772,7 @@ static void fromXML(const attributeType& attr, ValueHandle& v)
 
 void Tuple::fromXML(istream& istr)
 {
-    auto_ptr<tupleType> tupleModel;
+    unique_ptr<tupleType> tupleModel;
     try {
         RuntimeXMLDiagPrinter errorPrinter;
         ::xml_schema::properties props;

@@ -154,7 +154,7 @@ bool OperatorStats::loadStats(const OperatorGraph& graph, const string& dir)
                 continue;
             }
         }
-        auto_ptr<operatorProfileType> opProf;
+        unique_ptr<operatorProfileType> opProf;
         try {
             opProf = operatorProfile(fname, xsd::cxx::tree::flags::dont_validate);
         } catch (::xsd::cxx::exception& e) {

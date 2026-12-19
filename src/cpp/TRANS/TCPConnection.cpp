@@ -46,12 +46,12 @@ bool TCPConnection::lockQueueOnWrite = TransportUtils::configureHeartbeatOn();
 // Private inlines
 inline streams_time_t TCPConnection::lastWriteTime() const
 {
-    return lastWrite_.load(boost::memory_order_relaxed);
+    return lastWrite_.load(std::memory_order_relaxed);
 }
 
 inline void TCPConnection::updateLastWriteTime(const size_t delta)
 {
-    lastWrite_.store(lastWrite_ + delta, boost::memory_order_relaxed);
+    lastWrite_.store(lastWrite_ + delta, std::memory_order_relaxed);
 }
 
 inline void TCPConnection::setState(const ConnectionState::State& cs)
@@ -184,7 +184,7 @@ inline bool TCPConnection::checkConnectionBeforeWrite()
 /////////////////////////////////////////////////////////////////////////////
 //
 TCPConnection::TCPConnection(const DataSender::PortDescription& pd,
-                             boost::shared_ptr<ConnectionHelper>& helper,
+                             std::shared_ptr<ConnectionHelper>& helper,
                              const bool required)
   : id_(0)
   , ns_label_(pd.label)
@@ -220,8 +220,8 @@ TCPConnection::TCPConnection(const DataSender::PortDescription& pd,
 
 TCPConnection::TCPConnection(const string& server,
                              uint16_t port,
-                             boost::shared_ptr<DataSender::ConnectionCallback>& cb,
-                             boost::shared_ptr<ConnectionHelper>& helper,
+                             std::shared_ptr<DataSender::ConnectionCallback>& cb,
+                             std::shared_ptr<ConnectionHelper>& helper,
                              const bool required)
   : id_(0)
   , ns_label_("")
@@ -257,7 +257,7 @@ TCPConnection::TCPConnection(const string& server,
 
 TCPConnection* TCPConnection::newInstance(const DataSender::Id& senderId,
                                           const DataSender::PortDescription& pd,
-                                          boost::shared_ptr<ConnectionHelper>& helper,
+                                          std::shared_ptr<ConnectionHelper>& helper,
                                           const bool required)
 {
     TCPConnection* conn = new TCPConnection(pd, helper, required);
@@ -271,8 +271,8 @@ TCPConnection* TCPConnection::newInstance(const DataSender::Id& senderId,
 // Test only constructor; no connection handshake for testing
 TCPConnection* TCPConnection::newInstance(const string& server,
                                           uint16_t port,
-                                          boost::shared_ptr<DataSender::ConnectionCallback>& cb,
-                                          boost::shared_ptr<ConnectionHelper>& helper,
+                                          std::shared_ptr<DataSender::ConnectionCallback>& cb,
+                                          std::shared_ptr<ConnectionHelper>& helper,
                                           const bool required)
 {
     TCPConnection* conn = new TCPConnection(server, port, cb, helper, required);

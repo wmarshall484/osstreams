@@ -50,8 +50,8 @@
 #include <UTILS/Mutex.h>
 #include <UTILS/ThreadPool.h>
 
-#include <boost/atomic/atomic.hpp>
-#include <boost/shared_ptr.hpp>
+#include <atomic>
+#include <memory>
 #include <cassert>
 
 #define PAYLOAD_BIT 0x80
@@ -59,8 +59,8 @@
 SAM_NAMESPACE_USE
 
 namespace SPL {
-typedef boost::shared_ptr<ProcessSignal> ProcessSignalPtr;
-typedef boost::shared_ptr<SubmitSignal> SubmitSignalPtr;
+typedef std::shared_ptr<ProcessSignal> ProcessSignalPtr;
+typedef std::shared_ptr<SubmitSignal> SubmitSignalPtr;
 
 class PEVisualizer;
 class ViewProperties;
@@ -288,7 +288,7 @@ class DLL_PUBLIC PEImpl
     /// are registered with the callFirst parameter set as false
     /// @return hook id
     /// @throws SPLRuntimeInvalidArgument if no debug hook point exist for the port
-    uint32_t registerProbePoint(boost::shared_ptr<DebugHook> cbHandle,
+    uint32_t registerProbePoint(std::shared_ptr<DebugHook> cbHandle,
                                 const std::string& opName,
                                 PortType pType,
                                 uint32_t pIdx,
@@ -360,7 +360,7 @@ class DLL_PUBLIC PEImpl
 
     /// Get a pointer to the SAM object
     /// @return a pointer to the SAM object
-    boost::shared_ptr<Streams::SAMClient> getSAM()
+    std::shared_ptr<Streams::SAMClient> getSAM()
     {
         assert(sam_);
         return sam_;
@@ -1339,7 +1339,7 @@ class DLL_PUBLIC PEImpl
     int numCROps_;
 
     volatile bool allPortsReady_;
-    boost::atomic<bool> operatorsCreated_;
+    std::atomic<bool> operatorsCreated_{};
     volatile bool shutdownRequested_;
 
     uint64_t peId_;
@@ -1352,12 +1352,12 @@ class DLL_PUBLIC PEImpl
     std::string profileDirectory_;
     std::string currentWorkingDirectory_;
 
-    std::auto_ptr<PEMetricsImpl> peMetric_;
+    std::unique_ptr<PEMetricsImpl> peMetric_;
     PEMetrics* peMetricHandle_;
-    std::auto_ptr<PEDebugService> debugService_;
-    std::auto_ptr<PECallbackRegistery> debugRegistery_;
-    std::auto_ptr<PECheckpointService> checkpointService_;
-    std::auto_ptr<PEConsistentRegionService> crService_;
+    std::unique_ptr<PEDebugService> debugService_;
+    std::unique_ptr<PECallbackRegistery> debugRegistery_;
+    std::unique_ptr<PECheckpointService> checkpointService_;
+    std::unique_ptr<PEConsistentRegionService> crService_;
 
     std::vector<OperatorImpl*> operators_;
     // note: we keep a separate copy of operator names, in case we need to
@@ -1419,7 +1419,7 @@ class DLL_PUBLIC PEImpl
     typedef std::unordered_map<std::pair<OperatorImpl*, uint32_t>, ScheduledPort*>
       ScheduledPortMap;
     ScheduledPortMap scheduledPorts_;
-    std::auto_ptr<ScheduledQueue> scheduledQueue_;
+    std::unique_ptr<ScheduledQueue> scheduledQueue_;
     ThreadingModelKind globalThreadingModel_;
 
     mutable Distillery::Mutex operMutex_;
@@ -1432,14 +1432,14 @@ class DLL_PUBLIC PEImpl
     // to talk to sam
     CORBA::ORB* orb_;
     Distillery::RPCRetryController* rc_;
-    boost::shared_ptr<Streams::SAMClient> sam_;
+    std::shared_ptr<Streams::SAMClient> sam_;
 
     // auto services
-    std::auto_ptr<AutoCheckpointServices> autoCheckpointServices_;
-    std::auto_ptr<AutoMetricsIntervalTimer> autoMetricsIntervalTimer_;
-    std::auto_ptr<AutoCreateOperators> autoCreateOperators_;
-    std::auto_ptr<AutoDebugServices> autoDebugServices_;
-    std::auto_ptr<AutoPePorts> autoPePorts_;
+    std::unique_ptr<AutoCheckpointServices> autoCheckpointServices_;
+    std::unique_ptr<AutoMetricsIntervalTimer> autoMetricsIntervalTimer_;
+    std::unique_ptr<AutoCreateOperators> autoCreateOperators_;
+    std::unique_ptr<AutoDebugServices> autoDebugServices_;
+    std::unique_ptr<AutoPePorts> autoPePorts_;
 
     // port related information
     // the ports that consume imported streams
@@ -1460,8 +1460,8 @@ class DLL_PUBLIC PEImpl
     std::vector<Tuple*> iportTuples_;
 
     // transport related port objects
-    std::auto_ptr<PETransportIPortCollection> inputPorts_;
-    std::auto_ptr<PETransportOPortCollection> outputPorts_;
+    std::unique_ptr<PETransportIPortCollection> inputPorts_;
+    std::unique_ptr<PETransportOPortCollection> outputPorts_;
 
     // operator definitions
     typedef std::unordered_map<uint32_t,
@@ -1487,16 +1487,16 @@ class DLL_PUBLIC PEImpl
     std::string extraAspectInfo_;
 
     // Tuple visualization
-    std::auto_ptr<PEVisualizer> visualizer_;
+    std::unique_ptr<PEVisualizer> visualizer_;
     typedef std::pair<uint64_t, uint32_t> ViewPropertiesMapKey; // pair<viewID, operatorIndex>
     typedef std::unordered_map<ViewPropertiesMapKey, ViewProperties*> ViewPropertiesMap;
     friend std::ostream& operator<<(std::ostream& out, const ViewPropertiesMapKey& key);
     ViewPropertiesMap viewProperties_;
 
     // Java VM and SPL runtime
-    std::auto_ptr<std::vector<std::string> > javaVMArgs_;
-    std::auto_ptr<SPL::JNI::JVMFactory> javaVMFactory_;
-    std::auto_ptr<JavaSPLRuntime> javaSPLRuntime_;
+    std::unique_ptr<std::vector<std::string> > javaVMArgs_;
+    std::unique_ptr<SPL::JNI::JVMFactory> javaVMFactory_;
+    std::unique_ptr<JavaSPLRuntime> javaSPLRuntime_;
 
     // signal handling
     void (*oldSigPipeHandler_)(int);
@@ -1505,17 +1505,17 @@ class DLL_PUBLIC PEImpl
 
     // PE Thread Pool - For now, used to dispatch notifications directly to the
     // Consistent Region Controller
-    std::auto_ptr<UTILS_NAMESPACE::FixedThreadPool> threadPool_;
+    std::unique_ptr<UTILS_NAMESPACE::FixedThreadPool> threadPool_;
 
     // Indicates if the exception should be rethrown when it has
     // a @catch annotation
     bool mustRethrowException_;
 
     // thread registery
-    std::auto_ptr<ThreadRegistry> threadRegistry_;
+    std::unique_ptr<ThreadRegistry> threadRegistry_;
 
     // thread profiler
-    std::auto_ptr<ThreadProfiler> threadProfiler_;
+    std::unique_ptr<ThreadProfiler> threadProfiler_;
 
   private:
     // Notifies the Java SPL runtime when visualizing is turned on or off

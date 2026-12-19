@@ -35,7 +35,6 @@
 #include <boost/noncopyable.hpp>
 
 #include <memory>
-#include <memory>
 #include <vector>
 
 namespace SPL {
@@ -244,7 +243,7 @@ class EventTimeContext::impl : private boost::noncopyable
 
   private:
     class EventTimeGetter;
-    typedef boost::shared_ptr<WatermarkReceiver> WatermarkReceiverPtr;
+    typedef std::shared_ptr<WatermarkReceiver> WatermarkReceiverPtr;
 
     // Retrieves the number of input ports of the operator associated with
     // the specified context.
@@ -377,7 +376,7 @@ class EventTimeContext::impl : private boost::noncopyable
     std::vector<WatermarkSender> senders_; // one per output port
     std::vector<std::shared_ptr<EventTimeGetter> >
       getters_; // one per output port. // c++11 use std::unique_ptr
-    std::auto_ptr<WatermarkGenerator> wmGenerator_;
+    std::unique_ptr<WatermarkGenerator> wmGenerator_;
     WatermarkHandler* wmh_;
     Watermark currentWatermark_;
     double lag_;
