@@ -30,6 +30,12 @@ LATENCY_METRICS = {
     "max_ns": ("ns", "lower", False, False),
     "mean_ns": ("ns", "lower", False, False),
 }
+# Per-benchmark changes to which metrics are gated. The fused latency path takes
+# about 120 ns, so its p99 is set by OS scheduling noise (659 ns to 67 us across
+# runs of the same install, CV 141%), not by the runtime: gate its p90 instead.
+GATE_OVERRIDES = {
+    "latency_fused": {"p99_ns": False, "p90_ns": True},
+}
 METRIC_LABELS = {
     "tuples_per_sec": "throughput",
     "cpu_ns_per_tuple": "CPU/tuple",
@@ -145,6 +151,7 @@ def summarize(runs):
             if not vals:
                 continue
             s = stats(vals)
+            gated = GATE_OVERRIDES.get(b, {}).get(m, gated)
             s.update({"unit": unit, "better": better, "gated": gated})
             entry["metrics"][m] = s
         out[b] = entry
@@ -189,7 +196,8 @@ def markdown(results):
     lines.append("|---|---|---:|---:|---:|---:|---:|")
     for b, e in results["benchmarks"].items():
         spec = THROUGHPUT_METRICS if e["kind"] == "throughput" else LATENCY_METRICS
-        shown = [m for m, v in spec.items() if v[3] and m in e["metrics"]]
+        shown = [m for m, v in spec.items()
+                 if (v[3] or e["metrics"].get(m, {}).get("gated")) and m in e["metrics"]]
         if not shown:
             lines.append("| %s | - | FAILED | | | | %d/%d |" % (b, 0, e["runs"]))
             continue
@@ -201,7 +209,8 @@ def markdown(results):
                 b, label, fmt_value(m, s["median"]), fmt_value(m, s["min"]),
                 fmt_value(m, s["max"]), 100.0 * s["cv"], runs))
     lines.append("")
-    lines.append("`*` = gated by compare.py (median throughput, median p99 latency). "
+    lines.append("`*` = gated by compare.py (median throughput; median p99 latency, "
+                 "p90 for latency_fused). "
                  "CV = stdev/mean over the runs.")
     return "\n".join(lines) + "\n"
 
