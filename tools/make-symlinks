@@ -24,7 +24,7 @@ fi
 INSTALL_PATH=$1
 VERSION=$2
 
-function process
+process()
 {
     OLD_PWD=$PWD;
     cd ${INSTALL_PATH}/$1;
