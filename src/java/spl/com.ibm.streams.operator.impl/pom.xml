@@ -93,7 +93,7 @@
         </includes>
       </resource>
       <resource>
-        <directory>${project.basedir}/../../schema/SPL</directory>
+        <directory>${project.basedir}/../../../schema/SPL/Core</directory>
         <targetPath>com/ibm/streams/operator/internal/schema</targetPath>
         <includes>
           <include>tupleTypeModel.xsd</include>
