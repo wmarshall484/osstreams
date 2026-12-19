@@ -39,6 +39,7 @@ all:
 	@echo " - runtime: streams-runtime image to run Streams"
 	@echo " - builder-modern: streams-builder-modern image (Ubuntu 24.04 toolchain)"
 	@echo " - builder-modern-test: smoke-test the streams-builder-modern image"
+	@echo " - runtime-modern: streams-runtime-modern image (needs a modern build)"
 
 base: \
 	antlr3c-pkg \
@@ -77,6 +78,14 @@ builder-modern builder-modern-test builder-modern-push: builder-modern%:
 		DOCKER_REGISTRY=$(DOCKER_REGISTRY) \
 		NPROC=$(NPROC) \
 		$(if $*,$(patsubst -%,%,$*),build)
+
+# Runtime image of the modern toolchain: the install tree of a modern build
+# (make runtime with the default builder image) on Ubuntu 24.04. Build the
+# runtime first; the image is built locally and only pushed on request.
+#
+runtime-modern: runtime-modern-img-build
+
+runtime-modern-push: runtime-modern-img-push
 
 # Build/push dependencies
 #
