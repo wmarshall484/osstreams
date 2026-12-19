@@ -15,6 +15,7 @@
  */
 
 #include <UTILS/SBufferIO.h>
+#include <boost/scoped_array.hpp>
 #include <cstdlib>
 #include <cstring>
 #include <sstream>
@@ -70,8 +71,8 @@ void SBufferIO::addBool(const bool b)
 
 bool SBufferIO::getBool()
 {
-    bool ch;
-    _stream.read((char*)&ch, sizeof(ch));
+    char ch; // 'T' or 'F', which are not values of a bool
+    _stream.read(&ch, sizeof(ch));
     if (!_stream) {
         THROW(Serialization, "get failed in getBool");
     }
@@ -322,7 +323,7 @@ std::string SBufferIO::getSTLString()
     char buffer[2 * 1048];
     if (stlen > sizeof(buffer)) {
         char* x = new char[stlen];
-        std::auto_ptr<char> p(x);
+        boost::scoped_array<char> p(x);
         _stream.read(x, stlen);
         if (!_stream) {
             THROW(Serialization, "get failed in getSTLStr");

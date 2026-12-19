@@ -77,6 +77,11 @@ namespace SPL
         bmap_iterator(const bmap_iterator & ot)
             : map_(ot.map_), index_(ot.index_) {}
 
+        /// Assignment operator
+        /// @param ot iterator to assign from
+        /// @return this
+        bmap_iterator & operator=(const bmap_iterator & ot) = default;
+
         /// Constructor
         /// @param map bounded set
         /// @param index index to start from
@@ -132,6 +137,11 @@ namespace SPL
         /// @param ot iterator to construct from
         const_bmap_iterator(const const_bmap_iterator & ot)
             : map_(ot.map_), index_(ot.index_) {}
+
+        /// Assignment operator
+        /// @param ot iterator to assign from
+        /// @return this
+        const_bmap_iterator & operator=(const const_bmap_iterator & ot) = default;
 
         /// Copy constructor
         /// @param ot iterator to construct from
@@ -811,8 +821,9 @@ namespace SPL
             ConstMapIterator bit = o->getBeginIterator();
             ConstMapIterator eit = o->getEndIterator();
             for(ConstMapIterator it = bit; it!=eit; ++it) {
-                const key_type & k = (*it).first;
-                const data_type & d = (*it).second;
+                std::pair<ConstValueHandle, ConstValueHandle> const kd = *it;
+                const key_type & k = kd.first;
+                const data_type & d = kd.second;
                 insert(std::make_pair(k,d));
             }
         }

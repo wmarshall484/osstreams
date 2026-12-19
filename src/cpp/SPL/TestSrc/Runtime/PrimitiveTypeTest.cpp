@@ -784,7 +784,7 @@ class PrimitiveTypeTest : public DistilleryApplication
                 FASSERT(false); // wrong exception
             }
         }
-        delete p;
+        delete[] p;
     }
 
     template<class B>

@@ -15,6 +15,7 @@
  */
 
 #include <algorithm>
+#include <boost/scoped_array.hpp>
 #include <cassert>
 #include <cctype>
 #include <cstdio>
@@ -398,7 +399,7 @@ char* StrDup(const char* s)
 
 double suffixedStr2double(const char* str)
 {
-    auto_ptr<char> ptr(StrDup(str));
+    boost::scoped_array<char> ptr(StrDup(str)); // StrDup uses new[]
     char* myptr = ptr.get();
     char suffix = static_cast<int>(myptr[strlen(myptr) - 1]);
     double temp;
@@ -1302,7 +1303,7 @@ string time2str(time_t t)
     return string(time_buffer);
 }
 
-UnicodeString time2str_global(time_t t)
+icu::UnicodeString time2str_global(time_t t)
 {
 
     // set time_t into a double so we don't wrap when doing the conversion to
@@ -1319,7 +1320,7 @@ UnicodeString time2str_global(time_t t)
         THROW(DateTimeFormatError, "Date or timestamp formatting error", UTILSDateTimeFormatError);
     };
 
-    UnicodeString cvtString;
+    icu::UnicodeString cvtString;
     dfmt->format(timeToConvert, cvtString);
 
     return cvtString;
@@ -1327,7 +1328,7 @@ UnicodeString time2str_global(time_t t)
 
 icu::SimpleDateFormat* iso8601DateTimeFormatter()
 {
-    const UnicodeString& pattern("yyyy-MM-dd'T'HH:mm:ssZ"); // e.g., "2010-03-16T13:41:53-05:00"
+    const icu::UnicodeString& pattern("yyyy-MM-dd'T'HH:mm:ssZ"); // e.g., "2010-03-16T13:41:53-05:00"
     UErrorCode status(U_ZERO_ERROR);
     auto_ptr<icu::SimpleDateFormat> sdf(new icu::SimpleDateFormat(pattern, status));
     if (U_FAILURE(status)) {
@@ -1339,7 +1340,7 @@ icu::SimpleDateFormat* iso8601DateTimeFormatter()
     return sdf.release();
 }
 
-UnicodeString time2str_fmt(time_t t, icu::SimpleDateFormat& fmt)
+icu::UnicodeString time2str_fmt(time_t t, icu::SimpleDateFormat& fmt)
 {
     // set time_t into a double so we don't wrap when doing the conversion to
     // milliseconds.  Also put the constant for 1 miullisecond in a double.
@@ -1348,7 +1349,7 @@ UnicodeString time2str_fmt(time_t t, icu::SimpleDateFormat& fmt)
 
     UDate timeToConvert = (tempTime * tempOneMillisecond);
 
-    UnicodeString cvtString;
+    icu::UnicodeString cvtString;
 
     return fmt.format(timeToConvert, cvtString);
 }

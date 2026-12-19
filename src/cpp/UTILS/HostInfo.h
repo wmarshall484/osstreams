@@ -220,6 +220,10 @@ DECL_EXCEPTION(UTILS_NAMESPACE, HostInfo, Utils);
 DECL_EXCEPTION(UTILS_NAMESPACE, UndefinedHostInfo, HostInfo);
 DECL_EXCEPTION(UTILS_NAMESPACE, InvalidInterface, HostInfo);
 
+// Namespace-scope declarations of the friend operators defined in the .cpp file
+// with a qualified name.
+std::ostream& operator<<(std::ostream& o, const HostInfo& hi);
+
 UTILS_NAMESPACE_END
 
 #endif

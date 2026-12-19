@@ -324,7 +324,7 @@ std::string StreamByteBuffer::getSTLString()
     char buffer[2 * 1048];
     if (stlen > sizeof(buffer)) {
         char* x = new char[stlen];
-        std::auto_ptr<char> p(x);
+        boost::scoped_array<char> p(x);
         _stream.read(x, stlen);
         if (!_stream) {
             THROW_CHAR(SPLRuntimeSerialization, "get failed in getSTLStr");
@@ -365,7 +365,7 @@ StreamByteBuffer::getSPLString()
     char buffer[2 * 1048];
     if (stlen > sizeof(buffer)) {
         char* x = new char[stlen];
-        std::auto_ptr<char> p(x);
+        boost::scoped_array<char> p(x);
         _stream.read(x, stlen);
         if (!_stream) {
             THROW_CHAR(SPLRuntimeSerialization, "get failed in getSTLStr");

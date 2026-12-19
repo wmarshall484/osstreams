@@ -353,7 +353,7 @@ void Distillery::debug::write_msg(int level,
     }
 }
 
-static UnicodeString bundle_msg(const string& key, const vector<string>& substitutionTexts)
+static icu::UnicodeString bundle_msg(const string& key, const vector<string>& substitutionTexts)
 {
     ResourceBundleHelper rb;
     return PrintMessageToString(rb, key, substitutionTexts);
@@ -406,7 +406,7 @@ void Distillery::debug::write_log(int level,
             errorMessage = e.getExplanation();
         } else {
             // Write "errorCode : formatted message"
-            UnicodeString unMsg = bundle_msg(msgId, e.getSubstitutionText());
+            icu::UnicodeString unMsg = bundle_msg(msgId, e.getSubstitutionText());
             std::stringstream s;
             s << unMsg;
             errorMessage.append(e.getExceptionCode().getMessageId()).append(" : ").append(s.str());

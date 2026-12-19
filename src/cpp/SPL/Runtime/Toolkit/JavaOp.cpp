@@ -1588,7 +1588,7 @@ jstring JVMControl::javaString(JNIEnv* env, const std::string& value)
  */
 jstring JVMControl::javaString(JNIEnv* env, const char* value)
 {
-    UnicodeString us = icu::UnicodeString(value, "UTF-8");
+    icu::UnicodeString us = icu::UnicodeString(value, "UTF-8");
     jstring lref = env->NewString((jchar*)us.getBuffer(), (jsize)us.length());
     jstring gref = (jstring)env->NewGlobalRef(lref);
     env->DeleteLocalRef(lref);

@@ -1104,7 +1104,7 @@ void BinaryExpression::generate(ostream& s,
                     s << ")";
                     break;
                 default:
-                    assert(FALSE);
+                    assert(false);
                     break;
             }
             break;

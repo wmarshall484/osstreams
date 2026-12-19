@@ -576,7 +576,7 @@ std::string time2str(time_t t);
 
 /// Convert a timestamp into a UnicodeString (in local time with globalization)
 /// @param t Timestamp to convert (as returned by time(2))
-UnicodeString time2str_global(time_t t);
+icu::UnicodeString time2str_global(time_t t);
 
 /// Get a date/time formatter for the iso8601 format: 2010-03-16T13:41:53-05:00
 /// NOTE, the caller owns the returned storage and must delete() it.
@@ -585,7 +585,7 @@ icu::SimpleDateFormat* iso8601DateTimeFormatter();
 /// Convert a timestamp into a UnicodeString using the provided formatter
 /// @param t Timestamp to convert (as returned by time(2))
 /// @param fmt ICU Formatter to use
-UnicodeString time2str_fmt(time_t t, icu::SimpleDateFormat& fmt);
+icu::UnicodeString time2str_fmt(time_t t, icu::SimpleDateFormat& fmt);
 
 /// Perform a case-insensitive string comparison
 /// We used to support a function for doing this but it is easier to
@@ -672,12 +672,12 @@ inline void splitDottedString(const std::string& s, std::vector<std::string>& vs
 /// returns a lower-case version of the string
 inline std::string tolowercase(const std::string& s)
 {
-    StringPiece sp1(s);
+    icu::StringPiece sp1(s);
 
     /// Convert from UTF8 to UTF16, convert to lower case
     /// and then convert back to UTF8
-    UnicodeString us1 = UnicodeString::fromUTF8(sp1);
-    us1.toLower(Locale("en_US"));
+    icu::UnicodeString us1 = icu::UnicodeString::fromUTF8(sp1);
+    us1.toLower(icu::Locale("en_US"));
     std::string s2;
     us1.toUTF8String(s2);
     return (s2);
@@ -688,12 +688,12 @@ inline std::string tolowercase(const std::string& s)
 /// returns an upper case version of the string
 inline std::string touppercase(const std::string& s)
 {
-    StringPiece sp1(s);
+    icu::StringPiece sp1(s);
 
     /// Convert from UTF8 to UTF16, convert to upper case
     /// and then convert back to UTF8
-    UnicodeString us1 = UnicodeString::fromUTF8(sp1);
-    us1.toUpper(Locale("en_US"));
+    icu::UnicodeString us1 = icu::UnicodeString::fromUTF8(sp1);
+    us1.toUpper(icu::Locale("en_US"));
     std::string s2;
     us1.toUTF8String(s2);
     return (s2);

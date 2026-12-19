@@ -213,14 +213,14 @@ void MY_OPERATOR::setupLocked (int32_t fd)
     if (!_connector.get() || !_connector->connected())
         return;
     <%if ($sslEnabled) {%>
-        // Do not shutdown read side, SSL may need it
-        // TODO: Could call shutdown on the non-SSL implementation
-        _fd_sink.reset (new SecureSink(*_connector.get()));
+    // Do not shutdown read side, SSL may need it
+    // TODO: Could call shutdown on the non-SSL implementation
+    _fd_sink.reset (new SecureSink(*_connector.get()));
     <%} else {%>
-        if (0 != shutdown (fd, SHUT_RD)) {
-            SPLAPPTRC(L_DEBUG, "TCPClient: shutdown socket reads failed: " << RuntimeUtility::getErrorNoStr(), SPL_OPER_DBG);
-        }
-        _fd_sink.reset (new file_descriptor_sink(fd, never_close_handle));
+    if (0 != shutdown (fd, SHUT_RD)) {
+        SPLAPPTRC(L_DEBUG, "TCPClient: shutdown socket reads failed: " << RuntimeUtility::getErrorNoStr(), SPL_OPER_DBG);
+    }
+    _fd_sink.reset (new file_descriptor_sink(fd, never_close_handle));
     <%}%>
     _filt_str.reset (new filtering_streambuf<output>);
     <%if ($encoding) {%>
