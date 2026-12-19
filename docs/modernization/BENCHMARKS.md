@@ -258,18 +258,26 @@ Exit status: 0 pass; 1 regression, or a benchmark failed or is missing in NEW
 profile or scale; `--force` overrides). Differences in host, CPU, pinning or
 kernel are printed as warnings.
 
+## Results
+
+The sections below record what was measured for each change that touched the hot path: the
+method, the summary tables and the conclusion. The raw results behind the tables (the
+`results.json` of every run) are not part of this tree: they are kept in
+`docs/modernization/benchmark-results` on the `modernization` branch of the fork where the
+work was done (`github.com/wmarshall484/osstreams`), and the commit IDs these sections name
+are commits of that branch.
+
 ## Reference numbers: legacy baseline
 
 Recorded 2026-12-08 on the legacy toolchain (CentOS 7, gcc 4.8.5, generated code
 `-std=gnu++98`) from the baseline install of `main` at `c6287bd` (plus the two
 build-metadata fixes described in [BASELINE.md](BASELINE.md)). Default profile, 5 runs
 each, pinned to CPUs 1-3 of a 4 vCPU cloud VM (Intel Xeon @ 2.30 GHz), machine otherwise
-idle (load average 0.08 at start). Raw results:
-[benchmark-results/20261208-baseline-legacy.json](benchmark-results/20261208-baseline-legacy.json).
+idle (load average 0.08 at start).
 
 These numbers are for orientation. A regression check must compare a baseline and a
-candidate measured on the same machine in the same boot (see "Noise" below); this JSON is
-not a substitute for re-running the baseline next to the candidate.
+candidate measured on the same machine in the same boot (see "Noise" below); these numbers
+are not a substitute for re-running the baseline next to the candidate.
 
 | benchmark | metric | median | min | max | CV | runs |
 |---|---|---:|---:|---:|---:|---:|
@@ -316,9 +324,7 @@ Same-boot comparison on 2026-12-09: the legacy baseline install (gcc 4.8.5, gene
 code `-std=gnu++98`) against the ported install at `c9daf49` (gcc 13.3, generated code
 `-std=gnu++17`), both with identical optimization flags (runtime `-O3` without `NDEBUG`,
 generated code `-O3 -DNDEBUG`, no hardening flags). Default profile, 5 runs each, pinned
-to CPUs 1-3, machine otherwise idle. `compare.py` result: **PASS**. Raw results:
-[baseline](benchmark-results/20261209-baseline-legacy.json),
-[port](benchmark-results/20261209-port-modern.json).
+to CPUs 1-3, machine otherwise idle. `compare.py` result: **PASS**.
 
 | benchmark | metric | base median | new median | delta | limit | status |
 |---|---|---:|---:|---:|---:|---|
@@ -372,10 +378,7 @@ Same-boot A/B/A on 2026-12-10, measured in this order: A = the modern install at
 `c9daf49` (no `NDEBUG`), B = the same sources with `-DNDEBUG` (`44163e8`), A2 = A
 again. Each install was built separately, with 5 runs per install, pinned to CPUs
 1-3. A2 against A gives the drift between two runs of the same install. Gated
-metrics, deltas against A. Raw results:
-[A](benchmark-results/20261210-ndebug-ab-modern.json),
-[B](benchmark-results/20261210-ndebug-ab-ndebug.json),
-[A2](benchmark-results/20261210-ndebug-ab-modern-2.json).
+metrics, deltas against A.
 
 | benchmark | metric | A median | B (NDEBUG) | B delta | A2 delta (drift) |
 |---|---|---:|---:|---:|---:|
@@ -458,13 +461,6 @@ and its absence with aligned runtimes were both seen on the same kind of host.
   instructions per tuple (below). That is at the limit of what these runs resolve, and
   not a consistent loss like the one in `fused_pipeline_strings`.
 
-Raw results: unaligned base run [A](benchmark-results/20261210-cxxmod-ab-base.json),
-[B](benchmark-results/20261210-cxxmod-ab-branch.json),
-[A2](benchmark-results/20261210-cxxmod-ab-base-2.json); aligned re-run
-[A](benchmark-results/20261212-cxxmod-aligned-ab-base.json),
-[B](benchmark-results/20261212-cxxmod-aligned-ab-branch.json),
-[A2](benchmark-results/20261212-cxxmod-aligned-ab-base-2.json).
-
 The VM exposes no hardware performance counters ("no PMU driver"), so the following
 evidence comes from Cachegrind. It ran the native PE of each benchmark application under
 Valgrind, twice per install with different tuple counts; the difference divided by the
@@ -516,9 +512,7 @@ Same-boot A/B/A on 2026-12-12, pinned to CPUs 1-3, 5 runs per install: A =
 `modernization` at `df1b62a`, B = the branch at `6b94a6f` (the same C++ sources with
 hardening on), A2 = A again. Both installs were built from scratch, in worktrees with
 paths of the same length. Gated metrics, deltas against A; "B vs A, A2" is B against
-the mean of A and A2. Raw results: [A](benchmark-results/20261212-hardening-ab-base.json),
-[B](benchmark-results/20261212-hardening-ab-hardened.json),
-[A2](benchmark-results/20261212-hardening-ab-base-2.json).
+the mean of A and A2.
 
 | benchmark | metric | A median | B (hardened) | B delta | A2 delta (drift) | B vs A, A2 | B runs worse than A and A2 |
 |---|---|---:|---:|---:|---:|---:|---:|
@@ -538,13 +532,7 @@ scattered (CV 12-22% for the threaded ones), so they were measured again with 10
 per install, once A/B/A and once in the reverse order (hardened, base, hardened).
 "Hardened vs base" compares the hardened median with the mean of the two base medians
 (A/B/A) or the mean of the two hardened medians with the base median (B/A/B); the last
-column averages it over the three runs. Raw results: A/B/A
-[A](benchmark-results/20261212-hardening-thr-ab-base.json),
-[B](benchmark-results/20261212-hardening-thr-ab-hardened.json),
-[A2](benchmark-results/20261212-hardening-thr-ab-base-2.json); B/A/B
-[hardened](benchmark-results/20261212-hardening-thr-rev-ab-hardened.json),
-[base](benchmark-results/20261212-hardening-thr-rev-ab-base.json),
-[hardened](benchmark-results/20261212-hardening-thr-rev-ab-hardened-2.json).
+column averages it over the three runs.
 
 | benchmark | metric | A/B/A: base / hardened / base | hardened vs base | B/A/B: hardened / base / hardened | hardened vs base | mean of the 3 runs |
 |---|---|---|---:|---|---:|---:|
@@ -583,9 +571,6 @@ column averages it over the three runs. Raw results: A/B/A
 | windowed_aggregate | throughput | 4.469 M/s | 4.643 M/s | +3.9% | -0.6% | +4.2% | 1/7 |
 | latency_fused | p90 | 231 ns | 213 ns | -7.8% | -2.6% | -6.6% | 1/7 |
 
-  Raw results: [A](benchmark-results/20261212-hardening-aligned-ab-base.json),
-  [B](benchmark-results/20261212-hardening-aligned-ab-hardened.json),
-  [A2](benchmark-results/20261212-hardening-aligned-ab-base-2.json).
   `fused_pipeline`, the benchmark with the least work per operator, pays about 4.5%,
   in every run; the others pay 0-1.6%. That is below the 5% threshold, and the
   shipped (unaligned) build measures faster than before.
@@ -644,17 +629,7 @@ CET are opt-in (`HARDENING=FULL`).
 
 `_GLIBCXX_ASSERTIONS` and `-ftrivial-auto-var-init=zero` were measured the same way
 against the hardened install above (A and A2 = hardened, now the `FULL` level; B = the
-same plus the flag), same boot, 5 runs per install. They are opt-ins at either level. Raw results: `_GLIBCXX_ASSERTIONS`
-[A](benchmark-results/20261212-hardening-asrt-ab-hardened.json),
-[B](benchmark-results/20261212-hardening-asrt-ab-asrt.json),
-[A2](benchmark-results/20261212-hardening-asrt-ab-hardened-2.json);
-`-ftrivial-auto-var-init=zero`
-[A](benchmark-results/20261212-hardening-zero-ab-hardened.json),
-[B](benchmark-results/20261212-hardening-zero-ab-zero.json),
-[A2](benchmark-results/20261212-hardening-zero-ab-hardened-2.json). (The metadata of
-the hardened side says `ce998d0`, the branch head at the time; the install was built
-from `6b94a6f`, and the merge in between changed only Java code. The runtime library
-hash is the same in all runs of the hardened install.)
+same plus the flag), same boot, 5 runs per install. They are opt-ins at either level.
 
 | benchmark | `_GLIBCXX_ASSERTIONS` vs A, A2 | B runs worse than A and A2 | `auto-var-init=zero` vs A, A2 | B runs worse than A and A2 |
 |---|---:|---:|---:|---:|
@@ -729,8 +704,7 @@ the same options for the applications `sc` compiles.
   start). "B vs A, A2" compares B's median with the mean of the A and A2
   medians, "A2 drift" A2's median with A's; both are positive when better
   (more throughput, less latency). The last column counts B's runs that are
-  better / worse than both the A and the A2 median. Raw results are in
-  `benchmark-results/20261213-buildopts-*.json`.
+  better / worse than both the A and the A2 median.
 - **Cachegrind**: the native PE of each application as in the sections above
   (two tuple counts, the difference divided by the difference in tuples), with
   the PE's JVM in interpreter mode (`JAVA_TOOL_OPTIONS=-Xint`, so no JIT
@@ -787,10 +761,7 @@ the controller (subscription expressions) and Java operators do (tested with
 a JVM loading `libstreams-runtime.so`, `libstreams-spl-runtime.so` and
 `libstreams-sam-ltop.so`). No other runtime library has TLS.
 
-The TLS model alone (`d062fc0`, without the header change); raw results
-[A](benchmark-results/20261213-buildopts-tls-ab-base.json),
-[B](benchmark-results/20261213-buildopts-tls-ab-tls.json),
-[A2](benchmark-results/20261213-buildopts-tls-ab-base-2.json):
+The TLS model alone (`d062fc0`, without the header change):
 
 | benchmark | metric | A | B | A2 | B vs A, A2 | A2 drift | CV A / B / A2 | B runs above / below both |
 |---|---|---:|---:|---:|---:|---:|---:|---:|
@@ -808,13 +779,7 @@ The TLS model alone (`d062fc0`, without the header change); raw results
 The branch's default, the TLS model and the window header (`a294ac6`, which
 also has `modernization` up to `850bb0b` merged: formatting only, the code
 layout is identical, every function at the same address), A/B/A and in the
-reverse order (A = the default, B = the base); raw results
-[A](benchmark-results/20261213-buildopts-default-ab-base.json),
-[B](benchmark-results/20261213-buildopts-default-ab-default.json),
-[A2](benchmark-results/20261213-buildopts-default-ab-base-2.json) and
-[A](benchmark-results/20261213-buildopts-default-rev-ab-default.json),
-[B](benchmark-results/20261213-buildopts-default-rev-ab-base.json),
-[A2](benchmark-results/20261213-buildopts-default-rev-ab-default-2.json):
+reverse order (A = the default, B = the base):
 
 A = base (`96b197b`), B = default (`a294ac6`):
 
@@ -855,8 +820,7 @@ gains 6% with the runtime change alone and 26-32% with the window header too.
 **Threaded benchmarks.** `threaded_port` and `threaded_dynamic` scatter by
 ±20% between runs of one install (CV 10-25%; A2 against A drifted by up to
 24%), so they were also measured with 10 runs per install, both orders,
-`threaded_port`, `threaded_dynamic` and `latency_threaded` only; raw results
-`20261213-buildopts-threaded-*.json`:
+`threaded_port`, `threaded_dynamic` and `latency_threaded` only:
 
 A = base, B = default, 10 runs per install:
 
@@ -910,7 +874,7 @@ What changes is that GCC now inlines the cold `OperatorTracker::init` into
 `setCurrentOperator` and `resetCurrentOperator`, which then save and restore
 two more registers on every call: 45 more instructions per tuple (+3%).
 
-A = base, B = `SEMANTIC_INTERPOSITION=OFF` (`ecb476e`); raw results `20261213-buildopts-nsip-ab-*.json`:
+A = base, B = `SEMANTIC_INTERPOSITION=OFF` (`ecb476e`):
 
 | benchmark | metric | A | B | A2 | B vs A, A2 | A2 drift | CV A / B / A2 | B runs above / below both |
 |---|---|---:|---:|---:|---:|---:|---:|---:|
@@ -945,7 +909,7 @@ source.
 padding between functions is never executed) and grows `.text` by 4.1%
 (`libstreams-spl-runtime.so`) and 6.0% (`libstreams-runtime.so`).
 
-A = base, B = `ALIGN_FUNCTIONS=64 ALIGN_LOOPS=32` (`ecb476e`); raw results `20261213-buildopts-align-ab-*.json`:
+A = base, B = `ALIGN_FUNCTIONS=64 ALIGN_LOOPS=32` (`ecb476e`):
 
 | benchmark | metric | A | B | A2 | B vs A, A2 | A2 drift | CV A / B / A2 | B runs above / below both |
 |---|---|---:|---:|---:|---:|---:|---:|---:|
@@ -966,7 +930,7 @@ layout. To test that, a second pair of builds moved every function of
 first; the code is otherwise unchanged), without and with alignment, and
 compared each with its unmoved twin:
 
-Without alignment, A = base, B = base moved by 1000 bytes; raw results `20261213-buildopts-pad-ab-*.json`:
+Without alignment, A = base, B = base moved by 1000 bytes:
 
 | benchmark | metric | A | B | A2 | B vs A, A2 | A2 drift | CV A / B / A2 | B runs above / below both |
 |---|---|---:|---:|---:|---:|---:|---:|---:|
@@ -981,7 +945,7 @@ Without alignment, A = base, B = base moved by 1000 bytes; raw results `20261213
 | tcp_hop | throughput | 8.704 M/s | 8.681 M/s | 9.046 M/s | -2.2% | +3.9% | 4.3 / 1.4 / 2.2% | 0 / 3 of 5 |
 | latency_tcp | p90 | 19.2 us | 20.0 us | 19.3 us | -4.0% | -0.3% | 5.8 / 13.5 / 10.3% | 1 / 4 of 5 |
 
-With alignment, A = aligned base (`ecb476e`), B = the same moved by 1000 bytes; raw results `20261213-buildopts-pad-aligned-ab-*.json`:
+With alignment, A = aligned base (`ecb476e`), B = the same moved by 1000 bytes:
 
 | benchmark | metric | A | B | A2 | B vs A, A2 | A2 drift | CV A / B / A2 | B runs above / below both |
 |---|---|---:|---:|---:|---:|---:|---:|---:|
@@ -1023,7 +987,7 @@ inline any exported function across sources. The links of
 `libstreams-spl-runtime.so`, `libstreams-runtime.so` and
 `libstreams-spl-compiler.so` take 30, 23 and 58 s instead of under a second.
 
-A = base, B = `LTO=ON` (`3a2679c`); raw results `20261213-buildopts-lto-ab-*.json`:
+A = base, B = `LTO=ON` (`3a2679c`):
 
 | benchmark | metric | A | B | A2 | B vs A, A2 | A2 drift | CV A / B / A2 | B runs above / below both |
 |---|---|---:|---:|---:|---:|---:|---:|---:|
@@ -1056,7 +1020,7 @@ be optimized for size (`-fprofile-partial-training`).
 Against the base (PGO with the old TLS model, `73a14a6`), the untrained
 benchmarks gain as much as the trained ones:
 
-A = base, B = PGO (`73a14a6`); raw results `20261213-buildopts-pgo-ab-*.json`:
+A = base, B = PGO (`73a14a6`):
 
 | benchmark | metric | A | B | A2 | B vs A, A2 | A2 drift | CV A / B / A2 | B runs above / below both |
 |---|---|---:|---:|---:|---:|---:|---:|---:|
@@ -1072,8 +1036,7 @@ A = base, B = PGO (`73a14a6`); raw results `20261213-buildopts-pgo-ab-*.json`:
 | latency_tcp | p90 | 21.2 us | 20.7 us | 20.7 us | +1.0% | +2.6% | 4.2 / 5.2 / 7.6% | 2 / 0 of 5 |
 
 On top of the new default (A = default `a294ac6`, B = the same built with
-`tools/pgo/build.sh`, end to end, A2 = default); raw results
-`20261213-buildopts-default-pgo-ab-*.json`:
+`tools/pgo/build.sh`, end to end, A2 = default):
 
 | benchmark | metric | A | B | A2 | B vs A, A2 | A2 drift | CV A / B / A2 | B runs above / below both |
 |---|---|---:|---:|---:|---:|---:|---:|---:|
@@ -1218,10 +1181,7 @@ includes the receive counters, which the refactor inlines into it):
 ### Gates
 
 The refactor at the default level, A = base `ON` (`8486e90`), B = refactor
-`ON` (`6fdc41b`); raw results
-[A](benchmark-results/20261213-hardening-full-on-ab-base.json),
-[B](benchmark-results/20261213-hardening-full-on-ab-refactor.json),
-[A2](benchmark-results/20261213-hardening-full-on-ab-base-2.json):
+`ON` (`6fdc41b`):
 
 | benchmark | metric | A | B | A2 | B vs A, A2 | A2 drift | CV A / B / A2 | B runs above / below both |
 |---|---|---:|---:|---:|---:|---:|---:|---:|
@@ -1236,10 +1196,7 @@ The refactor at the default level, A = base `ON` (`8486e90`), B = refactor
 | tcp_hop | throughput | 9.652 M/s | 9.862 M/s | 9.451 M/s | +3.3% | -2.1% | 5.2 / 3.9 / 4.3% | 4 / 1 of 5 |
 | latency_tcp | p90 | 22.9 us | 20.9 us | 19.6 us | +1.7% | +14.6% | 13.4 / 8.8 / 4.8% | 1 / 0 of 5 |
 
-The threaded benchmarks, 10 runs per install, A = base, B = refactor
-([A](benchmark-results/20261213-hardening-full-threaded-ab-base.json),
-[B](benchmark-results/20261213-hardening-full-threaded-ab-refactor.json),
-[A2](benchmark-results/20261213-hardening-full-threaded-ab-base-2.json)):
+The threaded benchmarks, 10 runs per install, A = base, B = refactor:
 
 | benchmark | metric | A | B | A2 | B vs A, A2 | A2 drift | CV A / B / A2 | B runs above / below both |
 |---|---|---:|---:|---:|---:|---:|---:|---:|
@@ -1248,10 +1205,7 @@ The threaded benchmarks, 10 runs per install, A = base, B = refactor
 | latency_threaded | p99 | 41.7 us | 32.3 us | 40.8 us | +21.7% | +2.2% | 19.6 / 18.0 / 28.8% | 9 / 1 of 10 |
 
 and in the reverse order, A = refactor, B = base, so here B's losses are the
-refactor's gains
-([A](benchmark-results/20261213-hardening-full-threaded-rev-ab-refactor.json),
-[B](benchmark-results/20261213-hardening-full-threaded-rev-ab-base.json),
-[A2](benchmark-results/20261213-hardening-full-threaded-rev-ab-refactor-2.json)):
+refactor's gains:
 
 | benchmark | metric | A | B | A2 | B vs A, A2 | A2 drift | CV A / B / A2 | B runs above / below both |
 |---|---|---:|---:|---:|---:|---:|---:|---:|
@@ -1270,10 +1224,7 @@ gate below) the refactor is 12.1% faster on `threaded_port` and 9.9% on
 higher in the first 5-run gate, 21.7% lower in the 10-run gate and 9.9%
 higher in the reverse one (where A2 drifted by 29%): noise.
 
-`FULL` against `ON`, both the refactor, as built: A = `ON`, B = `FULL`
-([A](benchmark-results/20261213-hardening-full-full-ab-on.json),
-[B](benchmark-results/20261213-hardening-full-full-ab-full.json),
-[A2](benchmark-results/20261213-hardening-full-full-ab-on-2.json)):
+`FULL` against `ON`, both the refactor, as built: A = `ON`, B = `FULL`:
 
 | benchmark | metric | A | B | A2 | B vs A, A2 | A2 drift | CV A / B / A2 | B runs above / below both |
 |---|---|---:|---:|---:|---:|---:|---:|---:|
@@ -1294,10 +1245,7 @@ code placement, as in the first hardening gate
 ([above](#result-hardening-flags)). `tcp_hop` is 1.7% slower (3 of 5 runs
 below both). With the layout held fixed (both runtimes built with
 `-falign-functions=64 -falign-loops=32`, `ALIGN_FUNCTIONS=64 ALIGN_LOOPS=32`,
-7 runs per install; raw results
-[A](benchmark-results/20261213-hardening-full-aligned-ab-on.json),
-[B](benchmark-results/20261213-hardening-full-aligned-ab-full.json),
-[A2](benchmark-results/20261213-hardening-full-aligned-ab-on-2.json)):
+7 runs per install):
 
 | benchmark | metric | A | B | A2 | B vs A, A2 | A2 drift | CV A / B / A2 | B runs above / below both |
 |---|---|---:|---:|---:|---:|---:|---:|---:|
@@ -1309,10 +1257,7 @@ below both). With the layout held fixed (both runtimes built with
 | tcp_hop | throughput | 9.607 M/s | 9.220 M/s | 9.296 M/s | -2.5% | -3.2% | 10.2 / 2.1 / 4.2% | 1 / 5 of 7 |
 
 and with the applications aligned too (`sc --cxx-flags` with the same two
-flags, on both sides; raw results
-[A](benchmark-results/20261213-hardening-full-aligned-apps-ab-on.json),
-[B](benchmark-results/20261213-hardening-full-aligned-apps-ab-full.json),
-[A2](benchmark-results/20261213-hardening-full-aligned-apps-ab-on-2.json)):
+flags, on both sides):
 
 | benchmark | metric | A | B | A2 | B vs A, A2 | A2 drift | CV A / B / A2 | B runs above / below both |
 |---|---|---:|---:|---:|---:|---:|---:|---:|
@@ -1491,10 +1436,7 @@ by 78% ([below](#result-elastic-benchmarks)).
 
 ### Gates
 
-A = base, B = branch (raw results
-[A](benchmark-results/20261213-dynamic-wakeup-ab-base.json),
-[B](benchmark-results/20261213-dynamic-wakeup-ab-wakeup.json),
-[A2](benchmark-results/20261213-dynamic-wakeup-ab-base-2.json)):
+A = base, B = branch:
 
 | benchmark | metric | A | B | A2 | B vs A, A2 | A2 drift | CV A / B / A2 | B runs above / below both |
 |---|---|---:|---:|---:|---:|---:|---:|---:|
@@ -1509,10 +1451,7 @@ A = base, B = branch (raw results
 | tcp_hop | throughput | 9.709 M/s | 9.523 M/s | 9.905 M/s | -2.9% | +2.0% | 3.3 / 3.9 / 3.8% | 1 / 3 of 5 |
 | latency_tcp | p90 | 19.6 us | 20.1 us | 20.3 us | -1.2% | -3.5% | 9.6 / 6.4 / 6.2% | 0 / 1 of 5 |
 
-The threaded benchmarks, 10 runs per install, A = base, B = branch
-([A](benchmark-results/20261213-dynamic-wakeup-threaded-ab-base.json),
-[B](benchmark-results/20261213-dynamic-wakeup-threaded-ab-wakeup.json),
-[A2](benchmark-results/20261213-dynamic-wakeup-threaded-ab-base-2.json)):
+The threaded benchmarks, 10 runs per install, A = base, B = branch:
 
 | benchmark | metric | A | B | A2 | B vs A, A2 | A2 drift | CV A / B / A2 | B runs above / below both |
 |---|---|---:|---:|---:|---:|---:|---:|---:|
@@ -1521,10 +1460,7 @@ The threaded benchmarks, 10 runs per install, A = base, B = branch
 | latency_threaded | p99 | 38.0 us | 39.6 us | 36.6 us | -6.0% | +3.6% | 26.4 / 137.8 / 12.7% | 4 / 5 of 10 |
 
 and in the reverse order, A = branch, B = base, so here B's losses are the
-branch's gains
-([A](benchmark-results/20261213-dynamic-wakeup-threaded-rev-ab-wakeup.json),
-[B](benchmark-results/20261213-dynamic-wakeup-threaded-rev-ab-base.json),
-[A2](benchmark-results/20261213-dynamic-wakeup-threaded-rev-ab-wakeup-2.json)):
+branch's gains:
 
 | benchmark | metric | A | B | A2 | B vs A, A2 | A2 drift | CV A / B / A2 | B runs above / below both |
 |---|---|---:|---:|---:|---:|---:|---:|---:|
@@ -1548,13 +1484,7 @@ slower in the reverse gate (9 of 10 and 8 of 10 runs beyond both medians), and
 +32.3% with both runtimes aligned (below), with its slow mode rarer. Its busy
 threads reach the changed wait 2 to 5 times per run and sleep as often as before;
 the push gains three instructions, and the scheduler's objects gained members.
-With the final build (`778e107`), 10 runs per install in both orders
-([A](benchmark-results/20261213-dynamic-wakeup-final-td-ab-base.json),
-[B](benchmark-results/20261213-dynamic-wakeup-final-td-ab-wakeup.json),
-[A2](benchmark-results/20261213-dynamic-wakeup-final-td-ab-base-2.json);
-reverse: [A](benchmark-results/20261213-dynamic-wakeup-final-td-rev-ab-wakeup.json),
-[B](benchmark-results/20261213-dynamic-wakeup-final-td-rev-ab-base.json),
-[A2](benchmark-results/20261213-dynamic-wakeup-final-td-rev-ab-wakeup-2.json)),
+With the final build (`778e107`), 10 runs per install in both orders,
 A = base, B = branch:
 
 | benchmark | metric | A | B | A2 | B vs A, A2 | A2 drift | CV A / B / A2 | B runs above / below both |
@@ -1583,9 +1513,7 @@ and the threaded port's submit grew.
 With both runtimes built with `ALIGN_FUNCTIONS=64 ALIGN_LOOPS=32`
 (every function at a 64-byte boundary, so the hot functions sit at the same
 offsets within their cache lines on both sides), A = base, B = branch, 5 runs per
-install ([A](benchmark-results/20261213-dynamic-wakeup-aligned-ab-base.json),
-[B](benchmark-results/20261213-dynamic-wakeup-aligned-ab-wakeup.json),
-[A2](benchmark-results/20261213-dynamic-wakeup-aligned-ab-base-2.json)):
+install:
 
 | benchmark | metric | A | B | A2 | B vs A, A2 | A2 drift | CV A / B / A2 | B runs above / below both |
 |---|---|---:|---:|---:|---:|---:|---:|---:|
@@ -1732,10 +1660,7 @@ A = `modernization` at `3c34491`, B = `926876f` (the version that woke a thread 
 every direct call), A2 = A again; both built from scratch (Release, default
 options) in worktrees with paths of the same length, each install's own `sc`
 compiling the applications; `run.sh --set scheduler --reps 10 --cpus 1-3`, one boot,
-idle machine (load 0.37 at the start). Raw results:
-[A](benchmark-results/20261213-bench-elastic-ab-modernization.json),
-[B](benchmark-results/20261213-bench-elastic-ab-926876f.json),
-[A2](benchmark-results/20261213-bench-elastic-ab-modernization-2.json).
+idle machine (load 0.37 at the start).
 
 | benchmark | metric | A | B (`926876f`) | A2 | B vs A (limit) | A2 vs A (limit) |
 |---|---|---:|---:|---:|---|---|
@@ -1826,8 +1751,7 @@ JVM, which the runtime loaded with `RTLD_DEEPBIND` (measured without that flag:
 - **Gates**: A/B/A as in the sections above, pinned to CPUs 1-3, 5 runs per
   install, the default set, idle machine; A, B and A2 of a gate always in one
   boot. The gates of the three changes ran on 2026-12-13 (a 2.30 GHz Xeon), the
-  aligned and the allocator gates on 2026-12-14 after a reboot (2.10 GHz). Raw
-  results in `benchmark-results/2026121[34]-tuplealloc-*.json`.
+  aligned and the allocator gates on 2026-12-14 after a reboot (2.10 GHz).
 
 ### Inventory: allocations per tuple at `d22feeb`
 
@@ -1914,10 +1838,7 @@ better; the last column counts B's runs better / worse than both the A and the
 A2 median.
 
 **1. Facade tuples**, A = base (`d22feeb`), B = `8c4f0bc`; the runtime libraries
-are byte-identical, only the applications differ. Raw results
-[A](benchmark-results/20261213-tuplealloc-facade-ab-base.json),
-[B](benchmark-results/20261213-tuplealloc-facade-ab-facade.json),
-[A2](benchmark-results/20261213-tuplealloc-facade-ab-base-2.json):
+are byte-identical, only the applications differ:
 
 | benchmark | metric | A | B | A2 | B vs A, A2 | A2 drift | CV A / B / A2 | B runs above / below both |
 |---|---|---:|---:|---:|---:|---:|---:|---:|
@@ -1946,10 +1867,7 @@ for every tuple. (A first run of this gate, whose first A overlapped Callgrind
 runs, gave the same picture: +44%, +19%, +39%, +28% and +18% for the first five.)
 
 **2. Moves**, A = `8c4f0bc`, B = `66f4bba`. The headers changed, so the runtime
-was rebuilt; raw results
-[A](benchmark-results/20261213-tuplealloc-strings-ab-facade.json),
-[B](benchmark-results/20261213-tuplealloc-strings-ab-strings.json),
-[A2](benchmark-results/20261213-tuplealloc-strings-ab-facade-2.json):
+was rebuilt:
 
 | benchmark | metric | A | B | A2 | B vs A, A2 | A2 drift | CV A / B / A2 | B runs above / below both |
 |---|---|---:|---:|---:|---:|---:|---:|---:|
@@ -1972,10 +1890,7 @@ per tuple (666 and 648/646): the header change moved every function of the
 runtime library (the hot ones by 4288 bytes, 3 KB more `.text`), the case the
 merge rules ask to check with aligned builds. Both installs again with
 `CMAKE_ARGS='-DALIGN_FUNCTIONS=64 -DALIGN_LOOPS=32'`, built from scratch in
-worktrees with paths of the same length; raw results
-[A](benchmark-results/20261214-tuplealloc-strings-aligned-ab-facade.json),
-[B](benchmark-results/20261214-tuplealloc-strings-aligned-ab-strings.json),
-[A2](benchmark-results/20261214-tuplealloc-strings-aligned-ab-facade-2.json):
+worktrees with paths of the same length:
 
 | benchmark | metric | A | B | A2 | B vs A, A2 | A2 drift | CV A / B / A2 | B runs above / below both |
 |---|---|---:|---:|---:|---:|---:|---:|---:|
@@ -2000,10 +1915,7 @@ reboot onto a 2.10 GHz host, hence the lower numbers, and A2 drifted up by
 5-10%; the comparison is within the boot.)
 
 **3. Window trigger**, A = `66f4bba`, B = `857f756`; byte-identical runtime
-libraries, and only `windowed_aggregate`'s application differs. Raw results
-[A](benchmark-results/20261213-tuplealloc-window-ab-strings.json),
-[B](benchmark-results/20261213-tuplealloc-window-ab-window.json),
-[A2](benchmark-results/20261213-tuplealloc-window-ab-strings-2.json):
+libraries, and only `windowed_aggregate`'s application differs:
 
 | benchmark | metric | A | B | A2 | B vs A, A2 | A2 drift | CV A / B / A2 | B runs above / below both |
 |---|---|---:|---:|---:|---:|---:|---:|---:|
@@ -2092,10 +2004,7 @@ functions):
 
 A/B/A, A = no-deepbind with glibc, B = the same install and applications with
 mimalloc preloaded (`sc` compiled the applications without it, see below);
-default set, 5 runs per install; raw results
-[A](benchmark-results/20261214-tuplealloc-mimalloc-ab-glibc.json),
-[B](benchmark-results/20261214-tuplealloc-mimalloc-ab-mimalloc.json),
-[A2](benchmark-results/20261214-tuplealloc-mimalloc-ab-glibc-2.json):
+default set, 5 runs per install:
 
 | benchmark | metric | A | B | A2 | B vs A, A2 | A2 drift | CV A / B / A2 | B runs above / below both |
 |---|---|---:|---:|---:|---:|---:|---:|---:|
@@ -2120,10 +2029,7 @@ benchmark moves with placement (see the build options section). The others are
 within their scatter (`threaded_elastic` -3%, 4 of 5 runs below both, CPU per
 tuple 2.6% higher).
 
-The `scheduler` set, 5 runs per install; raw results
-[A](benchmark-results/20261214-tuplealloc-mimalloc-sched-ab-glibc.json),
-[B](benchmark-results/20261214-tuplealloc-mimalloc-sched-ab-mimalloc.json),
-[A2](benchmark-results/20261214-tuplealloc-mimalloc-sched-ab-glibc-2.json):
+The `scheduler` set, 5 runs per install:
 
 | benchmark | metric | A | B | A2 | B vs A, A2 | A2 drift | CV A / B / A2 | B runs above / below both |
 |---|---|---:|---:|---:|---:|---:|---:|---:|
@@ -2235,7 +2141,7 @@ mimalloc.
   10, in both orders (A = glibc and A = mimalloc). A, B and A2 of a gate
   always in one boot. The DEEPBIND and default-set allocator gates ran on
   2026-12-14 (2.30 GHz Xeon), the rest on 2026-12-15 (2.10 GHz), in the
-  boots between the machine's reboots. Raw results in `benchmark-results/2026121[45]-allocator-*.json`.
+  boots between the machine's reboots.
 - **Instructions per tuple**: Cachegrind (Valgrind 3.22.0), each benchmark's
   native PE at two tuple counts, the difference divided by the difference in
   tuples, JVM in interpreter mode, as in the sections above; "in the
@@ -2346,10 +2252,7 @@ byte-identical.
 
 A/B/A, A = `modernization` at `2d16bec`, B = `8599e36` (built incrementally in
 the same worktree), default set, 5 runs per install, builder image, idle
-machine (2.30 GHz Xeon, 2026-12-14); raw results
-[A](benchmark-results/20261214-allocator-deepbind-ab-base.json),
-[B](benchmark-results/20261214-allocator-deepbind-ab-nodeepbind.json),
-[A2](benchmark-results/20261214-allocator-deepbind-ab-base-2.json):
+machine (2.30 GHz Xeon, 2026-12-14):
 
 | benchmark | metric | A | B | A2 | B vs A, A2 | A2 drift | CV A / B / A2 | B runs above / below both |
 |---|---|---:|---:|---:|---:|---:|---:|---:|
@@ -2372,11 +2275,7 @@ move of hot code (`mod/tuple-alloc`'s first gate of its moves, 5-6%), not of a
 change in what the code does. Cachegrind counts the same instructions per
 tuple for A and B (below). As the merge rules ask, both installs again with
 `CMAKE_ARGS='-DALIGN_FUNCTIONS=64 -DALIGN_LOOPS=32'`, built from scratch in
-checkouts with paths of the same length; same boot (2.10 GHz, 2026-12-15);
-raw results
-[A](benchmark-results/20261215-allocator-deepbind-aligned-ab-base.json),
-[B](benchmark-results/20261215-allocator-deepbind-aligned-ab-nodeepbind.json),
-[A2](benchmark-results/20261215-allocator-deepbind-aligned-ab-base-2.json):
+checkouts with paths of the same length; same boot (2.10 GHz, 2026-12-15):
 
 | benchmark | metric | A | B | A2 | B vs A, A2 | A2 drift | CV A / B / A2 | B runs above / below both |
 |---|---|---:|---:|---:|---:|---:|---:|---:|
@@ -2449,10 +2348,7 @@ into its window; with no allocation per tuple nothing changes. These match
 
 A = `8599e36` with glibc's `malloc`, B = the same install and applications
 with mimalloc preloaded. Default set, 5 runs per install (2026-12-14, 2.30
-GHz); raw results
-[A](benchmark-results/20261214-allocator-mimalloc-ab-glibc.json),
-[B](benchmark-results/20261214-allocator-mimalloc-ab-mimalloc.json),
-[A2](benchmark-results/20261214-allocator-mimalloc-ab-glibc-2.json):
+GHz):
 
 | benchmark | metric | A | B | A2 | B vs A, A2 | A2 drift | CV A / B / A2 | B runs above / below both |
 |---|---|---:|---:|---:|---:|---:|---:|---:|
@@ -2477,10 +2373,7 @@ move beyond their scatter; `windowed_aggregate` (-3.7%, 1 run of 5 below both
 A medians, CV 8-11%) is within it, and its long runs below gain 2-5%.
 
 The scheduler set, 10 runs per install, in both orders (2026-12-15, 2.10
-GHz). A = glibc, B = mimalloc; raw results
-[A](benchmark-results/20261215-allocator-mimalloc-sched-ab-glibc.json),
-[B](benchmark-results/20261215-allocator-mimalloc-sched-ab-mimalloc.json),
-[A2](benchmark-results/20261215-allocator-mimalloc-sched-ab-glibc-2.json):
+GHz). A = glibc, B = mimalloc:
 
 | benchmark | metric | A | B | A2 | B vs A, A2 | A2 drift | CV A / B / A2 | B runs above / below both |
 |---|---|---:|---:|---:|---:|---:|---:|---:|
@@ -2491,10 +2384,7 @@ GHz). A = glibc, B = mimalloc; raw results
 | latency_threaded | p99 | 201.4 us | 155.1 us | 166.4 us | +15.6% | +17.4% | 50.8 / 52.5 / 84.4% | 6 / 3 of 10 |
 | elastic_adapt | throughput | 0.369 M/s | 0.379 M/s | 0.372 M/s | +2.2% | +0.9% | 2.1 / 1.9 / 3.2% | 9 / 0 of 10 |
 
-A = mimalloc, B = glibc; raw results
-[A](benchmark-results/20261215-allocator-mimalloc-sched-reverse-ab-mimalloc.json),
-[B](benchmark-results/20261215-allocator-mimalloc-sched-reverse-ab-glibc.json),
-[A2](benchmark-results/20261215-allocator-mimalloc-sched-reverse-ab-mimalloc-2.json):
+A = mimalloc, B = glibc:
 
 | benchmark | metric | A | B | A2 | B vs A, A2 | A2 drift | CV A / B / A2 | B runs above / below both |
 |---|---|---:|---:|---:|---:|---:|---:|---:|
@@ -2584,9 +2474,7 @@ run (by 12 MB), mimalloc's did not (it shrank by 2 MB).
 `sc` and `spl-make-toolkit` work under mimalloc now (they aborted before);
 `make java-test` compiles one variant that way. Compile time with mimalloc
 preloaded into the whole `sc` process tree (`sc`, its JVMs, `make`, `g++`),
-`sc -a -j 3` pinned to CPUs 1-3, 3 runs each, alternating (raw results in
-[`20261215-allocator-experiments.json`](benchmark-results/20261215-allocator-experiments.json),
-which also has the long runs and the `threaded_dynamic` runs):
+`sc -a -j 3` pinned to CPUs 1-3, 3 runs each, alternating:
 
 | application | glibc `malloc` | mimalloc |
 |---|---:|---:|
@@ -2675,8 +2563,6 @@ bursts it still adds the third thread, which pays there.
   use the same variable (a queue index that the other side reads, a slot, a tuple), *false*
   if different ones. Three PE starts per install, allocator and benchmark (the layout of
   glibc's heap differs from start to start: the JVM's threads allocate while the PE starts).
-- The screenings, long runs and census summaries are in
-  [`20261215-sched-sharing-experiments.json`](benchmark-results/20261215-sched-sharing-experiments.json).
 
 ### Shared lines, before and after
 
@@ -2730,10 +2616,7 @@ member, as the base did.
 ### Gates
 
 A = base, B = branch, A2 = base again; mimalloc (the default); default set, 5 runs per
-install (raw results
-[A](benchmark-results/20261215-sched-sharing-ab-base.json),
-[B](benchmark-results/20261215-sched-sharing-ab-branch.json),
-[A2](benchmark-results/20261215-sched-sharing-ab-base-2.json)):
+install:
 
 | benchmark | metric | A | B | A2 | B vs A, A2 | A2 drift | CV A / B / A2 | B runs above / below both |
 |---|---|---:|---:|---:|---:|---:|---:|---:|
@@ -2760,10 +2643,7 @@ A and A2 than between A and B (`latency_threaded` p99 by 297%; `compare.py` fail
 A on it, as B against A).
 
 The scheduler set, 10 runs per install, in both orders, with mimalloc and with glibc's
-`malloc` (`run.sh --allocator`). mimalloc, A = base, B = branch (raw results
-[A](benchmark-results/20261215-sched-sharing-sched-mimalloc-ab-base.json),
-[B](benchmark-results/20261215-sched-sharing-sched-mimalloc-ab-branch.json),
-[A2](benchmark-results/20261215-sched-sharing-sched-mimalloc-ab-base-2.json)):
+`malloc` (`run.sh --allocator`). mimalloc, A = base, B = branch:
 
 | benchmark | metric | A | B | A2 | B vs A, A2 | A2 drift | CV A / B / A2 | B runs above / below both |
 |---|---|---:|---:|---:|---:|---:|---:|---:|
@@ -2774,10 +2654,7 @@ The scheduler set, 10 runs per install, in both orders, with mimalloc and with g
 | latency_threaded | p99 | 130.9 us | 195.4 us | 131.4 us | -49.0% | -0.4% | 35.1 / 98.5 / 90.7% | 3 / 7 of 10 |
 | elastic_adapt | throughput | 0.368 M/s | 0.374 M/s | 0.365 M/s | +2.0% | -0.8% | 1.6 / 1.8 / 1.4% | 9 / 1 of 10 |
 
-mimalloc, A = branch, B = base, so here B's losses are the branch's gains
-([A](benchmark-results/20261215-sched-sharing-sched-mimalloc-reverse-ab-branch.json),
-[B](benchmark-results/20261215-sched-sharing-sched-mimalloc-reverse-ab-base.json),
-[A2](benchmark-results/20261215-sched-sharing-sched-mimalloc-reverse-ab-branch-2.json)):
+mimalloc, A = branch, B = base, so here B's losses are the branch's gains:
 
 | benchmark | metric | A | B | A2 | B vs A, A2 | A2 drift | CV A / B / A2 | B runs above / below both |
 |---|---|---:|---:|---:|---:|---:|---:|---:|
@@ -2788,10 +2665,7 @@ mimalloc, A = branch, B = base, so here B's losses are the branch's gains
 | latency_threaded | p99 | 92.7 us | 99.2 us | 201.5 us | +32.6% | -117.4% | 49.4 / 65.1 / 56.2% | 4 / 2 of 10 |
 | elastic_adapt | throughput | 0.372 M/s | 0.363 M/s | 0.360 M/s | -0.8% | -3.3% | 1.9 / 1.1 / 0.9% | 0 / 3 of 10 |
 
-glibc's `malloc`, A = base, B = branch
-([A](benchmark-results/20261215-sched-sharing-sched-glibc-ab-base.json),
-[B](benchmark-results/20261215-sched-sharing-sched-glibc-ab-branch.json),
-[A2](benchmark-results/20261215-sched-sharing-sched-glibc-ab-base-2.json)):
+glibc's `malloc`, A = base, B = branch:
 
 | benchmark | metric | A | B | A2 | B vs A, A2 | A2 drift | CV A / B / A2 | B runs above / below both |
 |---|---|---:|---:|---:|---:|---:|---:|---:|
@@ -2802,10 +2676,7 @@ glibc's `malloc`, A = base, B = branch
 | latency_threaded | p99 | 78.3 us | 74.0 us | 74.3 us | +3.0% | +5.2% | 48.3 / 33.3 / 63.5% | 5 / 5 of 10 |
 | elastic_adapt | throughput | 0.354 M/s | 0.362 M/s | 0.354 M/s | +2.3% | -0.1% | 1.4 / 1.4 / 1.2% | 9 / 1 of 10 |
 
-glibc's `malloc`, A = branch, B = base
-([A](benchmark-results/20261215-sched-sharing-sched-glibc-reverse-ab-branch.json),
-[B](benchmark-results/20261215-sched-sharing-sched-glibc-reverse-ab-base.json),
-[A2](benchmark-results/20261215-sched-sharing-sched-glibc-reverse-ab-branch-2.json)):
+glibc's `malloc`, A = branch, B = base:
 
 | benchmark | metric | A | B | A2 | B vs A, A2 | A2 drift | CV A / B / A2 | B runs above / below both |
 |---|---|---:|---:|---:|---:|---:|---:|---:|
@@ -2893,10 +2764,7 @@ after it (`6c4fec7`), in turn:
 | bursty source, 40 million tuples, 1 run | 0.286 M/s; 3 threads at 60 s | 0.291 M/s; 3 threads at 60 s | 0.291 M/s; 3 threads at 60 s, kept |
 
 `threaded_elastic` and `elastic_adapt`, 10 runs per install, A = the branch before the fix,
-B = the branch (raw results
-[A](benchmark-results/20261215-sched-sharing-fix-ab-head.json),
-[B](benchmark-results/20261215-sched-sharing-fix-ab-fixed.json),
-[A2](benchmark-results/20261215-sched-sharing-fix-ab-head-2.json)):
+B = the branch:
 
 | benchmark | metric | A | B | A2 | B vs A, A2 | A2 drift | CV A / B / A2 | B runs above / below both |
 |---|---|---:|---:|---:|---:|---:|---:|---:|
@@ -2904,10 +2772,7 @@ B = the branch (raw results
 | threaded_elastic | CPU/tuple | 78 ns | 80 ns | 80 ns | -0.7% | -1.9% | 3.6 / 12.3 / 15.3% | 2 / 5 of 10 |
 | elastic_adapt | throughput | 0.369 M/s | 0.366 M/s | 0.367 M/s | -0.4% | -0.5% | 1.5 / 0.7 / 1.1% | 1 / 6 of 10 |
 
-and A = base, B = the branch
-([A](benchmark-results/20261215-sched-sharing-fix-ab-base.json),
-[B](benchmark-results/20261215-sched-sharing-fix-ab-branch.json),
-[A2](benchmark-results/20261215-sched-sharing-fix-ab-base-2.json)):
+and A = base, B = the branch:
 
 | benchmark | metric | A | B | A2 | B vs A, A2 | A2 drift | CV A / B / A2 | B runs above / below both |
 |---|---|---:|---:|---:|---:|---:|---:|---:|
@@ -2926,10 +2791,7 @@ but the per-gate results range from -8.2% to +3.9%, its push executes the same i
 (Cachegrind: 908.2 against 908.5 per tuple, no simulated L1 misses per tuple in either), and
 round-robin runs, which spread the machine's drift over both installs, give 0.0% and +2.0%
 (10 runs each, mimalloc and glibc) and -0.4% (12 runs; trimmed means 12.02 against 12.07
-M/s). With both runtimes built with `ALIGN_FUNCTIONS=64 ALIGN_LOOPS=32` (raw results
-[A](benchmark-results/20261215-sched-sharing-aligned-ab-base.json),
-[B](benchmark-results/20261215-sched-sharing-aligned-ab-branch.json),
-[A2](benchmark-results/20261215-sched-sharing-aligned-ab-base-2.json)):
+M/s). With both runtimes built with `ALIGN_FUNCTIONS=64 ALIGN_LOOPS=32`:
 
 | benchmark | metric | A | B | A2 | B vs A, A2 | A2 drift | CV A / B / A2 | B runs above / below both |
 |---|---|---:|---:|---:|---:|---:|---:|---:|
@@ -3011,7 +2873,6 @@ is why data-plane TLS is off by default.
   `TCPSender::write` (inclusive): 10,000 messages paced at 1,000 per second, so that each
   message is one wakeup of the receiver (in throughput mode the number of messages per read
   depends on the timing, and so does the count per message).
-- Raw lines: [`20261215-data-tls-transbench.json`](benchmark-results/20261215-data-tls-transbench.json).
 
 ### The plain transport
 
@@ -3085,9 +2946,7 @@ made one of the branch's paced runs look 280 instructions per message cheaper):
 
 So the plain path is unchanged per message. With TLS, B costs what it cost before the review: -39% of
 the messages per second at 64 B, -22% at 1 KiB, -19% of the bytes at 64 KiB, the CPU time
-per message +95%, +53%, +50%, the median latency +4 us. Raw lines: `gate3` and
-`interleaved` in
-[`20261215-data-tls-transbench.json`](benchmark-results/20261215-data-tls-transbench.json).
+per message +95%, +53%, +50%, the median latency +4 us.
 
 ### After the second review: the acceptor makes room
 
@@ -3109,9 +2968,7 @@ ran interleaved, 20 pairs each, A and B alternating which goes first: 64 KiB A 4
 lower); latency p50 16.8 / 16.8 us, p99 43.7 / 44.6. Instructions per message without the
 receiver's shutdown exception: 64 B paced 932 / 913, 1 KiB paced 1,204 / 1,187, 64 KiB
 34,424 / 34,379. The plain path is unchanged per message; with TLS: -39%, -22% and -23%,
-the CPU time per message +97%, +54%, +58%, the median latency +4 us. Raw lines: `gate4` and
-`interleaved2` in
-[`20261215-data-tls-transbench.json`](benchmark-results/20261215-data-tls-transbench.json).
+the CPU time per message +97%, +54%, +58%, the median latency +4 us.
 
 Where it goes: every message is a TLS record (the transport writes each tuple at once; a
 record per tuple keeps the latency), and OpenSSL 3.0's record layer costs far more per
@@ -3149,8 +3006,7 @@ builder image, one boot. Gate 2 (B as merged) ran on a quieter machine (load 0.3
 gate 1 (B before the hand-over function and the atomic of `TCPInstance::secure_`, neither on
 the message path) while another agent's kind clusters ran (load 1.3 to 4.6). CVs 4-16% for
 throughput, 25-60% for p99. Callgrind (paced, one message per wakeup; `TCPReceiver::runLoop`
-and `TCPSender::write` inclusive) settles the per-message question. Raw lines:
-[`20261216-dtls-hardening-transbench.json`](benchmark-results/20261216-dtls-hardening-transbench.json).
+and `TCPSender::write` inclusive) settles the per-message question.
 
 Gate 2, medians of ten runs, msgs/s or us:
 
