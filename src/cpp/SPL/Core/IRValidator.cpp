@@ -188,6 +188,7 @@ bool DepthFirstVisitor<TupleMutatorVisitorContext>::visit(TupleMutatorVisitorCon
                 break;
             }
         }
+            [[fallthrough]];
 
         default:
             assert(!"Unexpected operator type");

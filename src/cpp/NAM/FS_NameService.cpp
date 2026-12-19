@@ -65,7 +65,7 @@ void FS_NameService::initServer(const std::string& ns_arg)
 
     try {
         Directory::smkdir(_stg_path, 0755);
-    } catch (DirectoryException e) {
+    } catch (DirectoryException const& e) {
         THROW_NESTED(NAM, "Unable to create or access storage directory: " << _stg_path, e,
                      NAMUnableToAccessDir, _stg_path.c_str());
     }
@@ -294,7 +294,7 @@ void FS_NameService::createSubdir(const string& name, int numRetries)
     string nsname = createObjDir(name);
     try {
         Directory::smkdir(nsname, 0755);
-    } catch (DirectoryException e) {
+    } catch (DirectoryException const& e) {
         THROW_NESTED(NAM, "Unable to create or access storage directory: " << nsname, e,
                      NAMUnableToAccessDir, nsname.c_str());
     }
@@ -305,7 +305,7 @@ void FS_NameService::destroySubdir(const string& name, int numRetries)
     string nsname = createObjDir(name);
     try {
         Directory::srmdir(nsname, true);
-    } catch (DirectoryException e) {
+    } catch (DirectoryException const& e) {
         THROW_NESTED(NAM, "Unable to remove directory: " << nsname, e, NAMUnableToRemoveDir,
                      nsname.c_str());
     }

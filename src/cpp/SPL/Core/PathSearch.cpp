@@ -254,7 +254,6 @@ void PathSearch::checkToolkits(unordered_set<string>& outOfDateDirectories)
 
 bool PathSearch::locateToolkits()
 {
-    AutoErrorTrap aet();
     uint32_t numDirs = _dirNames.size();
     bool success = true;
 
