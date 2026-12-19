@@ -62,7 +62,7 @@ class queue_shutdown_exception : public std::runtime_error
  */
 struct shutdown_handler_throw : public unary_handler<const char*>
 {
-    void operator()(const char* s) const throw(queue_shutdown_exception&)
+    void operator()(const char* s) const
     {
         queue_shutdown_exception ex(s);
         throw ex;
