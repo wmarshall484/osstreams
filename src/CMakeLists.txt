@@ -116,6 +116,13 @@ if(${ENABLE_SPL_VSTRING})
   add_definitions(-DUSE_VSTRING_AS_RSTRING_BASE=1)
 endif()
 
+#
+# Boost 1.73 and later note that <boost/bind.hpp> declares the placeholders
+# (_1, _2, ...) in the global namespace, which the sources rely on. Keep that
+# without the note.
+#
+add_definitions(-DBOOST_BIND_GLOBAL_PLACEHOLDERS)
+
 set(CMAKE_CXX_FLAGS "${CMAKE_CXX_FLAGS} -Wno-deprecated-declarations")
 set(CMAKE_CXX_FLAGS "${CMAKE_CXX_FLAGS} -Wno-ignored-qualifiers")
 set(CMAKE_CXX_FLAGS "${CMAKE_CXX_FLAGS} -Wno-missing-field-initializers")
@@ -126,6 +133,16 @@ set(CMAKE_CXX_FLAGS "${CMAKE_CXX_FLAGS} -Wno-unused-parameter")
 if(CMAKE_CXX_COMPILER_ID STREQUAL "GNU")
   if(CMAKE_CXX_COMPILER_VERSION VERSION_GREATER "4.4.7")
     set(CMAKE_CXX_FLAGS "${CMAKE_CXX_FLAGS} -Wno-unused-local-typedefs")
+  endif()
+  #
+  # GCC 13 takes any reference that a function returns from a temporary
+  # argument for a dangling one. The runtime gets such references from value
+  # handles (which refer to values that they do not own) and from
+  # Meta::BaseType::makeType (which returns types that live until the process
+  # exits): these are not dangling.
+  #
+  if(CMAKE_CXX_COMPILER_VERSION VERSION_GREATER_EQUAL "13")
+    set(CMAKE_CXX_FLAGS "${CMAKE_CXX_FLAGS} -Wno-dangling-reference")
   endif()
 endif()
 
