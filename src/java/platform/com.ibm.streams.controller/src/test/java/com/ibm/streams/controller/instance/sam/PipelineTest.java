@@ -27,7 +27,6 @@ import java.util.List;
 import java.util.Map;
 import java.util.Properties;
 import java.util.SortedMap;
-import lombok.var;
 import org.junit.Rule;
 import org.junit.Test;
 import org.slf4j.Logger;

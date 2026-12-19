@@ -22,7 +22,6 @@ import io.fabric8.kubernetes.api.model.Service;
 import io.fabric8.kubernetes.api.model.ServicePort;
 import java.util.List;
 import java.util.stream.Collectors;
-import lombok.var;
 import org.microbean.kubernetes.controller.AbstractEvent;
 
 public class MockServiceCoordinator implements IServiceCoordinator {

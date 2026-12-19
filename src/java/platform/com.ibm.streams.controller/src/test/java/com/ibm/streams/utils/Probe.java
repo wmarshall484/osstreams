@@ -18,7 +18,6 @@ package com.ibm.streams.utils;
 
 import java.util.concurrent.TimeUnit;
 import java.util.function.Supplier;
-import lombok.val;
 import org.junit.Assert;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -36,7 +35,7 @@ public class Probe {
       String label, long delayInSec, Supplier<T> fn, T value) {
     try {
       for (int i = 0; i < delayInSec; i += 1) {
-        val probe = fn.get();
+        final var probe = fn.get();
         if (probe.compareTo(value) == 0) {
           return;
         }
