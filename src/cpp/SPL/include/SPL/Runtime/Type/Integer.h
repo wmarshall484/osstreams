@@ -50,6 +50,7 @@
     name() : val_() {}                         \
     name(const name &o)                        \
       : val_(o.val_) {}                        \
+    name & operator=(const name &) = default;  \
     name(const base &o)                        \
       : val_(o) {}                             \
     template <class T>                         \
