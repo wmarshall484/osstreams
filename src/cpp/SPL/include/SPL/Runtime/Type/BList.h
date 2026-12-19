@@ -114,7 +114,9 @@ namespace SPL
     inline void ListSerializer<SPL::TYPE,NativeByteBuffer>::serialize(ByteBuffer<NativeByteBuffer> & buf,          \
             const std::vector<SPL::TYPE>& data, uint32_t numElems)                                                 \
     {                                                                                                              \
-        buf.addCharSequence(reinterpret_cast<const char *>(&*data.begin()), sizeof (SPL::TYPE) * numElems);        \
+        if (numElems != 0) {                                                                                       \
+            buf.addCharSequence(reinterpret_cast<const char *>(data.data()), sizeof (SPL::TYPE) * numElems);       \
+        }                                                                                                          \
     }                                                                                                              \
                                                                                                                    \
     template <>                                                                                                    \
