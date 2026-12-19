@@ -37,3 +37,23 @@ foreach(SOURCE ${SOURCES})
   set_property(TEST ${BINARY}-test PROPERTY ENVIRONMENT
     "STREAMS_INSTALL=${INSTALL_DIR}")
 endforeach()
+
+#
+# The checkpoint store adapters: the redis adapter with a redis-server of its
+# own when there is one, and the whole test once more with mimalloc preloaded
+# (system/impl/bin/streams-allocator) where it is installed, except in
+# sanitizer builds, whose run-time library replaces malloc.
+#
+find_program(REDIS_SERVER redis-server)
+find_library(MIMALLOC_LIBRARY NAMES libmimalloc.so.2)
+set(DATA_STORE_TEST_ENVIRONMENT "STREAMS_INSTALL=${INSTALL_DIR}")
+if(REDIS_SERVER)
+  list(APPEND DATA_STORE_TEST_ENVIRONMENT "REDIS_SERVER=${REDIS_SERVER}")
+endif()
+set_property(TEST data-store-adapter-test-test PROPERTY ENVIRONMENT
+  ${DATA_STORE_TEST_ENVIRONMENT})
+if(MIMALLOC_LIBRARY AND NOT SANITIZE)
+  add_test(NAME data-store-adapter-test-mimalloc-test COMMAND data-store-adapter-test)
+  set_property(TEST data-store-adapter-test-mimalloc-test PROPERTY ENVIRONMENT
+    ${DATA_STORE_TEST_ENVIRONMENT} "LD_PRELOAD=${MIMALLOC_LIBRARY}")
+endif()

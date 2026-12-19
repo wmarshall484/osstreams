@@ -115,7 +115,7 @@ in_builder = docker run --rm $(DOCKER_TTY) \
 	$(BUILDER_IMAGE) $(BUILDER_ENTRY) $(call shell_quote,$(1))
 
 BUILDER_TARGETS := platform platform-test runtime runtime-doc runtime-test format lint \
-	messages-test threading-test tuples-test
+	messages-test threading-test tuples-test java-test
 # Targets that run in FUZZ_IMAGE instead of BUILDER_IMAGE.
 FUZZ_TARGETS_IN_IMAGE := fuzz-build fuzz-run
 
@@ -204,6 +204,12 @@ threading-test:
 # it standalone and compare its output with the expected one.
 tuples-test:
 	@STREAMS_INSTALL=$(shell tools/build-info --installdir) tests/runtime/tuples/test.sh
+
+# The JVM of sc, spl-make-toolkit and the PE with each heap allocator: compile
+# tests/runtime/java (a Java primitive operator, Java functions, JavaOp) with sc
+# and run it standalone with STREAMS_ALLOCATOR=glibc and =mimalloc.
+java-test:
+	@STREAMS_INSTALL=$(shell tools/build-info --installdir) tests/runtime/java/test.sh
 
 # libFuzzer builds of the fuzz targets, against the runtime built by
 # `make runtime` (docs/modernization/FUZZING.md).
