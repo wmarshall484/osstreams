@@ -1,5 +1,4 @@
 {{- /* SPDX-License-Identifier: Apache-2.0 */ -}}
-{{- include "osstreams.telemetryGuards" . -}}
 apiVersion: apps/v1
 kind: Deployment
 metadata:

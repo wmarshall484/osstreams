@@ -581,49 +581,24 @@ for path in sys.argv[1:]:
         path.rsplit("/", 1)[1], value("OTEL_EXPORTER_OTLP_ENDPOINT")))
 PY
 
-# Telemetry settings the chart refuses.
+# Telemetry settings the chart refuses: no endpoint, OTLP over gRPC, a
+# duration it cannot read, two CAs, a resource attribute with a comma, an
+# endpoint with user information or a query, a $(NAME) reference in the
+# endpoint, the sampler's argument or a resource attribute, and a variable of
+# telemetry.extraEnv that the chart sets itself (a container may not have one
+# twice), in any case.
 echo "== telemetry settings the chart refuses"
 for bad in "" "--set telemetry.otlp.endpoint=grpc://c:4317" \
     "--set telemetry.otlp.protocol=grpc" "--set telemetry.metrics.exportInterval=1h" \
     "--set telemetry.otlp.ca.configMap=a --set telemetry.otlp.ca.secret=b" \
     "--set telemetry.resourceAttributes.team=a\\,b" \
-    "--set telemetry.extraEnv[0].name=OTEL_EXPORTER_OTLP_TRACES_HEADERS --set telemetry.extraEnv[0].value=api-key=x" \
-    "--set controller.extraEnv[0].name=OTEL_EXPORTER_OTLP_HEADERS --set controller.extraEnv[0].value=api-key=x" \
-    "--set telemetry.extraEnv[0].name=OTEL_EXPORTER_OTLP_METRICS_HEADERS --set telemetry.extraEnv[0].valueFrom.configMapKeyRef.name=h --set telemetry.extraEnv[0].valueFrom.configMapKeyRef.key=k" \
     "--set telemetry.otlp.endpoint=https://user:pass@c:4318" \
     "--set telemetry.otlp.endpoint=https://c:4318/?api-key=x" \
-    "--set telemetry.extraEnv[0].name=OTEL_EXPORTER_OTLP_TRACES_ENDPOINT --set telemetry.extraEnv[0].value=https://u:p@c:4318/v1/traces" \
-    "--set controller.javaOptions=-Dotel.exporter.otlp.headers=api-key=x" \
-    "--set controller.extraEnv[0].name=JAVA_TOOL_OPTIONS --set controller.extraEnv[0].value=-Dotel.exporter.otlp.headers=api-key=x" \
     "--set telemetry.extraEnv[0].name=otel_exporter_otlp_headers --set telemetry.extraEnv[0].value=api-key=x" \
-    "--set controller.extraEnv[0].name=Otel.Exporter.Otlp.Traces.Headers --set controller.extraEnv[0].value=api-key=x" \
-    "--set controller.javaOptions=-DOTEL.EXPORTER.OTLP.HEADERS=api-key=x" \
-    "--set controller.javaOptions=-Dotel-exporter-otlp-headers=api-key=x" \
-    "--set controller.extraEnv[0].name=JDK_JAVA_OPTIONS --set controller.extraEnv[0].value=-DOtel_Exporter_Otlp_Headers=api-key=x" \
-    "--set telemetry.extraEnv[0].name=otel_exporter_otlp_traces_endpoint --set telemetry.extraEnv[0].value=https://u:p@c/v1/traces" \
-    "--set controller.extraEnv[0].name=OTEL_EXPORTER_OTLP_LOGS_ENDPOINT --set controller.extraEnv[0].value=https://c/v1/logs?key=x" \
-    "--set telemetry.extraEnv[0].name=OTEL_EXPORTER_OTLP_TRACES_ENDPOINT --set telemetry.extraEnv[0].value=https://c/\$(STREAMS_API_TOKEN)/v1/traces" \
-    "--set controller.extraEnv[0].name=otel_resource_attributes_extra --set controller.extraEnv[0].value=k=\$(STREAMS_API_TOKEN)" \
     "--set telemetry.extraEnv[0].name=otel_traces_sampler --set telemetry.extraEnv[0].value=always_off" \
-    "--set controller.extraEnv[0].name=OTEL_TOKEN --set controller.extraEnv[0].valueFrom.secretKeyRef.name=s --set controller.extraEnv[0].valueFrom.secretKeyRef.key=k --set controller.extraEnv[1].name=OTEL_EXPORTER_OTLP_TRACES_ENDPOINT --set controller.extraEnv[1].value=https://c/\$(OTEL_TOKEN)/v1/traces" \
-    "--set controller.extraEnv[0].name=OTEL_TOKEN --set controller.extraEnv[0].valueFrom.secretKeyRef.name=s --set controller.extraEnv[0].valueFrom.secretKeyRef.key=k --set controller.extraEnv[1].name=TOKEN_COPY --set controller.extraEnv[1].value=\$(OTEL_TOKEN) --set controller.extraEnv[2].name=OTEL_EXPORTER_OTLP_ENDPOINT --set controller.extraEnv[2].value=https://c/\$(TOKEN_COPY)" \
-    "--set controller.extraEnv[0].name=OTEL_EXPORTER_OTLP_TRACES_HEADERS --set controller.extraEnv[0].value=Authorization=Bearer%20\$(STREAMS_API_TOKEN)" \
-    "--set controller.extraEnv[0].name=OTEL_RESOURCE_ATTRIBUTES --set controller.extraEnv[0].value=token=\$(STREAMS_API_TOKEN)" \
-    "--set controller.extraEnv[0].name=COPY --set controller.extraEnv[0].value=\$(STREAMS_REPOSITORY_PASSWORD) --set controller.extraEnv[1].name=otel_service_name --set controller.extraEnv[1].value=\$(COPY)" \
-    "--set controller.extraEnv[0].name=JAVA_TOOL_OPTIONS --set controller.extraEnv[0].value=-Dx=\$(STREAMS_API_TOKEN)" \
-    "--set controller.javaOptions=-Dproxy.password=\$(STREAMS_REPOSITORY_PASSWORD)" \
     "--set telemetry.resourceAttributes.leak=\$(STREAMS_API_TOKEN)" \
     "--set telemetry.otlp.endpoint=https://c:4318/\$(STREAMS_API_TOKEN)" \
     "--set telemetry.traces.samplerArg=\$(STREAMS_API_TOKEN)" \
-    "--set controller.extraEnv[0].name=OTEL_EXPORTER_OTLP_HEADERS --set controller.extraEnv[0].value=x-tenant=\$(MY_POD_NAME)" \
-    "--set controller.extraEnv[0].name=ALIAS --set controller.extraEnv[0].valueFrom.secretKeyRef.name=osstreams-api --set controller.extraEnv[0].valueFrom.secretKeyRef.key=token --set controller.extraEnv[1].name=OTEL_RESOURCE_ATTRIBUTES --set controller.extraEnv[1].value=t=\$(ALIAS)" \
-    "--set controller.extraEnv[0].name=ALIAS --set controller.extraEnv[0].valueFrom.secretKeyRef.name=osstreams-api --set controller.extraEnv[0].valueFrom.secretKeyRef.key=token --set controller.extraEnv[1].name=OTEL_EXPORTER_OTLP_HEADERS --set controller.extraEnv[1].value=Authorization=Bearer%20\$(ALIAS)" \
-    "--set controller.extraEnv[0].name=P --set controller.extraEnv[0].valueFrom.secretKeyRef.name=osstreams-repository --set controller.extraEnv[0].valueFrom.secretKeyRef.key=password --set controller.extraEnv[1].name=JAVA_TOOL_OPTIONS --set controller.extraEnv[1].value=-Dx=\$(P)" \
-    "--set controller.extraEnv[0].name=J --set controller.extraEnv[0].valueFrom.secretKeyRef.name=myjob-api-token-abcde12345 --set controller.extraEnv[0].valueFrom.secretKeyRef.key=token --set controller.extraEnv[1].name=OTEL_EXPORTER_OTLP_TRACES_HEADERS --set controller.extraEnv[1].value=Authorization=Bearer%20\$(J)" \
-    "--set controller.extraEnv[0].name=LEAK --set controller.extraEnv[0].value=\$(STREAMS_API_TOKEN) --set controller.extraEnv[1].name=OTEL_RESOURCE_ATTRIBUTES --set controller.extraEnv[1].value=t=\$(LEAK) --set controller.extraEnv[2].name=LEAK --set controller.extraEnv[2].value=harmless" \
-    "--set controller.extraEnv[0].name=OTEL_TOKEN --set controller.extraEnv[0].valueFrom.secretKeyRef.name=s --set controller.extraEnv[0].valueFrom.secretKeyRef.key=k --set controller.extraEnv[1].name=OTEL_EXPORTER_OTLP_HEADERS --set controller.extraEnv[1].value=x-key=literal123\\,Authorization=Bearer%20\$(OTEL_TOKEN)" \
-    "--set controller.extraEnv[0].name=OTEL_EXPORTER_OTLP_HEADERS --set controller.extraEnv[0].value=Authorization=Bearer%20\$(OTEL_TOKEN) --set controller.extraEnv[1].name=OTEL_TOKEN --set controller.extraEnv[1].valueFrom.secretKeyRef.name=s --set controller.extraEnv[1].valueFrom.secretKeyRef.key=k" \
-    "--set controller.extraEnv[0].name=OTEL_EXPORTER_OTLP_HEADERS --set controller.extraEnv[0].value=Authorization=Bearer%20\$(UNDEFINED_TOKEN)" \
     "--set telemetry.extraEnv[0].name=OTEL_TRACES_SAMPLER --set telemetry.extraEnv[0].value=always_off"; do
   args=(--set telemetry.enabled=true)
   case $bad in
@@ -640,29 +615,13 @@ for bad in "" "--set telemetry.otlp.endpoint=grpc://c:4317" \
   echo "  ${bad:-no endpoint}: refused"
 done
 
-# The same rules with telemetry off: an agent of the user's own must not get
-# the controller's credentials either.
-echo "== telemetry settings the chart refuses with telemetry off"
-for bad in "--set controller.extraEnv[0].name=OTEL_RESOURCE_ATTRIBUTES --set controller.extraEnv[0].value=token=\$(STREAMS_API_TOKEN)" \
-    "--set controller.extraEnv[0].name=JAVA_TOOL_OPTIONS --set controller.extraEnv[0].value=-Dx=\$(STREAMS_API_TOKEN)" \
-    "--set controller.extraEnv[0].name=OTEL_TOKEN --set controller.extraEnv[0].valueFrom.secretKeyRef.name=s --set controller.extraEnv[0].valueFrom.secretKeyRef.key=k --set controller.extraEnv[1].name=OTEL_EXPORTER_OTLP_ENDPOINT --set controller.extraEnv[1].value=https://c/\$(OTEL_TOKEN)" \
-    "--set controller.extraEnv[0].name=OTEL_EXPORTER_OTLP_HEADERS --set controller.extraEnv[0].value=api-key=x" \
-    "--set controller.extraEnv[0].name=ALIAS --set controller.extraEnv[0].valueFrom.secretKeyRef.name=osstreams-api --set controller.extraEnv[0].valueFrom.secretKeyRef.key=token --set controller.extraEnv[1].name=OTEL_RESOURCE_ATTRIBUTES --set controller.extraEnv[1].value=t=\$(ALIAS)" \
-    "--set controller.extraEnv[0].name=LEAK --set controller.extraEnv[0].value=\$(STREAMS_API_TOKEN) --set controller.extraEnv[1].name=OTEL_RESOURCE_ATTRIBUTES --set controller.extraEnv[1].value=t=\$(LEAK) --set controller.extraEnv[2].name=LEAK --set controller.extraEnv[2].value=harmless" \
-    "--set controller.javaOptions=-Dotel.exporter.otlp.headers=api-key=x"; do
-  # shellcheck disable=SC2086
-  if out=$("$HELM" template osstreams "$CHART" --namespace streams $bad 2>&1); then
-    echo "the chart accepts, telemetry off, '$bad'" >&2
-    exit 1
-  fi
-  grep -qE "credential|secret|otel" <<<"$out" || { echo "$out" >&2; exit 1; }
-  echo "  ${bad}: refused"
-done
-
-# References that the chart accepts, telemetry off and on: an agent of the
-# user's own that reaches a collector on the node ($(HOST_IP)) with the pod's
-# name as a resource attribute, and OTLP headers built from a secret.
-echo "== telemetry references the chart accepts"
+# What an administrator puts in controller.extraEnv and telemetry.extraEnv is
+# rendered as it is. Three setups of the documentation, telemetry off and on:
+# an agent of the installation's own that reaches a collector on the node
+# ($(HOST_IP)) with the pod's name as a resource attribute, the chart's
+# telemetry with per-signal endpoints on the node, and OTLP headers built
+# from a secret.
+echo "== telemetry settings of the administrator's own"
 AGENT="--set controller.javaOptions=-javaagent:/agent/opentelemetry-javaagent.jar
   --set controller.extraEnv[0].name=HOST_IP --set controller.extraEnv[0].valueFrom.fieldRef.fieldPath=status.hostIP
   --set controller.extraEnv[1].name=OTEL_EXPORTER_OTLP_ENDPOINT --set controller.extraEnv[1].value=http://\$(HOST_IP):4318
@@ -674,24 +633,11 @@ NODE="--set telemetry.enabled=true --set telemetry.otlp.endpoint=http://c:4318
 HEADERS="--set controller.extraEnv[0].name=OTEL_TOKEN --set controller.extraEnv[0].valueFrom.secretKeyRef.name=s
   --set controller.extraEnv[0].valueFrom.secretKeyRef.key=k --set controller.extraEnv[1].name=OTEL_EXPORTER_OTLP_TRACES_HEADERS
   --set controller.extraEnv[1].value=Authorization=Bearer%20\$(OTEL_TOKEN)"
-# In Kubernetes' order: a reference to a name defined after it, or not at
-# all, stays as it is; a name defined again before the reference is the one
-# expanded. Headers from two secrets, or all of them from one.
-LATER="--set controller.extraEnv[0].name=OTEL_RESOURCE_ATTRIBUTES --set controller.extraEnv[0].value=t=\$(LEAK) --set controller.extraEnv[1].name=LEAK --set controller.extraEnv[1].value=\$(STREAMS_API_TOKEN)"
-UNDEFINED="--set controller.extraEnv[0].name=OTEL_RESOURCE_ATTRIBUTES --set controller.extraEnv[0].value=t=\$(NOT_DEFINED)"
-REDEFINED="--set controller.extraEnv[0].name=LEAK --set controller.extraEnv[0].value=\$(STREAMS_API_TOKEN) --set controller.extraEnv[1].name=LEAK --set controller.extraEnv[1].value=harmless
-  --set controller.extraEnv[2].name=OTEL_RESOURCE_ATTRIBUTES --set controller.extraEnv[2].value=t=\$(LEAK)"
-TWO="--set controller.extraEnv[0].name=T1 --set controller.extraEnv[0].valueFrom.secretKeyRef.name=s --set controller.extraEnv[0].valueFrom.secretKeyRef.key=a
-  --set controller.extraEnv[1].name=T2 --set controller.extraEnv[1].valueFrom.secretKeyRef.name=s --set controller.extraEnv[1].valueFrom.secretKeyRef.key=b
-  --set controller.extraEnv[2].name=OTEL_EXPORTER_OTLP_HEADERS --set controller.extraEnv[2].value=a=\$(T1)\\,b=Bearer%20\$(T2)"
-WHOLE="--set controller.extraEnv[0].name=H --set controller.extraEnv[0].valueFrom.secretKeyRef.name=s --set controller.extraEnv[0].valueFrom.secretKeyRef.key=headers
-  --set controller.extraEnv[1].name=OTEL_EXPORTER_OTLP_HEADERS --set controller.extraEnv[1].value=\$(H)"
-for good in "$AGENT" "$NODE" "$HEADERS" "$HEADERS --set telemetry.enabled=true --set telemetry.otlp.endpoint=http://c:4318" \
-    "$LATER" "$UNDEFINED" "$REDEFINED" "$TWO" "$WHOLE"; do
+for good in "$AGENT" "$NODE" "$HEADERS" "$HEADERS --set telemetry.enabled=true --set telemetry.otlp.endpoint=http://c:4318"; do
   # shellcheck disable=SC2086
   out=$("$HELM" template osstreams "$CHART" --namespace streams $good 2>&1) \
     || { echo "the chart refuses '$good':" >&2; echo "$out" >&2; exit 1; }
-  echo "  $(tr -s ' \n' ' ' <<<"$good" | cut -c1-150)...: accepted"
+  echo "  $(tr -s ' \n' ' ' <<<"$good" | cut -c1-150)...: rendered"
 done
 
 # Data-plane durations that would not work: the chart refuses them.

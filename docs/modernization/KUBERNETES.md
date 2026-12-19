@@ -2498,16 +2498,16 @@ kubectl -n streams create configmap otel-ca --from-file=ca.crt=collector-ca.crt
 | Value | Default | |
 |---|---|---|
 | `telemetry.enabled` | `false` | the controller's and the operators' telemetry |
-| `telemetry.otlp.endpoint` | empty (required) | `OTEL_EXPORTER_OTLP_ENDPOINT`: `/v1/traces` and `/v1/metrics` are appended. No user information, query or fragment (the schema refuses them): credentials go in the headers |
+| `telemetry.otlp.endpoint` | empty (required) | `OTEL_EXPORTER_OTLP_ENDPOINT`: `/v1/traces` and `/v1/metrics` are appended. No user information, query or fragment, and no `$(NAME)` reference (the schema refuses them): credentials go in the headers |
 | `telemetry.otlp.protocol` | `http/protobuf` | the only one: OTLP over gRPC needs OkHttp and Kotlin in the controller, which left OkHttp with fabric8 4.x ([JAVA-DEPS.md](JAVA-DEPS.md)); the specification makes HTTP the default |
-| `telemetry.otlp.headers.secret`, `.key` | empty, `headers` | `OTEL_EXPORTER_OTLP_HEADERS` from the key of a secret (`secretKeyRef`): no pod spec, deployment or config map has the value. Whatever the case of the names or `.` in place of `_` (the SDK reads `otel_exporter_otlp_headers` too), and whether telemetry is on or not, the chart refuses, in `telemetry.extraEnv` and `controller.extraEnv`: an `OTEL_EXPORTER_OTLP_*HEADERS` neither from a `secretKeyRef` nor a value whose every header (`key=value`, comma-separated) takes its value from a variable from a secret defined before it (`Authorization=Bearer%20$(OTEL_TOKEN)`, `OTEL_TOKEN` from a `secretKeyRef` above it); an `OTEL_*ENDPOINT` with user information, a query or a fragment; and any value with `-Dotel.`, `-Dotel-` or `-Dotel_` in any case (the SDK's system properties, which would set the headers around these rules), as in `controller.javaOptions`. Among all the controller's variables, in the order in which Kubernetes expands them (a `$(NAME)` is the last `NAME` defined before it; a name defined only after it, or not at all, stays as it is), it refuses a reference to a credential of the controller (a variable the chart gives it from a secret: `STREAMS_API_TOKEN`, `STREAMS_REPOSITORY_PASSWORD`, the OTLP headers; or any variable from a secret of the installation, whatever its name: the repository's, the API's, the TLS and CA secrets, one named as a job's token), or to a variable that refers to one, in an `OTEL_*`, `STREAMS_TELEMETRY*`, `JAVA_TOOL_OPTIONS` or `JDK_JAVA_OPTIONS` value or `controller.javaOptions`, and a reference to any variable from a secret in an `OTEL_*ENDPOINT` (no secret in a URL). Other references are allowed: a field of the pod (`$(HOST_IP)` from `status.hostIP`, for a collector on the node), a value, a secret in the headers. `telemetry.otlp.endpoint` and `telemetry.traces.samplerArg` refer to no variable at all |
+| `telemetry.otlp.headers.secret`, `.key` | empty, `headers` | `OTEL_EXPORTER_OTLP_HEADERS` from the key of a secret (`secretKeyRef`), the only way the chart's values give headers: no pod spec, deployment or config map has the value |
 | `telemetry.otlp.ca.configMap`, `.secret`, `.key` | empty, empty, `ca.crt` | the collector's CA, mounted at `/etc/streams/telemetry/ca` (`OTEL_EXPORTER_OTLP_CERTIFICATE`) |
 | `telemetry.otlp.clientCertificate.secret` | empty | a `kubernetes.io/tls` secret for a collector that wants mutual TLS (`OTEL_EXPORTER_OTLP_CLIENT_CERTIFICATE`, `_CLIENT_KEY`) |
 | `telemetry.otlp.compression` | empty (none) | `gzip` or `none` |
-| `telemetry.traces.enabled`, `.sampler`, `.samplerArg` | `true`, `parentbased_always_on`, empty | `OTEL_TRACES_EXPORTER` (`otlp` or `none`), `OTEL_TRACES_SAMPLER`, `_ARG` |
+| `telemetry.traces.enabled`, `.sampler`, `.samplerArg` | `true`, `parentbased_always_on`, empty | `OTEL_TRACES_EXPORTER` (`otlp` or `none`), `OTEL_TRACES_SAMPLER`, `_ARG` (no `$(NAME)` reference in the argument) |
 | `telemetry.traces.kubernetesApiSpans` | `parented` | which Kubernetes API calls get a span: those made within a span of the controller (`parented`), `all` (the informers' lists and watches and the periodic work too) or `none`; their durations are measured whatever it says |
 | `telemetry.metrics.enabled`, `.exportInterval` | `true`, `60s` | `OTEL_METRICS_EXPORTER`, `OTEL_METRIC_EXPORT_INTERVAL` |
-| `telemetry.resourceAttributes` | `{}` | more resource attributes (values without commas) |
+| `telemetry.resourceAttributes` | `{}` | more resource attributes (values without commas, `=` or `$`) |
 | `telemetry.extraEnv` | `[]` | any other `OTEL_*` variable of the SDK's [autoconfiguration](https://opentelemetry.io/docs/languages/java/configuration/) (`OTEL_EXPORTER_OTLP_TIMEOUT`, `OTEL_BSP_*`, `OTEL_PROPAGATORS`, `OTEL_EXPORTER_OTLP_TRACES_ENDPOINT`...), not one the values above set (a container may not have a variable twice: the chart refuses it) |
 
 The chart gives the controller `STREAMS_TELEMETRY=true`, the standard
@@ -2544,50 +2544,24 @@ telemetry:
       value: http://$(HOST_IP):4318/v1/metrics
 ```
 
-What the chart cannot check: values it does not render (a variable's
-config map or secret, `envFrom`, an `@argfile` of the JVM's options, the
-Deployment edited after the install). Whoever may edit the controller's
-Deployment may read its secrets anyway; the checks keep the chart's own
-values from putting a credential where any reader of the Deployment sees
-it.
+**What the chart checks, and what it leaves to you.** The chart checks its
+own telemetry values, and no more: the headers come from a secret (there is
+no value for a literal one); the endpoint, the sampler's argument and the
+resource attributes hold no `$(NAME)` reference, and the endpoint no user
+information, query or fragment; OTLP over HTTP only; and `telemetry.extraEnv`
+repeats no variable that the chart sets. What you put in
+`telemetry.extraEnv` and `controller.extraEnv` (and `controller.javaOptions`)
+is rendered as it is, and is your responsibility: the chart does not look
+into it. Do not refer to the controller's credentials
+(`$(STREAMS_API_TOKEN)`, `$(STREAMS_REPOSITORY_PASSWORD)`, or a variable of
+your own from one of the installation's secrets) in a value that is exported
+or in a URL: Kubernetes would put the credential there, and the telemetry
+would send it or log it. The controller's own protections do not depend on
+the chart ([What is never exported](#what-is-never-exported)).
 
-**Upgrade note.** The checks run whether telemetry is on or not: an
-OpenTelemetry Java agent of the installation's own (`-javaagent:` in
-`controller.javaOptions`) must not get the controller's credentials, nor
-set the headers around the secret rule, either. An installation fails
-`helm upgrade` with this release if it:
-
-- passes `-Dotel.*` system properties to the controller
-  (`controller.javaOptions: "-javaagent:... -Dotel.service.name=..."`, or
-  `JAVA_TOOL_OPTIONS` in `controller.extraEnv`): they could set the
-  headers or the endpoint without the rules above. Give the agent the same
-  settings as `OTEL_*` variables in `controller.extraEnv` instead
-  (`OTEL_SERVICE_NAME`, `OTEL_EXPORTER_OTLP_ENDPOINT`, a configuration
-  file with `OTEL_JAVAAGENT_CONFIGURATION_FILE`);
-- gives `OTEL_EXPORTER_OTLP_*HEADERS` as a plain value or from a config
-  map, or as a value with a header whose value comes from no secret
-  (`x-tenant=t1,Authorization=Bearer%20$(OTEL_TOKEN)`: `x-tenant`): the
-  headers hold credentials, which any reader of the Deployment would see.
-  Put them in a secret: `valueFrom.secretKeyRef` (all the headers, the
-  `x-tenant` too, in one key), or a value whose every header refers to a
-  variable from a secret defined before it
-  (`Authorization=Bearer%20$(OTEL_TOKEN)`). A header that refers to a
-  variable defined after it is refused too: Kubernetes would leave
-  `$(OTEL_TOKEN)` as it is;
-- puts user information, a query or a fragment, or a variable from a
-  secret, in an `OTEL_*ENDPOINT`: a URL is logged and shown; credentials go
-  in the headers;
-- refers to `$(STREAMS_API_TOKEN)`, `$(STREAMS_REPOSITORY_PASSWORD)` (or
-  any variable the chart gives the controller from a secret, any variable
-  from a secret of the installation whatever its name, or one that refers
-  to one, as defined at that point) in an `OTEL_*`, `STREAMS_TELEMETRY*`
-  or JVM options value: Kubernetes would put the instance's token or the
-  repository's password there, and the agent would send it.
-
-The `-javaagent:` option itself, and references to fields of the pod or
-plain values (`OTEL_EXPORTER_OTLP_ENDPOINT=http://$(HOST_IP):4318` with
-`HOST_IP` from `status.hostIP`, `OTEL_RESOURCE_ATTRIBUTES=k8s.pod.name=$(MY_POD_NAME)`),
-are accepted as before.
+An OpenTelemetry Java agent of the installation's own (`-javaagent:` in
+`controller.javaOptions`, its settings as `OTEL_*` variables in
+`controller.extraEnv`) works with or without the chart's telemetry.
 
 What the operators get of the controller's variables (`TelemetryPodConfig`):
 
@@ -2811,14 +2785,13 @@ restricted properties:
   their values (`Submission parameters: [names]`), since the collector
   collects the logs.
 - The headers of the exports come from a secret by reference; the operators
-  get the reference. `tests/helm/validate.sh` checks that no rendering has a
-  literal `OTEL_EXPORTER_OTLP_*HEADERS` or OTLP settings in a config map,
-  and that the chart refuses headers from a config map or as a value, an
-  endpoint with user information, a query or a secret, a reference to a
-  credential of the controller in a telemetry or JVM options variable, and
-  `-Dotel` system properties, whatever the case of the names and options;
-  and that it accepts an agent of the installation's own that reaches a
-  collector on the node (`$(HOST_IP)`) and headers built from a secret.
+  get the reference. `tests/helm/validate.sh` checks that no rendering of
+  the chart's values has a literal `OTEL_EXPORTER_OTLP_*HEADERS` or OTLP
+  settings in a config map, and that the chart refuses an endpoint with
+  user information or a query, and a `$(NAME)` reference in the endpoint,
+  the sampler's argument or a resource attribute. What an administrator
+  adds in `telemetry.extraEnv` or `controller.extraEnv` is theirs to check
+  ([Setup](#setup)).
 - The baggage of a request to a REST API is dropped, and a request without
   a valid token gets no span.
 - The unit tests check that nothing recorded holds the service account's or
@@ -2996,7 +2969,7 @@ Main values (all in `values.yaml`, checked by `values.schema.json`):
 | `imagePullSecrets` | `[]` | for the controller pod (jobs set `spec.imagePullSecret`) |
 | `controller.logLevel` | `INFO` | |
 | `controller.resources`, `repository.resources` | requests 250m/384Mi and 50m/64Mi | |
-| `controller.javaOptions` | `-XX:MaxRAMPercentage=75` | `JDK_JAVA_OPTIONS`; no `-Dotel.*` system properties ([Telemetry](#telemetry-opentelemetry), upgrade note) |
+| `controller.javaOptions` | `-XX:MaxRAMPercentage=75` | `JDK_JAVA_OPTIONS` |
 | `controller.checkpointHostPath`, `controller.dataHostPath` | empty | see `STREAMS_CHECKPOINT_PATH` |
 | `controller.insecureRegistries` | `[]` | registries that bundles are pulled from over plain HTTP, by the controller and the PE pods (`STREAMS_INSECURE_REGISTRIES`), e.g. `["kind-registry:5000"]` |
 | `controller.registryCA.configMap`, `.secret`, `.key` | empty, empty, `ca.crt` | PEM certificates of the CAs of registries, for the controller and the PEs' init containers |

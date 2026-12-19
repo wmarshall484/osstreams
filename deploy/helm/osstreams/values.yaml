@@ -32,9 +32,7 @@ controller:
   # log4j level of the controller (and of the consistent region operators):
   # TRACE, DEBUG, INFO, WARN, ERROR.
   logLevel: INFO
-  # Extra JVM options (JDK_JAVA_OPTIONS). No -Dotel.* system properties (the
-  # chart refuses them: see telemetry.extraEnv); an OpenTelemetry agent of
-  # your own takes OTEL_* variables in extraEnv instead.
+  # Extra JVM options (JDK_JAVA_OPTIONS).
   javaOptions: "-XX:MaxRAMPercentage=75"
   # Host paths mounted into every processing element at /checkpoint and /data
   # unless the job names its own volumes. Empty: none. hostPath volumes are
@@ -458,17 +456,10 @@ telemetry:
   # OTEL_EXPORTER_OTLP_TIMEOUT: only OTEL_* and STREAMS_TELEMETRY* names
   # reach the operators. Not a variable that the values above set (a
   # container may not have one twice: the chart refuses it). The chart
-  # refuses credentials as literal values here and in controller.extraEnv,
-  # whatever the case of the names: OTLP headers neither from a secret
-  # (valueFrom.secretKeyRef) nor with every header referring to a variable
-  # from one defined before it (Authorization=Bearer%20$(OTEL_TOKEN)), an
-  # endpoint with user information, a query or a variable from a secret, a
-  # reference to the controller's credentials ($(STREAMS_API_TOKEN), any
-  # variable from the installation's secrets...) in an OTEL_*,
-  # STREAMS_TELEMETRY* or JVM options value, and -Dotel.* system properties
-  # in any case (in controller.javaOptions too), which would bypass this;
-  # whether telemetry is on or not. $(HOST_IP) (status.hostIP) and other
-  # fields of the pod are fine.
+  # renders the rest as it is, here and in controller.extraEnv: what they
+  # hold is yours to check. Do not refer to the controller's credentials
+  # ($(STREAMS_API_TOKEN), $(STREAMS_REPOSITORY_PASSWORD)) in a value that
+  # is exported or in a URL.
   extraEnv: []
 
 metrics:
