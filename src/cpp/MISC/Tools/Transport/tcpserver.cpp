@@ -105,8 +105,8 @@ class datareceiver
 
     void setName(const option_t* option, const char* value)
     {
-        DataReceiver::port_data_t pd;
-        memset(&pd, 0, sizeof(pd));
+        DataReceiver::port_data_t pd; // the constructor clears the pointers
+        pd.user_data.u64 = 0;
         pd.ns_label = StrDup(value);
         pd.user_data.u32 = _port_flag;
         pd.recipients = _senders;
