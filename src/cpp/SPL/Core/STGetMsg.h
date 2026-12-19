@@ -59,7 +59,7 @@ class DLL_PUBLIC STGetMsg
     std::string findBundle() const;
     std::string prefix() const { return _message.substr(0, 5); }
 
-    typedef std::tr1::unordered_map<std::string, std::string> BundleMap;
+    typedef std::unordered_map<std::string, std::string> BundleMap;
 
     bool _runFromSrcTree;
     bool _newLine;

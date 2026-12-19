@@ -61,7 +61,7 @@ namespace SPL
     /// Used by derived tuple classes to provide access to members by name or index.
     struct TupleMappings
     {
-        typedef std::tr1::unordered_map<std::string, uint32_t> NameToIndex;
+        typedef std::unordered_map<std::string, uint32_t> NameToIndex;
         NameToIndex nameToIndex_;
         std::vector<std::string> indexToName_;
         std::vector<TypeOffset> indexToTypeOffset_;
@@ -286,7 +286,7 @@ namespace SPL
 
         /// Return all the attributes for the Tuple
         /// @return attribute name map
-        virtual const std::tr1::unordered_map<std::string,uint32_t> & getAttributeNames() const = 0;
+        virtual const std::unordered_map<std::string,uint32_t> & getAttributeNames() const = 0;
 
 #ifndef DOXYGEN_SKIP_FOR_USERS
         /// Normalize all bounded sets and maps contained in the tuple
@@ -331,7 +331,7 @@ namespace SPL
         /// Tuple instantiator helpers
         typedef Tuple* (*Instantiator) ();
         static Tuple * instanceOf(std::string const & name);
-        static std::tr1::unordered_map<std::string, Instantiator> instantiators_;
+        static std::unordered_map<std::string, Instantiator> instantiators_;
         friend class TypedSubmitSignal; // these require tuple instantiation
         friend class TypedProcessSignal; // these require tuple instantiation
 #endif /* DOXYGEN_SKIP_FOR_USERS */

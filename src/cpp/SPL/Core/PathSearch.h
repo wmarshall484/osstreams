@@ -89,11 +89,11 @@ class Solution
     /// - Solution A > Solution B if a toolkit in Solution A that also exists in Solution B such that
     ///   Solution A - toolkit version > Solution B - toolkit version.
     int compareTo(const Solution& other) const;
-    const std::tr1::unordered_map<std::string, std::string> getToolkitMap() const { return _map; }
+    const std::unordered_map<std::string, std::string> getToolkitMap() const { return _map; }
 
   private:
     std::vector<const Toolkit*> _path;
-    std::tr1::unordered_map<std::string, std::string> _map;
+    std::unordered_map<std::string, std::string> _map;
 };
 
 inline std::ostream& operator<<(std::ostream& str, const Solution& s)
@@ -230,14 +230,14 @@ class DLL_PUBLIC PathSearch : public Singleton<PathSearch>
 
     /// Return the set of all namespaces defined by toolkits
     /// @return all namespaces defined by loaded toolkits
-    const std::tr1::unordered_set<std::string>& toolkitNamespaces() const
+    const std::unordered_set<std::string>& toolkitNamespaces() const
     {
         return _toolkitNamespaces;
     }
 
   private:
-    typedef std::tr1::unordered_map<int, std::string> LocToTookitType;
-    typedef std::tr1::unordered_map<int, std::string> URITableType;
+    typedef std::unordered_map<int, std::string> LocToTookitType;
+    typedef std::unordered_map<int, std::string> URITableType;
     std::string fileFromUriIndex(const URITableType&, int uriIndex);
     const std::string* addString(const std::string* str);
 
@@ -273,13 +273,13 @@ class DLL_PUBLIC PathSearch : public Singleton<PathSearch>
     ToolkitFactory _toolkitFactory;
     CompilerConfiguration& _config;
     std::vector<std::string> _dirNames;
-    std::tr1::unordered_map<NameLocation, NonFunctionResult*> _nonFunctionMap;
+    std::unordered_map<NameLocation, NonFunctionResult*> _nonFunctionMap;
     std::vector<std::vector<Function::LibraryPtr>*> _dependencies;
-    std::tr1::unordered_set<std::string> _uniqueStrings;
-    std::tr1::unordered_set<std::string> _toolkitNamespaces;
+    std::unordered_set<std::string> _uniqueStrings;
+    std::unordered_set<std::string> _toolkitNamespaces;
     typedef std::pair<const Operator::OperatorModel*, std::string> ModelMap;
-    std::tr1::unordered_map<std::string, ModelMap> _operatorModelMap;
-    std::tr1::unordered_set<std::string> _nativeFunctionModelsSeen;
+    std::unordered_map<std::string, ModelMap> _operatorModelMap;
+    std::unordered_set<std::string> _nativeFunctionModelsSeen;
     std::vector<const ToolkitInfo::ToolkitInfoModel*> _infos;
     LocToTookitType _locMap;
     int32_t _builtinFcnNumber;
@@ -288,26 +288,26 @@ class DLL_PUBLIC PathSearch : public Singleton<PathSearch>
     bool processOneDirectory(std::ifstream& toolkitStr,
                              const std::string& toolkit,
                              const std::string& dir,
-                             std::tr1::unordered_map<std::string, uint32_t>& toolkitNames,
+                             std::unordered_map<std::string, uint32_t>& toolkitNames,
                              bool& success);
     bool loadTheToolkits();
     std::vector<const Toolkit*> _toolkits;
-    typedef std::tr1::unordered_map<std::string, std::vector<OneToolkit> > ToolkitMap;
+    typedef std::unordered_map<std::string, std::vector<OneToolkit> > ToolkitMap;
     ToolkitMap _allToolkits;
     static bool toolkitSorter(const Toolkit* left, const Toolkit* right);
     std::vector<const xmlns::prod::streams::spl::toolkit::toolkitModelType*> _modelsToDelete;
     void processOneToolkit(const std::string& fileName,
-                           std::tr1::unordered_map<std::string, uint32_t>& toolkitNames,
+                           std::unordered_map<std::string, uint32_t>& toolkitNames,
                            bool& success);
     void processToolkitList(const std::string& fileName,
-                            std::tr1::unordered_map<std::string, uint32_t>& toolkitNames,
+                            std::unordered_map<std::string, uint32_t>& toolkitNames,
                             bool& success);
-    void checkOneToolkit(std::tr1::unordered_set<std::string>& outOfDateDirectories,
+    void checkOneToolkit(std::unordered_set<std::string>& outOfDateDirectories,
                          const std::string& fileName);
-    void checkToolkits(std::tr1::unordered_set<std::string>& outOfDateDirectories);
-    void checkToolkitList(std::tr1::unordered_set<std::string>& outOfDateDirectories,
+    void checkToolkits(std::unordered_set<std::string>& outOfDateDirectories);
+    void checkToolkitList(std::unordered_set<std::string>& outOfDateDirectories,
                           const std::string& fileName);
-    void checkOneDirectory(std::tr1::unordered_set<std::string>& outOfDateDirectories,
+    void checkOneDirectory(std::unordered_set<std::string>& outOfDateDirectories,
                            std::ifstream& toolkitStr,
                            const std::string& toolkit,
                            const std::string& dir);
@@ -329,8 +329,8 @@ class DLL_PUBLIC PathSearch : public Singleton<PathSearch>
                       const Toolkit& toolkit) const;
     bool computePartialSolution(
       const std::vector<const Toolkit*>& toolkitsToConsider,
-      const std::tr1::unordered_map<std::string, const Toolkit*>& toolkitsToBeLoaded,
-      std::tr1::unordered_map<std::string, const Toolkit*>& toolkitsSeen,
+      const std::unordered_map<std::string, const Toolkit*>& toolkitsToBeLoaded,
+      std::unordered_map<std::string, const Toolkit*>& toolkitsSeen,
       std::vector<const Toolkit*>& tkList,
       std::vector<Solution>& partialSolutions) const;
     void findToolkitsDependedOn(const std::vector<const Toolkit*>& toolkitsToConsider,
@@ -338,16 +338,16 @@ class DLL_PUBLIC PathSearch : public Singleton<PathSearch>
                                 std::vector<const Toolkit*>& deps) const;
     void addSingletonDependencies(
       ToolkitMap& toolkitsNeedingResolution,
-      std::tr1::unordered_map<std::string, const Toolkit*>& toolkitsToBeLoaded);
+      std::unordered_map<std::string, const Toolkit*>& toolkitsToBeLoaded);
     bool addPartialSolution(const Solution& ps,
-                            std::tr1::unordered_map<std::string, const Toolkit*>& potentialSolution,
+                            std::unordered_map<std::string, const Toolkit*>& potentialSolution,
                             std::vector<FormattableMessage*>& details) const;
     bool satisfiesAllDependencies(
-      const std::tr1::unordered_map<std::string, const Toolkit*>& potentialSolution,
+      const std::unordered_map<std::string, const Toolkit*>& potentialSolution,
       std::vector<FormattableMessage*>& details) const;
     bool satisfiesAllDependencies(
       const Toolkit& toolkit,
-      std::tr1::unordered_map<std::string, const Toolkit*>& potentialSolution,
+      std::unordered_map<std::string, const Toolkit*>& potentialSolution,
       std::vector<FormattableMessage*>& details) const;
 };
 };

@@ -40,9 +40,9 @@ class MixedModeLineMapper : public Singleton<MixedModeLineMapper>
     SourceLocation map(SourceLocation const& loc) const;
 
     // .spl line -> one or more .splmm lines
-    typedef std::tr1::unordered_map<int, std::vector<int> > LineMap;
+    typedef std::unordered_map<int, std::vector<int> > LineMap;
     // file id -> line map pointer or null if none exists
-    typedef std::tr1::unordered_map<int, LineMap*> FileToLineMap;
+    typedef std::unordered_map<int, LineMap*> FileToLineMap;
 
   private:
     mutable FileToLineMap fileToLineMap_;

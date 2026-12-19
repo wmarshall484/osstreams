@@ -28,7 +28,7 @@
 #include <SPL/Runtime/Utility/Visibility.h>
 #include <boost/noncopyable.hpp>
 #include <string>
-#include <tr1/unordered_map>
+#include <unordered_map>
 #include <vector>
 
 namespace SPL {

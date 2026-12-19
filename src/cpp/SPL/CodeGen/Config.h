@@ -195,7 +195,7 @@ class Config
 
       private:
         bool _hasDefaultViewability, _defaultViewability;
-        typedef std::tr1::unordered_map<uint32_t, bool> PortMap;
+        typedef std::unordered_map<uint32_t, bool> PortMap;
         PortMap _ports;
     };
 

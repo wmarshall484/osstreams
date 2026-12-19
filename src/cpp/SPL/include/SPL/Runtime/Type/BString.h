@@ -1325,13 +1325,11 @@ namespace std {
 
 // Hashability requirements
 namespace std {
-    namespace tr1 {
         template<int32_t n>
         struct hash<SPL::bstring<n> > {
             inline size_t operator()(const SPL::bstring<n> & s) const
             { return s.hashCode(); }
         };
-    }
 }
 #endif /* DOXYGEN_SKIP_FOR_USERS */
 

@@ -132,7 +132,7 @@ bool RedisStoreAdapter::isExistingDataStoreEntry(const std::string& name)
 }
 
 void RedisStoreAdapter::getDataStoreEntryNames(const std::string& prefix,
-                                               std::tr1::unordered_set<std::string>& names)
+                                               std::unordered_set<std::string>& names)
 {
     serverPool_->getRedisStoreEntryNames(prefix, names);
 }
@@ -140,9 +140,9 @@ void RedisStoreAdapter::getDataStoreEntryNames(const std::string& prefix,
 void RedisStoreAdapter::removeDataStoreEntries(const std::string& prefix)
 {
     try {
-        std::tr1::unordered_set<std::string> names;
+        std::unordered_set<std::string> names;
         getDataStoreEntryNames(prefix, names);
-        for (std::tr1::unordered_set<std::string>::iterator iter = names.begin();
+        for (std::unordered_set<std::string>::iterator iter = names.begin();
              iter != names.end(); ++iter) {
             try {
                 removeDataStoreEntry(*iter);

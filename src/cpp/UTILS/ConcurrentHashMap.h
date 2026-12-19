@@ -26,7 +26,7 @@
 
 #include <cassert>
 #include <stdint.h>
-#include <tr1/unordered_map>
+#include <unordered_map>
 
 namespace Distillery {
 
@@ -68,7 +68,7 @@ std::ostream& operator<<(std::ostream& o, const ConcurrentHashMap<Key, Value, Mt
 /**
  * \brief Definition of the Distillery::ConcurrentHashMap class.
  *
- * A restricted tr1::unordered_map interface implementation supporting partial
+ * A restricted std::unordered_map interface implementation supporting partial
  * concurrency of retrievals and updates.  This class has a modified map
  * functional specification that creates a copy of values when they are
  * retrieved from or inserted into the map.
@@ -176,10 +176,10 @@ class ConcurrentHashMap : private boost::noncopyable
                                                      const ConcurrentHashMap<Key, Value, Mtx>& ref);
 
   private:
-    typedef typename std::tr1::unordered_map<Key, Value> map_kv;
-    typedef typename std::tr1::unordered_map<Key, Value>::iterator map_kv_iterator;
-    typedef typename std::tr1::unordered_map<Key, Value>::const_iterator map_kv_const_iterator;
-    typedef typename std::tr1::unordered_map<Key, Value>::const_reference map_kv_const_reference;
+    typedef typename std::unordered_map<Key, Value> map_kv;
+    typedef typename std::unordered_map<Key, Value>::iterator map_kv_iterator;
+    typedef typename std::unordered_map<Key, Value>::const_iterator map_kv_const_iterator;
+    typedef typename std::unordered_map<Key, Value>::const_reference map_kv_const_reference;
 
     /**
      * Segment is a synchronized map of pairs <SegKey. SegVal>.

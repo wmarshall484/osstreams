@@ -23,7 +23,6 @@
 
 using namespace SPL;
 using namespace std;
-using namespace std::tr1;
 using namespace Distillery;
 
 ConstraintChecker::ConstraintChecker()

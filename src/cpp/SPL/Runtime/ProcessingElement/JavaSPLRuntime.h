@@ -21,7 +21,7 @@
 
 #include <Runtime/ProcessingElement/JNISPLRuntimeBridge.h>
 #include <jni.h>
-#include <tr1/memory>
+#include <memory>
 
 namespace SPL {
 class PEImpl;
@@ -75,7 +75,7 @@ class JavaSPLRuntime : public SPL::JNI::JVMListener
     // Start the Java runtime Java bridge
     void startSPLJavaRuntime(SPL::JNI::JNISPLRuntimeBridge* bridge);
 
-    void setStarted(std::tr1::shared_ptr<SPL::JNI::JNISPLRuntimeBridge> bridge)
+    void setStarted(std::shared_ptr<SPL::JNI::JNISPLRuntimeBridge> bridge)
     {
         bridge_ = bridge;
     }
@@ -84,7 +84,7 @@ class JavaSPLRuntime : public SPL::JNI::JVMListener
     SPL::JNI::JVMFactory& jvmFactory_;
 
     // Bridge to the JNI interface
-    std::tr1::shared_ptr<SPL::JNI::JNISPLRuntimeBridge> bridge_; // TODO use unique_ptr
+    std::shared_ptr<SPL::JNI::JNISPLRuntimeBridge> bridge_; // TODO use unique_ptr
 };
 }
 

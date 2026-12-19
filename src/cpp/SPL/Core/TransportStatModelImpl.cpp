@@ -17,7 +17,6 @@
 #include <SPL/Core/TransportStatModelImpl.h>
 
 using namespace std;
-using namespace std::tr1;
 using namespace SPL;
 using namespace SPL::TransportStat;
 using boost::shared_ptr;

@@ -1518,7 +1518,6 @@ ostream& SPL::operator<<(ostream& ostr, FilterExpression::Literal::Kind v)
 }
 
 using namespace boost::spirit;
-using namespace std::tr1;
 
 struct TupleValidator : FilterExpression::NameValidator
 {

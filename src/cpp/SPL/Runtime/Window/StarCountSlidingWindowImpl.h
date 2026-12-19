@@ -25,10 +25,10 @@ class StarCountSlidingWindowImpl : public virtual SlidingWindowImpl<T, G, D, S>
 {
   public:
 #include "SlidingTypedefs.h"
-    typedef typename std::tr1::unordered_map<PartitionType, uint32>::const_iterator
+    typedef typename std::unordered_map<PartitionType, uint32>::const_iterator
       PartitionUint32MapConstIterator;
     typedef
-      typename std::tr1::unordered_map<PartitionType, uint32>::iterator PartitionUint32MapIterator;
+      typename std::unordered_map<PartitionType, uint32>::iterator PartitionUint32MapIterator;
 
     StarCountSlidingWindowImpl(WindowType& window)
       : SlidingWindowImpl<T, G, D, S>(window)
@@ -62,8 +62,8 @@ class StarCountSlidingWindowImpl : public virtual SlidingWindowImpl<T, G, D, S>
     {
         size_t result = static_cast<size_t>(14695981039346656037ULL);
         for (PartitionUint32MapConstIterator it = triggers_.begin(); it != triggers_.end(); ++it) {
-            result ^= std::tr1::hash<PartitionType>()(it->first);
-            result ^= std::tr1::hash<size_t>()(it->second);
+            result ^= std::hash<PartitionType>()(it->first);
+            result ^= std::hash<size_t>()(it->second);
         }
         return result;
     }
@@ -112,7 +112,7 @@ class StarCountSlidingWindowImpl : public virtual SlidingWindowImpl<T, G, D, S>
 
   protected:
     /* TODO const */ uint32_t tsize_;
-    std::tr1::unordered_map<PartitionType, uint32> triggers_;
+    std::unordered_map<PartitionType, uint32> triggers_;
 };
 };
 

@@ -595,7 +595,7 @@ TYP_IS_AS_SPECIALIZATIONS_MT(BMAP, BMapTyp)
 class TupleTyp : public CompositeTyp
 {
   public:
-    typedef std::tr1::unordered_map<std::string, uint32_t> Name2Index;
+    typedef std::unordered_map<std::string, uint32_t> Name2Index;
     typedef std::vector<std::pair<std::string, RootTyp const*> > Attributes;
     TupleTyp(Name2Index& name2index, Attributes& attributes);
     uint32_t getNumberOfAttributes() const { return _attributes.size(); }

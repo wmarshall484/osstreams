@@ -23,7 +23,7 @@
 #define BIPARTITEGRAPH_H
 
 #include <ostream>
-#include <tr1/unordered_set>
+#include <unordered_set>
 #include <vector>
 
 #include <UTILS/UTILSTypes.h>
@@ -71,16 +71,16 @@ class BipartiteGraph
     /// Defailts to lhs
     /// @param Side of graph to return (LHS or RHS)
     /// @return Vector of Set of edges representing graph
-    const std::vector<std::tr1::unordered_set<int> >& getGraph(int side) const;
+    const std::vector<std::unordered_set<int> >& getGraph(int side) const;
 
   protected:
     /// lhs_edge is a vector.
     /// lhs_edge[i] = set of indices of rhs that are connected to lhs[i]
-    std::vector<std::tr1::unordered_set<int> > lhs_edge;
+    std::vector<std::unordered_set<int> > lhs_edge;
 
     /// rhs_edge is a vector.
     /// rhs_edge[i] = set of indices of lhs that are connected to rhs[i]
-    std::vector<std::tr1::unordered_set<int> > rhs_edge;
+    std::vector<std::unordered_set<int> > rhs_edge;
 
     /// rhs_cost is a vector, where rhs_cost[j] is the cost of element j
     std::vector<double> rhs_cost;

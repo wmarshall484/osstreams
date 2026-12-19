@@ -41,7 +41,6 @@
 #include <sstream>
 
 using namespace std;
-using namespace std::tr1;
 using namespace SPL;
 
 CallExpressionSym::CallExpressionSym(SourceLocation const& loc,

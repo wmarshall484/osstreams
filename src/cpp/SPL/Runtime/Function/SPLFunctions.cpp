@@ -628,7 +628,7 @@ SPL::boolean evalPredicate(const SPL::rstring& splExpr, const Tuple& tuple, SPL:
     // tuple that comes to an operator. We cache the results of FilterExpression::fromString()
     // and FilterClause::create() because the difference in performance is close to 30x for
     // what we assume is a common use.
-    typedef std::tr1::unordered_map<SPL::rstring, Filter::FilterClause*> ExpressionCache;
+    typedef std::unordered_map<SPL::rstring, Filter::FilterClause*> ExpressionCache;
     static __thread ExpressionCache* expCache = NULL;
     if (expCache == NULL) {
         expCache = new ExpressionCache;
@@ -929,7 +929,7 @@ SPL::int32 setOutputPortExportProperties(const List& properties, uint32 port)
     }
 
     // detect name clashes
-    tr1::unordered_set<rstring> names;
+    std::unordered_set<rstring> names;
 
     // Walk the list
     ConstListIterator it = properties.getBeginIterator();
@@ -2952,7 +2952,7 @@ class QueryCache
 
   private:
     typedef std::list<XQQuery*> UseOrderedXQQueries;
-    typedef std::tr1::unordered_map<ustring, UseOrderedXQQueries::iterator> QueryMap;
+    typedef std::unordered_map<ustring, UseOrderedXQQueries::iterator> QueryMap;
 
     UseOrderedXQQueries _queryList;
     QueryMap _queries;

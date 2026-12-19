@@ -257,7 +257,7 @@ class DLL_PUBLIC PEImpl
     /// Get a reference to a hash map object, which maps an operator name to a
     /// pointer to the operator object with that name
     /// @return reference to a map from operator names to operator object pointers
-    std::tr1::unordered_map<std::string, OperatorImpl*> const& getOperatorMapping() const
+    std::unordered_map<std::string, OperatorImpl*> const& getOperatorMapping() const
     {
         return operatorMap_;
     }
@@ -383,7 +383,7 @@ class DLL_PUBLIC PEImpl
     /// @return input port index
     uint32_t getInputPortIndex(Streams::PortID pid) const
     {
-        std::tr1::unordered_map<Streams::PortID, uint32_t>::const_iterator pi =
+        std::unordered_map<Streams::PortID, uint32_t>::const_iterator pi =
           iportIdToPortIndex_.find(pid);
         if (pi == iportIdToPortIndex_.end()) {
             THROW_STRING(SPLRuntimeInvalidArgument, SPL_RUNTIME_NO_PE_INPUT_PORT(pid));
@@ -396,7 +396,7 @@ class DLL_PUBLIC PEImpl
     /// @return output port index
     uint32_t getOutputPortIndex(Streams::PortID pid) const
     {
-        std::tr1::unordered_map<Streams::PortID, uint32_t>::const_iterator pi =
+        std::unordered_map<Streams::PortID, uint32_t>::const_iterator pi =
           oportIdToPortIndex_.find(pid);
         if (pi == oportIdToPortIndex_.end()) {
             THROW_STRING(SPLRuntimeInvalidArgument, SPL_RUNTIME_NO_PE_OUTPUT_PORT(pid));
@@ -409,7 +409,7 @@ class DLL_PUBLIC PEImpl
     /// @return input port index
     uint32_t getInputPortId(uint32_t pidx) const
     {
-        std::tr1::unordered_map<uint32_t, Streams::PortID>::const_iterator pi =
+        std::unordered_map<uint32_t, Streams::PortID>::const_iterator pi =
           portIndexToIportId_.find(pidx);
         if (pi == portIndexToIportId_.end()) {
             THROW_STRING(SPLRuntimeInvalidArgument, SPL_RUNTIME_NO_PE_INPUT_PORT_INDEX(pidx));
@@ -422,7 +422,7 @@ class DLL_PUBLIC PEImpl
     /// @return output port index
     uint32_t getOutputPortId(uint32_t pidx) const
     {
-        std::tr1::unordered_map<uint32_t, Streams::PortID>::const_iterator pi =
+        std::unordered_map<uint32_t, Streams::PortID>::const_iterator pi =
           portIndexToOportId_.find(pidx);
         if (pi == portIndexToOportId_.end()) {
             THROW_STRING(SPLRuntimeInvalidArgument, SPL_RUNTIME_NO_PE_OUTPUT_PORT_INDEX(pidx));
@@ -1364,23 +1364,23 @@ class DLL_PUBLIC PEImpl
     // report error msgs that need it after operators are deallocated.
     std::vector<std::string> operatorNames_;
     std::vector<std::string> failedOperators_;
-    std::tr1::unordered_map<std::string, OperatorImpl*> operatorMap_;
-    std::tr1::unordered_map<uint32_t, uint32_t> modelOperIndexToOperIndex_;
+    std::unordered_map<std::string, OperatorImpl*> operatorMap_;
+    std::unordered_map<uint32_t, uint32_t> modelOperIndexToOperIndex_;
 
     // input port id to port index mapping
-    std::tr1::unordered_map<Streams::PortID, uint32_t> iportIdToPortIndex_;
+    std::unordered_map<Streams::PortID, uint32_t> iportIdToPortIndex_;
     // output port id to port index mapping
-    std::tr1::unordered_map<Streams::PortID, uint32_t> oportIdToPortIndex_;
+    std::unordered_map<Streams::PortID, uint32_t> oportIdToPortIndex_;
 
     // input port index to input port id mapping
-    std::tr1::unordered_map<uint32_t, Streams::PortID> portIndexToIportId_;
+    std::unordered_map<uint32_t, Streams::PortID> portIndexToIportId_;
     // output port index to output port id mapping
-    std::tr1::unordered_map<uint32_t, Streams::PortID> portIndexToOportId_;
+    std::unordered_map<uint32_t, Streams::PortID> portIndexToOportId_;
 
     // operator index, operator input port pair to pe input port mapping
-    std::tr1::unordered_map<std::pair<uint32_t, uint32_t>, uint32_t> operPortToIportIndex_;
+    std::unordered_map<std::pair<uint32_t, uint32_t>, uint32_t> operPortToIportIndex_;
     // operator index, operator output port pair to pe output port mapping
-    std::tr1::unordered_map<std::pair<uint32_t, uint32_t>, uint32_t> operPortToOportIndex_;
+    std::unordered_map<std::pair<uint32_t, uint32_t>, uint32_t> operPortToOportIndex_;
 
     // for each pe input port, the submit signal for the operator input port
     // or the active queue attached to the input port
@@ -1389,34 +1389,34 @@ class DLL_PUBLIC PEImpl
     std::vector<SubmitSignal*> outputPortToOperPort_;
 
     // operatorIndex -> (modelSplitterIndex -> splitterIndex)
-    std::tr1::unordered_map<uint32_t, std::tr1::unordered_map<uint32_t, uint32_t> >
+    std::unordered_map<uint32_t, std::unordered_map<uint32_t, uint32_t> >
       modelSplitterIndexToSplitterIndex_;
 
     // operatorIndex -> (splitterIndex -> (modelChannelIndex -> channelIndex)); note that that's the
     // PE's splitterIndex, not model
-    std::tr1::unordered_map<
+    std::unordered_map<
       uint32_t,
-      std::tr1::unordered_map<uint32_t, std::tr1::unordered_map<uint32_t, uint32_t> > >
+      std::unordered_map<uint32_t, std::unordered_map<uint32_t, uint32_t> > >
       modelChannelIndexToChannelIndex_;
 
     // operatorIndex -> (oPortIndex -> ( splitterIndex -> splitter) )
-    std::tr1::unordered_map<
+    std::unordered_map<
       uint32_t,
-      std::tr1::unordered_map<uint32_t, std::tr1::unordered_map<uint32_t, Splitter*> > >
+      std::unordered_map<uint32_t, std::unordered_map<uint32_t, Splitter*> > >
       splitterMap_;
 
     std::vector<bool> autoRetryAfterReconnect_;
 
-    std::tr1::unordered_map<uint32_t, std::string> toolkitNameMap_;
-    std::tr1::unordered_map<std::string, uint32_t> toolkitIndexMap_;
+    std::unordered_map<uint32_t, std::string> toolkitNameMap_;
+    std::unordered_map<std::string, uint32_t> toolkitIndexMap_;
 
     // Remember active queues
-    typedef std::tr1::unordered_map<std::pair<OperatorImpl*, uint32_t>, ActiveQueue*>
+    typedef std::unordered_map<std::pair<OperatorImpl*, uint32_t>, ActiveQueue*>
       ActiveQueueMap;
     ActiveQueueMap activeQueues_;
 
     // for scheduled ports
-    typedef std::tr1::unordered_map<std::pair<OperatorImpl*, uint32_t>, ScheduledPort*>
+    typedef std::unordered_map<std::pair<OperatorImpl*, uint32_t>, ScheduledPort*>
       ScheduledPortMap;
     ScheduledPortMap scheduledPorts_;
     std::auto_ptr<ScheduledQueue> scheduledQueue_;
@@ -1464,13 +1464,13 @@ class DLL_PUBLIC PEImpl
     std::auto_ptr<PETransportOPortCollection> outputPorts_;
 
     // operator definitions
-    typedef std::tr1::unordered_map<uint32_t,
+    typedef std::unordered_map<uint32_t,
                                     const xmlns::prod::streams::application::operDefinitionType*>
       OperDefinitionMapType;
     OperDefinitionMapType operDefinitionsMap_;
 
     // custom metrics
-    typedef std::tr1::unordered_map<uint32_t,
+    typedef std::unordered_map<uint32_t,
                                     const xmlns::prod::streams::application::customMetricType*>
       CustomMetricMapType;
     CustomMetricMapType customMetricMap_;
@@ -1489,7 +1489,7 @@ class DLL_PUBLIC PEImpl
     // Tuple visualization
     std::auto_ptr<PEVisualizer> visualizer_;
     typedef std::pair<uint64_t, uint32_t> ViewPropertiesMapKey; // pair<viewID, operatorIndex>
-    typedef std::tr1::unordered_map<ViewPropertiesMapKey, ViewProperties*> ViewPropertiesMap;
+    typedef std::unordered_map<ViewPropertiesMapKey, ViewProperties*> ViewPropertiesMap;
     friend std::ostream& operator<<(std::ostream& out, const ViewPropertiesMapKey& key);
     ViewPropertiesMap viewProperties_;
 
@@ -1525,7 +1525,7 @@ class DLL_PUBLIC PEImpl
     PortSignal* outgoingConnectionToInputPort(
       const xmlns::prod::streams::application::operInstanceOutgoingConnectionType& conn);
 
-    std::tr1::unordered_set<StreamType> seen_;
+    std::unordered_set<StreamType> seen_;
 
     // whether the job is being cancelled
     volatile bool isJobCancellation_;

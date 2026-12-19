@@ -235,7 +235,7 @@ namespace SPL
         size_t hashCode() const
         {
             size_t r = 17;
-            std::tr1::hash<T> hs;
+            SPL::hash<T> hs;
             for (int32_t i = 0, iu = this->getSize(); i < iu; ++i) {
                 r = 37 * r + hs(this->operator[](i));
             }
@@ -585,7 +585,6 @@ namespace SPL
 #ifndef DOXYGEN_SKIP_FOR_USERS
 // Hashability requirements
 namespace std {
-    namespace tr1 {
         template <class T>
         struct hash<SPL::list<T> >
         {
@@ -594,7 +593,6 @@ namespace std {
                 return l.hashCode();
             }
         };
-    }
 }
 #endif /* DOXYGEN_SKIP_FOR_USERS */
 

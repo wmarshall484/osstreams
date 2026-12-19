@@ -90,10 +90,10 @@
 #if 0
 // This is needed to support hash join with shared_ptr tuples.
 // TODO put this somewhere more appropriate
-#include <tr1/functional>
+#include <functional>
 #include <boost/shared_ptr.hpp>
 
-namespace std { namespace tr1 {
+namespace std {
 template<class T>
 class hash<boost::shared_ptr<T> > {
 public:
@@ -101,7 +101,7 @@ public:
         return hash<void*>()(key.get());
     }
 };
-}}
+}
 #endif
 
 <%SPL::CodeGen::headerPrologue($model, \@includes);%>
@@ -165,23 +165,23 @@ public:
         typedef <%=$equalityCppType%> EqualityKeyType;
 
         <%if ($partitionByLHSParam) {%>
-            typedef std::tr1::unordered_map<PartitionByLHSType, std::deque<WindowLHSTupleType> >
+            typedef std::unordered_map<PartitionByLHSType, std::deque<WindowLHSTupleType> >
                 LHSEqType;
         <%} else {%>
             typedef std::deque<WindowLHSTupleType> LHSEqType;
         <%}%>
         <%if ($partitionByRHSParam) {%>
-            typedef std::tr1::unordered_map<PartitionByRHSType, std::deque<WindowRHSTupleType> >
+            typedef std::unordered_map<PartitionByRHSType, std::deque<WindowRHSTupleType> >
                 RHSEqType;
         <%} else {%>
             typedef std::deque<WindowRHSTupleType> RHSEqType;
         <%}%>
-        typedef std::tr1::unordered_map<EqualityKeyType, LHSEqType> LHSEqMapType;
-        typedef std::tr1::unordered_map<EqualityKeyType, RHSEqType> RHSEqMapType;
+        typedef std::unordered_map<EqualityKeyType, LHSEqType> LHSEqMapType;
+        typedef std::unordered_map<EqualityKeyType, RHSEqType> RHSEqMapType;
     <%}%>
 
-    typedef std::tr1::unordered_map<WindowLHSTupleType, uint64_t> TupleMapLHSType;
-    typedef std::tr1::unordered_map<WindowRHSTupleType, uint64_t> TupleMapRHSType;
+    typedef std::unordered_map<WindowLHSTupleType, uint64_t> TupleMapLHSType;
+    typedef std::unordered_map<WindowRHSTupleType, uint64_t> TupleMapRHSType;
     typedef std::vector<WindowLHSTupleType> TupleVectorLHSType;
     typedef std::vector<WindowRHSTupleType> TupleVectorRHSType;
 
@@ -217,20 +217,20 @@ private:
     template <typename T>
     static void deserialize (SPL::Checkpoint & ckpt, std::deque<T> & value, std::vector<T> const & tupleVector);
     template <typename T>
-    static void serialize (SPL::Checkpoint & ckpt, std::deque<T> const & value, std::tr1::unordered_map<T, uint64_t> const & tupleMap);
+    static void serialize (SPL::Checkpoint & ckpt, std::deque<T> const & value, std::unordered_map<T, uint64_t> const & tupleMap);
 
     template <typename Key, typename Value, typename T>
-    static void deserialize (SPL::Checkpoint & ckpt, std::tr1::unordered_map<Key, Value> & map, std::vector<T> const & tupleVector);
+    static void deserialize (SPL::Checkpoint & ckpt, std::unordered_map<Key, Value> & map, std::vector<T> const & tupleVector);
     template <typename Key, typename Value, typename T>
-    static void serialize (SPL::Checkpoint & ckpt, std::tr1::unordered_map<Key, Value> const & map, std::tr1::unordered_map<T, uint64_t> const & tupleMap);
+    static void serialize (SPL::Checkpoint & ckpt, std::unordered_map<Key, Value> const & map, std::unordered_map<T, uint64_t> const & tupleMap);
 
     template <typename T>
-    static void deserializeMatches (SPL::Checkpoint& ckpt, std::tr1::unordered_set<T> & matches, std::vector<T> const & tupleVector);
+    static void deserializeMatches (SPL::Checkpoint& ckpt, std::unordered_set<T> & matches, std::vector<T> const & tupleVector);
     template <typename T>
-    static void serializeMatches (SPL::Checkpoint& ckpt, std::tr1::unordered_set<T> const & matches, std::tr1::unordered_map<T, uint64_t> const & tupleMap);
+    static void serializeMatches (SPL::Checkpoint& ckpt, std::unordered_set<T> const & matches, std::unordered_map<T, uint64_t> const & tupleMap);
 
     template<typename T, typename G, typename D, typename S>
-    static void populateTupleMap (SPL::Window<T,G,D,S> & window, std::tr1::unordered_map<T, uint64_t> & tupleMap);
+    static void populateTupleMap (SPL::Window<T,G,D,S> & window, std::unordered_map<T, uint64_t> & tupleMap);
     template<typename T, typename G, typename D, typename S>
     static void populateTupleVector (SPL::Window<T,G,D,S> & window, std::vector<T> & tupleVector);
 
@@ -247,10 +247,10 @@ private:
     <%}
     if ($algorithm ne "inner") {%>
         <%if ($algorithm eq "outer" || $algorithm eq "leftOuter") {%>
-            std::tr1::unordered_set<WindowLHSTupleType> _MatchedLHS;
+            std::unordered_set<WindowLHSTupleType> _MatchedLHS;
         <%}%>
         <%if ($algorithm eq "outer" || $algorithm eq "rightOuter") {%>
-            std::tr1::unordered_set<WindowRHSTupleType> _MatchedRHS;
+            std::unordered_set<WindowRHSTupleType> _MatchedRHS;
         <%}%>
     <%}%>
     <% if ($numOutputs == 1) {%>

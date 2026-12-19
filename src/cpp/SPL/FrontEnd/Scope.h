@@ -40,7 +40,7 @@ class StringMap
 {
     typedef std::vector<std::string> Idx2Key;
     typedef std::vector<T> Idx2Val;
-    typedef std::tr1::unordered_map<std::string, int> Key2Idx;
+    typedef std::unordered_map<std::string, int> Key2Idx;
     Idx2Key _idx2key;
     Idx2Val _idx2val;
     Key2Idx _key2idx;

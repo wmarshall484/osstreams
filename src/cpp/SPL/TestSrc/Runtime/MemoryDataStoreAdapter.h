@@ -24,8 +24,8 @@
 #include <string>
 #include <stdexcept>
 #include <vector>
-#include <tr1/unordered_map>
-#include <tr1/memory>
+#include <unordered_map>
+#include <memory>
 
 namespace SPL {
 /**
@@ -71,7 +71,7 @@ public:
         APPTRC(L_TRACE, s.str(), SPL_CKPT);
 
         DataStoreEntry* e = new DataStoreEntry(impl);
-        entries_.push_back(std::tr1::shared_ptr<DataStoreEntry>(e));
+        entries_.push_back(std::shared_ptr<DataStoreEntry>(e));
         return e;
     }
 
@@ -87,14 +87,14 @@ public:
 
     // ////////// DataStoreEntrySet not supported ////////////////////////////////
 
-    void getDataStoreEntryNames(const std::string & prefix, std::tr1::unordered_set<std::string> & names)
+    void getDataStoreEntryNames(const std::string & prefix, std::unordered_set<std::string> & names)
     { throw std::logic_error("Not implemented"); }
 
     void removeDataStoreEntries(const std::string & prefix)
     { throw std::logic_error("Not implemented"); }
 
 private:
-    std::vector<std::tr1::shared_ptr<DataStoreEntry> > entries_;
+    std::vector<std::shared_ptr<DataStoreEntry> > entries_;
     MemoryDataStoreEntry::DataStore store_;
 };
 /// @}

@@ -31,7 +31,7 @@ class TimeStarSlidingWindowImpl
   public:
 #include "SlidingTypedefs.h"
 
-    typedef std::tr1::unordered_map<typename SPL::WindowImpl<T, G, D, S>::PartitionType,
+    typedef std::unordered_map<typename SPL::WindowImpl<T, G, D, S>::PartitionType,
                                     std::deque<double> >
       TimestampsMapType;
 
@@ -236,12 +236,12 @@ class TimeStarSlidingWindowImpl
         size_t result = 0;
         for (typename TimestampsMapType::const_iterator it = timestamps_.begin();
              it != timestamps_.end(); ++it) {
-            result ^= std::tr1::hash<PartitionType>()(it->first);
+            result ^= std::hash<PartitionType>()(it->first);
 
             std::deque<double> const& stamps = it->second;
             for (std::deque<double>::const_iterator it2 = stamps.begin(); it2 != stamps.end();
                  ++it2) {
-                result ^= std::tr1::hash<double>()(*it2);
+                result ^= std::hash<double>()(*it2);
             }
         }
 

@@ -77,6 +77,14 @@ option(ENABLE_SPL_VSTRING           "Enable SPL vstring" OFF)
 option(GENERATE_DOCUMENTATION       "Generate the documentation with the build" OFF)
 
 #
+# Language standard
+#
+
+set(CMAKE_CXX_STANDARD 11)
+set(CMAKE_CXX_STANDARD_REQUIRED ON)
+set(CMAKE_CXX_EXTENSIONS ON)
+
+#
 # Flags preferences
 #
 

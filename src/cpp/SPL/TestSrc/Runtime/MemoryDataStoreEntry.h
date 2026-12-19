@@ -26,7 +26,7 @@
 #include <string>
 #include <cassert>
 #include <stdexcept>
-#include <tr1/unordered_map>
+#include <unordered_map>
 
 namespace SPL {
 /// @ingroup OperatorTest
@@ -39,9 +39,9 @@ namespace SPL {
 class DLL_PUBLIC MemoryDataStoreEntry : public DataStoreEntryImpl
 {
 private:
-    typedef std::tr1::unordered_map<std::string, std::string> EntryStore;
-    typedef std::tr1::shared_ptr<EntryStore> EntryStorePtr;
-    typedef std::tr1::unordered_map<std::string, EntryStorePtr> DataStore;
+    typedef std::unordered_map<std::string, std::string> EntryStore;
+    typedef std::shared_ptr<EntryStore> EntryStorePtr;
+    typedef std::unordered_map<std::string, EntryStorePtr> DataStore;
 
 public:
     // Invoked by the Checkpoint destructor via DataStoreEntry
@@ -222,7 +222,7 @@ private:
     DataStore & store_;
 
 public:
-    void getKeys(std::tr1::unordered_set<std::string> & keys)
+    void getKeys(std::unordered_set<std::string> & keys)
     { throw std::logic_error("Not implemented"); }
 };
 /// @}

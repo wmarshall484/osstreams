@@ -21,7 +21,6 @@
 #include <SPL/FrontEnd/Typ.h>
 
 using namespace std;
-using namespace std::tr1;
 using namespace SPL;
 
 void Collector::collectType(unordered_set<const RootTyp*>& result, const RootTyp& b)

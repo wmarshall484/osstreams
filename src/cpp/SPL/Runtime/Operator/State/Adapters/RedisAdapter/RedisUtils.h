@@ -28,7 +28,7 @@
 #include <hiredis/hiredis.h>
 #include <stdint.h>
 #include <string>
-#include <tr1/unordered_set>
+#include <unordered_set>
 #include <vector>
 
 namespace SPL {
@@ -115,7 +115,7 @@ class DLL_PUBLIC RedisUtils
     /// @return the size of returned cmmand buffer (in Bytes); return -1 upon error
     static int formatHDELCommand(char** cmd,
                                  const std::string& hashtableName,
-                                 const std::tr1::unordered_set<std::string>& keys);
+                                 const std::unordered_set<std::string>& keys);
 };
 } // namespace SPL
 

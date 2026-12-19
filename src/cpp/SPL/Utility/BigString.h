@@ -54,7 +54,6 @@ class BigString
 };
 
 namespace std {
-namespace tr1 {
 template<>
 struct hash<SPL::BigString>
 {
@@ -64,7 +63,6 @@ struct hash<SPL::BigString>
         return myhash(bstr.sig());
     }
 };
-}
 }
 
 #endif /* SPL_BIG_STRING_H */

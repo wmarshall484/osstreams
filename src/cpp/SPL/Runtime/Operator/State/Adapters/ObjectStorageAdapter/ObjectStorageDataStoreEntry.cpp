@@ -144,12 +144,12 @@ void ObjectStorageDataStoreEntry::remove(const std::string& key, DataStoreUpdate
     APPTRC(L_DEBUG, "ObjectStorageDataStoreEntry::remove: key " << key << " removed.", SPL_CKPT);
 }
 
-void ObjectStorageDataStoreEntry::remove(const std::tr1::unordered_set<std::string>& keys,
+void ObjectStorageDataStoreEntry::remove(const std::unordered_set<std::string>& keys,
                                          DataStoreUpdateBatchImpl* batch)
 {
     APPTRC(L_DEBUG, "ObjectStorageDataStoreEntry::remove 2 (set of keys)", SPL_CKPT);
     assert(!keys.empty());
-    for (std::tr1::unordered_set<std::string>::const_iterator it = keys.begin(); it != keys.end();
+    for (std::unordered_set<std::string>::const_iterator it = keys.begin(); it != keys.end();
          ++it) {
         remove(*it, batch);
     }
@@ -178,7 +178,7 @@ bool ObjectStorageDataStoreEntry::isExistingKey(const std::string& key)
     return exists;
 }
 
-void ObjectStorageDataStoreEntry::getKeys(std::tr1::unordered_set<std::string>& keys)
+void ObjectStorageDataStoreEntry::getKeys(std::unordered_set<std::string>& keys)
 {
     APPTRC(L_DEBUG, "ObjectStorageDataStoreEntry::getKeys " << getName(), SPL_CKPT);
     FlexBuff s3error;

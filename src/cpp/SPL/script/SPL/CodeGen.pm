@@ -762,7 +762,7 @@ sub emitClass($$@)
     emitALine "    size_t c;";
     foreach(my $i=0; $i<scalar(@types); ++$i) {
         my $type = $types[$i];
-        emitALine "    c = std::tr1::hash<${type} >()(field${i}_);";
+        emitALine "    c = SPL::hash<${type} >()(field${i}_);";
         emitALine "    r = 37 * r + c;";
     }
     emitALine "    return r;";
@@ -814,14 +814,12 @@ sub emitClass($$@)
 
     # functional hash
     emitALine "namespace std {";
-    emitALine "  namespace tr1 {";
-    emitALine "    template <>";
-    emitALine "    struct hash<${name} > {";
-    emitALine "      size_t operator()(${name} const & val) const {";
-    emitALine "        return val.hashCode();";
-    emitALine "      }";
-    emitALine "    };";
-    emitALine "  }";
+    emitALine "  template <>";
+    emitALine "  struct hash<${name} > {";
+    emitALine "    size_t operator()(${name} const & val) const {";
+    emitALine "      return val.hashCode();";
+    emitALine "    }";
+    emitALine "  };";
     emitALine "}";
     emitALine "";
 
@@ -852,7 +850,7 @@ sub emitClass($$@)
 #  @param $dataType optional parameter for the C++ data type for the window, can be either'std::deque'
 #  (default) or 'SPL::IncrDeque'
 #  @param $storageType optional parameter for the C++ storage type for the window, can be either
-#  'std::tr1::unordered_map' (default) or 'SPL::IncrUnorderedMap'
+#  'std::unordered_map' (default) or 'SPL::IncrUnorderedMap'
 #
 #  Example 1: For a partitioned sliding window with a count-based eviction
 #  policy and a delta-based trigger policy,
@@ -896,7 +894,7 @@ sub getWindowCppType($$;$$$$)
     if($dataType eq 'SPL::IncrDeque') {
         $dataCppType = "SPL::IncrDeque<$tupleType >";
     }
-    my $storageCppType = "std::tr1::unordered_map<$partitionCppType, $dataCppType >";
+    my $storageCppType = "std::unordered_map<$partitionCppType, $dataCppType >";
     if(defined($storageType) and ($storageType eq 'SPL::IncrUnorderedMap')) {
         $storageCppType = "SPL::IncrUnorderedMap<$partitionCppType, $dataCppType >";
     }
@@ -1130,7 +1128,7 @@ sub getWindowPartitionEvictionPolicyInitializer($$)
 #  @param $dataType optional parameter for the C++ data type for the window, can be either'std::deque'
 #  (default) or 'SPL::IncrDeque'
 #  @param $storageType optional parameter for the C++ storage type for the window, can be either
-#  'std::tr1::unordered_map' (default) or 'SPL::IncrUnorderedMap'
+#  'std::unordered_map' (default) or 'SPL::IncrUnorderedMap'
 #
 #  Example 1: For a partitioned sliding window with a count-based eviction
 #  policy and a delta-based trigger policy,
@@ -1166,7 +1164,7 @@ sub getWindowEventCppType($$;$$$$)
     if($dataType eq 'SPL::IncrDeque') {
         $dataCppType = "SPL::IncrDeque<$tupleType >";
     }
-    my $storageCppType = "std::tr1::unordered_map<$partitionCppType, $dataCppType >";
+    my $storageCppType = "std::unordered_map<$partitionCppType, $dataCppType >";
     if(defined($storageType) and ($storageType eq 'SPL::IncrUnorderedMap')) {
         $storageCppType = "SPL::IncrUnorderedMap<$partitionCppType, $dataCppType >";
     }

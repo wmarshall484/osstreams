@@ -31,7 +31,7 @@
 #include <SPL/Runtime/Window/WindowTracker.h>
 
 #include <algorithm>
-#include <tr1/unordered_map>
+#include <unordered_map>
 
 namespace SPL {
 
@@ -113,10 +113,10 @@ class TimeIntervalWindowPaneImpl
     {
         size_t result = WindowImpl<T, G, D, S>::hash();
 
-        result ^= std::tr1::hash<time_point>()(startTime_);
-        result ^= std::tr1::hash<time_point>()(endTime_);
-        result ^= std::tr1::hash<int64_t>()(state_);
-        result ^= std::tr1::hash<duration>()(discardAge_);
+        result ^= std::hash<time_point>()(startTime_);
+        result ^= std::hash<time_point>()(endTime_);
+        result ^= std::hash<int64_t>()(state_);
+        result ^= std::hash<duration>()(discardAge_);
         return result;
     }
 #endif
@@ -137,12 +137,12 @@ class TimeIntervalWindowPaneImpl
 
     void setTriggerPending(bool value) { freshData_ = value; }
 
-    bool swap(std::tr1::unordered_map<PartitionType, bool>& parts,
+    bool swap(std::unordered_map<PartitionType, bool>& parts,
               PartitionType const& partition,
               bool value);
 
     WindowType& window_; // TODO move to WindowImpl if possible
-    std::tr1::unordered_map<PartitionType, bool> updatedPartitions_;
+    std::unordered_map<PartitionType, bool> updatedPartitions_;
     time_point startTime_;
     time_point endTime_;
     duration discardAge_;
@@ -361,11 +361,11 @@ void TimeIntervalWindowPaneImpl<T, G, D, S>::close()
 
 template<typename T, typename G, typename D, typename S>
 bool TimeIntervalWindowPaneImpl<T, G, D, S>::swap(
-  std::tr1::unordered_map<PartitionType, bool>& parts,
+  std::unordered_map<PartitionType, bool>& parts,
   PartitionType const& partition,
   bool value)
 {
-    typename std::tr1::unordered_map<PartitionType, bool>::iterator elem =
+    typename std::unordered_map<PartitionType, bool>::iterator elem =
       updatedPartitions_.find(partition);
     if (updatedPartitions_.end() != elem) {
         bool oldValue = false;

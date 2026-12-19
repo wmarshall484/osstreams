@@ -136,27 +136,27 @@ typedef std::vector<PhysicalSplitter*> PhysicalSplittersType;
 typedef std::vector<SplitterMapEntry> SplitterMappings;
 typedef std::vector<std::string> HostNamesType;
 
-typedef std::tr1::unordered_map<uint64_t, uint64_t> OperatorIndexMap;
-typedef std::tr1::unordered_set<uint64_t> OperatorIndexSet;
-typedef std::tr1::unordered_map<uint64_t, ModelOperator*> ModelOperatorMap;
-typedef std::tr1::unordered_map<uint64_t, const ModelPrimitiveOperator*> PrimitiveOperatorMap;
-typedef std::tr1::unordered_map<uint64_t, PhysicalOperator*> PhysicalOperatorMap;
-typedef std::tr1::unordered_map<uint64_t, PhysicalPE*> PEMap;
-typedef std::tr1::unordered_map<uint64_t, const ParallelRegion*> ParallelRegionMap;
-typedef std::tr1::unordered_map<uint64_t, const ParallelRegion*> ParallelOperatorMap;
-typedef std::tr1::unordered_map<std::string, const ImportedStream*> ImportedStreamsMap;
-typedef std::tr1::unordered_map<std::string, const ExportedStream*> ExportedStreamsMap;
-typedef std::tr1::unordered_map<uint64_t, const ADL::parallelRegionSplitterType*>
+typedef std::unordered_map<uint64_t, uint64_t> OperatorIndexMap;
+typedef std::unordered_set<uint64_t> OperatorIndexSet;
+typedef std::unordered_map<uint64_t, ModelOperator*> ModelOperatorMap;
+typedef std::unordered_map<uint64_t, const ModelPrimitiveOperator*> PrimitiveOperatorMap;
+typedef std::unordered_map<uint64_t, PhysicalOperator*> PhysicalOperatorMap;
+typedef std::unordered_map<uint64_t, PhysicalPE*> PEMap;
+typedef std::unordered_map<uint64_t, const ParallelRegion*> ParallelRegionMap;
+typedef std::unordered_map<uint64_t, const ParallelRegion*> ParallelOperatorMap;
+typedef std::unordered_map<std::string, const ImportedStream*> ImportedStreamsMap;
+typedef std::unordered_map<std::string, const ExportedStream*> ExportedStreamsMap;
+typedef std::unordered_map<uint64_t, const ADL::parallelRegionSplitterType*>
   ParallelRegionSplitterMap;
-typedef std::tr1::unordered_map<uint64_t, SplitterMappings*> SplitterMap;
-typedef std::tr1::unordered_map<uint64_t, Hostpool*> HostpoolMap;
-typedef std::tr1::unordered_map<std::pair<uint64_t, uint64_t>, CCRegion*> CCRegionMap;
-typedef std::tr1::unordered_map<MergedPair, CCRegion*> MergeMap;
+typedef std::unordered_map<uint64_t, SplitterMappings*> SplitterMap;
+typedef std::unordered_map<uint64_t, Hostpool*> HostpoolMap;
+typedef std::unordered_map<std::pair<uint64_t, uint64_t>, CCRegion*> CCRegionMap;
+typedef std::unordered_map<MergedPair, CCRegion*> MergeMap;
 typedef std::pair<uint64_t, uint64_t> ParallelRegionAndChannel;
-typedef std::tr1::unordered_map<ParallelRegionAndChannel, Hostpool*> ReplicaHostpoolMap;
-typedef std::tr1::unordered_set<std::string> TagSet;
-typedef std::tr1::unordered_set<CCInfo*> CCInfoSet;
-typedef std::tr1::unordered_set<ModelPrimitiveOperatorBase*> ModelPrimitiveOperatorsSet;
+typedef std::unordered_map<ParallelRegionAndChannel, Hostpool*> ReplicaHostpoolMap;
+typedef std::unordered_set<std::string> TagSet;
+typedef std::unordered_set<CCInfo*> CCInfoSet;
+typedef std::unordered_set<ModelPrimitiveOperatorBase*> ModelPrimitiveOperatorsSet;
 
 struct MergedPair
 {

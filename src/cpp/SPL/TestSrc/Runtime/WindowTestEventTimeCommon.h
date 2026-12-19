@@ -176,7 +176,7 @@ struct EventTime<EventTimeTType> {
  * Windows should store shared pointers in order for multiple timeIntervals to
  * reference the same tuple.
  */
-typedef std::tr1::shared_ptr<EventTimeTType> EventTimeTTypePtr;
+typedef std::shared_ptr<EventTimeTType> EventTimeTTypePtr;
 
 // Print dequeue of tuples
 void operator<<(std::ostream & s, const std::deque<EventTimeTType> & data)

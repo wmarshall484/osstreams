@@ -141,12 +141,12 @@ class Context
     Context(const opmodel::contextType& xml,
             const std::string& baseDir,
             bool dontLoadLibraries = false);
-    const std::tr1::unordered_map<std::string, CustomOutputPtr>& getCustomOutputFunctions() const
+    const std::unordered_map<std::string, CustomOutputPtr>& getCustomOutputFunctions() const
     {
         return customOutputFunctions_;
     }
     bool hasCustomOutputFunctions() const { return !customOutputFunctions_.empty(); }
-    const std::tr1::unordered_map<std::string, EnumerationPtr>& getCustomLiterals() const
+    const std::unordered_map<std::string, EnumerationPtr>& getCustomLiterals() const
     {
         return customLiterals_;
     };
@@ -178,8 +178,8 @@ class Context
     const std::vector<std::string>& getCapabilities() const { return capabilities_; }
 
   private:
-    std::tr1::unordered_map<std::string, CustomOutputPtr> customOutputFunctions_;
-    std::tr1::unordered_map<std::string, EnumerationPtr> customLiterals_;
+    std::unordered_map<std::string, CustomOutputPtr> customOutputFunctions_;
+    std::unordered_map<std::string, EnumerationPtr> customLiterals_;
     std::vector<LibraryPtr> libraryDependencies_;
     std::vector<Metric> metrics_;
     std::vector<CodeTemplate> codeTemplates_;
@@ -218,12 +218,12 @@ class Enumeration
     const std::string& getName() const { return name_; }
     // values of the enumeration like 'csv', 'line', ... for 'FileFormat'
     // another example is 'Min', 'Max', ... for 'SimpleAggregate'
-    const std::tr1::unordered_set<std::string>& getValues() const { return values_; }
+    const std::unordered_set<std::string>& getValues() const { return values_; }
     const std::vector<std::string>& getOrderedValues() const { return orderedValues_; }
 
   private:
     std::string name_;
-    std::tr1::unordered_set<std::string> values_;
+    std::unordered_set<std::string> values_;
     std::vector<std::string> orderedValues_;
 };
 
@@ -258,7 +258,7 @@ class CustomOutput
 class Parameters
 {
   public:
-    typedef std::tr1::unordered_map<std::string, ParameterPtr> NamedParameters;
+    typedef std::unordered_map<std::string, ParameterPtr> NamedParameters;
 
     Parameters(const opmodel::parametersType& xml);
     // do we allow parameters that are not pre-specified
@@ -297,7 +297,7 @@ class Parameter
         return static_cast<unsigned>(cardinality_);
     }
     // ports that could be referenced by the value expressions
-    const std::tr1::unordered_set<unsigned>& getPortScope() const { return portScope_; }
+    const std::unordered_set<unsigned>& getPortScope() const { return portScope_; }
     bool hasType() const { return !type_.empty(); }
     bool hasCardinality() const { return (cardinality_ >= 0); }
     bool hasPortScope() const { return !portScope_.empty(); }
@@ -313,7 +313,7 @@ class Parameter
     ExpressionModePtr expressionMode_;
     std::string type_;
     int cardinality_;
-    std::tr1::unordered_set<unsigned> portScope_;
+    std::unordered_set<unsigned> portScope_;
     std::string customOutputFunction_;
 };
 
@@ -477,7 +477,7 @@ class OutputPortOpenSet
     /// in an output assignment for this port.  If the set is empty
     /// then attributes from any input port can appear.
     /// @return returns the set of input ports
-    std::tr1::unordered_set<unsigned> const& getOutputAssignmentPortScope() const
+    std::unordered_set<unsigned> const& getOutputAssignmentPortScope() const
     {
         return outputAssignmentPortScope_;
     }
@@ -512,7 +512,7 @@ class OutputPortOpenSet
     WindowPunctuationOutputModePtr windowPunctuationOutputMode_;
     bool hasFinalPunctuationPortScope_;
     std::vector<unsigned> finalPunctuationPortScope_;
-    std::tr1::unordered_set<unsigned> outputAssignmentPortScope_;
+    std::unordered_set<unsigned> outputAssignmentPortScope_;
     std::string description_;
     bool allowNestedCustomOutputFunctions_;
 };
@@ -553,7 +553,6 @@ SPL_MODEL_ENUM(WindowPunctuationOutputMode,
 };
 
 namespace std {
-namespace tr1 {
 template<>
 struct hash<SPL::Operator::Metric>
 {
@@ -567,7 +566,6 @@ struct hash<SPL::Operator::Metric>
         return r;
     }
 };
-}
 }
 
 POP_DLL_PUBLIC

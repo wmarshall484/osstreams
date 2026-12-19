@@ -38,7 +38,6 @@ using namespace SPL;
 using namespace Distillery;
 using namespace Streams;
 using namespace std;
-using namespace std::tr1;
 
 OperatorMetricsImpl::OperatorMetricsImpl(OperatorContextImpl& opctx, PEImpl& pe)
   : opName_(opctx.getName())
@@ -313,7 +312,7 @@ Metric& OperatorMetricsImpl::createCustomMetric(string const& name,
 Metric& OperatorMetricsImpl::getCustomMetricByName(string const& name)
 {
     Distillery::AutoMutex am(mutex_);
-    std::tr1::unordered_map<std::string, MetricImpl*>::iterator it = customMetrics_.find(name);
+    std::unordered_map<std::string, MetricImpl*>::iterator it = customMetrics_.find(name);
     if (it != customMetrics_.end()) {
         return *it->second;
     }
@@ -331,7 +330,7 @@ vector<string> OperatorMetricsImpl::getCustomMetricNames() const
 {
     vector<string> res;
     Distillery::AutoMutex am(mutex_);
-    std::tr1::unordered_map<std::string, MetricImpl*>::const_iterator it;
+    std::unordered_map<std::string, MetricImpl*>::const_iterator it;
     for (it = customMetrics_.begin(); it != customMetrics_.end(); it++) {
         res.push_back(it->first);
     }

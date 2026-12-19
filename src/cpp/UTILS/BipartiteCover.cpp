@@ -16,8 +16,8 @@
 
 #include <cfloat>
 #include <map>
-#include <tr1/unordered_map>
-#include <tr1/unordered_set>
+#include <unordered_map>
+#include <unordered_set>
 
 #include <UTILS/UTILSTypes.h>
 
@@ -28,7 +28,6 @@
 
 UTILS_NAMESPACE_USE
 using namespace std;
-using namespace std::tr1;
 DEBUG_NAMESPACE_USE
 
 // Constructor(n1,n2) - constructs the base empty bipartite graph.

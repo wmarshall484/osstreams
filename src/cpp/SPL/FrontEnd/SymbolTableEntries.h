@@ -296,8 +296,8 @@ SYM_IS_AS_SPECIALIZATIONS(BoundsFormalSym)
 class CompilationUnitSym : public SymbolTableEntry
 {
   public:
-    typedef std::tr1::unordered_set<std::string> StringSet;
-    typedef std::tr1::unordered_map<std::string, std::string> String2String;
+    typedef std::unordered_set<std::string> StringSet;
+    typedef std::unordered_map<std::string, std::string> String2String;
 
   private:
     AstNode* _astNode;
@@ -1012,7 +1012,7 @@ SYM_IS_AS_SPECIALIZATIONS(HostPoolSym)
 /// is connected to them.
 class IndirectSym : public SymbolTableEntry
 {
-    typedef std::tr1::unordered_map<SymbolTableEntry*, SymbolTableEntry*> MultiDefMap;
+    typedef std::unordered_map<SymbolTableEntry*, SymbolTableEntry*> MultiDefMap;
     Scope mutable* _heldScope;
     MultiDefMap _multiDefMap;
     std::string _name;
@@ -1910,7 +1910,7 @@ class PrimitiveOperatorSym : public OperatorSym
 {
     typedef SPL::Operator::OperatorModel Model;
     typedef SPL::Operator::OutputPort Port;
-    typedef std::tr1::unordered_map<std::string, Scope*> ScopeMap;
+    typedef std::unordered_map<std::string, Scope*> ScopeMap;
     typedef std::vector<Scope*> ScopeVector;
     ScopeVector _ofScopes; // scopes for output clauses
     ScopeMap _pfScopes;    // scope for parameters

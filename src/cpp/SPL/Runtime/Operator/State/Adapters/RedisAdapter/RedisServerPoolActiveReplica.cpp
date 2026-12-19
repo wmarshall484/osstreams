@@ -457,7 +457,7 @@ void RedisServerPoolActiveReplica::remove(const std::string& storeName,
 }
 
 void RedisServerPoolActiveReplica::remove(const std::string& storeName,
-                                          const std::tr1::unordered_set<std::string>& keys,
+                                          const std::unordered_set<std::string>& keys,
                                           DataStoreUpdateBatchImpl* batch,
                                           const uint32_t& shardID,
                                           const uint32_t& server)
@@ -596,7 +596,7 @@ bool RedisServerPoolActiveReplica::isExistingKey(const std::string& storeName,
 }
 
 void RedisServerPoolActiveReplica::getKeys(const std::string& storeName,
-                                           std::tr1::unordered_set<std::string>& keys,
+                                           std::unordered_set<std::string>& keys,
                                            const uint32_t& shardID,
                                            const uint32_t& server)
 {
@@ -787,7 +787,7 @@ bool RedisServerPoolActiveReplica::isExistingRedisStoreEntry(const std::string& 
 
 void RedisServerPoolActiveReplica::getRedisStoreEntryNames(
   const std::string& prefix,
-  std::tr1::unordered_set<std::string>& names)
+  std::unordered_set<std::string>& names)
 {
     uint32_t totalNumservers = numReplicas_ * numShards_;
     for (uint32_t i = 0; i < totalNumservers; i++) {

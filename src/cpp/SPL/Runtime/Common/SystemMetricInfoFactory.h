@@ -107,7 +107,7 @@ class SystemMetricInfoFactory
     static const int nTypes = 6;
     SystemMetricInfo const& getInfo(std::string const& name, Type type);
     uint32_t getCount(Type type);
-    std::vector<std::tr1::unordered_map<std::string, SystemMetricInfo> > info_;
+    std::vector<std::unordered_map<std::string, SystemMetricInfo> > info_;
 };
 }
 #endif /*SPL_RUNTIME_COMMON_SYSTEM_METRIC_INFO_FACTORY_H*/

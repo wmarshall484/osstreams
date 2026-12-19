@@ -24,7 +24,6 @@
 #include <SPL/Utility/SysOut.h>
 
 using namespace std;
-using namespace std::tr1;
 using namespace SPL;
 
 FeedbackLoopDetector::FeedbackLoopDetector(OperatorGraph& opgraph)

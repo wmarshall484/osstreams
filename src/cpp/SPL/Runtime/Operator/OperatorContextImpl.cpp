@@ -164,7 +164,7 @@ OperatorContextImpl::OperatorContextImpl(uint32_t index, PEImpl& pe, OperatorImp
 
 OperatorContextImpl::~OperatorContextImpl()
 {
-    for (std::tr1::unordered_map<std::string, OptionalContext*>::iterator it =
+    for (std::unordered_map<std::string, OptionalContext*>::iterator it =
            optContextMap_.begin();
          it != optContextMap_.end(); ++it) {
         delete it->second;
@@ -173,7 +173,7 @@ OperatorContextImpl::~OperatorContextImpl()
 
 CheckpointContextImpl* OperatorContextImpl::getCheckpointContextImpl()
 {
-    std::tr1::unordered_map<std::string, OptionalContext*>::iterator iter =
+    std::unordered_map<std::string, OptionalContext*>::iterator iter =
       optContextMap_.find(CHECKPOINT);
     if (iter != optContextMap_.end()) {
         CheckpointContext* checkpointContext = static_cast<CheckpointContext*>(iter->second);
@@ -191,7 +191,7 @@ CheckpointContextImpl* OperatorContextImpl::getCheckpointContextImpl()
 
 void OperatorContextImpl::getRuntimeConstantValue(ValueHandle& val, string const& name)
 {
-    std::tr1::unordered_map<std::string, std::string>::const_iterator it;
+    std::unordered_map<std::string, std::string>::const_iterator it;
     it = runtimeConstants_.find(name);
     assert(it != runtimeConstants_.end());
     std::stringstream ostr(it->second);
@@ -311,7 +311,7 @@ void OperatorContextImpl::registerStateHandler(StateHandler& handler)
         return;
     }
     stateHandler_ = &handler;
-    std::tr1::unordered_map<std::string, OptionalContext*>::iterator iter =
+    std::unordered_map<std::string, OptionalContext*>::iterator iter =
       optContextMap_.find(CONSISTENT_REGION);
     if (iter != optContextMap_.end()) {
         ConsistentRegionContextImpl* crContext =

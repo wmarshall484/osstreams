@@ -488,7 +488,8 @@ class PrimitiveTypeTest : public DistilleryApplication
         // addition with std::string
         std::string test0 = "a";
         rstring test1 = "b";
-        test0 += "a" + test1 + "c";
+        rstring test2 = "a" + test1;
+        test0 += test2 + "c";
         FASSERT(test0 == "aabc");
 
         // to string

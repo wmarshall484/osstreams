@@ -198,7 +198,7 @@ class DLL_PUBLIC OperatorGraph : public Singleton<OperatorGraph>
 
     PoolCollection _pools;
     std::vector<OperatorGraphNode*> _nodes;
-    std::tr1::unordered_map<std::string, uint32_t> _nameToIndex;
+    std::unordered_map<std::string, uint32_t> _nameToIndex;
     OperatorStats* _stats;
     bool _masterNodesComputed;
 };

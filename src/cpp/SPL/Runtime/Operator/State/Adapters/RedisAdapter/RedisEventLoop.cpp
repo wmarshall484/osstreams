@@ -63,7 +63,7 @@ RedisEventLoop::RedisEventLoop(const uint32_t maxNumEvents)
 RedisEventLoop::~RedisEventLoop()
 {
     close(epfd_);
-    std::tr1::unordered_map<int, RedisIOEvent*>::iterator iter = IOEvents_.begin();
+    std::unordered_map<int, RedisIOEvent*>::iterator iter = IOEvents_.begin();
     for (; iter != IOEvents_.end(); ++iter) {
         delete iter->second;
     }
@@ -75,7 +75,7 @@ void RedisEventLoop::addReadEvent(int fd, RedisEventCallback* callback, void* da
         struct epoll_event epEvent;
         epEvent.events = 0;
         epEvent.data.u64 = 0;
-        std::tr1::unordered_map<int, RedisIOEvent*>::iterator iter = IOEvents_.find(fd);
+        std::unordered_map<int, RedisIOEvent*>::iterator iter = IOEvents_.find(fd);
         if (iter == IOEvents_.end()) { // first time this fd is monitored
             RedisIOEvent* event = new RedisIOEvent;
             event->fd = fd;
@@ -123,7 +123,7 @@ void RedisEventLoop::addWriteEvent(int fd, RedisEventCallback* callback, void* d
         struct epoll_event epEvent;
         epEvent.events = 0;
         epEvent.data.u64 = 0;
-        std::tr1::unordered_map<int, RedisIOEvent*>::iterator iter = IOEvents_.find(fd);
+        std::unordered_map<int, RedisIOEvent*>::iterator iter = IOEvents_.find(fd);
         if (iter == IOEvents_.end()) { // first time this fd is monitored
             RedisIOEvent* event = new RedisIOEvent;
             event->fd = fd;
@@ -178,7 +178,7 @@ void RedisEventLoop::removeWriteEvent(int fd)
 void RedisEventLoop::removeEvent(int fd, const int8_t mask)
 {
     numEvents_--;
-    std::tr1::unordered_map<int, RedisIOEvent*>::iterator iter = IOEvents_.find(fd);
+    std::unordered_map<int, RedisIOEvent*>::iterator iter = IOEvents_.find(fd);
     if (iter != IOEvents_.end()) {
         RedisIOEvent* event = iter->second;
         ;
@@ -212,7 +212,7 @@ void RedisEventLoop::removeEvent(int fd, const int8_t mask)
 
 void RedisEventLoop::removeFd(int fd, bool doRemoval)
 {
-    std::tr1::unordered_map<int, RedisIOEvent*>::iterator iter = IOEvents_.find(fd);
+    std::unordered_map<int, RedisIOEvent*>::iterator iter = IOEvents_.find(fd);
     if (iter != IOEvents_.end() && iter->second->mask != REDIS_IO_EVENT_NONE) {
         if (iter->second->mask & REDIS_IO_EVENT_READ) {
             numEvents_--;

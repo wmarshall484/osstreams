@@ -33,7 +33,7 @@ class Scope;
 class DLL_PUBLIC TypeFactory : public Singleton<TypeFactory>
 {
   private:
-    typedef std::tr1::unordered_set<RootTyp*, RootTyp::Hash, RootTyp::Equal> TypeSet;
+    typedef std::unordered_set<RootTyp*, RootTyp::Hash, RootTyp::Equal> TypeSet;
     TypeSet _typeSet;
 
   public:

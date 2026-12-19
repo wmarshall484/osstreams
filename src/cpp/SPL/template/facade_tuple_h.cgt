@@ -182,7 +182,7 @@ public:
     size_t hashCode() const
     {
         size_t s = 17;<%foreach (@{$model->getAttributes()}) {%>
-        s = 37 * s + std::tr1::hash<<%=$_->getName()%>_type >()(get_<%=$_->getName()%>());<%}%>
+        s = 37 * s + SPL::hash<<%=$_->getName()%>_type >()(get_<%=$_->getName()%>());<%}%>
         return s;
     }
 
@@ -228,7 +228,7 @@ public:
 
     TupleIterator findAttribute(const std::string & attrb)
     {
-        std::tr1::unordered_map<std::string, uint32_t>::const_iterator it = mappings_->nameToIndex_.find(attrb);
+        std::unordered_map<std::string, uint32_t>::const_iterator it = mappings_->nameToIndex_.find(attrb);
         if ( it == mappings_->nameToIndex_.end() ) {
             return this->getEndIterator();
         }
@@ -312,7 +312,7 @@ protected:
                     invalidIndex (index, num_attributes);
             return mappings_->indexToName_[index];
         }
-    const std::tr1::unordered_map<std::string, uint32_t> & getAttributeNames() const
+    const std::unordered_map<std::string, uint32_t> & getAttributeNames() const
         { return mappings_->nameToIndex_; }
 
     ValueHandle getAttributeValueRaw(const uint32_t index)
@@ -399,13 +399,11 @@ namespace std
 };
 
 namespace std {
-    namespace tr1 {
-        template <>
-        struct hash<SPL::SELF> {
-            inline size_t operator()(const SPL::SELF & self) const
-                { return self.hashCode(); }
-        };
-    }
+    template <>
+    struct hash<SPL::SELF> {
+        inline size_t operator()(const SPL::SELF & self) const
+            { return self.hashCode(); }
+    };
 }
 
 #undef SELF

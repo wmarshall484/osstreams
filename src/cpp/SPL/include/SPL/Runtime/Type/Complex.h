@@ -141,19 +141,17 @@ namespace SPL
 #ifndef DOXYGEN_SKIP_FOR_USERS
 // Hashability requirements
 namespace std {
-    namespace tr1 {
         template<class T>
         struct hash<std::complex<T> > {
             inline size_t operator()(const std::complex<T> & s) const
             {
                 size_t r = 17;
-                hash<T> hs;
+                SPL::hash<T> hs;
                 r = 37 * r + hs(s.real());
                 r = 37 * r + hs(s.imag());
                 return r;
             }
         };
-    }
 }
 #endif /* DOXYGEN_SKIP_FOR_USERS */
 

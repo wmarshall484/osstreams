@@ -136,7 +136,8 @@ Everything is generated under `build/` at the top of the tree:
 
 `.github/workflows/build.yml` runs on every push and pull request (except
 documentation-only changes): it builds the platform and a Release runtime, runs
-both test suites in the builder image through the targets above, caches
+both test suites in the builder image through the targets above, checks the
+hash values that users can observe (`tools/hashcheck`, see below), caches
 `~/.m2/repository` and uploads the logs and test reports as the
 `build-reports` artifact. It reads Maven Central through a mirror
 (`.github/maven-settings.xml`), because Central rate-limits shared runners. On a
@@ -146,6 +147,18 @@ To reproduce a CI run locally:
 
 ```bash
 BUILD_TYPE=Release make platform runtime platform-test runtime-test
+```
+
+## Hash check
+
+`hashCode()`, the order of `map` and `set` values and the channel that a
+`partitionBy` parallel region picks for a tuple are visible to applications,
+so they must not change. `tools/hashcheck/run.sh` compiles three applications
+with `sc`, runs them standalone and compares what they print with the output
+of Streams 6 in `tools/hashcheck/expected`:
+
+```bash
+make shell CMD='STREAMS_INSTALL=$(tools/build-info --installdir) tools/hashcheck/run.sh'
 ```
 
 ## Known issues

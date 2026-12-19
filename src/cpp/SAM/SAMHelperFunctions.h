@@ -485,8 +485,8 @@ void updateADLPaths(ADL::applicationSetType& appset, std::string const& path);
 /// @param optionalValues names and values of the required submission time
 /// values (out argument)
 void findSubmissionTimeValues(const ADL::applicationSetType& adl,
-                              std::tr1::unordered_set<std::string>& requiredValues,
-                              std::tr1::unordered_map<std::string, std::string>& optionalValues);
+                              std::unordered_set<std::string>& requiredValues,
+                              std::unordered_map<std::string, std::string>& optionalValues);
 
 /// Set the submission time value fields in the ADL
 /// @param adl application set

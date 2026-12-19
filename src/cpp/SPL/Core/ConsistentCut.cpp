@@ -41,7 +41,6 @@
 #include <boost/pool/object_pool.hpp>
 
 using namespace std;
-using namespace tr1;
 using namespace SPL;
 
 namespace SPL {
@@ -76,7 +75,6 @@ struct equal_to<SPL::ConsistentCutRegion::MergedPair>
     }
 };
 
-namespace tr1 {
 
 template<>
 struct hash<SPL::ConsistentCutRegion::MergedPair>
@@ -91,7 +89,6 @@ struct hash<SPL::ConsistentCutRegion::MergedPair>
     }
 };
 
-} // namespace tr1
 } // namespace std
 
 namespace SPL {

@@ -105,12 +105,12 @@ class CompilationState : public Singleton<CompilationState>
     bool isToolkitUsed(const Toolkit& toolkit) const;
     void setToolkitUsed(const Toolkit& toolkit);
 
-    const std::tr1::unordered_set<const Toolkit*>& usedToolkits() const { return _usedToolkits; }
+    const std::unordered_set<const Toolkit*>& usedToolkits() const { return _usedToolkits; }
 
   private:
     std::stack<State*> _stateStack;
     State* _currentState;
-    std::tr1::unordered_set<const Toolkit*> _usedToolkits;
+    std::unordered_set<const Toolkit*> _usedToolkits;
 };
 
 } // namespace SPL

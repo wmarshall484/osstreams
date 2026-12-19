@@ -17,7 +17,6 @@
 #include <SPL/Core/TupleModelImpl.h>
 
 using namespace std;
-using namespace std::tr1;
 using namespace SPL;
 using namespace SPL::Tuple_;
 

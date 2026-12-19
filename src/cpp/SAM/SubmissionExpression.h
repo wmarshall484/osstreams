@@ -20,7 +20,7 @@
 #include <SAM/SAMNamespaceDefs.h>
 #include <SAM/SAMTypes.h>
 #include <SPL/Runtime/Type/SPLType.h>
-#include <tr1/memory>
+#include <memory>
 
 SAM_NAMESPACE_BEGIN
 

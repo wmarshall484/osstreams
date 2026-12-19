@@ -102,8 +102,8 @@ namespace SPL
 #include <inttypes.h>
 #include <string>
 #include <vector>
-#include <tr1/unordered_map>
-#include <tr1/unordered_set>
+#include <unordered_map>
+#include <unordered_set>
 #endif /*DOXYGEN_SKIP_FOR_USERS*/
 
 namespace SPL
@@ -334,19 +334,19 @@ namespace SPL
 
         typedef Operator * (*Instantiator) ();
         static Operator * instanceOf(std::string const & name);
-        static std::tr1::unordered_map<std::string, Instantiator> instantiators_;
+        static std::unordered_map<std::string, Instantiator> instantiators_;
 #endif /* DOXYGEN_SKIP_FOR_USERS */
 
     public:
         /// Get the set of all parameter names
         /// @return all the parameter names for an operator instance
-        const std::tr1::unordered_set<std::string>& getParameterNames() const;
+        const std::unordered_set<std::string>& getParameterNames() const;
 
         /// A vector of pointers to parameter values.
         typedef std::vector<ParameterValue*> ParameterValueListType;
 
         /// The map from parameter names to lists of parameter values.
-        typedef std::tr1::unordered_map<std::string, ParameterValueListType> ParameterMapType;
+        typedef std::unordered_map<std::string, ParameterValueListType> ParameterMapType;
 
         /// Get the list of parameter values for a given parameter name
         /// @param param parameter name

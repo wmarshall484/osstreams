@@ -115,10 +115,10 @@ inline NativeByteBuffer & operator >> (NativeByteBuffer & sbuf, std::pair<K, V> 
 }
 
 template <class K, class V>
-inline NativeByteBuffer & operator << (NativeByteBuffer & sbuf, const std::tr1::unordered_map<K, V> & map)
+inline NativeByteBuffer & operator << (NativeByteBuffer & sbuf, const std::unordered_map<K, V> & map)
 {
     sbuf.addUInt32(static_cast<uint32_t>(map.size()));
-    for (typename std::tr1::unordered_map<K, V>::const_iterator it = map.begin(); it != map.end();
+    for (typename std::unordered_map<K, V>::const_iterator it = map.begin(); it != map.end();
          ++it) {
         sbuf << (*it);
     }
@@ -126,7 +126,7 @@ inline NativeByteBuffer & operator << (NativeByteBuffer & sbuf, const std::tr1::
 }
 
 template <class K, class V>
-inline NativeByteBuffer & operator >> (NativeByteBuffer & sbuf, std::tr1::unordered_map<K, V> & map)
+inline NativeByteBuffer & operator >> (NativeByteBuffer & sbuf, std::unordered_map<K, V> & map)
 {
     uint32_t size = sbuf.getUInt32();
     map.clear();
@@ -139,10 +139,10 @@ inline NativeByteBuffer & operator >> (NativeByteBuffer & sbuf, std::tr1::unorde
 }
 
 template <class T>
-inline NativeByteBuffer & operator << (NativeByteBuffer & sbuf, const std::tr1::unordered_set<T> & set)
+inline NativeByteBuffer & operator << (NativeByteBuffer & sbuf, const std::unordered_set<T> & set)
 {
     sbuf.addUInt32(static_cast<uint32_t>(set.size()));
-    for (typename std::tr1::unordered_set<T>::const_iterator it = set.begin(); it != set.end();
+    for (typename std::unordered_set<T>::const_iterator it = set.begin(); it != set.end();
          ++it) {
         sbuf << (*it);
     }
@@ -150,7 +150,7 @@ inline NativeByteBuffer & operator << (NativeByteBuffer & sbuf, const std::tr1::
 }
 
 template <class T>
-inline NativeByteBuffer & operator >> (NativeByteBuffer & sbuf, std::tr1::unordered_set<T> & set)
+inline NativeByteBuffer & operator >> (NativeByteBuffer & sbuf, std::unordered_set<T> & set)
 {
     uint32_t size = sbuf.getUInt32();
     set.clear();

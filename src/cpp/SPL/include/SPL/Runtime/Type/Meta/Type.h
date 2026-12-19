@@ -31,7 +31,7 @@
 #include <SPL/Runtime/Type/Timestamp.h>
 
 #ifndef DOXYGEN_SKIP_FOR_USERS
-#include <tr1/type_traits>
+#include <type_traits>
 #endif /*DOXYGEN_SKIP_FOR_USERS*/
 
 PUSH_DLL_PUBLIC
@@ -146,7 +146,7 @@ namespace SPL
 
     template <class X, class Y>
     struct is_base_of {
-        const static bool value = std::tr1::is_base_of<X,Y>::value;
+        const static bool value = std::is_base_of<X,Y>::value;
     };
 
     template <class T>

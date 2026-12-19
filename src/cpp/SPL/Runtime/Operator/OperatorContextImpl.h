@@ -282,11 +282,11 @@ class OperatorContextImpl : public OperatorContext
     bool checkpointing_;
     double ckptInterval_;
 
-    std::tr1::unordered_map<uint32_t, uint32_t> opIp2PeIp_;
-    std::tr1::unordered_map<uint32_t, uint32_t> opOp2PeOp_;
-    std::tr1::unordered_map<std::string, std::string> runtimeConstants_;
+    std::unordered_map<uint32_t, uint32_t> opIp2PeIp_;
+    std::unordered_map<uint32_t, uint32_t> opOp2PeOp_;
+    std::unordered_map<std::string, std::string> runtimeConstants_;
 
-    std::tr1::unordered_map<std::string, OptionalContext*> optContextMap_;
+    std::unordered_map<std::string, OptionalContext*> optContextMap_;
     Distillery::Mutex mutex_;
 };
 };

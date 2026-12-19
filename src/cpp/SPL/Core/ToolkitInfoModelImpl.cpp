@@ -18,7 +18,6 @@
 #include <SPL/Core/ToolkitInfoModelImpl.h>
 
 using namespace std;
-using namespace std::tr1;
 using namespace SPL;
 using namespace SPL::ToolkitInfo;
 using boost::shared_ptr;

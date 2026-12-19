@@ -29,7 +29,7 @@
 #include <boost/noncopyable.hpp>
 #include <stdint.h>
 #include <string>
-#include <tr1/unordered_set>
+#include <unordered_set>
 #include <utility>
 #include <vector>
 
@@ -250,13 +250,13 @@ class DLL_PUBLIC RedisServerPool : private boost::noncopyable
     /// @param server index of the preferred server within a shard
     /// @throws DataStoreException if the key-value pairs cannot be removed
     virtual void remove(const std::string& storeName,
-                        const std::tr1::unordered_set<std::string>& keys,
+                        const std::unordered_set<std::string>& keys,
                         DataStoreUpdateBatchImpl* batch,
                         const uint32_t& shardID,
                         const uint32_t& server) = 0;
 
     virtual void remove(const std::string& storeName,
-                        const std::tr1::unordered_set<std::string>& keys,
+                        const std::unordered_set<std::string>& keys,
                         DataStoreUpdateBatchImpl* batch)
     {
         remove(storeName, keys, batch, getShardID(storeName), getPreferredServer(storeName));
@@ -306,11 +306,11 @@ class DLL_PUBLIC RedisServerPool : private boost::noncopyable
     /// @param server index of the preferred server within a shard
     /// @throws DataStoreException if any error happens during operation
     virtual void getKeys(const std::string& storeName,
-                         std::tr1::unordered_set<std::string>& keys,
+                         std::unordered_set<std::string>& keys,
                          const uint32_t& shardID,
                          const uint32_t& server) = 0;
 
-    virtual void getKeys(const std::string& storeName, std::tr1::unordered_set<std::string>& keys)
+    virtual void getKeys(const std::string& storeName, std::unordered_set<std::string>& keys)
     {
         getKeys(storeName, keys, getShardID(storeName), getPreferredServer(storeName));
     }
@@ -377,7 +377,7 @@ class DLL_PUBLIC RedisServerPool : private boost::noncopyable
     /// @param names return a set of matching Data Store Entry names
     /// @throws DataStoreException if the names cannot be obtained due to error
     virtual void getRedisStoreEntryNames(const std::string& prefix,
-                                         std::tr1::unordered_set<std::string>& names) = 0;
+                                         std::unordered_set<std::string>& names) = 0;
 
     /// Get the index of the shard to which the given Data Store Entry belongs.
     /// This function internally uses RedisSharding utiliy to map Data Store Entries

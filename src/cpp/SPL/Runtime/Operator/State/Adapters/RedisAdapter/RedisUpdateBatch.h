@@ -30,7 +30,7 @@
 #include <SPL/Runtime/Operator/State/DataStoreUpdateBatchImpl.h>
 #include <deque>
 #include <stdint.h>
-#include <tr1/unordered_map>
+#include <unordered_map>
 
 namespace SPL {
 /// Forward declaration
@@ -114,7 +114,7 @@ class DLL_PUBLIC RedisUpdateBatch : public DataStoreUpdateBatchImpl
     RedisServerPoolActiveReplica* servers_; // server pool
     std::deque<RedisAsyncCmdSet> cmds_;     // command set
     std::deque<CmdSetInfo> cmdSetInfo_;     // bookkepping information for each command set
-    std::tr1::unordered_map<RedisServer*, RedisAsyncConnection*> connections_;
+    std::unordered_map<RedisServer*, RedisAsyncConnection*> connections_;
     // server connections to send commands
     RedisUpdateBatchStatus status_; // status of the batch
     uint32_t numCurrentCmds_;       // number of commands added after last wait()

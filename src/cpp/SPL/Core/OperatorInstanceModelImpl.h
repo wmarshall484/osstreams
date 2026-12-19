@@ -716,7 +716,7 @@ class Expression
 
     void getCodeGenSignature(std::ostream& ostr) const;
     void populateSPLExpressionTree(const SPL::Expression& expr,
-                                   std::tr1::unordered_map<std::string, int>& typemap,
+                                   std::unordered_map<std::string, int>& typemap,
                                    const PrimitiveOperatorInstance& ir,
                                    bool genCppCode);
     std::string getCompileTimeEvaluatedExpression();

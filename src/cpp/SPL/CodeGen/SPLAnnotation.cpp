@@ -30,7 +30,6 @@
 #include <SPL/Runtime/Utility/Singleton.t>
 
 using namespace std;
-using namespace std::tr1;
 
 namespace SPL {
 template class Singleton<AnnotationFactory>;
@@ -159,7 +158,7 @@ void validateUseOfSubmissionTimeValue(const string& name,
 
 void SPLViewAnnotation::diagnoseViewAnnotation()
 {
-    static std::tr1::unordered_map<string, const SourceLocation*> viewAnnotationNames;
+    static std::unordered_map<string, const SourceLocation*> viewAnnotationNames;
     static const string name = "view";
     const SourceLocation& loc = sourceLocation();
 
@@ -190,7 +189,7 @@ void SPLViewAnnotation::diagnoseViewAnnotation()
                 continue;
             }
             string newValue = _compositeInstanceName + "." + value.substr(1, value.size() - 2);
-            std::tr1::unordered_map<string, const SourceLocation*>::const_iterator it2 =
+            std::unordered_map<string, const SourceLocation*>::const_iterator it2 =
               viewAnnotationNames.find(newValue);
             if (it2 != viewAnnotationNames.end()) {
                 SysOut::errorln(

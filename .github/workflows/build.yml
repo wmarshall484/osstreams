@@ -122,6 +122,20 @@ jobs:
         timeout-minutes: 90
         run: make runtime-test 2>&1 | tee "$LOG_DIR/runtime-test.log"
 
+      # Hash values, the order of map and set values and the channels of
+      # parallel regions are visible to users: tools/hashcheck compiles three
+      # applications with sc, runs them standalone and compares what they
+      # print with the output of Streams 6.
+      - name: Check hash values
+        id: hashcheck
+        if: ${{ !cancelled() && steps.runtime.outcome == 'success' }}
+        timeout-minutes: 20
+        run: |
+          # The builder's shell expands $(...), not this one.
+          # shellcheck disable=SC2016
+          make shell CMD='STREAMS_INSTALL=$(tools/build-info --installdir) tools/hashcheck/run.sh' \
+            2>&1 | tee "$LOG_DIR/hashcheck.log"
+
       - name: Summarize test results
         if: ${{ !cancelled() }}
         run: |
