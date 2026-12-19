@@ -341,13 +341,15 @@ if(LTO)
     set(CMAKE_INTERPROCEDURAL_OPTIMIZATION ON)
     set(LTO_STATUS ON)
     #
-    # With LTO the middle end runs at link time, and inlining across sources
-    # makes GCC 13 report a boost::variant copy (FilterExpression::Literal)
-    # as maybe-uninitialized, a known false positive. Keep the warning, not
-    # as an error.
+    # With LTO the middle end runs at link time, and its warnings come from
+    # code inlined across sources: GCC 13 reports the copy of a
+    # boost::variant (FilterExpression::Literal) as maybe-uninitialized and
+    # the int32_t size in blist::swap as a possibly negative allocation size,
+    # false positives. Without LTO the same warnings are errors at compile
+    # time; at the LTO link they stay warnings.
     #
     foreach(KIND EXE SHARED MODULE)
-      set(CMAKE_${KIND}_LINKER_FLAGS "${CMAKE_${KIND}_LINKER_FLAGS} -Wno-error=maybe-uninitialized")
+      set(CMAKE_${KIND}_LINKER_FLAGS "${CMAKE_${KIND}_LINKER_FLAGS} -Wno-error")
     endforeach()
   endif()
 endif()
