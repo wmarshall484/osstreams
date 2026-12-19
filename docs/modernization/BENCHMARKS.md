@@ -2903,28 +2903,30 @@ messages pay the cipher and a copy into 16 KiB records. What would lower it: sev
 has), kernel TLS (`SSL_OP_ENABLE_KTLS`, which needs the `tls` module loaded on the nodes:
 a PE cannot load it), a later OpenSSL (3.2 reworked the record layer).
 
-### Revocation and the hardening (`mod/dtls-hardening`)
+### Checks of the open connections, and caps past TLS
 
-`mod/dtls-hardening` adds revocation (a CRL per CA, checked by OpenSSL at each handshake, both
-ways), checks of the open connections when the TLS files change (from the acceptor and the
-heartbeat thread, not the receive loop), caps on connections past TLS (the acceptor), and
-moves the receive loop's hand-over of new connections to a function of its own. Nothing of it
-runs per message: the CRL is checked when a connection is made, the files are looked at by
-the acceptor (every second) and the heartbeat thread (every 3 s), and the receive loop sees
-an eventfd only when they changed (TLS only: the plain loop has no such event). Questions:
-is the plain path unchanged per message, and does TLS cost the same per message.
+A fourth version checks the open connections when the TLS files change (from the acceptor
+and the heartbeat thread, not the receive loop), caps the connections past TLS (the
+acceptor), and moves the receive loop's hand-over of new connections to a function of its
+own. It was measured together with certificate revocation (a CRL per CA, checked by OpenSSL
+at each handshake, both ways), which has been removed since: the numbers below are of the
+version with it. Nothing of it runs per message: the files are looked at by the acceptor
+(every second) and the heartbeat thread (every 3 s), and the receive loop sees an eventfd
+only when they changed (TLS only: the plain loop has no such event); the CRL was checked
+when a connection was made. Questions: is the plain path unchanged per message, and does TLS
+cost the same per message.
 
 **Result:** the plain path is unchanged within what can be measured: 2 instructions more per
 message under Callgrind (+0.2%; GCC keeps the shutdown flag's address on the stack instead of
 a register in the receive loop, a register-allocation choice that moving the hand-over out of
 the loop did not change; the loop's code is 118 instructions shorter), and throughput and
 latency within the scatter of the base: 64-byte messages -2% (30 interleaved pairs, CVs
-11-13%), 1 KiB +1%, 64 KiB and latency the same. TLS costs the same per message with the CRL
-check as without; a handshake costs more (the CRL's lookup and signature check, about 2.8
-million instructions once per connection, client side).
+11-13%), 1 KiB +1%, 64 KiB and latency the same. TLS costs the same per message. (With the
+CRL check, a handshake cost about 2.8 million instructions more, once per connection, client
+side: its lookup and signature check.)
 
 Method: A = `modernization` at `66ef9c5` (the base, built from a copy of its sources), B =
-`mod/dtls-hardening`, the same image and flags, `benchmarks/trans.sh -r 10` run in the
+the change (with revocation), the same image and flags, `benchmarks/trans.sh -r 10` run in the
 builder image, one boot. Gate 2 (B as merged) ran on a quieter machine (load 0.3 to 1.8);
 gate 1 (B before the hand-over function and the atomic of `TCPInstance::secure_`, neither on
 the message path) while kind clusters ran on the machine (load 1.3 to 4.6). CVs 4-16% for
@@ -2960,7 +2962,7 @@ messages, whose difference is the cost of 10,000 messages without the costs per 
 | 64 B TLS, a run of 10,000 / 20,000 | 140.4 / 283.6 million | 143.2 / 283.7 million |
 
 The TLS runs differ by 2.8 million instructions in the first pair and 0.05 million in the
-second: a cost per run (the client's handshake checks the CRL), not per message.
+second: a cost per run (the client's handshake checked the CRL), not per message.
 
 ## Noise and how to get trustworthy numbers
 
