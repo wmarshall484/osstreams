@@ -26,7 +26,10 @@ IMAGE_BUILD = $(shell echo "$(BUILD_TYPE)" | tr '[:upper:]' '[:lower:]')
 #
 # Builder container settings, used by every target that runs in the builder.
 #
-#  BUILDER_IMAGE    image the build runs in (default: the published builder).
+#  BUILDER_IMAGE    image the build runs in. Default: MODERN_BUILDER_IMAGE,
+#                   the Ubuntu 24.04 / gcc 13 / Java 17 toolchain. The legacy
+#                   CentOS 7 / gcc 4.8 toolchain image, LEGACY_BUILDER_IMAGE,
+#                   stays selectable: make BUILDER_IMAGE=<legacy image> ...
 #  DOCKER_RUN_ARGS  extra `docker run` arguments: proxy variables, extra mounts,
 #                   `--network host`, ... Quote values that contain spaces, e.g.
 #                   DOCKER_RUN_ARGS='-e JAVA_TOOL_OPTIONS="-Da=1 -Db=2"'.
@@ -40,7 +43,9 @@ IMAGE_BUILD = $(shell echo "$(BUILD_TYPE)" | tr '[:upper:]' '[:lower:]')
 #  M2_DIR           host Maven cache shared with the container.
 #  CMD              shell command line run by the `shell` target.
 #
-BUILDER_IMAGE ?= $(DOCKER_REGISTRY)/$(DOCKER_NAMESPACE)/streams-builder:6.$(shell uname -m)
+MODERN_BUILDER_IMAGE := $(DOCKER_REGISTRY)/$(DOCKER_NAMESPACE)/streams-builder-modern:7.$(shell uname -m)
+LEGACY_BUILDER_IMAGE := $(DOCKER_REGISTRY)/$(DOCKER_NAMESPACE)/streams-builder:6.$(shell uname -m)
+BUILDER_IMAGE ?= $(MODERN_BUILDER_IMAGE)
 DOCKER_RUN_ARGS ?=
 DOCKER_TTY ?= $(shell test -t 0 && echo -it)
 AS_UID ?= $(shell id -u)
