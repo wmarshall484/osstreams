@@ -92,15 +92,18 @@ Source operators and PE input ports always run on threads of their own.
   step on the thread puts itself on an idle list and examines every queue under the
   queue's producer lock (waiting for the lock if a push holds it). If no queue has items
   that no other thread is consuming, it waits until a producer wakes it, or for 100 ms.
-  `push()` checks the size of the idle list after every push (`_idleCount`, a relaxed
-  load) and, if a thread is idle, takes the most recently idle one off the list and
-  signals it. Either the idle thread took a queue's producer lock before the producer did,
-  and then the producer's later acquisition of the lock makes the thread's entry on the
-  list visible to the producer's check; or the producer pushed first, and the thread sees
-  the item. So the producer needs no fence and no system call while no thread is idle; the
-  push gains one load and a branch. Ports that elasticity switched to direct calls are
-  skipped (their queues are empty, and their producers hold the lock while the downstream
-  operator runs); switching queues on or off wakes every idle thread.
+  A push that queued an item checks the size of the idle list (`_idleCount`, a relaxed
+  load, in `SPSCEnforcer::push`) and, if a thread is idle, `push()` takes the most
+  recently idle one off the list and signals it. Either the idle thread took a queue's
+  producer lock before the producer did, and then the producer's later acquisition of the
+  lock makes the thread's entry on the list visible to the producer's check; or the
+  producer pushed first, and the thread sees the item. So the producer needs no fence and
+  no system call while no thread is idle; a queued push gains a load and a compare. A push
+  to a port that elasticity switched to direct calls queues nothing and wakes no one (if
+  it did, with all queues off, as every elastic PE starts, each tuple would wake a thread
+  that has nothing to do: 84% less throughput, measured). Idle threads skip those ports' queues too (they are empty, and their producers
+  hold the lock while the downstream operator runs); switching queues on or off wakes
+  every idle thread.
 - **What the timeouts are for.** The short sleeps batch work (see above, and the
   measurements: waking threads at once, or keeping them polling, halved or cut
   `threaded_dynamic` by a quarter). An idle thread still wakes every 100 ms

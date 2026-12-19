@@ -801,7 +801,9 @@ no other change, measured `threaded_dynamic` 17.4% slower in one gate
 (below). The work per tuple is lower everywhere, so the TLS model stays the
 default; the dynamic
 threading model's behavior when its threads outrun the source is a separate
-issue.
+issue (idle threads are now woken by new work, see
+[below](#result-waking-the-dynamic-models-idle-threads), which did not remove
+the bimodality).
 
 ### Semantic interposition (not adopted)
 
@@ -1181,6 +1183,277 @@ tuple are not.
   `tools/hashcheck` (same as Streams 6), the
   hello sample and the hardening and build option checks pass at `ON`, and
   the same runtime checks at `FULL`.
+
+## Result: waking the dynamic model's idle threads
+
+A scheduler thread of the dynamic threading model that found no work slept
+with a timeout that grew tenfold each time, 1 ns up to 100 ms
+(`ScheduledQueue::findWorkBlocking`), and new work did not wake it.
+The change keeps the short sleeps (1 ns to 100 us) and makes the long
+ones (from 1 ms on) end with the next push; it also closes a lost wakeup of
+threaded ports (`ActiveQueue`). How both models schedule and wait, and what the
+timeouts are for, is in [THREADING.md](THREADING.md).
+
+**Result:** after an idle gap the first tuple reaches the operator after 30-90 us
+instead of 2.5-47 ms (median and 90th percentile; up to 90 ms before), and a
+pipeline at 27 tuples/s sees 54 us instead of 5.5 ms. A queued push gains four
+instructions in a scheduled port, a direct call one, a threaded port's push two.
+Idle CPU is unchanged. The fused benchmarks and `windowed_aggregate` lost 5-9% in
+the first gate, with byte-identical code that only moved; with both runtimes
+aligned they are within noise. `threaded_dynamic` was 25-32% faster in every gate
+of the first build and within its scatter (-3.9% and +11.1%) with the final one:
+its busy threads reach the changed code only a few times per run, and the gain
+was placement. Its bimodality does not come from the long sleeps. Review found
+that the first version woke a thread for pushes that called a port directly,
+which every elastic PE does at first: 84% slower there; fixed (below).
+
+### Method
+
+- A = `modernization` at `227b0fa`, B = `926876f` (the runtime commits and the
+  test), and after review B = `778e107` (the fix for direct calls, below, and the
+  merges of `modernization`, which touch the Kubernetes and name service clients
+  and the PE's SIGTERM handler, not the tuple path). Both built from scratch in worktrees with paths of the same
+  length, in the same builder image; each install's own `sc` compiled the
+  benchmark applications.
+- A/B/A gates as in the sections above, one boot on 2026-12-13, pinned to CPUs
+  1-3: all benchmarks with 5 runs per install, and `threaded_port`,
+  `threaded_dynamic` and `latency_threaded` with 10 runs per install in both
+  orders. During the gates a sampler read `/proc/<pid>/task/*/status` of every PE
+  every 50 ms and kept the last voluntary context switch count of each thread.
+- Diagnostic builds (not committed) counted, per scheduler thread, its sleeps by
+  length and its waits for a push, and per threaded port the consumer's waits that
+  timed out while the queue held work.
+- Cachegrind as in the [build options](#method-1) section.
+
+### What the scheduler threads do
+
+In `threaded_dynamic` (10 million tuples, source, Functor, Filter, sink, two
+scheduler threads) the source thread is busy all the time and is the
+bottleneck. Each scheduler thread sleeps 17,000 to 30,000 times per run: nearly
+all for 1 ns (a system call that ends within microseconds), 300-480 times for
+10 ns, 20-46 times for 100 ns, and reaches the 1 ms step 2 to 5 times. The first
+attempts at the fix, measured with 5 runs per install against A (quick runs, not
+gates):
+
+| B | `threaded_dynamic` (A: 1.55-2.32 M/s) | voluntary context switches per scheduler thread (A: 15,000-23,000) |
+|---|---|---|
+| wake on every push, no short sleeps (`fbc4a2d`) | 0.76-1.23 M/s | 150,000-295,000 (the source: 100,000, on the idle list's mutex) |
+| poll the queues for 50 us, then wait for a push | 1.17-1.55 M/s | 10-95 |
+| short sleeps up to 100 us, then wait for a push (the branch) | 1.93-2.52 M/s (A 1.89-2.64 in the same set) | 12,000-23,000 |
+
+Waking a thread at every push makes the producer pay a system call each time a
+thread runs dry, which happens thousands of times per second. Polling keeps the
+threads awake but reads the queue indexes and locks that the producer writes
+for every tuple, and eager consumers keep the queues nearly empty, so producer
+and consumer contend for the same cache lines: the source's CPU time per tuple
+rose from 500-690 to 645-850 ns. The short sleeps let work accumulate and be run in
+batches; they stay.
+
+Slow runs have more context switches (base: median 21,000 per scheduler thread
+in runs below 1.9 M/s, 12,000 at 1.9 M/s or more), but these are the 1 ns
+sleeps, which end by themselves, and in slow runs every thread spends more CPU per
+tuple (the source 532 against 374 ns in the fastest run of the same install): the
+slow mode is not a matter of threads sleeping while work waits.
+
+### Latency after idle gaps, and idle CPU
+
+The test of [THREADING.md](THREADING.md#test) (bursts of 1 to 400 tuples with
+gaps of 0.2, 2 and 20 ms; latency of the first tuple of each burst), and a run of
+the same application at 27 tuples/s (one tuple, then a gap of 1, 10 or 100 ms),
+and with the source idle for 30 s; CPU time and context switches over 20 s:
+
+| application | A: first tuple p50 / p90 / max | B: first tuple p50 / p90 / max |
+|---|---|---|
+| dynamic, 3 threads | 2.5-15.4 ms / 39-47 ms / 67-90 ms | 43-48 us / 79-88 us / 0.2-1.2 ms |
+| dynamic, elastic | 8 us / 24.6 ms / 47 ms | 30 us / 71 us / 227 us |
+| threaded ports | 53-58 us / 75-91 us / 0.2-0.3 ms | 49-54 us / 73-77 us / 0.25-0.6 ms |
+| dynamic, 27 tuples/s | 5.5 ms / 8.8 ms / 16 ms | 54 us / 166 us / 435 us |
+
+| dynamic, 3 threads, 20 s | A: process CPU, context switches per thread | B |
+|---|---|---|
+| source idle | 0.30% of a CPU, 202 | 0.35%, 201 |
+| 27 tuples/s | 0.70%, 1,118-1,201 | 0.90%, 1,718-1,973 |
+
+The elastic application starts with its queues off (direct calls), hence A's
+low median there. At 27 tuples/s B's threads wake for every tuple and then go
+through their short sleeps again: 0.2% of a CPU more.
+
+Threaded ports: with the counters, the consumer's waits that timed out with work
+queued (the producer had seen the one item still being processed and not
+signalled) numbered 16, 943 and 1 in three `threaded_port` runs and 66, 130 and
+908 in three `latency_threaded` runs of 250,000 tuples, each costing about 50 us
+(100 ns timeout, 50 us timer slack). With the change: 0, 1 and 3, and 56, 68 and 31,
+for all but at most one per run with the producer's signal arriving as the timer
+fired. `latency_threaded`'s percentiles did not change measurably (pooled p99
+37.2 against 36.9 us; its p99.9, 430-510 us, is set by preemption).
+
+### Elastic mode: no wakeup for direct calls
+
+With `elastic=true`, the default, every scheduled port starts with its queue off:
+its producer calls the operator directly, and the scheduler threads have nothing
+to do until the adaptation turns queues on (10 s at the earliest, and it may keep
+them off). The first version of the change (`926876f`) checked the idle list after
+every push, direct calls included: each tuple then woke an idle thread, which
+found no work and went back on the list, and the next push woke it again. Review
+found it; the gates above did not, since `threaded_dynamic` runs with elasticity
+off. Now `SPSCEnforcer::push` checks the idle list only when it queued the item.
+The `threaded_dynamic` graph with `elastic=true` (two threads, 20 million tuples,
+under 10 s, so that every port stays a direct call; not a benchmark of the
+harness), 5 runs of each, alternating:
+
+| build | throughput | CPU per tuple | voluntary context switches per scheduler thread |
+|---|---|---|---|
+| base | 18.6-19.3 M/s | 52-54 ns | 18-20 |
+| first version (`926876f`) | 1.50-3.09 M/s | 710-1,444 ns | 553,655-662,158 |
+| base (again) | 17.9-19.9 M/s, median 19.1 | 50-56 ns | 18-21 |
+| fixed (`778e107`) | 18.7-19.4 M/s, median 19.0 | 52-56 ns | 16-21 |
+
+The fixed build's direct call runs the same instructions in `SPSCEnforcer::push`
+as the base (100.0 per tuple in both) plus one in the caller, which passes the
+idle count's address: 864.4 against 861.7 instructions per tuple for the whole
+process outside the JVM.
+
+### Gates
+
+A = base, B = branch:
+
+| benchmark | metric | A | B | A2 | B vs A, A2 | A2 drift | CV A / B / A2 | B runs above / below both |
+|---|---|---:|---:|---:|---:|---:|---:|---:|
+| fused_pipeline | throughput | 17.334 M/s | 16.130 M/s | 17.394 M/s | -7.1% | +0.3% | 2.0 / 2.6 / 3.4% | 0 / 5 of 5 |
+| fused_pipeline_nofacade | throughput | 25.210 M/s | 23.950 M/s | 24.990 M/s | -4.6% | -0.9% | 2.0 / 1.0 / 2.1% | 0 / 5 of 5 |
+| fused_pipeline_strings | throughput | 5.715 M/s | 5.690 M/s | 5.677 M/s | -0.1% | -0.7% | 1.0 / 1.6 / 1.4% | 1 / 2 of 5 |
+| threaded_port | throughput | 5.045 M/s | 5.062 M/s | 6.198 M/s | -9.9% | +22.9% | 20.1 / 5.9 / 19.3% | 0 / 2 of 5 |
+| threaded_dynamic | throughput | 1.660 M/s | 1.825 M/s | 1.687 M/s | +9.0% | +1.7% | 28.4 / 19.2 / 26.7% | 4 / 1 of 5 |
+| windowed_aggregate | throughput | 6.575 M/s | 5.914 M/s | 6.431 M/s | -9.1% | -2.2% | 6.6 / 4.8 / 7.0% | 0 / 4 of 5 |
+| latency_fused | p90 | 187 ns | 198 ns | 203 ns | -1.5% | -8.6% | 5.5 / 1.0 / 4.1% | 0 / 0 of 5 |
+| latency_threaded | p99 | 33.9 us | 36.4 us | 36.7 us | -3.0% | -8.2% | 12.2 / 4.4 / 12.8% | 0 / 1 of 5 |
+| tcp_hop | throughput | 9.709 M/s | 9.523 M/s | 9.905 M/s | -2.9% | +2.0% | 3.3 / 3.9 / 3.8% | 1 / 3 of 5 |
+| latency_tcp | p90 | 19.6 us | 20.1 us | 20.3 us | -1.2% | -3.5% | 9.6 / 6.4 / 6.2% | 0 / 1 of 5 |
+
+The threaded benchmarks, 10 runs per install, A = base, B = branch:
+
+| benchmark | metric | A | B | A2 | B vs A, A2 | A2 drift | CV A / B / A2 | B runs above / below both |
+|---|---|---:|---:|---:|---:|---:|---:|---:|
+| threaded_port | throughput | 4.581 M/s | 5.499 M/s | 4.886 M/s | +16.2% | +6.6% | 26.3 / 17.9 / 9.5% | 9 / 1 of 10 |
+| threaded_dynamic | throughput | 1.666 M/s | 2.005 M/s | 1.529 M/s | +25.5% | -8.3% | 20.1 / 13.6 / 24.4% | 9 / 0 of 10 |
+| latency_threaded | p99 | 38.0 us | 39.6 us | 36.6 us | -6.0% | +3.6% | 26.4 / 137.8 / 12.7% | 4 / 5 of 10 |
+
+and in the reverse order, A = branch, B = base, so here B's losses are the
+branch's gains:
+
+| benchmark | metric | A | B | A2 | B vs A, A2 | A2 drift | CV A / B / A2 | B runs above / below both |
+|---|---|---:|---:|---:|---:|---:|---:|---:|
+| threaded_port | throughput | 6.641 M/s | 5.082 M/s | 5.198 M/s | -14.2% | -21.7% | 20.2 / 12.4 / 24.6% | 0 / 6 of 10 |
+| threaded_dynamic | throughput | 2.375 M/s | 1.671 M/s | 2.078 M/s | -25.0% | -12.5% | 9.9 / 16.1 / 17.3% | 0 / 8 of 10 |
+| latency_threaded | p99 | 33.0 us | 43.0 us | 40.5 us | -17.1% | -22.6% | 28.1 / 26.5 / 64.5% | 1 / 5 of 10 |
+
+Pooled over the 75 runs of this boot (40 of the base, 35 of the branch):
+
+| benchmark | base: median, CV | branch: median, CV | branch |
+|---|---|---|---|
+| `threaded_dynamic` | 1.66 M/s, 21.6% | 2.10 M/s, 15.7% | +26.8% |
+| `threaded_dynamic`, runs below 1.9 M/s | 75% | 34% | |
+| `threaded_dynamic`, quartiles | 1.48 / 1.66 / 1.92 M/s | 1.82 / 2.10 / 2.39 M/s | |
+| `threaded_dynamic`, voluntary context switches per scheduler thread | median 20,500 (8,500-37,300) | 19,200 (11,700-32,500) | |
+| `threaded_port` | 5.01 M/s, 19.1% | 5.48 M/s, 20.8% | +9.4% |
+| `latency_threaded` p99 | 37.2 us, 22.8% | 36.9 us, 109% | +0.9% |
+
+`threaded_dynamic` was faster in every gate of this build: +25.5%, the base 25.0%
+slower in the reverse gate (9 of 10 and 8 of 10 runs beyond both medians), and
++32.3% with both runtimes aligned (below), with its slow mode rarer. Its busy
+threads reach the changed wait 2 to 5 times per run and sleep as often as before;
+the push gains three instructions, and the scheduler's objects gained members.
+With the final build (`778e107`), 10 runs per install in both orders,
+A = base, B = branch:
+
+| benchmark | metric | A | B | A2 | B vs A, A2 | A2 drift | CV A / B / A2 | B runs above / below both |
+|---|---|---:|---:|---:|---:|---:|---:|---:|
+| threaded_dynamic | throughput | 1.802 M/s | 1.786 M/s | 1.916 M/s | -3.9% | +6.3% | 16.5 / 12.1 / 20.2% | 4 / 5 of 10 |
+
+A = branch, B = base:
+
+| benchmark | metric | A | B | A2 | B vs A, A2 | A2 drift | CV A / B / A2 | B runs above / below both |
+|---|---|---:|---:|---:|---:|---:|---:|---:|
+| threaded_dynamic | throughput | 2.005 M/s | 1.729 M/s | 1.886 M/s | -11.1% | -5.9% | 16.0 / 20.0 / 22.0% | 3 / 6 of 10 |
+
+Pooled (30 runs each): 1.81 against 1.92 M/s (+6.4%), CV 19.4% and 17.0%, runs
+below 1.9 M/s 60% and 46%, voluntary context switches per scheduler thread median
+17,700 and 18,600. The gain of the first build is gone: it was placement, not the
+wakeup.
+
+The fused benchmarks and `windowed_aggregate` lost 5-9% in the first gate (every
+run below both A medians). They do not use either queue, and the code they run
+is byte-identical: `PortSignal::submit(Tuple&)`, `Operator::submit` and
+`OperatorTracker::setCurrentOperator` have the same instructions, but every one
+of them moved (by 3.8-5.7 KB, to different offsets within a cache line, and the
+functions of `PortSignal.cpp` in a different order), because `ScheduledQueue.cpp`
+and the threaded port's submit grew.
+
+With both runtimes built with `ALIGN_FUNCTIONS=64 ALIGN_LOOPS=32`
+(every function at a 64-byte boundary, so the hot functions sit at the same
+offsets within their cache lines on both sides), A = base, B = branch, 5 runs per
+install:
+
+| benchmark | metric | A | B | A2 | B vs A, A2 | A2 drift | CV A / B / A2 | B runs above / below both |
+|---|---|---:|---:|---:|---:|---:|---:|---:|
+| fused_pipeline | throughput | 15.965 M/s | 16.095 M/s | 16.209 M/s | +0.0% | +1.5% | 2.2 / 2.2 / 1.2% | 2 / 1 of 5 |
+| fused_pipeline_nofacade | throughput | 23.959 M/s | 23.838 M/s | 23.536 M/s | +0.4% | -1.8% | 1.1 / 0.9 / 1.4% | 2 / 0 of 5 |
+| fused_pipeline_strings | throughput | 5.464 M/s | 5.572 M/s | 5.429 M/s | +2.3% | -0.6% | 1.5 / 1.5 / 0.5% | 5 / 0 of 5 |
+| threaded_port | throughput | 5.219 M/s | 5.450 M/s | 5.125 M/s | +5.4% | -1.8% | 12.0 / 13.0 / 13.7% | 5 / 0 of 5 |
+| threaded_dynamic | throughput | 1.885 M/s | 2.386 M/s | 1.723 M/s | +32.3% | -8.6% | 13.5 / 20.7 / 13.0% | 3 / 0 of 5 |
+| windowed_aggregate | throughput | 6.223 M/s | 6.274 M/s | 6.335 M/s | -0.1% | +1.8% | 6.0 / 7.6 / 1.4% | 2 / 2 of 5 |
+| latency_fused | p90 | 208 ns | 210 ns | 216 ns | +0.9% | -3.8% | 4.8 / 6.5 / 6.8% | 2 / 2 of 5 |
+| latency_threaded | p99 | 50.3 us | 41.5 us | 79.5 us | +36.1% | -58.1% | 23.4 / 9.2 / 96.1% | 5 / 0 of 5 |
+| tcp_hop | throughput | 9.117 M/s | 9.319 M/s | 9.015 M/s | +2.8% | -1.1% | 3.4 / 1.6 / 0.7% | 5 / 0 of 5 |
+| latency_tcp | p90 | 22.9 us | 20.7 us | 23.1 us | +9.9% | -1.2% | 9.4 / 10.1 / 13.2% | 3 / 1 of 5 |
+
+Aligned, the fused benchmarks, `windowed_aggregate` and `latency_fused` are
+within 0.0-2.3% of the base (`fused_pipeline_strings` +2.3%, 5 of 5 runs above),
+`tcp_hop` +2.8%: the losses of the first gate were placement. `threaded_dynamic` is
+again faster; `latency_threaded`'s p99 differs by 36% with A2 drifting by 58%.
+
+### Instructions per tuple
+
+Outside the JVM, two tuple counts, the difference per tuple (`threaded_dynamic`:
+0.5 and 1 million tuples):
+
+| benchmark | base | branch | where |
+|---|---:|---:|---|
+| `fused_pipeline` | 989.9 | 989.6 | identical |
+| `threaded_port` | 1199.0 | 1191.1 | `PortSignal::submitToActiveQueue` 69.0 → 71.0 (the compare and branch); the rest is how the two threads interleave under Valgrind (about 60 instructions between two builds of the same code, see above) |
+| `threaded_dynamic` | 1916.6 | 1922.4 | `PortSignal::submitToScheduledPort` 80.0 → 88.6: three instructions (load, test, branch) for each of the 2.86 pushes per tuple |
+| `threaded_dynamic`, final (`778e107`) | 1916.6 | 2033.5 | the idle check moved into `SPSCEnforcer::push` (257.0 → 266.8, 3.4 per push) and the caller passes one more argument (80.0 → 83.0); the total differs because under Valgrind the source thread happened to run nearly all the work itself (`reSchedule` 150.0 → 320.0, `execute` and `schedule` near 0), which costs TLS lookups |
+| `threaded_dynamic` graph, elastic, ports called directly | 861.7 | 864.4 | `SPSCEnforcer::push` 100.0 in both; one more argument in the caller |
+
+### Correctness
+
+runtime-test, also under ASan+UBSan and TSan (CI), platform-test, the hello
+sample and `tools/hashcheck` as before. `make threading-test` passes in CI, and ran
+200 times in a row locally (dynamic and threaded ports, 400 runs, while other
+builds ran): every tuple arrived, in order, in every run; first-tuple latency
+median 49 us (dynamic) and 58 us (threaded ports), at most 7.9 and 10.1 ms in a
+single burst. With the 100 ms cap on an idle wait raised to an hour (a local
+build), so that only a push could end it, 200 more runs of the dynamic application
+all completed, in order (first-tuple latency p90 at most 115 us, at most 5.0 ms
+in a single burst). These loops ran on `926876f`; on the final build the test ran
+50 times (dynamic and threaded ports) and the elastic application 5 times, all
+complete and in order (p90 at most 117, 183 and 91 us).
+
+### Verdict
+
+- **Adopted.** Idle scheduler threads are woken by new work: the latency of the
+  first tuples after an idle gap drops from milliseconds (up to 90 ms) to tens of
+  microseconds, at four instructions per queued push and no fence or system call
+  while threads are busy. Idle CPU is unchanged; at a low rate 0.2% of a CPU more.
+- **Which timeouts stay, and why.** The short sleeps (1 ns to 100 us) batch work
+  in busy pipelines; without them `threaded_dynamic` lost 25-50%. The 100 ms cap
+  on an idle wait keeps thread elasticity's runnable check and suspension working.
+  A threaded port's backoff remains the backstop for a case the producer's check
+  does not cover.
+- **Direct calls wake no one.** With elasticity's queues off, the fixed build runs
+  as fast as the base (19.0 against 19.1 M/s), where the first version ran at 1.5-3.1.
+- **The bimodality of `threaded_dynamic` remains** and does not come from the
+  sleeps.
 
 ## Noise and how to get trustworthy numbers
 
