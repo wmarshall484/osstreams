@@ -647,6 +647,7 @@ namespace SPL
     std::ostream & operator<<(std::ostream & ostr, FilterExpression::Op v);
     std::ostream & operator<<(std::ostream & ostr, const FilterExpression::Literal& v);
     std::ostream & operator<<(std::ostream & ostr, FilterExpression::ArithmeticOp v);
+    std::ostream & operator<<(std::ostream & ostr, FilterExpression::Literal::Kind v);
 };
 
 #endif /* FILTER_EXPRESSION_H */

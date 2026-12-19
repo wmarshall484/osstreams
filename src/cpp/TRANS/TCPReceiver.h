@@ -206,6 +206,10 @@ DECL_EXCEPTION(UTILS_NAMESPACE, TCPReceiver, DataReceiver);
 DECL_EXCEPTION(UTILS_NAMESPACE, BindFailed, TCPReceiver);
 DECL_EXCEPTION(UTILS_NAMESPACE, AcceptError, TCPReceiver);
 
+// Namespace-scope declarations of the friend operators defined in the .cpp file
+// with a qualified name.
+std::ostream& operator<<(std::ostream& strm, const TCPReceiver::internal_port_data_t& p);
+
 UTILS_NAMESPACE_END
 
 #endif // !TRANS_TCPRECEIVER_H_
