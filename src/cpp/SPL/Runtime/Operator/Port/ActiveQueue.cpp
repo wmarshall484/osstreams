@@ -85,7 +85,7 @@ ActiveQueue::~ActiveQueue()
 
 void ActiveQueue::shutdown()
 {
-    isShutdown_.store(true, boost::memory_order_release);
+    isShutdown_.store(true, std::memory_order_release);
     if (congestionMode_ != Wait) {
         Distillery::AutoMutex am(mutex_);
         prodCV_.broadcast();
@@ -104,7 +104,7 @@ void ActiveQueue::shutdown()
 
 void ActiveQueue::drain()
 {
-    isDraining_.store(true, boost::memory_order_release);
+    isDraining_.store(true, std::memory_order_release);
     if (congestionMode_ != Wait) {
         Distillery::AutoMutex am(mutex_);
         prodCV_.broadcast();
@@ -132,13 +132,13 @@ void* ActiveQueue::run(void* threadArgs)
     try {
         if (congestionMode_ != DropFirst) {
             while (
-              LIKELY(!(isShutdown_.load(boost::memory_order_acquire) ||
-                       (isDraining_.load(boost::memory_order_acquire) && queueLF_->empty())))) {
+              LIKELY(!(isShutdown_.load(std::memory_order_acquire) ||
+                       (isDraining_.load(std::memory_order_acquire) && queueLF_->empty())))) {
                 popOneForWait();
             }
         } else {
-            while (LIKELY(!(isShutdown_.load(boost::memory_order_acquire) ||
-                            (isDraining_.load(boost::memory_order_acquire) && queue_.empty())))) {
+            while (LIKELY(!(isShutdown_.load(std::memory_order_acquire) ||
+                            (isDraining_.load(std::memory_order_acquire) && queue_.empty())))) {
                 popOneForDropFirst();
             }
         }
@@ -166,8 +166,8 @@ void ActiveQueue::popOneForDropFirst()
         Distillery::AutoMutex am(mutex_);
         while (currentSize_ == 0) {
             consCV_.wait(mutex_);
-            if (isShutdown_.load(boost::memory_order_acquire) ||
-                isDraining_.load(boost::memory_order_acquire)) {
+            if (isShutdown_.load(std::memory_order_acquire) ||
+                isDraining_.load(std::memory_order_acquire)) {
                 return;
             }
         }
@@ -211,7 +211,7 @@ void ActiveQueue::pushOneForDropFirst(Data& item)
             operMetric_.incrementQueueCounterNoLock(index_, OperatorMetrics::nEnqueueWaits);
             while (currentSize_ == maxSize_) {
                 prodCV_.wait(mutex_);
-                if (isShutdown_.load(boost::memory_order_acquire)) {
+                if (isShutdown_.load(std::memory_order_acquire)) {
                     return;
                 }
             }

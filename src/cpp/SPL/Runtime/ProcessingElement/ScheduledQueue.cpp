@@ -118,7 +118,7 @@ void ScheduledQueue::ScheduleThread::notifyAllPortsClosed()
 class ScheduledQueue::AdaptThread : public Thread
 {
   public:
-    AdaptThread(boost::atomic<bool>& s, boost::atomic<bool>& c, time_t p, ScheduledQueue& sq)
+    AdaptThread(std::atomic<bool>& s, std::atomic<bool>& c, time_t p, ScheduledQueue& sq)
       : _isShutdown(s)
       , _allPortsClosed(c)
       , _period(p)
@@ -148,8 +148,8 @@ class ScheduledQueue::AdaptThread : public Thread
     }
 
   private:
-    boost::atomic<bool>& _isShutdown;
-    boost::atomic<bool>& _allPortsClosed;
+    std::atomic<bool>& _isShutdown;
+    std::atomic<bool>& _allPortsClosed;
     time_t _period;
     ScheduledQueue& _sq;
     Distillery::Mutex _mutex;
@@ -457,10 +457,10 @@ void ScheduledQueue::joinThreads()
     APPTRC(L_DEBUG, "ScheduledQueue all threads joined", SPL_PE_DBG);
 }
 
-void ScheduledQueue::schedule(const boost::atomic<bool>& suspended,
-                              const boost::atomic<bool>& localShutdown,
-                              const boost::atomic<bool>& localAllPortsClosed,
-                              boost::atomic<bool>& active)
+void ScheduledQueue::schedule(const std::atomic<bool>& suspended,
+                              const std::atomic<bool>& localShutdown,
+                              const std::atomic<bool>& localAllPortsClosed,
+                              std::atomic<bool>& active)
 {
     APPTRC(L_DEBUG, "ScheduledQueue thread starting", SPL_PE_DBG);
 

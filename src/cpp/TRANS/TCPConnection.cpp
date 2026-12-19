@@ -46,12 +46,12 @@ bool TCPConnection::lockQueueOnWrite = TransportUtils::configureHeartbeatOn();
 // Private inlines
 inline streams_time_t TCPConnection::lastWriteTime() const
 {
-    return lastWrite_.load(boost::memory_order_relaxed);
+    return lastWrite_.load(std::memory_order_relaxed);
 }
 
 inline void TCPConnection::updateLastWriteTime(const size_t delta)
 {
-    lastWrite_.store(lastWrite_ + delta, boost::memory_order_relaxed);
+    lastWrite_.store(lastWrite_ + delta, std::memory_order_relaxed);
 }
 
 inline void TCPConnection::setState(const ConnectionState::State& cs)
