@@ -51,7 +51,7 @@ you, so files in `build/` stay owned by your user.
 | `platform` | Builds the Java modules with Maven (`mvn package`). |
 | `runtime` | Configures CMake/ninja in `build/objects`, builds the C++ compiler and runtime, installs into `build/install/Streams/<version>`, indexes the SPL standard toolkit (`spl-make-toolkit`) and generates its SPLDOC (`spl-make-doc`). Needs `platform` first. |
 | `platform-test` | Runs the Maven unit tests. Tests use the install tree, so build the runtime first. |
-| `runtime-test` | Runs the C++ tests (`ninja test`, i.e. CTest) in `build/objects`. |
+| `runtime-test` | Runs the C++ tests (`ninja test`, i.e. CTest) in `build/objects`. A test that sets no `TIMEOUT` of its own gets 300 s (the CMake cache variable `TEST_TIMEOUT`); ctest has no default. |
 | `runtime-doc` | Generates the SPL and C++ API documentation. |
 | `format`, `lint` | clang-format and clang-tidy over the C++ sources (`format` rewrites files). CI fails when `make format` would change a file; the formatting-only commits are listed in `.git-blame-ignore-revs` (`git config blame.ignoreRevsFile .git-blame-ignore-revs`). |
 | `shell CMD='...'` | Runs a shell command line in the builder, from the source tree, e.g. `make shell CMD='gcc --version && mvn -v'`. Without `CMD`, opens a shell. |
