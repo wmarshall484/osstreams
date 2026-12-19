@@ -1,0 +1,53 @@
+#
+# Throwaway (mod/ci-speed): does a published port of a container that docker
+# picked (-p 127.0.0.1::5000) survive `docker network connect kind` on the
+# runners, as a fixed one (-p 127.0.0.1:5001:5000) does?
+#
+name: port-diag
+
+on:
+  push:
+    branches: [ci-speed-check]
+
+permissions:
+  contents: read
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  diag:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    env:
+      KIND_VERSION: v0.33.0
+      KIND_SHA256: aee6151561422756b764a4ae28e7f44cda5af5a9eead3cc9985112b1de8d8e0d
+      REGISTRY_IMAGE: registry:3.1.4@sha256:478f5cb50b0be69cec368703677c25cfc92f69b47dc35ad0d79f797f461f00d2
+    steps:
+      - run: docker version; docker info | grep -i -E 'version|storage|proxy' || true
+      - name: kind
+        run: |
+          curl -fsSLo kind "https://github.com/kubernetes-sigs/kind/releases/download/${KIND_VERSION}/kind-linux-amd64"
+          echo "${KIND_SHA256}  kind" | sha256sum -c -
+          sudo install -m 0755 kind /usr/local/bin/kind
+      - name: ports across a network connect
+        run: |
+          t() { curl -s -o /dev/null -w '%{http_code}' --noproxy '*' --max-time 3 "http://$1/v2/" || true; }
+          docker pull -q "$REGISTRY_IMAGE" > /dev/null
+          docker run -d --name dyn -p 127.0.0.1::5000 "$REGISTRY_IMAGE" > /dev/null
+          docker run -d --name fix -p 127.0.0.1:5001:5000 "$REGISTRY_IMAGE" > /dev/null
+          sleep 3
+          for c in dyn fix; do p=$(docker port $c 5000/tcp); echo "$c before: $p -> $(t $p), localhost -> $(t localhost:${p##*:})"; eval "old_$c=$p"; done
+          kind create cluster --name diag --wait 60s > kind.log 2>&1 || { cat kind.log; exit 1; }
+          docker ps --format '{{.Names}} {{.Ports}}'
+          for c in dyn fix; do p=$(docker port $c 5000/tcp); eval "o=\$old_$c"; echo "$c after kind: $p -> $(t $p) (old $o -> $(t $o))"; done
+          docker network connect kind dyn
+          docker network connect kind fix
+          sleep 3
+          docker ps --format '{{.Names}} {{.Ports}}'
+          for c in dyn fix; do p=$(docker port $c 5000/tcp); eval "o=\$old_$c"; echo "$c after connect: $p -> $(t $p) (old $o -> $(t $o))"; done
+          for c in dyn fix; do docker inspect -f '{{json .NetworkSettings.Ports}} {{json .HostConfig.PortBindings}}' $c; done
+          sudo iptables -t nat -S | grep -E '500[01]|3276[0-9]' || true
+          ps -ef | grep docker-proxy | grep -v grep || true
+          kind delete cluster --name diag
