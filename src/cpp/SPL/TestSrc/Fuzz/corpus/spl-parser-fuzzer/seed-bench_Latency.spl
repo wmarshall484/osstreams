@@ -1,0 +1,48 @@
+// latency_fused / latency_threaded: end-to-end latency at a fixed, moderate
+// (non-saturating) rate. Source -> Functor -> Filter -> sink; the threaded
+// variant puts a threaded input port on the Functor. The source stamps each
+// tuple with its intended send time; the sink records now - ts.
+namespace bench;
+
+@threading(model = manual)
+public composite LatencyFused {
+    param
+        expression<int64> $count  : (int64)getSubmissionTimeValue("count", "250000");
+        expression<int64> $warmup : (int64)getSubmissionTimeValue("warmup", "25000");
+        expression<int64> $rate   : (int64)getSubmissionTimeValue("rate", "50000");
+    graph
+        stream<LatT> Src = PacedSource() {
+            param count : $count; rate : $rate;
+        }
+        stream<LatT> Mapped = Functor(Src) {
+            output Mapped : val = Src.val * 1.5 + 1.0, flag = (int32)(Src.key % 7l);
+        }
+        stream<LatT> Kept = Filter(Mapped) {
+            param filter : flag != 3;
+        }
+        () as Sink = LatencySink(Kept) {
+            param bench : "latency_fused"; count : $count; warmup : $warmup; rate : $rate;
+        }
+}
+
+@threading(model = manual)
+public composite LatencyThreaded {
+    param
+        expression<int64> $count  : (int64)getSubmissionTimeValue("count", "250000");
+        expression<int64> $warmup : (int64)getSubmissionTimeValue("warmup", "25000");
+        expression<int64> $rate   : (int64)getSubmissionTimeValue("rate", "50000");
+    graph
+        stream<LatT> Src = PacedSource() {
+            param count : $count; rate : $rate;
+        }
+        stream<LatT> Mapped = Functor(Src) {
+            output Mapped : val = Src.val * 1.5 + 1.0, flag = (int32)(Src.key % 7l);
+            config threadedPort : queue(Src, Sys.Wait, 1000);
+        }
+        stream<LatT> Kept = Filter(Mapped) {
+            param filter : flag != 3;
+        }
+        () as Sink = LatencySink(Kept) {
+            param bench : "latency_threaded"; count : $count; warmup : $warmup; rate : $rate;
+        }
+}

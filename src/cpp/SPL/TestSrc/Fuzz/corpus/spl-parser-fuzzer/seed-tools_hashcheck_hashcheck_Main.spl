@@ -1,0 +1,172 @@
+// SPDX-License-Identifier: Apache-2.0
+//
+// Prints user-observable hash values and container iteration orders, to
+// compare the legacy (gcc 4.8 / tr1) runtime with the modern one.
+namespace hashcheck;
+
+type Inner = tuple<int32 a, float64 b, rstring c>;
+type Outer = tuple<Inner inner, list<float32> l, map<rstring, float64> m>;
+type Color = enum { red, green, blue };
+type KeyT = tuple<int32 seq, float64 fk, rstring sk, list<float64> lk, Inner tk>;
+
+composite Part(input In; output Out) {
+    graph
+        stream<int32 seq, int32 ch> Out = Functor(In) {
+            output Out : seq = In.seq, ch = (int32)getChannel();
+        }
+}
+
+@threading(model = manual)
+composite Values {
+    graph
+        stream<int32 i> Once = Beacon() {
+            param iterations : 1u;
+            output Once : i = 0;
+        }
+
+        () as Values = Custom(Once) {
+            logic onTuple Once : {
+                printStringLn("boolean " + (rstring)hashCode(true) + " " + (rstring)hashCode(false));
+                printStringLn("int8 " + (rstring)hashCode((int8)-5) + " uint8 " + (rstring)hashCode((uint8)200));
+                printStringLn("int16 " + (rstring)hashCode((int16)-300) + " uint16 " + (rstring)hashCode((uint16)60000));
+                printStringLn("int32 " + (rstring)hashCode((int32)-70000) + " uint32 " + (rstring)hashCode((uint32)4000000000u));
+                printStringLn("int64 " + (rstring)hashCode((int64)-5000000000l) + " uint64 " + (rstring)hashCode((uint64)18000000000000000000ul));
+                printStringLn("float32 " + (rstring)hashCode((float32)1.5) + " " + (rstring)hashCode((float32)-2.25) + " " + (rstring)hashCode((float32)0.0) + " " + (rstring)hashCode((float32)3.0e30));
+                printStringLn("float64 " + (rstring)hashCode(1.5) + " " + (rstring)hashCode(-2.25) + " " + (rstring)hashCode(0.0) + " " + (rstring)hashCode(-0.0) + " " + (rstring)hashCode(1.0e300) + " " + (rstring)hashCode(0.1));
+                printStringLn("decimal32 " + (rstring)hashCode((decimal32)1.25) + " decimal64 " + (rstring)hashCode((decimal64)1.25) + " decimal128 " + (rstring)hashCode((decimal128)1.25));
+                printStringLn("complex32 " + (rstring)hashCode((complex32)"(1.5,-2.5)") + " complex64 " + (rstring)hashCode((complex64)"(1.5,-2.5)"));
+                printStringLn("timestamp " + (rstring)hashCode(createTimestamp(1234567890l, 123456789u)));
+                printStringLn("rstring " + (rstring)hashCode("") + " " + (rstring)hashCode("hello") + " " + (rstring)hashCode("héllo wörld"));
+                printStringLn("ustring " + (rstring)hashCode(""u) + " " + (rstring)hashCode("hello"u) + " " + (rstring)hashCode("héllo"u));
+                mutable rstring[8] bs = "bounded";
+                printStringLn("bstring " + (rstring)hashCode(bs));
+                printStringLn("blob " + (rstring)hashCode((blob)[1ub, 2ub, 200ub, 0ub]));
+                printStringLn("xml " + (rstring)hashCode("<a x='1'>text</a>"x));
+                mutable Color c = green;
+                printStringLn("enum " + (rstring)hashCode(c));
+                printStringLn("list<float64> " + (rstring)hashCode([1.5, 2.5, 0.0, -7.125]));
+                printStringLn("list<float32> " + (rstring)hashCode([(float32)1.5, (float32)2.5]));
+                printStringLn("list<rstring> " + (rstring)hashCode(["a", "bc", "def"]));
+                printStringLn("list<int32> " + (rstring)hashCode([1, 2, 3]));
+                mutable list<float64>[4] bl = [1.5, 2.5];
+                printStringLn("blist<float64> " + (rstring)hashCode(bl));
+                printStringLn("hashCodeForEach " + (rstring)hashCodeForEach([1.5, 2.5, 0.0, -0.0]));
+                printStringLn("hashCodeForEach<rstring> " + (rstring)hashCodeForEach(["x", "yy"]));
+                mutable optional<float64> o = 1.5;
+                mutable optional<float64> on = null;
+                mutable optional<rstring> os = "opt";
+                printStringLn("optional " + (rstring)hashCode(o) + " " + (rstring)hashCode(on) + " " + (rstring)hashCode(os));
+                mutable Inner t = {a = 1, b = 2.5, c = "x"};
+                printStringLn("tuple " + (rstring)hashCode(t));
+                mutable Outer ot = {inner = t, l = [(float32)0.5], m = {"k" : 3.25}};
+                printStringLn("nested tuple " + (rstring)hashCode(ot));
+                printStringLn("list<tuple> " + (rstring)hashCode([t, t]));
+
+                // Unordered collections: iteration order and hash
+                mutable map<rstring, float64> m1 = {};
+                mutable map<float64, int32> m2 = {};
+                mutable map<int32, rstring> m3 = {};
+                mutable set<float64> s1 = {};
+                mutable set<rstring> s2 = {};
+                mutable set<int32> s3 = {};
+                mutable map<Inner, int32> m4 = {};
+                for (int32 k in range(0, 50)) {
+                    m1[(rstring)k] = (float64)k * 1.5;
+                    m2[(float64)k * 0.25] = k;
+                    m3[k * 7919] = (rstring)k;
+                    insertM(s1, (float64)k / 3.0);
+                    insertM(s2, "s" + (rstring)k);
+                    insertM(s3, k * 104729);
+                    m4[{a = k, b = (float64)k, c = (rstring)k}] = k;
+                }
+                printStringLn("map<rstring,float64> " + (rstring)hashCode(m1) + " " + (rstring)m1);
+                printStringLn("map<float64,int32> " + (rstring)hashCode(m2) + " " + (rstring)m2);
+                printStringLn("map<int32,rstring> " + (rstring)hashCode(m3) + " " + (rstring)m3);
+                printStringLn("set<float64> " + (rstring)hashCode(s1) + " " + (rstring)s1);
+                printStringLn("set<rstring> " + (rstring)hashCode(s2) + " " + (rstring)s2);
+                printStringLn("set<int32> " + (rstring)hashCode(s3) + " " + (rstring)s3);
+                printStringLn("map<Inner,int32> " + (rstring)hashCode(m4) + " " + (rstring)m4);
+                mutable map<rstring, int32>[8] bm = {"a" : 1, "b" : 2, "c" : 3};
+                mutable set<float64>[8] bset = {1.5, 2.5, 3.5};
+                printStringLn("bmap " + (rstring)hashCode(bm) + " " + (rstring)bm);
+                printStringLn("bset " + (rstring)hashCode(bset) + " " + (rstring)bset);
+            }
+        }
+}
+
+@threading(model = manual)
+composite Parts {
+    graph
+        stream<KeyT> Keys = Beacon() {
+            param iterations : 40u;
+            output Keys : seq = (int32)IterationCount(),
+                fk = (float64)IterationCount() * 0.75,
+                sk = "key" + (rstring)IterationCount(),
+                lk = [(float64)IterationCount(), 0.5],
+                tk = {a = (int32)IterationCount(), b = 0.25 * (float64)IterationCount(), c = "t"};
+        }
+
+        @parallel(width = 4, partitionBy = [{port = Keys, attributes = [fk]}])
+        stream<int32 seq, int32 ch> ByF = Part(Keys) {}
+        @parallel(width = 4, partitionBy = [{port = Keys, attributes = [sk]}])
+        stream<int32 seq, int32 ch> ByS = Part(Keys) {}
+        @parallel(width = 4, partitionBy = [{port = Keys, attributes = [lk]}])
+        stream<int32 seq, int32 ch> ByL = Part(Keys) {}
+        @parallel(width = 4, partitionBy = [{port = Keys, attributes = [tk]}])
+        stream<int32 seq, int32 ch> ByT = Part(Keys) {}
+        @parallel(width = 5, partitionBy = [{port = Keys, attributes = [fk, sk]}])
+        stream<int32 seq, int32 ch> ByFS = Part(Keys) {}
+
+        () as Collect = Custom(ByF; ByS; ByL; ByT; ByFS) {
+            logic
+                state : {
+                    mutable list<rstring> lines = [];
+                    mutable int32 finals = 0;
+                }
+                onTuple ByF : appendM(lines, "part fk " + (rstring)ByF.seq + " -> " + (rstring)ByF.ch);
+                onTuple ByS : appendM(lines, "part sk " + (rstring)ByS.seq + " -> " + (rstring)ByS.ch);
+                onTuple ByL : appendM(lines, "part lk " + (rstring)ByL.seq + " -> " + (rstring)ByL.ch);
+                onTuple ByT : appendM(lines, "part tk " + (rstring)ByT.seq + " -> " + (rstring)ByT.ch);
+                onTuple ByFS : appendM(lines, "part fk,sk " + (rstring)ByFS.seq + " -> " + (rstring)ByFS.ch);
+                onPunct ByF : if (currentPunct() == Sys.FinalMarker) { finals++; if (finals == 5) { for (rstring l in lines) printStringLn(l); } }
+                onPunct ByS : if (currentPunct() == Sys.FinalMarker) { finals++; if (finals == 5) { for (rstring l in lines) printStringLn(l); } }
+                onPunct ByL : if (currentPunct() == Sys.FinalMarker) { finals++; if (finals == 5) { for (rstring l in lines) printStringLn(l); } }
+                onPunct ByT : if (currentPunct() == Sys.FinalMarker) { finals++; if (finals == 5) { for (rstring l in lines) printStringLn(l); } }
+                onPunct ByFS : if (currentPunct() == Sys.FinalMarker) { finals++; if (finals == 5) { for (rstring l in lines) printStringLn(l); } }
+        }
+}
+
+// Window partitions flushed together by one window punctuation: the output
+// order is the partition map's iteration order.
+@threading(model = manual)
+composite Windows {
+    graph
+        stream<KeyT> Keys = Beacon() {
+            param iterations : 40u;
+            output Keys : seq = (int32)IterationCount(),
+                fk = (float64)IterationCount() * 0.75,
+                sk = "key" + (rstring)IterationCount(),
+                lk = [(float64)IterationCount(), 0.5],
+                tk = {a = (int32)IterationCount(), b = 0.25 * (float64)IterationCount(), c = "t"};
+        }
+        stream<KeyT> Marked = Custom(Keys) {
+            logic onTuple Keys : {
+                submit(Keys, Marked);
+                if (Keys.seq == 39) submit(Sys.WindowMarker, Marked);
+            }
+        }
+        stream<rstring k, int32 n> AggS = Aggregate(Marked) {
+            window Marked : tumbling, punct(), partitioned;
+            param partitionBy : Marked.sk;
+            output AggS : k = Last(Marked.sk), n = Count();
+        }
+        stream<float64 k, int32 n> AggF = Aggregate(Marked) {
+            window Marked : tumbling, punct(), partitioned;
+            param partitionBy : Marked.fk;
+            output AggF : k = Last(Marked.fk), n = Count();
+        }
+        () as PA = Custom(AggS; AggF) {
+            logic onTuple AggS : printStringLn("window sk " + AggS.k);
+                  onTuple AggF : printStringLn("window fk " + (rstring)AggF.k);
+        }
+}

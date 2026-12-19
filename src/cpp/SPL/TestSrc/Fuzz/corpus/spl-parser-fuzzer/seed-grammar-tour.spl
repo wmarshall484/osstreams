@@ -1,0 +1,101 @@
+namespace fuzz.tour;
+
+use spl.utility::Beacon;
+use spl.relational::*;
+
+type Rec = tuple<int32 a, rstring b, list<float64> c, map<rstring, int64> d>;
+type Bounded = tuple<rstring[8] s, list<int32>[4] l, set<uint8>[2] st, map<int8, boolean>[3] m>;
+type E = enum { red, green, blue };
+type Opt = tuple<optional<int32> o, xml x, blob bl, timestamp t, decimal128 d, complex64 z, ustring u>;
+type Nested = tuple<tuple<int32 x, int32 y> p, list<tuple<E e>> le>;
+
+/** A documented function. */
+stateful public int32 fact(int32 n) {
+    mutable int32 r = 1;
+    for (int32 i in range(1, n + 1)) { r *= i; }
+    return r;
+}
+
+public int32 first(list<int32> l) { return l[0]; }
+rstring pick(list<rstring>[4] l, int32 i) { return l[i]; }
+
+void stmts(mutable list<int32> l, map<rstring, int32> m) {
+    mutable int32 x = 0, y = -1;
+    if (x < y && !(x == 0) || x >= 3) { x = y; } else if (x != 2) { x += 2; } else { x -= 1; }
+    while (true) { if (x > 10) break; x++; continue; }
+    x = (x << 2) >> 1 | 0x7f & ~x ^ 3 % 2;
+    x = x > 0 ? x : -x;
+    l = [1, 2, 3][0:2];
+    l[:1] = [4];
+    rstring s = "esc\n\t\"é" + 'single' + (rstring)x;
+    float64 f = 1.5e-3 + 2.0d + 3.0f + 4w + 1.0e300;
+    int64 big = 9223372036854775807l + 0xff + 1s + 2b + 3h + 4u + 5ul + 6uh;
+    boolean b = x in l;
+    tuple<int32 a, rstring b> t = {a = 1, b = "x"};
+    map<rstring, int32> mm = {"a" : 1, "b" : 2};
+    set<int32> ss = {1, 2};
+    optional<int32> o = null;
+    int32 v = o ?: 7;
+    if (isPresent(o)) { v = o!; }
+    E e = red;
+    timestamp ts = createTimestamp(0l, 0u);
+    blob bl = (blob)[0ub, 255ub];
+    x = (int32)f;
+    s = s[1:];
+    t.a = v;
+    l = (list<int32>)[];
+}
+
+composite Tour(output Out; input In) {
+    param
+        expression<int32> $n : 3;
+        operator $Op : Functor;
+        attribute $key;
+        function $fn : fact;
+        type $T : Rec;
+    type
+        static Local = int32 k, rstring v;
+    graph
+        stream<Rec> Src = Beacon() {
+            logic state : { mutable int32 i = 0; }
+            param iterations : $n; period : 0.1;
+            output Src : a = (int32)IterationCount(), b = "b", c = [1.0], d = {"k" : 1l};
+            config placement : partitionColocation("p"), hostExclusion("h");
+                   threadedPort : queue(Src, Sys.Wait, 10);
+        }
+
+        @parallel(width = 2, partitionBy = [{port = Src, attributes = [a]}])
+        @catch(exception = all, tupleTrace = true)
+        (stream<Rec> Mid as M; stream<int32 x> Side) = $Op(Src as I; In) {
+            window I : sliding, count(10), time(1.5), punct();
+            param filter : a > 0 && b != "";
+            output Mid : a = Max(a), b = First(b);
+                   Side : x = Count();
+        }
+
+        stream<Rec> Out = Custom(Mid) {
+            logic
+                state : { mutable map<int32, int32> seen = {}; }
+                onTuple Mid : {
+                    seen[Mid.a] = 1;
+                    submit(Mid, Out);
+                }
+                onPunct Mid : {
+                    if (currentPunct() == Sys.WindowMarker) { submit(Sys.WindowMarker, Out); }
+                }
+        }
+    config
+        logLevel : debug;
+        relocatable : true;
+}
+
+@threading(model = dynamic, threads = 2, elastic = false)
+@consistent(trigger = periodic, period = 1.0)
+public composite Main {
+    graph
+        stream<Rec> A = Tour(B) { param n : 2; }
+        stream<Rec> B = Tour(A) { }
+        () as Sink = FileSink(A) {
+            param file : "out.csv"; format : csv;
+        }
+}
