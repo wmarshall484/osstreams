@@ -75,6 +75,14 @@ class ScheduledQueue
         if (!mq->push(data)) {
             reSchedule(mq, data);
         }
+
+        // Wake a scheduler thread that found no work and sleeps (waitForWork). A relaxed load
+        // is enough: the push took and released the queue's producer lock, and a thread puts
+        // itself on the idle list before it examines the queue under the same lock, so either
+        // that thread saw this item or this load sees the thread on the list.
+        if (UNLIKELY(_idleCount.load(std::memory_order_relaxed) != 0)) {
+            wakeIdleThread();
+        }
     }
 
     void turnOnScheduledPort(std::vector<uint32_t>& operators, std::pair<int, int>& p);
@@ -91,6 +99,10 @@ class ScheduledQueue
   private:
     void createNewThread();
     void createNewThreads(uint32_t toCreate);
+    void waitForWork();
+    bool queuesMayHaveWork();
+    __attribute__((noinline)) void wakeIdleThread();
+    void wakeAllIdleThreads();
     void suspendThreads(uint32_t toSuspend);
     void wakeupThreads(uint32_t toWakeup);
     void increaseMinThreads(uint32_t newMin);
@@ -243,7 +255,6 @@ class ScheduledQueue
                           const std::atomic<bool>& localAllPortsClosed,
                           std::atomic<bool>& active)
     {
-        long nsDelay = 1;
         while (!localShutdown.load(std::memory_order_acquire) &&
                !localAllPortsClosed.load(std::memory_order_acquire)) {
             if (suspended.load(std::memory_order_acquire)) {
@@ -255,10 +266,7 @@ class ScheduledQueue
                 return true;
             }
 
-            _thisThread->block(nsDelay);
-            if (nsDelay < 100 * ONE_MILLISECOND) {
-                nsDelay *= 10;
-            }
+            waitForWork();
         }
 
         // if we reach here, we're done and shutting down
@@ -343,7 +351,8 @@ class ScheduledQueue
         ~ScheduleThread();
         void* run(void* threadArgs);
         void suspend();
-        void block(long nsDelay);
+        void waitForWork(long nsTimeout);
+        void notifyWork();
         void notifySuspended();
         void notifyWakeup();
         void notifyShutdown();
@@ -364,9 +373,10 @@ class ScheduledQueue
         void resetActive() { _active.store(false, std::memory_order_release); }
 
       private:
-        // for graceful thread suspension
+        // for graceful thread suspension, and for waiting for work
         Distillery::Mutex _mutex;
         Distillery::CV _cv;
+        bool _workNotified; // guarded by _mutex
 
         // for lock-free notifications
         std::atomic<bool> _suspended;
@@ -460,6 +470,16 @@ class ScheduledQueue
 
         void unLockProducer() { _producerLocked.store(false, std::memory_order_release); }
 
+        bool isProducerLocked() const { return _producerLocked.load(std::memory_order_relaxed); }
+
+        // True if the queue holds items and no thread holds its consumer lock (a thread that
+        // holds it looks at the queue again before it goes idle). Call with the producer lock.
+        bool hasUnclaimedWork()
+        {
+            assert(_producerLocked == true);
+            return !_queue->empty() && !_consumerLocked.load(std::memory_order_acquire);
+        }
+
         // We can't make this the destructor because we copy these objects into vectors
         void freeQueue() { delete _queue; }
 
@@ -470,6 +490,7 @@ class ScheduledQueue
     };
 
     std::vector<SPSCEnforcer*> _queues;
+    std::vector<ProcessSignal*> _queuePorts; // the port of each queue, same index as _queues
     boost::lockfree::queue<ProcessSignal*, boost::lockfree::fixed_sized<true>>* _freePorts;
     std::vector<ProcessSignal*> _startupFreePorts;
     std::vector<ScheduleThread*> _threads;
@@ -487,6 +508,12 @@ class ScheduledQueue
     Distillery::CV _cv;
     Distillery::Mutex _cvMutex;
 
+    // Scheduler threads that found no work and wait for a producer to wake them (waitForWork),
+    // most recently idle last. _idleCount is the size of _idleThreads, for the producers' check.
+    Distillery::Mutex _idleMutex;
+    std::vector<ScheduleThread*> _idleThreads; // guarded by _idleMutex
+    std::atomic<uint32_t> _idleCount;
+
     volatile size_t _portsClosed; // only accessed when _cvMutex is acquired
     uint32_t _allInputPorts;
     std::atomic<bool> _globalIsShutdown;
@@ -495,6 +522,7 @@ class ScheduledQueue
     double _prevThroughput;
 
     static const long ONE_MILLISECOND;
+    static const long IDLE_TIMEOUT;
     static const uint32_t queueSize;
 
     // for adjusting scheduler queues
