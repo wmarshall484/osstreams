@@ -43,7 +43,8 @@
 #   ORAS            oras binary (default oras)
 #   REGISTRY_IMAGE  the registry image (distribution), pinned by digest
 #   REGISTRY_PORT   host port of the anonymous registry; the other two listen
-#                   on the next two ports (default: ports that docker picks)
+#                   on the next two ports (default: ports that docker picks,
+#                   read again once the registries joined the kind network)
 #
 
 set -euo pipefail
@@ -54,6 +55,9 @@ REGISTRY_IMAGE=${REGISTRY_IMAGE:-registry:3.1.4@sha256:478f5cb50b0be69cec3687036
 REGISTRY_PORT=${REGISTRY_PORT:-}
 AUTH_REGISTRY_PORT=${REGISTRY_PORT:+$((REGISTRY_PORT + 1))}
 TLS_REGISTRY_PORT=${REGISTRY_PORT:+$((REGISTRY_PORT + 2))}
+# 1: docker picks the host ports.
+PICKED_PORTS=0
+[ -n "$REGISTRY_PORT" ] || PICKED_PORTS=1
 REGISTRY_CA_CONFIG_MAP=e2e-registry-ca
 REGISTRY_USER=e2e
 REGISTRY_PASSWORD=e2e-password
@@ -108,11 +112,18 @@ start_registry() {
   docker run -d --name "$name" --label "$REGISTRY_LABEL" -p "127.0.0.1:$port:5000" "$@" \
     "$REGISTRY_IMAGE" > /dev/null
   if [ -z "$port" ]; then
-    port=$(docker port "$name" 5000/tcp | sed -n 's/^127\.0\.0\.1:\([0-9][0-9]*\)$/\1/p')
-    [ -n "$port" ] || fail "no host port of registry $name: $(docker port "$name" 5000/tcp)"
+    port=$(host_port "$name")
     printf -v "$var" %s "$port"
   fi
   log "Started registry $name on 127.0.0.1:$port"
+}
+
+# The host port of the port 5000 of registry $1.
+host_port() {
+  local port
+  port=$(docker port "$1" 5000/tcp | sed -n 's/^127\.0\.0\.1:\([0-9][0-9]*\)$/\1/p')
+  [ -n "$port" ] || fail "no host port of registry $1: $(docker port "$1" 5000/tcp 2>&1)"
+  echo "$port"
 }
 
 registry_up() {
@@ -168,13 +179,25 @@ start_tls_registry() {
 }
 
 # The cluster reaches the registries by name on the kind network.
+#
+# Docker 28 (GitHub's runners) maps the published ports of a container anew
+# when it joins a network that becomes its gateway: a host port that docker
+# picked changes then (a fixed one stays), so those are read again here.
 connect_registries() {
-  local name
+  local name var port_var
   for name in "$REGISTRY" "$AUTH_REGISTRY" "$TLS_REGISTRY"; do
     docker container inspect "$name" > /dev/null 2>&1 || continue
     if [ "$(docker inspect -f '{{json .NetworkSettings.Networks.kind}}' "$name")" = null ]; then
       docker network connect kind "$name"
     fi
+  done
+  [ "$PICKED_PORTS" = 1 ] || return 0
+  for var in REGISTRY AUTH_REGISTRY TLS_REGISTRY; do
+    name=${!var}
+    port_var=${var}_PORT
+    docker container inspect "$name" > /dev/null 2>&1 || continue
+    printf -v "$port_var" %s "$(host_port "$name")"
+    log "Registry $name joined the kind network; on this host 127.0.0.1:${!port_var}"
   done
 }
 
