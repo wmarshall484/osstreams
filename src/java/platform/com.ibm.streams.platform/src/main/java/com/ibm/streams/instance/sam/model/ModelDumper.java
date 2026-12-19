@@ -27,9 +27,9 @@ public class ModelDumper {
 
   /**
    * XML 1.0 escaping that keeps the dump ASCII, as commons-lang 2 {@code escapeXml} did: the five
-   * predefined entities, and numeric character references from U+007F up. Unlike commons-lang 2,
-   * characters that XML 1.0 does not allow are dropped, and a supplementary character becomes one
-   * reference instead of one per surrogate.
+   * predefined entities, and numeric character references from U+007F up (commons-lang 2 started at
+   * U+0080). Unlike commons-lang 2, characters that XML 1.0 does not allow are dropped, and a
+   * supplementary character becomes one reference instead of one per surrogate.
    */
   private static final CharSequenceTranslator ESCAPE_XML =
       StringEscapeUtils.ESCAPE_XML10.with(NumericEntityEscaper.between(0x7f, Integer.MAX_VALUE));
