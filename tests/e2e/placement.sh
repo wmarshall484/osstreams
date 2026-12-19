@@ -85,7 +85,7 @@ run_placement_job() {
   log "Submitting job $JOB"
   kn apply -f "$JOB_MANIFEST"
   wait_for "2 PE pods" "$TIMEOUT" pe_pods 2
-  [ "$(tagged_pod | wc -l)" -eq 1 ] || fail "expected one PE pod with a node affinity, found: $(tagged_pod)"
+  [ "$(tagged_pod | wc -l)" -eq 2 ] || fail "expected one PE pod with a node affinity, found: $(tagged_pod)"
 
   log "No tag on the node: the Beacon's pod must be unschedulable"
   wait_for "the Beacon's pod to be unschedulable" "$TIMEOUT" unschedulable

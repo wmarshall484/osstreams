@@ -189,7 +189,7 @@ class ConsoleLineTest : public DistilleryApplication
             cout << "ok   every line is whole and in its writer's order" << endl;
         }
         for (int w = 0; w < WRITERS; w++) {
-            if (next[w] != LINES + 1) {
+            if (next[w] != LINES) {
                 cout << "FAIL " << NAMES[w] << ": the last line read is " << next[w] - 1 << ", not "
                      << LINES - 1 << endl;
                 failures++;
