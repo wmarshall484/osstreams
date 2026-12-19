@@ -22,7 +22,6 @@ import com.ibm.streams.controller.crds.imports.Import;
 import com.ibm.streams.controller.instance.broker.ImportExportCommons;
 import java.math.BigInteger;
 import java.util.concurrent.ConcurrentHashMap;
-import lombok.var;
 
 @JsonDeserialize
 public class ExportSubscriptions extends ConcurrentHashMap<String, ExportSubscription> {

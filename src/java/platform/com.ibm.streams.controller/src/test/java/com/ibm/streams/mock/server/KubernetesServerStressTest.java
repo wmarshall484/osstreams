@@ -19,7 +19,6 @@ package com.ibm.streams.mock.server;
 import com.ibm.streams.controller.instance.utils.JobUtils;
 import com.ibm.streams.mock.instance.MockResource;
 import java.util.Properties;
-import lombok.var;
 import org.junit.Ignore;
 import org.junit.Rule;
 import org.junit.Test;

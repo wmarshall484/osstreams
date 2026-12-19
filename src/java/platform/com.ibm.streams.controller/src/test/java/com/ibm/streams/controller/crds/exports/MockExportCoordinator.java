@@ -25,7 +25,6 @@ import com.ibm.streams.platform.services.StreamPropertiesType;
 import com.ibm.streams.platform.services.StreamPropertyNamesType;
 import com.ibm.streams.platform.services.StreamPropertyType;
 import java.util.stream.Collectors;
-import lombok.var;
 import org.microbean.kubernetes.controller.AbstractEvent;
 
 public class MockExportCoordinator implements IExportCoordinator {

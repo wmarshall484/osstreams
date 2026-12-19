@@ -21,7 +21,6 @@ import static org.junit.Assert.assertEquals;
 import com.ibm.streams.controller.crds.jobs.Job;
 import com.ibm.streams.controller.instance.utils.JobUtils;
 import com.ibm.streams.mock.instance.MockResource;
-import lombok.var;
 import org.junit.Rule;
 import org.junit.Test;
 

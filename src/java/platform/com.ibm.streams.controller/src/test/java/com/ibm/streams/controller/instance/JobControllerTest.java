@@ -29,7 +29,6 @@ import java.util.Properties;
 import java.util.concurrent.ExecutionException;
 import java.util.concurrent.ForkJoinPool;
 import java.util.stream.IntStream;
-import lombok.var;
 import org.junit.Rule;
 import org.junit.Test;
 
