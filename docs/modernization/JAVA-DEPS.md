@@ -12,8 +12,8 @@ runs it:
   generates the standard toolkit's SPLDOC, whose 38 operator diagrams Batik
   draws.
 - `make platform-test`: 131 run, 0 failed, 2 skipped (45 in
-  `spl.expressions`, 86 in the controller): the 128 of the
-  [baseline](BASELINE.md) and 3 that the Kubernetes work added.
+  `spl.expressions`, 86 in the controller): the 128 of release 6.0.0.0 on
+  its own toolchain and 3 that the Kubernetes work added.
 - `make runtime-test`: 42/42.
 - `sc -T` standalone applications run: Beacon -> Custom without Java;
   Beacon -> `JavaOp` (the `PassThrough` sample) -> `JavaOp` (an operator that
@@ -228,8 +228,8 @@ which only `spl-make-doc` had on its class path. Two ways out were
 evaluated:
 
 - **Move the set to fixed releases.** Current Eclipse bundles depend on
-  each other through exact versions, so the open ranges that BASELINE.md
-  patch 01 pins are gone, and `core.runtime` 3.35.100 and most companions
+  each other through exact versions, so the open ranges that broke the build
+  of 6.0.0.0 are gone, and `core.runtime` 3.35.100 and most companions
   are built for Java 17. But `core.resources` 3.25.0 and `core.filesystem`
   1.12.0 require Java 25, so these two would stay at 3.24.100 and 1.11.500,
   and the set brings JNA 5.19.1, `jna-platform` and

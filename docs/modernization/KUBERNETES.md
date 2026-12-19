@@ -6,8 +6,8 @@ describes how it works, how to deploy it with the Helm chart in
 `deploy/helm/osstreams`, the runtime image it needs, and the end-to-end test
 that proves an SPL job runs on a current Kubernetes.
 
-Status: an SPL job runs end to end on kind with Kubernetes 1.29.14 and
-1.37.0 (`tests/e2e/kind.sh`, CI workflow `e2e-kind`), with its bundle
+What the end-to-end tests cover: an SPL job runs on kind with Kubernetes
+1.29.14 and 1.37.0 (`tests/e2e/kind.sh`, CI workflow `e2e-kind`), with its bundle
 uploaded to the bundle repository, which wants a password, or pulled from an
 OCI registry
 (`tests/e2e/oci.sh`); its PEs use the controller's REST API, which wants a
@@ -27,8 +27,7 @@ a tuple (`tests/e2e/consistent.sh`, see
 an OpenTelemetry Collector receives the trace of its submission, of its PEs'
 launches and of their requests to the controller, the controller's and the
 PEs' metrics and the pods' logs, none of which holds a secret
-(`tests/e2e/otel.sh`, see [Telemetry](#telemetry-opentelemetry)). Before this
-work no Kubernetes deployment had been tested since 2021.
+(`tests/e2e/otel.sh`, see [Telemetry](#telemetry-opentelemetry)).
 
 ## Quick start
 
@@ -2246,8 +2245,8 @@ again (a network fault), may lose what was in flight; then its sender, an
 operator inside a region, drops every tuple and DrainMarker that it sends
 until a ResetMarker passes (`PEImpl::configureAutoRetryAfterReconnect`,
 `TCPConnection::doWriteAfterReconnect`; ctest `transport-reconnect-test`).
-This holds per PE output port, after the operator of each: until
-`mod/cr-startup`, every output port of a PE had the setting of its port 0
+This holds per PE output port, after the operator of each: in release
+6.0.0.0, every output port of a PE had the setting of its port 0
 (`PETransportOPortCollection::open` indexed the settings with a counter
 that never moved), so in a PE with ports of operators inside and outside a
 region, a port inside the region could send again after a reconnection,
@@ -2869,7 +2868,7 @@ ranges; from the JVM's start, `/proc/1/stat`, to the log line "The REST API
 serves"; CPU time and RSS of the JVM 60 s after its start; a host shared
 with other work, so the ranges are wide):
 
-| | off | SDK (this branch) | Java agent 2.34.0 |
+| | off | SDK | Java agent 2.34.0 |
 |---|---|---|---|
 | Image | | +1.5 MB (15 jars) | +26.6 MB (one jar), and the SDK's jars for the spans of the controller's own code |
 | Start-up to serving | 6.0 s (5.4-6.4) | 5.5 s (5.0-11.0) | 12.9 s (11.6-17.8) |
@@ -3310,7 +3309,7 @@ with `tests/e2e/lib/sink.sh` (`sink_records`, `log_lines`): the log is cut
 before every trace header (`<day> <Mon> <year> <time>+0000 [`) and before
 every match of the record's expression, and a record is a piece that the
 expression matches whole. A record is so read wherever it starts on a line
-of the log: runtimes before `mod/e2e-flakes` wrote a line in two parts (its
+of the log: the runtime of release 6.0.0.0 wrote a line in two parts (its
 text, then its newline), so a sink's record and a line of the PE's trace
 could share a line, in either order; the logs of two pods read one after
 the other can meet on a line too. A record followed by other text, or cut
@@ -3550,10 +3549,10 @@ PE of the region launched more than once, or a restart of the operator, of
 its container or its pod, when step 1 sees the region checkpointed), and only before any replay from a
 checkpoint; the summary then says so. Output that breaks these rules fails
 the test at once, with the line that breaks them. The sink and the PE's
-trace share the PE's output. Before `mod/e2e-flakes` each wrote a line in
+trace share the PE's output. In release 6.0.0.0 each wrote a line in
 two parts (its text, then its newline), so a record and a trace line could
-share a line of the log, in either order: two runs on kind read a gap so,
-and an e2e-kind run on `modernization` (5f267c3) failed on it. The runtime
+share a line of the log, in either order, and a test could read a gap
+there. The runtime
 now writes each line whole (`printStringLn`, `println`, the trace and the
 log hold the lock of `stdout` or `stderr` across the text and the newline;
 ctest `console-line-test`), and the test reads the records with
@@ -3734,8 +3733,8 @@ On failure it saves `kubectl get/describe`, events, the logs of every
 container and `kind export logs` in `build/e2e/diagnostics` and prints their
 tails. `KEEP=1` keeps the cluster.
 
-The CI workflow `.github/workflows/e2e-kind.yml` runs on pushes to
-`modernization` and `mod/k8s` and on demand: chart validation, then a
+The CI workflow `.github/workflows/e2e-kind.yml` runs on pushes to the
+branches its trigger names and on demand: chart validation, then a
 Release build, the runtime image and the end-to-end test on kind node images
 1.37.0 and 1.29.14, the Python application, the OCI registries, the
 parallel region widths, the pinned bundles of OCI registries, the

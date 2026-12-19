@@ -4,10 +4,9 @@ Open-source, Cloud-native version of [IBM Streams](https://www.ibm.com/support/k
 on top of Kubernetes, leveraging the [operator pattern](https://kubernetes.io/docs/concepts/extend-kubernetes/operator/) to manage its internal
 resources like _Jobs_ or _Processing Elements_.
 
-This branch builds on a current toolchain (Ubuntu 24.04, gcc 13, C++17, OpenJDK
-17) and runs on current Kubernetes; see
-[docs/modernization](docs/modernization/README.md) for what changed, the
-roadmap and the status of each workstream.
+It builds on a current toolchain (Ubuntu 24.04, gcc 13, C++17, OpenJDK 17) and
+runs on current Kubernetes; see [docs/modernization](docs/modernization/README.md)
+for the documentation and for what changed since release 6.0.0.0.
 
 ## Quick start
 

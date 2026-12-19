@@ -4,9 +4,7 @@ What it took to build and test OSStreams with the modern toolchain image
 `openstreams/streams-builder-modern:7` (Ubuntu 24.04, gcc 13.3, C++17, CMake
 3.28, Boost 1.83, ICU 74, OpenSSL 3, aws-sdk-cpp 1.11, OpenJDK 17, Perl 5.38)
 instead of the legacy one (CentOS 7, gcc 4.8.5, C++98, Java 8), with the same
-results as the legacy baseline. It follows the root causes of
-[PORTING-INVENTORY.md](PORTING-INVENTORY.md); the Java side is in
-[JAVA17.md](JAVA17.md). Branch `mod/toolchain`.
+results as the legacy build. The Java side is in [JAVA17.md](JAVA17.md).
 
 The rules were: keep the behavior, including every hash value a user can see;
 keep the runtime's optimization flags (Release: `-O3`, without `-DNDEBUG`);
@@ -127,11 +125,11 @@ depends on it.
 
 ## Warnings
 
-gcc 13 warns about much more than gcc 4.8; the inventory counted 376
-distinct warnings. All are fixed or, where they are false positives or come
+gcc 13 warns about much more than gcc 4.8: the first build of the unchanged
+sources had 376 distinct warnings. All are fixed or, where they are false positives or come
 from generated or third-party code, turned off narrowly:
 
-| Warning | Distinct (inventory) | Resolution |
+| Warning | Distinct | Resolution |
 |---|---|---|
 | `-Wdeprecated-copy` | 218 | Declare the missing copy assignment or constructor `= default` (8 public type headers, `StreamPropertyCollection`); off for xsd-generated code and `SAMHelperFunctions.cpp`, which assigns xsd objects. |
 | `-Wimplicit-fallthrough` | 40 | `[[fallthrough]]` (Visitor.h macros and 11 places). |
@@ -243,7 +241,4 @@ mounted directory) and the hash check pass.
 - **`-Wdangling-reference`**: turn it back on with gcc 14, which has fewer
   false positives.
 - **Runtime image**: `streams-runtime-modern` has no `kubectl`, unlike the
-  legacy image; the `runtime-image-*` and manifest targets still package a
-  legacy build. Publish the builder and runtime images.
-- **Formatting**: clang-format 18 reformats differently from 9; reformat once,
-  in its own commit.
+  legacy image. The builder and runtime images are not published yet.

@@ -107,10 +107,9 @@ Source operators and PE input ports always run on threads of their own.
   lock makes the thread's entry on the list visible to the producer's check; or the
   producer pushed first, and the thread sees the item. So the producer needs no fence and
   no system call while no thread is idle; a queued push gains a load and a compare. A push
-  to a port that elasticity switched to direct calls queues nothing and wakes no one (it
-  did in the first version of this change, review found it: with all queues off, as every
-  elastic PE starts, each tuple woke a thread that had nothing to do, and throughput fell
-  by 84%). Idle threads skip those ports' queues too (they are empty, and their producers
+  to a port that elasticity switched to direct calls queues nothing and wakes no one (if
+  it did, with all queues off, as every elastic PE starts, each tuple would wake a thread
+  that has nothing to do: 84% less throughput, measured). Idle threads skip those ports' queues too (they are empty, and their producers
   hold the lock while the downstream operator runs); switching queues on or off wakes
   every idle thread.
 - **What the timeouts are for.** The short sleeps batch work (see above, and the
@@ -130,10 +129,10 @@ Source operators and PE input ports always run on threads of their own.
 The logical CPUs (the PE's affinity, or its container's CPU quota) bound the scheduler
 threads, but they are not all free for them: sources, threaded ports and PE input ports run on
 threads of their own. In `elastic_adapt` (3 CPUs, a source thread that is always busy,
-`threads=2`) thread elasticity tried a third scheduler thread at 60 s: four busy threads on
-three CPUs, 35-43% less throughput for the 40-50 s until it went back to two.
+`threads=2`) thread elasticity used to try a third scheduler thread at 60 s: four busy threads
+on three CPUs, 35-43% less throughput for the 40-50 s until it went back to two.
 
-Since `mod/sched-sharing` the adaptation thread reads the PE's CPU time
+So the adaptation thread reads the PE's CPU time
 (`CLOCK_PROCESS_CPUTIME_ID`, all of its threads) every period (`sampleCPUUsage`), and the
 CPUs that it left idle are the PE's CPU budget minus that time per second. The budget
 (`processCPUBudget`, `Runtime/Utility/CPUBudget.h`) is the number of CPUs in the PE's
@@ -203,7 +202,7 @@ the consumer is within a line of the producer, and glibc's `malloc` puts a punct
 between two slot tuples. The operators' queue metrics already kept their enqueue and dequeue
 counters on lines of their own (`OperatorMetricsImpl`).
 
-Until `mod/sched-sharing` each queue's two lock flags and its address shared a line, so the
+Before this layout each queue's two lock flags and its address shared a line, so the
 producer's lock took the line from the consumer that read the address for every item, and
 the heap allocator chose the neighbours of these small objects: glibc's `malloc` packs small
 blocks behind 16-byte headers, and in two of three starts put the last queue's lock flags on

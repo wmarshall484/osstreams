@@ -167,15 +167,15 @@ been found" without these entries and passes with them.
 | `org.glassfish.jersey.connectors:jersey-apache-connector` | none | 2.27 (test) | PATCH without JDK reflection |
 | `org.osgi:org.eclipse.osgi` | 3.10.100.v20150529-1857 | removed; `org.eclipse.platform:org.eclipse.osgi` 3.16.200 only | same classes in two JARs |
 
-The Eclipse platform pins (`org.eclipse.platform:*`, replacing the open
-version ranges and the dead `maven.averbis.com` repository) come from the
-`modernization` branch; see [BUILDING.md](BUILDING.md).
+The Eclipse platform bundles are pinned too (`org.eclipse.platform:*`,
+replacing the open version ranges, which now resolve to releases built for
+Java 17 and later, and the `maven.averbis.com` repository, which is gone).
 
 ## Test totals
 
 `mvn -DskipTests=false -Dassembly.skipAssembly=true package` (the
-`platform-test` target). Java 8: the legacy builder on `main` (see
-[BASELINE.md](BASELINE.md)). Java 17: after `mvn clean` and `mvn package`, in
+`platform-test` target). Java 8: release 6.0.0.0 in the legacy builder
+image. Java 17: after `mvn clean` and `mvn package`, in
 the Temurin 17 image described above.
 
 | Module | Java 8 | Java 17 |

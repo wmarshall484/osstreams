@@ -197,9 +197,9 @@ rule that generates them (`SplMixedModePreprocessor` in `src/cmake/Generators.cm
 used to depend only on the template itself, not on the templates it includes
 (`# SPL_CGT_INCLUDE:`), so an incremental build after a change to, say,
 `adapter/Common/SecureConnectionImpl.cgt` left `TCPSink_cpp.pm` out of date; the
-first hardening gate failed on such an install. Since the merge of `mod/cgt-deps`
-(`SplTemplateIncludes` in the same file) the generators depend on the templates they
-include, recursively, and incremental builds no longer leave stale generators.
+first hardening gate failed on such an install. The generators now depend on the
+templates they include, recursively (`SplTemplateIncludes` in the same file), and
+incremental builds no longer leave stale generators.
 
 ## Output
 
@@ -237,16 +237,48 @@ ranged from 308 us to 2.0 ms across same-boot runs of one install, while its p90
 within 21-27 us. The overrides are `GATE_OVERRIDES` in `lib/analyze.py`; p99 is still
 reported.
 
-### How merges are gated: A/B/A
+### Gating a change: A/B/A
 
 The noise band protects against flaky failures but is wide: a real 7% loss on a
-benchmark with a 1% CV can pass it. Merges into `modernization` are therefore
-measured A/B/A in one boot on an idle machine (A = the current install, B = the
+benchmark with a 1% CV can pass it. A change to the runtime or to code generation is
+therefore measured A/B/A in one boot on an idle machine (A = the current install, B = the
 candidate, A2 = A again), with `compare.py` for B against A and for A2 against A. A2
 against A shows the actual drift. A candidate whose gated throughput is consistently
 below A by clearly more than that drift is treated as a regression even when
-`compare.py` passes. The coordinator's script for this is not in the repository; it
-is three `run.sh` calls, with `--build-only` first and `--skip-build` after.
+`compare.py` passes. It takes three `run.sh` calls per install, `--build-only` first and
+`--skip-build` after:
+
+```sh
+# A_INST, B_INST: the two installs; A_SHA, B_SHA: their commits; TAG: a name for the gate.
+R=benchmarks/results; common="--image openstreams/streams-builder-modern:7.x86_64 --cpus 1-3"
+for x in "A $A_INST $A_SHA" "B $B_INST $B_SHA" "A2 $A_INST $A_SHA"; do set -- $x
+  benchmarks/run.sh $common --streams-install $2 --install-commit $3 --label $TAG-$1 --out $R/$TAG-$1 --build-only; done
+# once the load average has stayed below 0.4 for a minute:
+benchmarks/run.sh $common --streams-install $A_INST --install-commit $A_SHA --label $TAG-A  --out $R/$TAG-A  --skip-build
+benchmarks/run.sh $common --streams-install $B_INST --install-commit $B_SHA --label $TAG-B  --out $R/$TAG-B  --skip-build --compare $R/$TAG-A
+benchmarks/run.sh $common --streams-install $A_INST --install-commit $A_SHA --label $TAG-A2 --out $R/$TAG-A2 --skip-build --compare $R/$TAG-A
+```
+
+What else the result sections below taught:
+
+- **Threading changes** (threaded ports, the dynamic threading model, elasticity) also run
+  the `scheduler` set with 10 runs per install (`--set scheduler --reps 10`), A/B/A in both
+  orders and with both allocators (`--allocator glibc` and the default).
+- **Code layout.** The fused benchmarks move by several percent with any shift of the
+  runtime's hot code. When B executes no more instructions per tuple than A (Cachegrind) but
+  measures slower, build both with `CMAKE_ARGS='-DALIGN_FUNCTIONS=64 -DALIGN_LOOPS=32'` and
+  run the A/B/A again before concluding. A change to a runtime header that inline code uses
+  everywhere moves the whole runtime.
+- **The allocator is part of the comparison.** PEs run on mimalloc where the image has it and
+  on glibc's `malloc` elsewhere; `results.json` records it and `compare.py` warns when the two
+  sides differ. Changes that add or remove allocations per tuple, or change what a PE
+  allocates at start (queues, windows, metrics), run the default set with both.
+- **Code generation changes** (generator templates, generated tuple classes, the SPL value
+  types) also run `make tuples-test` and count allocations per tuple with Callgrind
+  ([below](#result-fewer-heap-allocations-per-tuple)).
+- **Idle means idle.** The 1-minute load average shows a busy machine late: no build or
+  Valgrind run next to a timed run, and one benchmark at a time.
+
 `--gate` adds more (`p50_ns`, `p999_ns`, `cpu_ns_per_tuple`, ...). With the
 defaults and a CV of 2% on both sides the limit is 5% + 2.8% = 7.8%.
 
@@ -270,8 +302,10 @@ are commits of that branch.
 ## Reference numbers: legacy baseline
 
 Recorded 2026-12-08 on the legacy toolchain (CentOS 7, gcc 4.8.5, generated code
-`-std=gnu++98`) from the baseline install of `main` at `c6287bd` (plus the two
-build-metadata fixes described in [BASELINE.md](BASELINE.md)). Default profile, 5 runs
+`-std=gnu++98`) from an install of release 6.0.0.0 (`c6287bd`, plus two fixes of its
+Maven build metadata, without which it no longer builds and its standalone applications
+do not start: the version ranges of the Eclipse platform bundles pinned, and
+`tupleTypeModel.xsd` packaged into the operator runtime's jar). Default profile, 5 runs
 each, pinned to CPUs 1-3 of a 4 vCPU cloud VM (Intel Xeon @ 2.30 GHz), machine otherwise
 idle (load average 0.08 at start).
 
@@ -412,7 +446,7 @@ A (+348%). That metric is noise, which is why `latency_fused` now gates p90 (see
 
 ## Result: auto_ptr/Boost migration and code layout
 
-`mod/cxx-modernize` replaces `std::auto_ptr` with `std::unique_ptr`, and Boost smart pointers,
+This migration replaces `std::auto_ptr` with `std::unique_ptr`, and Boost smart pointers,
 `bind` and atomics with `std` (see [API-CHANGES.md](API-CHANGES.md)). It does not change the
 C++ that `sc` generates. Its first A/B/A gate still measured it 4-10% slower on three
 throughput benchmarks. Only `fused_pipeline_strings` was consistently slower, and that
@@ -455,7 +489,7 @@ and its absence with aligned runtimes were both seen on the same kind of host.
 - `windowed_aggregate` and `fused_pipeline_nofacade` scatter by about as much as the
   differences. Over the five runs, B against A and A2 ranges from -12.7% to -1.1% for
   `windowed_aggregate` and from -4.8% to +1.8% for `fused_pipeline_nofacade`. CVs reached
-  10-27% in the gate and in the first aligned run (activity of other agents on the
+  10-27% in the gate and in the first aligned run (other work on the
   machine). In the two `windowed_aggregate` runs where B's CV is under 3%, B is 4.5% below
   (unaligned; drift -2.8%) and 2.4% below (aligned; drift +1.8%). Cachegrind finds the same
   instructions per tuple (below). That is at the limit of what these runs resolve, and
@@ -492,13 +526,13 @@ excluded: they vary from run to run.
 The NDEBUG experiment above shows the same sensitivity. Removing code made
 `fused_pipeline_strings` 4.0% and `fused_pipeline_nofacade` 5.3% slower. Any change that
 shifts the runtime's hot code can move these fused benchmarks by several percent either
-way. The branch is merged on this evidence. Building the runtime with
+way. The migration was adopted on this evidence. Building the runtime with
 `-falign-functions=64` by default would make such comparisons less sensitive to layout;
 that is a separate change, to be measured on its own.
 
 ## Result: hardening flags
 
-`mod/hardening` first built the runtime, and the applications that `sc` compiles,
+The hardening change first built the runtime, and the applications that `sc` compiles,
 with `-D_FORTIFY_SOURCE=3`, `-fstack-protector-strong`, `-fstack-clash-protection`,
 `-fcf-protection=full`, PIE and `-z now` (full RELRO), which is now the opt-in level
 `HARDENING=FULL`. Until then the build turned these defaults of Ubuntu's GCC off
@@ -618,7 +652,7 @@ own `sc`. Instructions per tuple:
   functions every tuple passes through, as in the gate's install above.
 - Under Valgrind the threads of `threaded_port` run one at a time, so its numbers
   count the work per tuple, not the cost of contention between the threads.
-- Besides the level, ON and OFF also differ by what merged into `modernization`
+- Besides the level, ON and OFF also differ by what changed in the tree
   after `df1b62a` (fuzzing fixes in deserialization, Java changes); none of it is on
   these paths.
 
@@ -671,8 +705,8 @@ with a path of the same length, in the same builder image
 (`streams-builder-modern:7`, rebuilt 2026-12-12 22:18 UTC), and each install's
 own `sc` compiled the benchmark applications. The options are CMake options of
 the runtime build now ([BUILDING.md](BUILDING.md#build-options-for-speed));
-the candidate builds are commits of `mod/build-opts` that differ from
-`96b197b` only in CMake files, built with one option set.
+the candidate builds differ from `96b197b` only in CMake files, and are built
+with one option set.
 
 **Result:** the TLS model is the only clear win, and a large one: with
 `-ftls-model=initial-exec` the runtime no longer calls `__tls_get_addr` for
@@ -776,9 +810,9 @@ The TLS model alone (`d062fc0`, without the header change):
 | tcp_hop | throughput | 9.185 M/s | 9.347 M/s | 8.705 M/s | +4.5% | -5.2% | 14.2 / 7.3 / 9.8% | 4 / 1 of 5 |
 | latency_tcp | p90 | 20.1 us | 21.8 us | 19.9 us | -9.1% | +1.1% | 9.8 / 13.3 / 5.9% | 2 / 3 of 5 |
 
-The branch's default, the TLS model and the window header (`a294ac6`, which
-also has `modernization` up to `850bb0b` merged: formatting only, the code
-layout is identical, every function at the same address), A/B/A and in the
+The new default, the TLS model and the window header (`a294ac6`, which
+also has formatting changes: the code layout is identical, every function at
+the same address), A/B/A and in the
 reverse order (A = the default, B = the base):
 
 A = base (`96b197b`), B = default (`a294ac6`):
@@ -860,9 +894,10 @@ no other change, measured `threaded_dynamic` 17.4% slower in one gate
 (below). The work per tuple is lower everywhere, so the TLS model stays the
 default; the dynamic
 threading model's behavior when its threads outrun the source is a separate
-issue (see [HANDOFF.md](HANDOFF.md); idle threads are now woken by new work, see
+issue (idle threads are now woken by new work, see
 [below](#result-waking-the-dynamic-models-idle-threads), which did not remove
-the bimodality).
+the bimodality; [laying the scheduler's state out by
+writer](#result-scheduler-false-sharing) did).
 
 ### Semantic interposition (not adopted)
 
@@ -1078,7 +1113,7 @@ surplus when the PE loads its shared object.
 
 `.text` of the two main runtime libraries, and the wall time of a clean
 `make runtime BUILD_TYPE=Release NPROC=4` (CMake, ninja, install, toolkit
-index; the machine was shared with another workstream's builds, load 1.5-3.5
+index; the machine was shared with other builds, load 1.5-3.5
 at the start):
 
 | build | `libstreams-spl-runtime.so` `.text` | `libstreams-runtime.so` `.text` | clean build |
@@ -1098,7 +1133,7 @@ sources with one more flag; their build times were not measured separately.
 `HARDENING=FULL` cost 7.5% more instructions per tuple in `fused_pipeline`,
 mostly stack protector canaries in the runtime's per-tuple functions, which
 had them only for code that rarely runs (see [above](#result-hardening-flags)).
-`mod/hardening-full` moves that code into functions of its own: the event-time
+This change moves that code into functions of its own: the event-time
 path of `OperatorImpl::submitCommon` (inlined into `Operator::submit`), the
 threaded ports' submits that `PortSignal::submit` inlined, the `APPTRC` trace
 in `OperatorMetricsImpl::updateReceiveCounters` and `updateSendCounters`, and
@@ -1110,8 +1145,8 @@ instructions per tuple. The refactor itself makes the default level cheaper.
 
 ### Method
 
-- Base: `modernization` at `8486e90` (the merge of `mod/build-opts`, with the
-  initial-exec TLS model as the default), built from `576cae0`, the same tree.
+- Base: `modernization` at `8486e90` (with the initial-exec TLS model as the
+  default), built from `576cae0`, the same tree.
   Refactor: `6fdc41b`. Each built with `HARDENING=ON` and `HARDENING=FULL`, and
   the refactor also as "`FULL` without CET": the `FULL` flags with
   `-fcf-protection=none` (a local change of `src/CMakeLists.txt` for this
@@ -1297,8 +1332,8 @@ tuple are not.
   faster in every run, `latency_fused` p90 14% lower, `tcp_hop` +3%, the
   threaded benchmarks within their scatter (pooled 10-12% faster). Behaviour is
   unchanged: the moved code runs as before (trace messages keep their function,
-  file and line through `APPTRC_AT`), and runtime-test (47/47), platform-test
-  (198 run, 0 failed, 2 skipped), `tools/hashcheck` (same as Streams 6), the
+  file and line through `APPTRC_AT`), and runtime-test, platform-test,
+  `tools/hashcheck` (same as Streams 6), the
   hello sample and the hardening and build option checks pass at `ON`, and
   the same runtime checks at `FULL`.
 
@@ -1307,7 +1342,7 @@ tuple are not.
 A scheduler thread of the dynamic threading model that found no work slept
 with a timeout that grew tenfold each time, 1 ns up to 100 ms
 (`ScheduledQueue::findWorkBlocking`), and new work did not wake it.
-`mod/dynamic-wakeup` keeps the short sleeps (1 ns to 100 us) and makes the long
+The change keeps the short sleeps (1 ns to 100 us) and makes the long
 ones (from 1 ms on) end with the next push; it also closes a lost wakeup of
 threaded ports (`ActiveQueue`). How both models schedule and wait, and what the
 timeouts are for, is in [THREADING.md](THREADING.md).
@@ -1548,7 +1583,7 @@ Outside the JVM, two tuple counts, the difference per tuple (`threaded_dynamic`:
 
 ### Correctness
 
-runtime-test 47/47, under ASan+UBSan and TSan 46/46 (CI), platform-test, the hello
+runtime-test, also under ASan+UBSan and TSan (CI), platform-test, the hello
 sample and `tools/hashcheck` as before. `make threading-test` passes in CI, and ran
 200 times in a row locally (dynamic and threaded ports, 400 runs, while other
 builds ran): every tuple arrived, in order, in every run; first-tuple latency
@@ -1562,7 +1597,7 @@ complete and in order (p90 at most 117, 183 and 91 us).
 
 ### Verdict
 
-- **Merge.** Idle scheduler threads are woken by new work: the latency of the
+- **Adopted.** Idle scheduler threads are woken by new work: the latency of the
   first tuples after an idle gap drops from milliseconds (up to 90 ms) to tens of
   microseconds, at four instructions per queued push and no fence or system call
   while threads are busy. Idle CPU is unchanged; at a low rate 0.2% of a CPU more.
@@ -1574,18 +1609,17 @@ complete and in order (p90 at most 117, 183 and 91 us).
 - **Direct calls wake no one.** With elasticity's queues off, the fixed build runs
   as fast as the base (19.0 against 19.1 M/s), where the first version ran at 1.5-3.1.
 - **The bimodality of `threaded_dynamic` remains** and does not come from the
-  sleeps; see [HANDOFF.md](HANDOFF.md) for what to try next. (It came from false sharing:
+  sleeps. (It came from false sharing:
   [Result: scheduler false sharing](#result-scheduler-false-sharing).)
 
 ## Result: elastic benchmarks
 
 `threaded_dynamic` runs with `elastic=false`, so no gate could see that the first
-version of `mod/dynamic-wakeup` (`926876f`) woke an idle scheduler thread for every
+version of the wakeup change (`926876f`) woke an idle scheduler thread for every
 push that called a port directly, which is what every elastic PE does at first
-([above](#elastic-mode-no-wakeup-for-direct-calls)). `mod/bench-elastic` adds two
-benchmarks with elasticity on, the default of `@threading(model = dynamic)`, and the
-`scheduler` set ([Benchmark sets](#benchmark-sets)) that runs them with the other
-threading benchmarks:
+([above](#elastic-mode-no-wakeup-for-direct-calls)). Two benchmarks with elasticity on,
+the default of `@threading(model = dynamic)`, cover that now, and the `scheduler` set
+([Benchmark sets](#benchmark-sets)) runs them with the other threading benchmarks:
 
 - **`threaded_elastic`** (sets `default` and `scheduler`): the `threaded_dynamic`
   graph with `elastic=true`. The elastic port adapter starts every scheduled port
@@ -1631,8 +1665,8 @@ threading benchmarks:
 
 The third thread at 60 s cost 35% for 40 s: the dynamic model's maximum is the
 number of CPUs the PE may use (3 here), and the source thread already keeps one of
-them busy. It is outside the benchmark's window. Since `mod/sched-sharing` thread
-elasticity adds threads only for CPUs that the PE leaves idle, and no longer tries it; see
+them busy. It is outside the benchmark's window. Thread elasticity now adds threads
+only for CPUs that the PE leaves idle, and no longer tries it; see
 [Thread elasticity's limit](#thread-elasticitys-limit).
 
 ### Stability
@@ -1683,8 +1717,8 @@ fall into the warm-up, after which both builds run the same code.
 
 ## Result: fewer heap allocations per tuple
 
-After `mod/build-opts` and `mod/hardening-full`, `malloc` and `free` were the
-largest per-tuple cost outside the operators' own work. `mod/tuple-alloc`
+Once the TLS model and the cold paths were dealt with, `malloc` and `free` were the
+largest per-tuple cost outside the operators' own work. This change
 counted every heap allocation per tuple in the default set, attributed each to
 its owner, and removed the ones that need not happen, in three changes, each
 gated on its own:
@@ -1721,7 +1755,7 @@ showed two fused benchmarks 5-6% slower at the same instruction count, and with
 aligned builds neither is. mimalloc was not adopted here: preloaded, it aborted every PE at the start of its
 JVM, which the runtime loaded with `RTLD_DEEPBIND` (measured without that flag:
 `fused_pipeline_strings` +32%, memory +2-3%; [below](#a-faster-allocator-mimalloc-not-adopted)).
-`mod/deepbind-mimalloc` removed the flag and made mimalloc the default
+A later change removed the flag and made mimalloc the default
 ([result](#result-the-jvm-without-rtld_deepbind-and-mimalloc)).
 
 ### Method
@@ -1887,8 +1921,8 @@ was rebuilt:
 `fused_pipeline_strings` gains 17% in every run. `fused_pipeline` and
 `fused_pipeline_nofacade` lost 5-6% in every run, with the same instructions
 per tuple (666 and 648/646): the header change moved every function of the
-runtime library (the hot ones by 4288 bytes, 3 KB more `.text`), the case the
-merge rules ask to check with aligned builds. Both installs again with
+runtime library (the hot ones by 4288 bytes, 3 KB more `.text`), the case to
+check with aligned builds ([Gating a change](#gating-a-change-aba)). Both installs again with
 `CMAKE_ARGS='-DALIGN_FUNCTIONS=64 -DALIGN_LOOPS=32'`, built from scratch in
 worktrees with paths of the same length:
 
@@ -1965,7 +1999,7 @@ are their usual scatter.
 
 ### A faster allocator: mimalloc (not adopted)
 
-*Since `mod/deepbind-mimalloc` the runtime loads the JVM without
+*The runtime now loads the JVM without
 `RTLD_DEEPBIND` and processing elements run on mimalloc by default; see
 [Result: the JVM without RTLD_DEEPBIND, and mimalloc](#result-the-jvm-without-rtld_deepbind-and-mimalloc).
 This section is the measurement that led to it.*
@@ -2075,17 +2109,15 @@ With it, mimalloc pays where tuples still allocate (`fused_pipeline_strings`
 +32%, 28% fewer instructions; most real applications carry strings), costs
 2-3% more memory, and is neutral on the benchmarks that the changes above made
 free of allocations (`threaded_dynamic`'s +21-23% is not explained by
-allocation and needs a look of its own). See [HANDOFF.md](HANDOFF.md)
-(backlog).
+allocation and needs a look of its own).
 
 ## Result: the JVM without RTLD_DEEPBIND, and mimalloc
 
-`mod/tuple-alloc` measured mimalloc and could not adopt it: the runtime
+The allocation work above measured mimalloc and could not adopt it: the runtime
 loaded the JVM with `RTLD_DEEPBIND`, so the JVM's libraries took glibc's
 `malloc` while the rest of the PE took mimalloc's, and every PE that starts a
 JVM (every standalone PE, and every distributed PE with Java operators)
-aborted, as did `sc`. `mod/deepbind-mimalloc` made two changes, each with
-its own evidence:
+aborted, as did `sc`. Two changes followed, each with its own evidence:
 
 1. **The JVM and the checkpoint store adapters are loaded without
    `RTLD_DEEPBIND`** (`8599e36`: `JNIUtils.cpp`, `MakeToolkit.cpp`,
@@ -2271,9 +2303,9 @@ machine (2.30 GHz Xeon, 2026-12-14):
 
 The fused benchmarks, `threaded_elastic` and `latency_fused` are 6-10% slower
 in every run, `tcp_hop` and `windowed_aggregate` 6-8% faster: the pattern of a
-move of hot code (`mod/tuple-alloc`'s first gate of its moves, 5-6%), not of a
+move of hot code (as in the first gate of the `rstring` and `list` moves, 5-6%), not of a
 change in what the code does. Cachegrind counts the same instructions per
-tuple for A and B (below). As the merge rules ask, both installs again with
+tuple for A and B (below). As for any such case, both installs again with
 `CMAKE_ARGS='-DALIGN_FUNCTIONS=64 -DALIGN_LOOPS=32'`, built from scratch in
 checkouts with paths of the same length; same boot (2.10 GHz, 2026-12-15):
 
@@ -2298,8 +2330,8 @@ same CPU time per tuple, `fused_pipeline_strings` between A and A2;
 `windowed_aggregate` is 1.4% below both A medians in every run, within its
 1-5% CV and with the same code; `tcp_hop` and `latency_tcp` scatter with
 their A2 (-8.7%, -7.0%). So the change costs nothing, and the first gate's
-6-10% was where the hot code landed, as in `mod/tuple-alloc`'s gate of its
-moves. The merged runtime keeps the unaligned layout: the next change that
+6-10% was where the hot code landed, as in the gate of the `rstring` and `list`
+moves. The runtime keeps the unaligned layout: the next change that
 moves hot code may give the 6-10% back, or take more.
 
 ### mimalloc: preloaded by the launchers
@@ -2342,7 +2374,7 @@ mimalloc takes 344 instead of 1100 instructions for the 7 allocations and
 frees per tuple of `fused_pipeline_strings` (about 49 instead of 157 per
 pair), and 50 instead of 171 for `windowed_aggregate`'s copy of each tuple
 into its window; with no allocation per tuple nothing changes. These match
-`mod/tuple-alloc`'s Callgrind counts (1100 and 392, 170 and 50).
+the earlier Callgrind counts (1100 and 392, 170 and 50).
 
 ### Gates: mimalloc against glibc's malloc
 
@@ -2366,7 +2398,7 @@ GHz):
 | latency_tcp | p90 | 25.5 us | 23.5 us | 20.5 us | -2.2% | +19.5% | 7.3 / 10.7 / 11.2% | 1 / 1 of 5 |
 
 `fused_pipeline_strings`, with its 7 allocations per tuple, gains 32% in
-every run, as `mod/tuple-alloc` measured. `threaded_dynamic` +31% (A2 drifted
+every run, as measured before. `threaded_dynamic` +31% (A2 drifted
 by +26%: bimodal, see the scheduler gates and below), `threaded_port` +11%
 with a CV of 25%. The other benchmarks allocate nothing per tuple and do not
 move beyond their scatter; `windowed_aggregate` (-3.7%, 1 run of 5 below both
@@ -2408,13 +2440,13 @@ on glibc. `latency_threaded`'s p99 scatters by 50-100%.
 
 ### Why `threaded_dynamic` gains
 
-*Since `mod/sched-sharing` the scheduler's shared state is laid out by writer, and
+*The scheduler's shared state is now laid out by writer, and
 `threaded_dynamic` runs as fast under glibc's `malloc` as under mimalloc; see
 [Result: scheduler false sharing](#result-scheduler-false-sharing).*
 
-`threaded_dynamic` allocates nothing per tuple (Callgrind, `mod/tuple-alloc`),
-yet it gains 17-21% (default set and both scheduler gates; `mod/tuple-alloc`
-measured +21-23%). The PE's threads share
+`threaded_dynamic` allocates nothing per tuple (Callgrind, above),
+yet it gains 17-21% (default set and both scheduler gates; +21-23% in the
+earlier measurement). The PE's threads share
 what it allocates at start: each scheduled port's `CircularQueue` (32 bytes:
 `head_`, `tail_`, written by the consumer and the producer for every tuple),
 its `SPSCEnforcer` (the producer and consumer lock flags, taken with a
@@ -2442,8 +2474,8 @@ queues' slot arrays among them, which glibc starts 16 bytes into a cache
 line) +13.3%, mimalloc +14.2% (glibc 2.635 M/s; that boot's host ran this
 benchmark 25% faster). So the gain is false sharing between the threads of
 the dynamic model, which glibc's packing creates and
-which the PE's layout does not prevent: the backlog's "pad the queue's head
-and tail, and the lock flags, apart" ([HANDOFF.md](HANDOFF.md#backlog)) would
+which the PE's layout does not prevent: padding the queue's head
+and tail, and the lock flags, apart would
 give it to glibc too, and would take `threaded_dynamic`'s placement lottery
 (it moved by 20-30% between builds and boots in earlier gates) out of its
 numbers. That change touches `CircularQueue.h`, a toolkit header that applications
@@ -2464,7 +2496,7 @@ launcher), pinned to CPUs 1-3; throughput, the PE's maximum resident set
 The 4096-partition runs ran on 2026-12-15 before the reboot of 01:14, the
 others after it. mimalloc keeps 2-5% more resident (about 8 MB of a PE
 that holds little, 10-20 MB with 4 million tuples in its windows), as
-`mod/tuple-alloc` measured. The windows hold the most tuples, are filled and
+measured before. The windows hold the most tuples, are filled and
 emptied all through the run, and are where fragmentation would show: with
 262144 partitions glibc's resident set still grew in the second half of the
 run (by 12 MB), mimalloc's did not (it shrank by 2 MB).
@@ -2521,7 +2553,7 @@ glibc`:
 `threaded_dynamic` ran 17-21% slower under glibc's `malloc` than under any allocator that
 keeps small blocks apart, and moved by 20-30% between builds and boots
 ([Why `threaded_dynamic` gains](#why-threaded_dynamic-gains)): threads of the dynamic model
-wrote cache lines that other threads read for every tuple. `mod/sched-sharing` lays the
+wrote cache lines that other threads read for every tuple. This change lays the
 scheduler's shared state out by writer ([THREADING.md](THREADING.md#memory-layout-what-each-thread-writes)),
 for both threading models, and makes thread elasticity count the PE's other busy threads
 against its maximum ([THREADING.md](THREADING.md#thread-elasticitys-limit)).
@@ -2540,8 +2572,7 @@ bursts it still adds the third thread, which pays there.
 
 ### Method
 
-- A = `modernization` at `ba935e0`, B = `mod/sched-sharing` at `107c759` (the runtime
-  as it is merged; later commits change documentation only), and where noted the first
+- A = `modernization` at `ba935e0`, B = the change at `107c759`, and where noted the first
   version of the layout (`7606909`, a queue's indexes on lines of their own); all built from
   scratch (Release, default options) in worktrees with paths of the same length, in the same
   builder image, each install's own `sc` compiling the benchmark applications. One boot,
@@ -2813,7 +2844,7 @@ threads: `elastic_adapt` at 0.365 M/s over 50 million tuples.
 
 ### Verdict
 
-- **Merge.** `threaded_dynamic` +64-85%, independent of the allocator, and not bimodal any
+- **Adopted.** `threaded_dynamic` +64-85%, independent of the allocator, and not bimodal any
   more; its CPU per tuple halves. Nothing else moves beyond its scatter, and the hot functions
   execute the same instructions; `threaded_elastic` is within every gate's limit, but whether
   its 2% lower median over the boot is real needs a gate on a quiet machine
@@ -2833,7 +2864,7 @@ threads: `elastic_adapt` at 0.365 M/s over 50 million tuples.
 
 ## Result: data-plane TLS
 
-`mod/data-tls` gives the connections between PEs mutual TLS 1.3 (OpenSSL 3.0.13 of the
+Data-plane TLS gives the connections between PEs mutual TLS 1.3 (OpenSSL 3.0.13 of the
 builder image; see [KUBERNETES.md](KUBERNETES.md#tls-between-pes-the-data-plane)),
 behind `tls.dataPlane.enabled`. Two questions: does the plain transport, the default, stay
 as it was; and what does TLS cost.
@@ -2841,9 +2872,9 @@ as it was; and what does TLS cost.
 **Result:** the plain transport is unchanged per message (its connections are now accepted
 by a thread of their own, with deadlines and limits: see
 [KUBERNETES.md](KUBERNETES.md#tls-between-pes-the-data-plane)): the same throughput and latency within the
-drift between the runs of the base, and 1-2% fewer instructions per message (also after the
-review, which moved the accepting of connections to a thread of its own: see
-[below](#after-the-review-the-acceptor-thread)). TLS costs 39-45% of the messages per second
+drift between the runs of the base, and 1-2% fewer instructions per message (also with
+the accepting of connections in a thread of its own: see
+[below](#the-acceptor-thread)). TLS costs 39-45% of the messages per second
 with 64-byte messages, 22-27% with 1 KiB and 19-26% of the bytes per second with 64 KiB
 (four gates); the CPU time per message of the two processes doubles for 64 bytes and grows
 by 50-60% for the others; the median latency of a hop grows by 4-7 us (17 us plain). That
@@ -2863,10 +2894,10 @@ is why data-plane TLS is off by default.
   `benchmarks/trans.sh -r 10 BINARY` runs the cases ten times and prints medians and CVs; with
   TLS, `transbench` makes a CA and a certificate at run time, in a temporary directory.
 - A = `modernization` at `5de9293`: its install's libraries, and `transbench` compiled
-  against its headers (the TRANS and UTILS headers this branch changes, taken from
-  `5de9293`; the other headers are the same). B = `mod/data-tls`. Same flags (Release,
+  against its headers (the TRANS and UTILS headers this change touches, taken from
+  `5de9293`; the other headers are the same). B = the change. Same flags (Release,
   default options), same builder image. Two gates in one boot, each A, B, A2, B with TLS,
-  B2; load 0.3 to 1.6 (other agents' builds: the CVs of the second gate are 3-12% for
+  B2; load 0.3 to 1.6 (other builds on the machine: the CVs of the second gate are 3-12% for
   throughput). The first gate's B run stopped at its 64 KiB case (a port in TIME_WAIT;
   `transbench` now tries another port), so its B2 stands in for B there.
 - Instructions per message, Callgrind, of the receiver's loop and the sender's
@@ -2891,7 +2922,7 @@ Medians of ten runs; msgs/s for throughput, us for latency.
 
 B is within A and A2, or above them, in every case; the p99 latencies scatter by 20-46%
 (CV) on either side. Instructions per message (Callgrind, paced; both counts include the
-receiver's shutdown exception, see [below](#after-the-review-the-acceptor-thread)): 64 bytes A 1,210, B 1,192
+receiver's shutdown exception, see [below](#the-acceptor-thread)): 64 bytes A 1,210, B 1,192
 (-1.5%); 1 KiB A 1,482, B 1,465 (-1.1%); the sender's path is identical, the receiver's loop
 (`run()`, now `runLoop<false>()`: a template on TLS, whose plain instance has the code the
 loop had) a little shorter. In throughput mode the counts per message follow the batching
@@ -2911,15 +2942,15 @@ B without and with TLS (gate 1, the quieter; gate 2 in parentheses):
 | 64 KiB, CPU ns per message | 39,845 | 62,982 | +58% |
 | latency p50 / p99, us | 17.3 / 100.4 | 21.4 / 88.6 | +4.1 us (+6.8) / within the scatter |
 
-### After the review: the acceptor thread
+### The acceptor thread
 
-The review moved the accepting of connections off the receive loop (an acceptor thread that
+A second version moved the accepting of connections off the receive loop (an acceptor thread that
 makes the handshakes and hands the connections over through an eventfd), changed the loop's
 dispatch (the shutdown pipe and the hand-off are tagged by address), its loads of the
 shutdown flag (relaxed) and the TLS write path (a BIO that sends with `MSG_NOSIGNAL`, a
 would-block test before `SSL_get_error`). The same gate again, one boot, A = the same base
-(`5de9293`: `modernization` at `c030425` has no change under `src/cpp`), B = the branch
-after the review, load 0.5 to 1.6 (other agents' work; CVs 2-13%):
+(`5de9293`: `modernization` at `c030425` has no change under `src/cpp`), B = that
+version, load 0.5 to 1.6 (other work on the machine; CVs 2-13%):
 
 | Case | A | B | A2 | B2 | B with TLS |
 |---|---|---|---|---|---|
@@ -2944,13 +2975,13 @@ made one of the branch's paced runs look 280 instructions per message cheaper):
 | 1 KiB, paced | 1,204 | 1,188 (-1.3%) |
 | 64 KiB, throughput | 34,427-34,428 | 34,432-34,433 (+0.02%) |
 
-So the plain path is unchanged per message. With TLS, B costs what it cost before the review: -39% of
+So the plain path is unchanged per message. With TLS, B costs what it cost before: -39% of
 the messages per second at 64 B, -22% at 1 KiB, -19% of the bytes at 64 KiB, the CPU time
 per message +95%, +53%, +50%, the median latency +4 us.
 
-### After the second review: the acceptor makes room
+### The acceptor makes room
 
-The second review changed the acceptor (a new connection closes the oldest one still in its
+A third version changed the acceptor (a new connection closes the oldest one still in its
 handshake instead of being refused; a TLS deadline of its own; counters) and the receive
 loop's hand-over path (connections closed when a registration throws). The gate again, one
 boot, same base, load 0.7 to 1.5:
@@ -2975,8 +3006,7 @@ record per tuple keeps the latency), and OpenSSL 3.0's record layer costs far mo
 record than the cipher: under Callgrind, AES-GCM (`CRYPTO_gcm128_*`) is 2-3% of a 64-byte
 record's instructions, while parameter lookups (`OSSL_PARAM_locate`, `strcmp`), `BIO_ctrl`
 and five heap allocations per record (`CRYPTO_malloc`, on each side) dominate. Large
-messages pay the cipher and a copy into 16 KiB records. What would lower it (follow-ups,
-see [HANDOFF.md](HANDOFF.md)): several small tuples per record (a flush policy, as `TCPSink`
+messages pay the cipher and a copy into 16 KiB records. What would lower it: several small tuples per record (a flush policy, as `TCPSink`
 has), kernel TLS (`SSL_OP_ENABLE_KTLS`, which needs the `tls` module loaded on the nodes:
 a PE cannot load it), a later OpenSSL (3.2 reworked the record layer).
 
@@ -3004,7 +3034,7 @@ Method: A = `modernization` at `66ef9c5` (the base, built from a copy of its sou
 `mod/dtls-hardening`, the same image and flags, `benchmarks/trans.sh -r 10` run in the
 builder image, one boot. Gate 2 (B as merged) ran on a quieter machine (load 0.3 to 1.8);
 gate 1 (B before the hand-over function and the atomic of `TCPInstance::secure_`, neither on
-the message path) while another agent's kind clusters ran (load 1.3 to 4.6). CVs 4-16% for
+the message path) while kind clusters ran on the machine (load 1.3 to 4.6). CVs 4-16% for
 throughput, 25-60% for p99. Callgrind (paced, one message per wakeup; `TCPReceiver::runLoop`
 and `TCPSender::write` inclusive) settles the per-message question.
 
