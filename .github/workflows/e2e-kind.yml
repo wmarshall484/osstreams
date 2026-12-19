@@ -95,9 +95,10 @@ name: e2e-kind
 
 on:
   push:
-    branches:
-      - modernization
-      - mod/k8s
+    paths-ignore:
+      - "docs/**"
+      - "**.md"
+  pull_request:
     paths-ignore:
       - "docs/**"
       - "**.md"

@@ -299,8 +299,8 @@ the push to the last workflow's result.
 | Workflow | Runs on | Jobs (side by side unless marked) |
 |---|---|---|
 | `build` | every push and pull request, except documentation-only changes | `Platform tests`: platform build and `make platform-test`. `Build and test`: platform and Release runtime build, the formatting check (C++ and Java), `make runtime-test` (ctest), the [hash check](#hash-check), hardening, build options, the hello sample, message sets, threading models, tuple types, Java operators. |
-| `sanitizers` | pushes to the branches its trigger names, weekly, on demand | The runtime built with ASan+UBSan and with TSan, and ctest under each (see [SANITIZERS.md](SANITIZERS.md)). |
-| `e2e-kind` | pushes to the branches its trigger names, on demand (`gh workflow run e2e-kind.yml --ref <branch>`) | `chart` (Helm lint, schema validation, the sink and pipefail checks); `build`, then the scenario shards (after `build`), then `summary` (after the shards). |
+| `sanitizers` | every push and pull request, except documentation-only changes; weekly; on demand | The runtime built with ASan+UBSan and with TSan, and ctest under each (see [SANITIZERS.md](SANITIZERS.md)). |
+| `e2e-kind` | every push and pull request, except documentation-only changes; on demand (`gh workflow run e2e-kind.yml --ref <branch>`) | `chart` (Helm lint, schema validation, the sink and pipefail checks); `build`, then the scenario shards (after `build`), then `summary` (after the shards). |
 
 `e2e-kind`'s `build` job builds the platform, the Release runtime and the
 runtime image once, and hands the install tree (with `build/pkgconfig`) and

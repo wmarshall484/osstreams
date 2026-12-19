@@ -3619,8 +3619,9 @@ On failure it saves `kubectl get/describe`, events, the logs of every
 container and `kind export logs` in `build/e2e/diagnostics` and prints their
 tails. `KEEP=1` keeps the cluster.
 
-The CI workflow `.github/workflows/e2e-kind.yml` runs on pushes to the
-branches its trigger names and on demand: chart validation, then a
+The CI workflow `.github/workflows/e2e-kind.yml` runs on every push and pull
+request (except documentation-only changes) and on demand: chart validation,
+then a
 Release build, the runtime image and, in four shards (see
 [BUILDING.md](BUILDING.md#continuous-integration)), the end-to-end test on
 kind node images 1.37.0 and 1.29.14, the OCI registries, the parallel
