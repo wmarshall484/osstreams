@@ -1296,6 +1296,11 @@ void MakefileGenerator::createHeader(ofstream& mf)
     // is deprecated since C++11: do not warn about it in every generated file.
     cppFlags += " -std=gnu++17 -Wno-deprecated-declarations ";
 
+    // Generate code as Streams 6 did: without the hardening that Ubuntu's GCC
+    // turns on by default (see the top-level CMakeLists.txt of the runtime).
+    cppFlags += " -U_FORTIFY_SOURCE -fno-stack-protector -fno-stack-clash-protection"
+                " -fcf-protection=none ";
+
     if (_config.isSet(CompilerConfiguration::CxxFlags)) {
         cppFlags += _config.getStringValue(CompilerConfiguration::CxxFlags);
     }
