@@ -181,7 +181,7 @@ ScheduledQueue::ScheduledQueue(uint32_t minThreads,
                                uint32_t activeThreads,
                                bool adaptOn,
                                uint32_t allInputPorts,
-                               uint32_t numCPUs)
+                               double cpuBudget)
   : _freePorts(NULL)
   , _globalIsShutdown(false)
   , _globalAllPortsClosed(false)
@@ -196,7 +196,7 @@ ScheduledQueue::ScheduledQueue(uint32_t minThreads,
   , _portsClosed(0)
   , _allInputPorts(allInputPorts)
   , _prevNTuples(0)
-  , _numCPUs(numCPUs)
+  , _cpuBudget(cpuBudget)
   , _prevCPUTime(0)
   , _prevWallTime(0)
   , _idleCPUs(0)
@@ -245,6 +245,7 @@ ScheduledQueue::ScheduledQueue(uint32_t minThreads,
         efficiencyFactor = 0.6;
         _lastQueueAdjustment = NULL;
         _adapter.initialize(_minThreads, _maxThreads, _activeThreads);
+        APPTRC(L_INFO, "thread elasticity: CPU budget " << _cpuBudget, SPL_PE_DBG);
         _portAdapter = new ElasticPortAdapter(*this);
         _adaptThread =
           new AdaptThread(_globalIsShutdown, _globalAllPortsClosed, ADAPT_PERIOD, *this);
@@ -720,7 +721,7 @@ static int64_t clockNanos(clockid_t clock)
 }
 
 // The CPUs that the PE's threads (all of them: scheduler threads, sources, threaded ports, PE
-// input ports, the JVM's) left idle since the last sample: _numCPUs minus their CPU time per
+// input ports, the JVM's) left idle since the last sample: _cpuBudget minus their CPU time per
 // second.
 void ScheduledQueue::sampleCPUUsage()
 {
@@ -728,26 +729,25 @@ void ScheduledQueue::sampleCPUUsage()
     int64_t wall = clockNanos(CLOCK_MONOTONIC);
     if (_prevWallTime != 0 && wall > _prevWallTime) {
         double busy = static_cast<double>(cpu - _prevCPUTime) / (wall - _prevWallTime);
-        _idleCPUs = _numCPUs - busy;
-        APPTRC(L_INFO, "CPUs busy " << busy << " of " << _numCPUs, SPL_PE_DBG);
+        _idleCPUs = _cpuBudget - busy;
+        APPTRC(L_INFO, "CPUs busy " << busy << " of " << _cpuBudget, SPL_PE_DBG);
     }
     _prevCPUTime = cpu;
     _prevWallTime = wall;
 }
 
-// The most scheduler threads that thread elasticity may run in the next period: one more for each
-// CPU that the PE left idle in the last period (a CPU counts from a quarter idle), at most
-// _maxThreads. The maximum is the number of CPUs; the PE's other busy threads (sources, threaded
-// ports, PE input ports) count against it, as do the scheduler threads that are busy. A thread
-// for which no CPU is idle takes its time from the other threads.
+// The most scheduler threads that thread elasticity may run in the next period, for a level not
+// measured yet: one more for each CPU of the budget that the PE left idle in the last period (a
+// CPU counts from a quarter idle), at most _maxThreads. The PE's other busy threads (sources,
+// threaded ports, PE input ports) count against it, as do the scheduler threads that are busy. A
+// thread for which no CPU is idle takes its time from the other threads.
 uint32_t ScheduledQueue::threadLimit()
 {
-    uint32_t spare = _idleCPUs > 0.25 ? static_cast<uint32_t>(_idleCPUs + 0.75) : 0;
-    uint32_t limit = std::min(_maxThreads, _activeThreads + spare);
+    uint32_t limit = ElasticThreadAdapter::threadLimit(_idleCPUs, _activeThreads, _maxThreads);
     if (limit < _maxThreads) {
         APPTRC(L_INFO,
-               "at most " << limit << " threads: " << _idleCPUs << " of " << _numCPUs
-                          << " CPUs idle",
+               "untried levels: at most " << limit << " threads: " << _idleCPUs << " of "
+                                          << _cpuBudget << " CPUs idle",
                SPL_PE_DBG);
     }
     return limit;

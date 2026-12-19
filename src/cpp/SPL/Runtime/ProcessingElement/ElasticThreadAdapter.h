@@ -27,13 +27,23 @@ class ElasticThreadAdapter
 {
   public:
     ElasticThreadAdapter();
-    ~ElasticThreadAdapter();
+    virtual ~ElasticThreadAdapter();
     void initialize(uint32_t minThreads, uint32_t maxThreads, uint32_t activeThreads);
-    // The thread count for the throughput of the last period. It grows to at most limit (and
-    // maxThreads); decreases do not depend on limit.
+    // The thread count for the throughput of the last period. A level that was not measured yet
+    // may be at most limit (and maxThreads); a measured level may be taken again whatever the
+    // limit, and decreases do not depend on it.
     uint32_t calculateThreads(double throughput, bool& loadChanged, uint32_t limit);
     void untrustAbove();
     void untrustLevel(uint32_t level, double t);
+
+    // The limit for calculateThreads: one thread more than activeThreads for each CPU left idle in
+    // the last period (a CPU counts from a quarter idle on), at most maxThreads.
+    static uint32_t threadLimit(double idleCPUs, uint32_t activeThreads, uint32_t maxThreads);
+
+  protected:
+    // Whether the machine's CPUs were at most 80% busy since the last call (/proc/stat); no
+    // until there are two samples. Virtual for the tests.
+    virtual bool isCPUUsageAcceptable();
 
   private:
     struct ThreadInfo
@@ -151,7 +161,6 @@ class ElasticThreadAdapter
     void untrustOtherData(double throughput);
     void decreaseLevel();
     void increaseLevel(uint32_t limit);
-    bool isCPUUsageAcceptable();
 
     static CPUStat getCPUStat();
 };
