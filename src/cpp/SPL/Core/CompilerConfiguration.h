@@ -135,7 +135,8 @@ class DLL_PUBLIC CompilerConfiguration : public Singleton<CompilerConfiguration>
     enum CxxLangLevel
     {
         LangLevelCxx98,
-        LangLevelCxx11
+        LangLevelCxx11,
+        LangLevelCxx17
     };
 
     enum OptionState
