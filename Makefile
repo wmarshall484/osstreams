@@ -46,6 +46,8 @@ IMAGE_BUILD = $(shell echo "$(BUILD_TYPE)" | tr '[:upper:]' '[:lower:]')
 #                   runtime's C and C++ compilations go through ccache, which
 #                   the builder image has (src/Makefile). CI sets it
 #                   (docs/modernization/BUILDING.md, Continuous integration).
+#  SANITIZE         GCC sanitizers for the runtime build, e.g. address,undefined
+#                   (see docs/modernization/SANITIZERS.md).
 #  CMD              shell command line run by the `shell` target.
 #
 MODERN_BUILDER_IMAGE := $(DOCKER_REGISTRY)/$(DOCKER_NAMESPACE)/streams-builder-modern:7.$(shell uname -m)
@@ -71,6 +73,9 @@ endif
 BUILD_ARGS := BUILD_TYPE=$(BUILD_TYPE)
 ifneq ($(origin NPROC),file)
 BUILD_ARGS += NPROC=$(NPROC)
+endif
+ifneq ($(SANITIZE),)
+BUILD_ARGS += SANITIZE=$(SANITIZE)
 endif
 
 # Quote $(1) as a single shell word.
@@ -136,7 +141,7 @@ platform-test:
 	@mvn -ntp -T ${NPROC} -DskipTests=false -Dassembly.skipAssembly=true package
 
 runtime:
-	@make -C src -f Makefile NPROC=$(NPROC) BUILD_TYPE=$(BUILD_TYPE)
+	@make -C src -f Makefile NPROC=$(NPROC) BUILD_TYPE=$(BUILD_TYPE) SANITIZE=$(SANITIZE)
 
 runtime-doc:
 	@make -C src -f Makefile NPROC=$(NPROC) BUILD_TYPE=$(BUILD_TYPE) doc
