@@ -210,7 +210,12 @@ public class OperatorCompileTime {
 
   private static OperatorInstanceModelType loadOperatorInstanceModel(File xml)
       throws JAXBException {
-    JAXBContext jc = JAXBContext.newInstance("com.ibm.streams.spl.model");
+    // sc calls verify through JNI from a thread whose context class loader can be
+    // null, and JAXBContext.newInstance(String) then fails with a
+    // NullPointerException, so name the class loader of the model classes.
+    JAXBContext jc =
+        JAXBContext.newInstance(
+            "com.ibm.streams.spl.model", OperatorInstanceModelType.class.getClassLoader());
 
     Unmarshaller u = jc.createUnmarshaller();
     JAXBElement<OperatorInstanceModelType> jbt =
