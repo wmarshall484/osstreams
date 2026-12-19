@@ -14,6 +14,8 @@ i.e. the fixed threshold (default 5%) plus the noise band implied by the
 run-to-run coefficient of variation of both sides. Ungated metrics are
 reported but never fail the gate.
 
+Benchmarks that NEW did not select (run.sh --bench) are reported as skipped.
+
 Exit status: 0 no regression, 1 regression (or a benchmark failed/missing in
 NEW), 2 usage error or incomparable inputs (different workloads; --force
 overrides).
@@ -109,8 +111,15 @@ def main():
 
     rows = []
     failures = []
+    # Benchmarks deliberately left out of NEW (run.sh --bench) are skipped;
+    # anything else that is missing or has no successful run is a failure.
+    selected = nenv.get("selected_benchmarks")
+    selected = set(selected.split(",")) if selected else None
     for b, be in base["benchmarks"].items():
         ne = new["benchmarks"].get(b)
+        if ne is None and selected is not None and b not in selected:
+            rows.append((b, "-", "-", "-", "-", "-", "skipped (not selected in NEW)"))
+            continue
         if ne is None or not ne.get("metrics"):
             why = "missing in NEW" if ne is None else "all runs failed in NEW"
             rows.append((b, "-", "-", "-", "-", "-", "FAILED (%s)" % why))

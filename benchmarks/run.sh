@@ -20,8 +20,8 @@
 #       --scale X              Multiply all tuple counts by X (default 1).
 #   -b, --bench LIST           Comma-separated benchmark names (default: all).
 #   -c, --cpus LIST            Pin the benchmark processes with taskset -c LIST
-#                              (e.g. 2,3). Give at least 2 CPUs for the threaded
-#                              and tcp benchmarks. Default: no pinning.
+#                              (e.g. 1-3). Give at least 3 CPUs: threaded_dynamic
+#                              runs 3 busy threads. Default: no pinning.
 #   -o, --out DIR              Output directory (default:
 #                              benchmarks/results/<UTC time>-<label>).
 #   -l, --label NAME           Label stored in the results (e.g. baseline, modern).

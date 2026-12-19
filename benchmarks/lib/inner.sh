@@ -152,6 +152,7 @@ probe_env() {
         echo "reps=$REPS"
         echo "extra_sc_flags=$EXTRA_SC_FLAGS"
         echo "xsd_shim=$XSD_SHIM"
+        echo "selected_benchmarks=$(echo $SELECTED | tr ' ' ',')"
     } > "$f"
 }
 
@@ -215,7 +216,7 @@ build_all() {
 # Record the C++ language level the generated code was compiled with.
 probe_cxx_std() {
     local mk
-    mk="$(find "$OUT/build" -maxdepth 3 -name Makefile | head -1)"
+    mk="$(find "$OUT/build" -maxdepth 4 -path "*/build/Makefile" | head -1)"
     if [ -n "$mk" ]; then
         echo "generated_cxx_std=$(grep -o -- '-std=[a-z+0-9]*' "$mk" | sort -u | tr '\n' ' ')" >> "$OUT/env.inner.txt"
     fi
@@ -227,12 +228,20 @@ probe_cxx_std() {
 PIN=""
 [ -n "$CPUS" ] && PIN="taskset -c $CPUS"
 
-# Wait until a TCP port is in LISTEN state (hex port, state 0A) or timeout.
+# Wait until a TCP port is in LISTEN state (state 0A in /proc/net/tcp*) or
+# timeout. /proc/net/tcp6 does not exist on kernels without IPv6, so only
+# existing files are read, and awk alone decides (no pipeline under pipefail).
 wait_listen() { # wait_listen <port> <timeout-seconds> <pid>
-    local hex i
-    hex="$(printf '%04X' "$1")"
+    local hex i files f
+    hex="$(printf ':%04X' "$1")"
+    files=""
+    for f in /proc/net/tcp /proc/net/tcp6; do
+        [ -r "$f" ] && files="$files $f"
+    done
     for i in $(seq 1 $(( $2 * 10 ))); do
-        if cat /proc/net/tcp /proc/net/tcp6 2>/dev/null | awk '{print $2, $4}' | grep -q ":$hex 0A"; then
+        # shellcheck disable=SC2086
+        if awk -v h="$hex" '$4 == "0A" && toupper(substr($2, length($2) - 4)) == h { found = 1 }
+                            END { exit !found }' $files; then
             return 0
         fi
         kill -0 "$3" 2>/dev/null || return 1
@@ -278,9 +287,10 @@ run_one() { # run_one <bench> <rep>
             rc=$?
             [ "$rc" = 0 ] && rc=$src
         else
-            echo "receiver did not listen on port $port" >> "$logf"
             kill "$rpid" 2>/dev/null
             wait "$rpid" 2>/dev/null
+            # Append only after the receiver is gone: it writes at its own offset.
+            echo "run.sh: receiver did not listen on port $port" >> "$logf"
             rc=98
         fi
     fi
