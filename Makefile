@@ -86,7 +86,8 @@ in_builder = docker run --rm $(DOCKER_TTY) \
 	$(strip $(DOCKER_RUN_ARGS)) \
 	$(BUILDER_IMAGE) $(BUILDER_ENTRY) $(call shell_quote,$(1))
 
-BUILDER_TARGETS := platform platform-test runtime runtime-doc runtime-test format lint
+BUILDER_TARGETS := platform platform-test runtime runtime-doc runtime-test format lint \
+	messages-test
 
 .PHONY: all info prepare builder builder-legacy $(BUILDER_TARGETS) shell \
 	interactive clean test image
@@ -148,6 +149,9 @@ format:
 
 lint:
 	@make -C src -f Makefile BUILD_TYPE=$(BUILD_TYPE) lint
+
+messages-test:
+	@STREAMS_INSTALL=$(shell tools/build-info --installdir) tests/toolkits/messageset/test.sh
 
 shell:
 	@bash -c $(call shell_quote,$(or $(value CMD),bash))
