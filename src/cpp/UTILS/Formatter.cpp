@@ -193,7 +193,7 @@ void UTILS_NAMESPACE_QUALIFIER DateFormat::print(ostream& strm) const
         THROW(DateTimeFormatError, "Date or timestamp formatting error", UTILSDateTimeFormatError);
     };
 
-    UnicodeString cvtString;
+    icu::UnicodeString cvtString;
     dfmt->format(timeToConvert, cvtString);
 
     strm << cvtString;

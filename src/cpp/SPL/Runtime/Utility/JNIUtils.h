@@ -376,7 +376,7 @@ class DLL_PUBLIC JString
 
     static jstring newUnicodeString(JNIEnv* env, char const* const str)
     {
-        UnicodeString us = icu::UnicodeString(str, "UTF-8");
+        icu::UnicodeString us = icu::UnicodeString(str, "UTF-8");
         return env->NewString((jchar*)us.getBuffer(), (jsize)us.length());
     }
 

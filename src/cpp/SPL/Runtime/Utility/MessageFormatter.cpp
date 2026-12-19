@@ -37,6 +37,12 @@ namespace bf = boost::filesystem;
 using namespace std;
 using namespace Distillery;
 using namespace UTILS_NAMESPACE;
+using icu::FieldPosition;
+using icu::Formattable;
+using icu::Locale;
+using icu::MessageFormat;
+using icu::ResourceBundle;
+using icu::UnicodeString;
 
 namespace SPL {
 
