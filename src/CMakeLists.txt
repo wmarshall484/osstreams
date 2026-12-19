@@ -268,6 +268,67 @@ message(STATUS "Hardening: ${HARDENING_LEVEL} (fortify: ${HARDENING_FORTIFY},"
                " assertions: ${HARDENING_GLIBCXX_ASSERTIONS}):${HARDENING_FLAGS} ${HARDENING_LINK_FLAGS}")
 
 #
+# Build options for speed; see docs/modernization/BUILDING.md ("Build options
+# for speed") and BENCHMARKS.md ("Result: build options").
+#
+#   SEMANTIC_INTERPOSITION  OFF builds with -fno-semantic-interposition: a
+#                           function of a shared library may be inlined into,
+#                           and is called directly from, the code of the same
+#                           library, instead of through the PLT in case
+#                           another library or the executable defines it too.
+#                           Weak definitions stay interposable.
+#   ALIGN_FUNCTIONS,        -falign-functions=N and -falign-loops=N, so that
+#   ALIGN_LOOPS             the placement of hot code in the instruction cache
+#                           does not depend on the code before it. Empty: the
+#                           compiler's default.
+#   LTO                     link-time optimization within each library and
+#                           executable (-flto=auto -fno-fat-lto-objects).
+#
+# Sanitizer builds (SANITIZE=...) go without LTO.
+#
+option(SEMANTIC_INTERPOSITION
+       "Let functions of the runtime libraries be interposed (OFF: -fno-semantic-interposition)" ON)
+set(ALIGN_FUNCTIONS "" CACHE STRING "Function alignment in bytes (-falign-functions); empty: the compiler's default")
+set(ALIGN_LOOPS "" CACHE STRING "Loop alignment in bytes (-falign-loops); empty: the compiler's default")
+option(LTO "Link-time optimization (-flto=auto -fno-fat-lto-objects)" OFF)
+
+set(SPEED_FLAGS "")
+if(NOT SEMANTIC_INTERPOSITION)
+  set(SPEED_FLAGS "${SPEED_FLAGS} -fno-semantic-interposition")
+endif()
+foreach(ALIGN FUNCTIONS LOOPS)
+  if(NOT "${ALIGN_${ALIGN}}" STREQUAL "")
+    if(NOT "${ALIGN_${ALIGN}}" MATCHES "^[0-9]+$")
+      message(FATAL_ERROR "ALIGN_${ALIGN} must be a number of bytes, not '${ALIGN_${ALIGN}}'")
+    endif()
+    string(TOLOWER "${ALIGN}" ALIGN_KIND)
+    set(SPEED_FLAGS "${SPEED_FLAGS} -falign-${ALIGN_KIND}=${ALIGN_${ALIGN}}")
+  endif()
+endforeach()
+
+set(LTO_STATUS OFF)
+if(LTO)
+  if(SANITIZE)
+    set(LTO_STATUS "OFF (not with SANITIZE)")
+  else()
+    # INTERPROCEDURAL_OPTIMIZATION is honored only under policy CMP0069
+    # (CMake 3.9 and later).
+    cmake_policy(SET CMP0069 NEW)
+    include(CheckIPOSupported)
+    check_ipo_supported(RESULT LTO_SUPPORTED OUTPUT LTO_ERROR LANGUAGES C CXX)
+    if(NOT LTO_SUPPORTED)
+      message(FATAL_ERROR "LTO=ON, but the toolchain does not support it: ${LTO_ERROR}")
+    endif()
+    set(CMAKE_INTERPROCEDURAL_OPTIMIZATION ON)
+    set(LTO_STATUS ON)
+  endif()
+endif()
+
+set(CMAKE_C_FLAGS "${CMAKE_C_FLAGS}${SPEED_FLAGS}")
+set(CMAKE_CXX_FLAGS "${CMAKE_CXX_FLAGS}${SPEED_FLAGS}")
+message(STATUS "Build options: semantic interposition: ${SEMANTIC_INTERPOSITION}, LTO: ${LTO_STATUS}:${SPEED_FLAGS}")
+
+#
 # Ubuntu's linker writes run paths as DT_RUNPATH by default; the legacy one
 # wrote DT_RPATH. The runtime relies on DT_RPATH: the DT_RPATH of a PE
 # executable also applies to the libraries that the operator shared objects it
