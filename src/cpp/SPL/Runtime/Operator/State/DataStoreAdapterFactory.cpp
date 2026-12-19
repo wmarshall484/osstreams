@@ -72,7 +72,10 @@ DataStoreAdapterFactory::DataStoreAdapterFactory(const std::string& adapterType)
     if (install != NULL) {
         bf::path dsConfig = install;
         dsConfig /= libraryFile;
-        dllHandle_ = dlopen(dsConfig.string().c_str(), RTLD_LAZY | RTLD_DEEPBIND);
+        // Not with RTLD_DEEPBIND: the adapter and the client library it brings
+        // (hiredis, the AWS SDK) must take malloc and free from where the rest
+        // of the process takes them, as for the JVM (JNIUtils.cpp).
+        dllHandle_ = dlopen(dsConfig.string().c_str(), RTLD_LAZY);
         if (dllHandle_ != NULL) {
             create_ = (create_t)dlsym(dllHandle_, "create");
             if (create_ == NULL) {
