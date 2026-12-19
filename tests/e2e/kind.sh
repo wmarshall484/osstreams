@@ -44,6 +44,10 @@
 #   CLUSTER        kind cluster name (default osstreams-e2e); an existing
 #                  cluster of that name is reused, and then kept
 #   KIND_NODE_IMAGE  kind node image (default: kind's)
+#   KUBELET_SYNC_FREQUENCY  the kubelet's syncFrequency (default: the
+#                  kubelet's, 1m), which bounds how long a changed secret or
+#                  config map takes to reach the volumes of the pods that
+#                  mount it (tests/e2e/tls.sh sets 10s)
 #   NAMESPACE      namespace of the release (default streams)
 #   POD_SECURITY   Pod Security Standard enforced on the namespace
 #                  (default restricted; empty: none)
@@ -95,6 +99,7 @@ RUNTIME_IMAGE=${RUNTIME_IMAGE:-docker.io/openstreams/streams-runtime:7.$(uname -
 SAB=${SAB:+$(realpath -m "$SAB")}
 CLUSTER=${CLUSTER:-osstreams-e2e}
 KIND_NODE_IMAGE=${KIND_NODE_IMAGE:-}
+KUBELET_SYNC_FREQUENCY=${KUBELET_SYNC_FREQUENCY:-}
 NAMESPACE=${NAMESPACE:-streams}
 POD_SECURITY=${POD_SECURITY-restricted}
 ARTIFACTS=$(realpath -m "${ARTIFACTS:-$ROOT/build/e2e}")
@@ -240,11 +245,16 @@ create_cluster() {
     echo "nodes:"
     echo "  - role: control-plane"
     # Recent kubelets refuse to start on cgroup v1 unless told otherwise.
-    if [ ! -f /sys/fs/cgroup/cgroup.controllers ]; then
+    if [ ! -f /sys/fs/cgroup/cgroup.controllers ] || [ -n "$KUBELET_SYNC_FREQUENCY" ]; then
       echo "kubeadmConfigPatches:"
       echo "  - |"
       echo "    kind: KubeletConfiguration"
-      echo "    failCgroupV1: false"
+      if [ ! -f /sys/fs/cgroup/cgroup.controllers ]; then
+        echo "    failCgroupV1: false"
+      fi
+      if [ -n "$KUBELET_SYNC_FREQUENCY" ]; then
+        echo "    syncFrequency: $KUBELET_SYNC_FREQUENCY"
+      fi
     fi
     # Some sandboxed hosts do not let even privileged containers lower their
     # oom_score_adj, which runc does for every pod: containerd must not ask.

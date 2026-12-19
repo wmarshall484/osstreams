@@ -1,7 +1,7 @@
 # streams-builder-modern
 
 Builder image for the modern toolchain: Ubuntu 24.04, gcc 13, CMake 3.28,
-Ninja, Boost 1.83, ICU 74, Xerces-C 3.2.4, xsdcxx 4.0.0, RocksDB 8.9,
+Ninja, ccache, Boost 1.83, ICU 74, Xerces-C 3.2.4, xsdcxx 4.0.0, RocksDB 8.9,
 OpenJDK 17, Maven 3.8, Ant 1.10, clang-format/clang-tidy 18.
 
 Image: `docker.io/openstreams/streams-builder-modern:7.<arch>`, e.g.

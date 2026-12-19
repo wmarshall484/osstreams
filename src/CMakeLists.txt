@@ -519,3 +519,26 @@ add_subdirectory(schema)
 BuildProductFile(PRODUCT_FILE)
 add_custom_target(build_prodfile ALL DEPENDS ${PRODUCT_FILE})
 install(FILES ${PRODUCT_FILE} DESTINATION .)
+
+#
+# A timeout for every test that sets none of its own: ctest has no default,
+# so a test that hangs would hold its CI step until the step's timeout (60-90
+# minutes). The slowest of those tests took 8.4 s on CI (console-line-test
+# under TSan; 8.0 s without a sanitizer); the transport and data store tests
+# set longer ones.
+#
+set(TEST_TIMEOUT 300 CACHE STRING "Timeout in seconds of the tests that set none of their own")
+function(streams_default_test_timeout dir)
+  get_property(tests DIRECTORY "${dir}" PROPERTY TESTS)
+  foreach(test IN LISTS tests)
+    get_property(has_timeout TEST "${test}" DIRECTORY "${dir}" PROPERTY TIMEOUT SET)
+    if(NOT has_timeout)
+      set_property(TEST "${test}" DIRECTORY "${dir}" PROPERTY TIMEOUT ${TEST_TIMEOUT})
+    endif()
+  endforeach()
+  get_property(subdirs DIRECTORY "${dir}" PROPERTY SUBDIRECTORIES)
+  foreach(subdir IN LISTS subdirs)
+    streams_default_test_timeout("${subdir}")
+  endforeach()
+endfunction()
+streams_default_test_timeout("${CMAKE_CURRENT_SOURCE_DIR}")

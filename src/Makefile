@@ -44,6 +44,12 @@ NINJA_ARGS ?=
 SANITIZE ?=
 override CMAKE_ARGS += -DSANITIZE=$(SANITIZE)
 
+# Compile through ccache when CCACHE_DIR names its cache and ccache is
+# installed (CI: the top-level Makefile passes CCACHE_DIR into the builder).
+# Always passed, so that leaving it out resets a configured build directory.
+COMPILER_LAUNCHER := $(if $(and $(CCACHE_DIR),$(shell command -v ccache 2> /dev/null)),ccache)
+override CMAKE_ARGS += -DCMAKE_C_COMPILER_LAUNCHER=$(COMPILER_LAUNCHER) -DCMAKE_CXX_COMPILER_LAUNCHER=$(COMPILER_LAUNCHER)
+
 # CentOS names the ninja binary ninja-build; most other systems call it ninja.
 NINJA ?= $(shell command -v ninja-build 2>/dev/null || echo ninja)
 

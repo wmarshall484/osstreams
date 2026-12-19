@@ -11,17 +11,20 @@
 # digest (its log says so), and the processing elements must run and pass
 # tuples to each other:
 #
-#  1. oci://kind-registry:5000/e2e/app:1.0 (tests/e2e/manifests/oci-job.yaml):
+#  1. oci://<cluster>-registry:5000/e2e/app:1.0
+#     (tests/e2e/manifests/oci-job.yaml, whose kind-registry is replaced):
 #     a tag, anonymous, no bundle name (the controller derives one);
-#  2. oci://kind-registry-auth:5000/e2e/app@sha256:<digest>: a digest, the
-#     credentials in a kubernetes.io/dockerconfigjson secret, pull policy
+#  2. oci://<cluster>-registry-auth:5000/e2e/app@sha256:<digest>: a digest,
+#     the credentials in a kubernetes.io/dockerconfigjson secret, pull policy
 #     Always, a bundle name;
-#  3. oci://kind-registry-tls:5000/e2e/app:1.0: a third registry served
+#  3. oci://<cluster>-registry-tls:5000/e2e/app:1.0: a third registry served
 #     with HTTPS, its certificate signed by a CA that the test generates
 #     (openssl): the chart's controller.registryCA names a config map with
 #     it, and the controller and the PEs' init containers trust it.
 #
-# The first two registries speak plain HTTP, which the chart's
+# The registries are named after the kind cluster (CLUSTER) and listen on
+# host ports that docker picks, so that runs on clusters of other names, on
+# one host, do not share them. The first two speak plain HTTP, which the chart's
 # controller.insecureRegistries allows. The PE containers of these jobs have
 # neither the bundle repository's password nor the registry's credentials:
 # the secret is mounted into the init container only, and the password is in
@@ -39,8 +42,9 @@
 # (default build/e2e/oci), KEEP, TIMEOUT, MIN_TUPLES), and
 #   ORAS            oras binary (default oras)
 #   REGISTRY_IMAGE  the registry image (distribution), pinned by digest
-#   REGISTRY_PORT   host port of the anonymous registry (default 5001); the
-#                   other one listens on the next port
+#   REGISTRY_PORT   host port of the anonymous registry; the other two listen
+#                   on the next two ports (default: ports that docker picks,
+#                   read again once the registries joined the kind network)
 #
 
 set -euo pipefail
@@ -48,13 +52,12 @@ set -euo pipefail
 ROOT=$(cd "$(dirname "$0")/../.." && pwd)
 ORAS=${ORAS:-oras}
 REGISTRY_IMAGE=${REGISTRY_IMAGE:-registry:3.1.4@sha256:478f5cb50b0be69cec368703677c25cfc92f69b47dc35ad0d79f797f461f00d2}
-REGISTRY_PORT=${REGISTRY_PORT:-5001}
-AUTH_REGISTRY_PORT=$((REGISTRY_PORT + 1))
-TLS_REGISTRY_PORT=$((REGISTRY_PORT + 2))
-# Names on the kind network, as in the URLs of the jobs.
-REGISTRY=kind-registry
-AUTH_REGISTRY=kind-registry-auth
-TLS_REGISTRY=kind-registry-tls
+REGISTRY_PORT=${REGISTRY_PORT:-}
+AUTH_REGISTRY_PORT=${REGISTRY_PORT:+$((REGISTRY_PORT + 1))}
+TLS_REGISTRY_PORT=${REGISTRY_PORT:+$((REGISTRY_PORT + 2))}
+# 1: docker picks the host ports.
+PICKED_PORTS=0
+[ -n "$REGISTRY_PORT" ] || PICKED_PORTS=1
 REGISTRY_CA_CONFIG_MAP=e2e-registry-ca
 REGISTRY_USER=e2e
 REGISTRY_PASSWORD=e2e-password
@@ -65,6 +68,10 @@ export JOB=${JOB:-oci}
 export JOB_MANIFEST=${JOB_MANIFEST:-$ROOT/tests/e2e/manifests/oci-job.yaml}
 export CLUSTER=${CLUSTER:-osstreams-e2e-oci}
 export ARTIFACTS=${ARTIFACTS:-$ROOT/build/e2e/oci}
+# Names on the kind network, as in the URLs of the jobs: of this cluster.
+REGISTRY=$CLUSTER-registry
+AUTH_REGISTRY=$CLUSTER-registry-auth
+TLS_REGISTRY=$CLUSTER-registry-tls
 export CHART_SET="${CHART_SET:+$CHART_SET }controller.insecureRegistries[0]=$REGISTRY:5000 controller.insecureRegistries[1]=$AUTH_REGISTRY:5000"
 # The PEs get the bundle from the registry, in the init container of their pod.
 export PE_BUNDLE_SOURCE=registry
@@ -90,18 +97,33 @@ oci_cleanup() {
   cleanup
 }
 
-# start_registry NAME PORT [docker run arguments...]
+# start_registry NAME PORT_VARIABLE [docker run arguments...]: on the host
+# port in the variable, or, when it is empty, on one that docker picks, which
+# is then set in the variable.
 start_registry() {
-  local name=$1 port=$2
+  local name=$1 var=$2 port
   shift 2
+  port=${!var}
   if docker container inspect "$name" > /dev/null 2>&1; then
     [ -n "$(docker ps -aq --filter "name=^$name\$" --filter "label=$REGISTRY_LABEL")" ] \
       || fail "a container $name exists that this test did not create"
     docker rm -f "$name" > /dev/null
   fi
-  log "Starting registry $name on 127.0.0.1:$port"
   docker run -d --name "$name" --label "$REGISTRY_LABEL" -p "127.0.0.1:$port:5000" "$@" \
     "$REGISTRY_IMAGE" > /dev/null
+  if [ -z "$port" ]; then
+    port=$(host_port "$name")
+    printf -v "$var" %s "$port"
+  fi
+  log "Started registry $name on 127.0.0.1:$port"
+}
+
+# The host port of the port 5000 of registry $1.
+host_port() {
+  local port
+  port=$(docker port "$1" 5000/tcp | sed -n 's/^127\.0\.0\.1:\([0-9][0-9]*\)$/\1/p')
+  [ -n "$port" ] || fail "no host port of registry $1: $(docker port "$1" 5000/tcp 2>&1)"
+  echo "$port"
 }
 
 registry_up() {
@@ -113,8 +135,8 @@ start_registries() {
   # Pinned by digest: an image of that digest here is that image. Pulling it
   # anyway asks Docker Hub, which answered a local run with HTTP 429.
   docker image inspect "$REGISTRY_IMAGE" > /dev/null 2>&1 || docker pull -q "$REGISTRY_IMAGE" > /dev/null
-  start_registry "$REGISTRY" "$REGISTRY_PORT"
-  start_registry "$AUTH_REGISTRY" "$AUTH_REGISTRY_PORT" \
+  start_registry "$REGISTRY" REGISTRY_PORT
+  start_registry "$AUTH_REGISTRY" AUTH_REGISTRY_PORT \
     -v "$ROOT/tests/e2e/registry/htpasswd:/auth/htpasswd:ro" \
     -e REGISTRY_AUTH=htpasswd \
     -e REGISTRY_AUTH_HTPASSWD_REALM=osstreams-e2e \
@@ -144,7 +166,7 @@ make_registry_certificates() {
 
 # The registry served with HTTPS (the certificates of make_registry_certificates).
 start_tls_registry() {
-  start_registry "$TLS_REGISTRY" "$TLS_REGISTRY_PORT" \
+  start_registry "$TLS_REGISTRY" TLS_REGISTRY_PORT \
     -v "$(dirname "$REGISTRY_CA"):/certs:ro" \
     -e REGISTRY_HTTP_TLS_CERTIFICATE=/certs/server.crt \
     -e REGISTRY_HTTP_TLS_KEY=/certs/server.key
@@ -157,13 +179,25 @@ start_tls_registry() {
 }
 
 # The cluster reaches the registries by name on the kind network.
+#
+# Docker 28 (GitHub's runners) maps the published ports of a container anew
+# when it joins a network that becomes its gateway: a host port that docker
+# picked changes then (a fixed one stays), so those are read again here.
 connect_registries() {
-  local name
+  local name var port_var
   for name in "$REGISTRY" "$AUTH_REGISTRY" "$TLS_REGISTRY"; do
     docker container inspect "$name" > /dev/null 2>&1 || continue
     if [ "$(docker inspect -f '{{json .NetworkSettings.Networks.kind}}' "$name")" = null ]; then
       docker network connect kind "$name"
     fi
+  done
+  [ "$PICKED_PORTS" = 1 ] || return 0
+  for var in REGISTRY AUTH_REGISTRY TLS_REGISTRY; do
+    name=${!var}
+    port_var=${var}_PORT
+    docker container inspect "$name" > /dev/null 2>&1 || continue
+    printf -v "$port_var" %s "$(host_port "$name")"
+    log "Registry $name joined the kind network; on this host 127.0.0.1:${!port_var}"
   done
 }
 
@@ -327,6 +361,11 @@ check_running_job() {
 main_oci() {
   mkdir -p "$ARTIFACTS"
   trap oci_cleanup EXIT
+  # The job of step 1, with this run's registry in its URL.
+  sed "s#oci://kind-registry:5000/#oci://$REGISTRY:5000/#" "$JOB_MANIFEST" > "$ARTIFACTS/oci-job.yaml"
+  JOB_MANIFEST=$ARTIFACTS/oci-job.yaml
+  grep -qF "oci://$REGISTRY:5000/e2e/app:1.0" "$JOB_MANIFEST" \
+    || fail "the job of $JOB_MANIFEST does not name oci://$REGISTRY:5000/e2e/app:1.0"
   for tool in docker curl openssl "$KIND" "$KUBECTL" "$HELM" "$ORAS"; do
     command -v "$tool" > /dev/null || fail "$tool not found"
   done
@@ -364,7 +403,7 @@ main_oci() {
   # A tag that does not exist: the submission fails, and says why.
   log "Submitting a job whose bundle does not exist"
   sed -e "s#name: $JOB\$#name: $JOB-missing#" -e "s#e2e/app:1.0#e2e/app:missing#" \
-    "$ROOT/tests/e2e/manifests/oci-job.yaml" > "$ARTIFACTS/oci-job-missing.yaml"
+    "$JOB_MANIFEST" > "$ARTIFACTS/oci-job-missing.yaml"
   kn apply -f "$ARTIFACTS/oci-job-missing.yaml"
   wait_for "a SubmissionFailed event of job $JOB-missing" "$TIMEOUT" \
     submission_failed "$JOB-missing" "e2e/app:missing.*not found"

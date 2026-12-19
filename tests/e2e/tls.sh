@@ -48,8 +48,8 @@
 #    go on; the controller's Redis client never fails. A PE whose pod is
 #    deleted after the switch fetches the bundle (the new CA) and runs.
 # 6. Upgrades with tls.dataPlane.enabled=true (the connections between
-#    PEs: until then in clear), certificates valid 20 minutes and renewed
-#    17 minutes before they expire, and the admission policy that lets only
+#    PEs: until then in clear), certificates valid 10 minutes and renewed
+#    8 minutes before they expire, and the admission policy that lets only
 #    the controller write the data plane's secrets
 #    (tls.dataPlane.admissionPolicy): the controller makes the data-plane CA
 #    (its secret, which no pod mounts), its CRL (a config map every PE
@@ -91,15 +91,27 @@
 # tests/e2e/consistent), CLUSTER (default osstreams-e2e-tls),
 # KIND_NODE_IMAGE, NAMESPACE, POD_SECURITY, ARTIFACTS (default
 # build/e2e/tls), KEEP, TIMEOUT, MIN_TUPLES), and
+#   KUBELET_SYNC_FREQUENCY  the kubelet's syncFrequency (default 10s; the
+#                    kubelet's own is 1m): a changed secret or config map
+#                    reaches the volumes of the pods within it, plus the
+#                    kubelet's cache (a watch)
 #   RELOAD_TIMEOUT   seconds for the servers to serve a renewed certificate
-#                    (default 300: the kubelet updates secret volumes within
-#                    a minute or two)
-#   CA_SWITCH_DELAY  tls.caSwitchDelaySeconds (default 300, the chart's: a
-#                    server of the operators may see its new files a minute
-#                    or two before the controller publishes their CA, which
-#                    the PEs read a minute or two later)
-#   DATA_SWITCH_DELAY  tls.dataPlane.caSwitchDelaySeconds (default 150: the
-#                    kubelet updates the PEs' ca.crt within a minute or two)
+#                    (default 300; with the default sync frequency, the
+#                    kubelet updates secret volumes within 10-20 seconds,
+#                    with its own within a minute or two)
+#   CA_SWITCH_DELAY  tls.caSwitchDelaySeconds (default 90; the chart's is
+#                    300, for the kubelet's own sync frequency: a server of
+#                    the operators may see its new files a sync before the
+#                    controller publishes their CA, which the PEs read a sync
+#                    later)
+#   DATA_SWITCH_DELAY  tls.dataPlane.caSwitchDelaySeconds (default 60: the
+#                    kubelet updates the PEs' ca.crt within a sync, and the
+#                    PEs read it again within 10 seconds)
+#
+# Its three waits that the controller times (the two switch delays and the
+# data-plane certificate's renewal) and the kubelet's sync frequency are
+# shorter than the chart's defaults, in the same proportions, so that it runs
+# in about 12 minutes instead of 20; the checks are the same.
 #
 
 set -euo pipefail
@@ -108,10 +120,11 @@ ROOT=$(cd "$(dirname "$0")/../.." && pwd)
 
 export CLUSTER=${CLUSTER:-osstreams-e2e-tls}
 export ARTIFACTS=${ARTIFACTS:-$ROOT/build/e2e/tls}
-CA_SWITCH_DELAY=${CA_SWITCH_DELAY:-300}
-DATA_SWITCH_DELAY=${DATA_SWITCH_DELAY:-150}
+export KUBELET_SYNC_FREQUENCY=${KUBELET_SYNC_FREQUENCY:-10s}
+CA_SWITCH_DELAY=${CA_SWITCH_DELAY:-90}
+DATA_SWITCH_DELAY=${DATA_SWITCH_DELAY:-60}
 export CHART_SET="${CHART_SET:+$CHART_SET }tls.caSwitchDelaySeconds=$CA_SWITCH_DELAY"
-CHART_SET+=" tls.dataPlane.certDuration=20m tls.dataPlane.renewBefore=17m"
+CHART_SET+=" tls.dataPlane.certDuration=10m tls.dataPlane.renewBefore=8m"
 CHART_SET+=" tls.dataPlane.caSwitchDelaySeconds=$DATA_SWITCH_DELAY"
 # The connections between PEs in clear until step 6; then with the admission
 # policy of the data plane's secrets.
@@ -643,7 +656,7 @@ data_tls_renewal_rotation() {
   serial=$(data_tls_serial)
   max_p=$(sink_last Sink)
   max_d=$(sink_last DrivenSink)
-  log "8. The renewal of the job's data-plane certificate $serial (valid 20 minutes, renewed 17 minutes before)"
+  log "8. The renewal of the job's data-plane certificate $serial (valid 10 minutes, renewed 8 minutes before)"
   before=$SECONDS
   wait_for "the job's certificate to be issued again" $((TIMEOUT + 600)) data_tls_serial_changed "$serial"
   [ "$(data_tls_secret)" = "$secret" ] \
