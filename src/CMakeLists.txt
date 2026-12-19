@@ -106,6 +106,13 @@ if(SANITIZE)
   message(STATUS "Sanitizers: ${SANITIZE} (WARNINGS_AS_ERRORS off)")
   set(WARNINGS_AS_ERRORS OFF)
   set(SANITIZE_FLAGS "-fsanitize=${SANITIZE} -fno-omit-frame-pointer -g")
+  # UBSan's vptr check makes code reference the type_info of every polymorphic
+  # class it calls through, and some libraries use classes that live in libraries
+  # they do not link (streams-apputils uses SBuffer from streams-runtime), which
+  # -Wl,-z,defs rejects.
+  if(SANITIZE MATCHES "undefined")
+    set(SANITIZE_FLAGS "${SANITIZE_FLAGS} -fno-sanitize=vptr")
+  endif()
   set(CMAKE_C_FLAGS "${CMAKE_C_FLAGS} ${SANITIZE_FLAGS}")
   set(CMAKE_CXX_FLAGS "${CMAKE_CXX_FLAGS} ${SANITIZE_FLAGS}")
   set(CMAKE_EXE_LINKER_FLAGS "${CMAKE_EXE_LINKER_FLAGS} -fsanitize=${SANITIZE}")
