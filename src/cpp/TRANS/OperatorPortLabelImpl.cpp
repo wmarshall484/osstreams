@@ -44,7 +44,7 @@ void OperatorPortLabelImpl::bind(NAM_NameService* const ns,
                    CORE_TRANS);
             try {
                 ns->registerObject(str(), rec);
-            } catch (NameExistsException e) {
+            } catch (NameExistsException const& e) {
                 if (!doRebind) {
                     throw;
                 }

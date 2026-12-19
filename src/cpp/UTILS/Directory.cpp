@@ -399,7 +399,7 @@ void Directory::rmdir(const string& mydirname, const bool recursive)
     int ret = ::rmdir(rn.c_str());
     if (ret < 0) {
         if (errno == ENOTEMPTY && recursive) {
-            Directory d(rn, NODOTS);
+            Directory d(rn, true); // was (rn, NODOTS): NODOTS converted to true
             for (ConstDirEntryIterator i = d.begin(); i != d.end(); ++i) {
                 if (i->getType() == DIR_FILE) {
                     ret = ::unlink(i->getName().c_str());
@@ -423,7 +423,7 @@ void Directory::srmdir(const string& mydirname, const bool recursive)
     int ret = ::rmdir(mydirname.c_str());
     if (ret < 0) {
         if (errno == ENOTEMPTY && recursive) {
-            Directory d(mydirname, NODOTS);
+            Directory d(mydirname, true); // was (mydirname, NODOTS): NODOTS converted to true
             for (ConstDirEntryIterator i = d.begin(); i != d.end(); ++i) {
                 if (i->getType() == DIR_FILE || i->getType() == DIR_LINK) {
                     SPCDBG(L_DEBUG, "unlinking '" << i->getName() << "'", CORE_UTILS);
