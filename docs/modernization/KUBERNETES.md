@@ -3620,11 +3620,13 @@ tails. `KEEP=1` keeps the cluster.
 
 The CI workflow `.github/workflows/e2e-kind.yml` runs on pushes to the
 branches its trigger names and on demand: chart validation, then a
-Release build, the runtime image and the end-to-end test on kind node images
-1.37.0 and 1.29.14, the OCI registries, the
-parallel region widths, the pinned bundles of OCI registries, the
+Release build, the runtime image and, in four shards (see
+[BUILDING.md](BUILDING.md#continuous-integration)), the end-to-end test on
+kind node images 1.37.0 and 1.29.14, the OCI registries, the parallel
+region widths, the autoscaling, the pinned bundles of OCI registries, the
 controller restarts, the placement in tagged host pools, the import and
 export of streams, the consistent regions (with the relaunch backoff),
 TLS (upgrade and renewal) and telemetry on 1.37.0
-(kind, kubectl, helm, kubeconform and oras pinned and checked by sha256),
-and uploads the logs and diagnostics as the `e2e-kind` artifact.
+(kind, kubectl, helm, kubeconform and oras pinned and checked by sha256);
+each shard uploads its logs and diagnostics as the `e2e-kind-<shard>`
+artifact, and the workflow fails unless every scenario ran once and passed.

@@ -9,7 +9,7 @@
 #            of both, and runs the runtime's tests (ctest) and the end-to-end
 #            tests that need no cluster (hardening, build options, the hello
 #            sample, message sets, threading models, tuple types, Java
-#            operators, Python).
+#            operators).
 #
 # Both load the builder image (docker/images/builder-modern) from the GitHub
 # Actions cache, or build it on a miss (.github/actions/builder-image). The

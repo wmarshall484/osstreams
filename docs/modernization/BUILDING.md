@@ -298,14 +298,14 @@ the push to the last workflow's result.
 
 | Workflow | Runs on | Jobs (side by side unless marked) |
 |---|---|---|
-| `build` | every push and pull request, except documentation-only changes | `Platform tests`: platform build and `make platform-test`. `Build and test`: platform and Release runtime build, the formatting check (C++ and Java), `make runtime-test` (ctest), hardening, build options, the hello sample, message sets, threading models, tuple types, Java operators, Python. |
-| `sanitizers` | pushes to `modernization` and `mod/**`, weekly, on demand | The runtime built with ASan+UBSan and with TSan, and ctest under each (see [SANITIZERS.md](SANITIZERS.md)). |
-| `e2e-kind` | pushes to `modernization` and `mod/k8s`, on demand (`gh workflow run e2e-kind.yml --ref <branch>`) | `chart` (Helm lint, schema validation, the sink and pipefail checks); `build`, then the scenario shards (after `build`), then `summary` (after the shards). |
+| `build` | every push and pull request, except documentation-only changes | `Platform tests`: platform build and `make platform-test`. `Build and test`: platform and Release runtime build, the formatting check (C++ and Java), `make runtime-test` (ctest), hardening, build options, the hello sample, message sets, threading models, tuple types, Java operators. |
+| `sanitizers` | pushes to the branches its trigger names, weekly, on demand | The runtime built with ASan+UBSan and with TSan, and ctest under each (see [SANITIZERS.md](SANITIZERS.md)). |
+| `e2e-kind` | pushes to the branches its trigger names, on demand (`gh workflow run e2e-kind.yml --ref <branch>`) | `chart` (Helm lint, schema validation, the sink and pipefail checks); `build`, then the scenario shards (after `build`), then `summary` (after the shards). |
 
-`e2e-kind`'s `build` job builds the platform, the Release runtime, the Python
-toolkit and the runtime image once, and hands the install tree (with
-`build/pkgconfig`) and the runtime image to the shards as the artifact
-`e2e-build` (zstd tar files, about 80 and 230 MB, kept 3 days). Each shard
+`e2e-kind`'s `build` job builds the platform, the Release runtime and the
+runtime image once, and hands the install tree (with `build/pkgconfig`) and
+the runtime image to the shards as the artifact `e2e-build` (zstd tar
+files, about 80 and 230 MB, kept 3 days). Each shard
 runs its scenarios one after the other on kind clusters of their own; a
 scenario that fails fails its shard, and the shard's other scenarios still
 run. The shards are balanced by the scenarios' measured times; the mapping
@@ -316,7 +316,7 @@ is the `scenarios` job's matrix:
 | 1 | `tls` |
 | 2 | `autoscale`, `placement`, `otel` |
 | 3 | `restart`, `importexport`, `consistent` |
-| 4 | `current`, `oldest`, `python`, `oci`, `parallel`, `oci-pin` |
+| 4 | `current`, `oldest`, `oci`, `parallel`, `oci-pin` |
 
 Each scenario step runs in the shard whose `scenarios` name it, and is
 skipped in the others; a scenario whose bundle another one compiled
@@ -344,14 +344,12 @@ their own and the base branch's.
 ccache decides itself what is a hit, with no sloppiness: the compiler (its
 size and time, within one builder image: the builder's key is part of the
 cache's), every option, and the preprocessed source with every header it
-reads. A hit gives the object the compiler would give. Checked on one
-runner per kind of build, one commit, each build from empty `build/objects`
-and `build/install`: built without ccache (A), through an empty cache (B,
-every compilation a miss), through the cache B filled (C, every one a hit)
-and, for release, without ccache again (D). The 561 object files and the 20
-ELF files of the install tree were byte-identical in all of them, for
-release, ASan+UBSan and TSan. Other installed files differ between any two
-builds, with or without ccache, and ccache makes none of them: `.product`
+reads. A hit gives the object the compiler would give: builds of one commit
+without ccache, through an empty cache (every compilation a miss) and
+through a full one (every one a hit) gave byte-identical object files (561)
+and ELF files of the install tree (20), for release, ASan+UBSan and TSan.
+Other installed files differ between any two builds, with or without
+ccache, and ccache makes none of them: `.product`
 (`Build=` the time of the build), the jars of the platform build (the times
 in their zip entries), spldoc's `dita.list`, and four code generators that
 the build makes from `.cgt` templates with two includes (`TCPSource_cpp.pm`,
@@ -376,25 +374,25 @@ starts with an empty ccache.
 Minutes, from GitHub's job records; the round's wall clock runs from the
 push to the last workflow's result.
 
-| | Before (1fe8b46, one workflow job per workflow, e2e in one job) | First round on a new branch (a0087af: every cache empty, three shards) | Warm (1dfc098, the push of the final layout) |
-|---|---|---|---|
-| Round (wall clock) | 68.1 | 46.6 | 18.8 |
-| `build`: platform tests | (in the job below) | 25.1 | 18.7 |
-| `build`: runtime build and tests | 44.6 | 27.4 | 10.7 |
-| `sanitizers`: ASan+UBSan | 38.8 | 41.2 | 8.1 |
-| `sanitizers`: TSan | 30.3 | 29.8 | 8.6 |
-| `e2e-kind`: build | (in the job below) | 23.6 | 3.5 |
-| `e2e-kind`: scenarios | 68.0 (one job, 13 scenarios) | 18.4-22.9 (3 shards) | 12.6-14.2 (4 shards) |
+| | First round on a new branch (every cache empty) | Warm |
+|---|---|---|
+| Round (wall clock) | 46.6 | 18.8 |
+| `build`: platform tests | 25.1 | 18.7 |
+| `build`: runtime build and tests | 27.4 | 10.7 |
+| `sanitizers`: ASan+UBSan | 41.2 | 8.1 |
+| `sanitizers`: TSan | 29.8 | 8.6 |
+| `e2e-kind`: build | 23.6 | 3.5 |
+| `e2e-kind`: scenarios, each shard | 18.4-22.9 | 12.6-14.2 |
 
 Where the warm round's time goes: loading the builder image 0.6-1.1
 minutes (3.4 once), the release runtime 0.5 minutes with every compilation
-a ccache hit (10.8 before), ASan+UBSan 0.8 (27.0), TSan 0.7 (14.5);
-the platform tests 14.6 minutes, in two JVMs at a time (the slowest classes:
-`DataPlaneTlsTest` 446 s, `ControllerRestartTest` 311 s); the e2e shards
-12.6-14.2 minutes each, `tls.sh` alone 11-13. The platform tests now set
-the round. A new builder image (its key changed, or a new branch) costs each
-job that misses it 5-8 minutes to build it, and a build through an empty
-ccache takes 4-9% longer than one without (the check above: A against B).
+a ccache hit (10.8 without ccache), ASan+UBSan 0.8 (27.0), TSan 0.7 (14.5);
+the platform tests 14.6 minutes, in two JVMs at a time (the slowest classes
+are `DataPlaneTlsTest` and `ControllerRestartTest`, about five minutes
+each); the e2e shards 12.6-14.2 minutes each, `tls.sh` alone 11-13. The
+platform tests set the round. A new builder image (its key changed, or a
+new branch) costs each job that misses it 5-8 minutes to build it, and a
+build through an empty ccache takes 4-9% longer than one without.
 
 To reproduce a CI run locally:
 
