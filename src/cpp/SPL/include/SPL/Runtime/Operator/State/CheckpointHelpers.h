@@ -127,7 +127,7 @@ SPL::ByteBuffer<Checkpoint> & operator >> (SPL::ByteBuffer<Checkpoint> & ckpt, T
 // being restored as were saved.  This implementation will turn the shared
 // pointers into unique pointers, although still wrapped as shared pointers.
 template <class T>
-SPL::ByteBuffer<Checkpoint> & operator << (SPL::ByteBuffer<Checkpoint> & ckpt, boost::shared_ptr<T> & value) {
+SPL::ByteBuffer<Checkpoint> & operator << (SPL::ByteBuffer<Checkpoint> & ckpt, const boost::shared_ptr<T> & value) {
     return ckpt << value.get();
 }
 
@@ -140,7 +140,7 @@ SPL::ByteBuffer<Checkpoint> & operator >> (SPL::ByteBuffer<Checkpoint> & ckpt, b
 }
 
 template <class T>
-SPL::ByteBuffer<Checkpoint> & operator << (SPL::ByteBuffer<Checkpoint> & ckpt, std::shared_ptr<T> & value) {
+SPL::ByteBuffer<Checkpoint> & operator << (SPL::ByteBuffer<Checkpoint> & ckpt, const std::shared_ptr<T> & value) {
     return ckpt << value.get();
 }
 
