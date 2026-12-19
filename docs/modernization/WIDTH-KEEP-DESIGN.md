@@ -1,47 +1,47 @@
-# mod/width-keep: width changes that keep the running channels (design, phase 1)
+# mod/width-keep: width changes that keep the running channels
 
 Branch `mod/width-keep`, worktree `/home/user/wt/width-keep`, base `origin/modernization`
-44ad434. All `file:line` references are to that commit. Paths are abbreviated:
+44ad434. `file:line` references are to that commit. Path prefixes:
 
 - `ctl/` = `src/java/platform/com.ibm.streams.controller/src/main/java/com/ibm/streams/controller/`
 - `sam/` = `src/java/platform/com.ibm.streams.platform/src/main/java/com/ibm/streams/instance/sam/`
 - `rt/` = `src/cpp/SPL/Runtime/`, `trans/` = `src/cpp/TRANS/`, `k8s/` = `src/cpp/K8S/`
 
+**Status.** Revision 2, after the independent design review (REVIEW-1) and the coordinator's
+decisions:
+
+- **Built now: A1 only.** Live scale-up, opt-in per region (`widthChange: Live`; the default is
+  `Restart`), with a restart fallback.
+- **Not built:** scale-down keeps today's restart path, whatever the policy. A2 is only
+  outlined (section 7), and A3 (partitioned regions) is a follow-up.
+- **Narrowest correct path.** Wherever a case is awkward, it restarts, with the reason in an
+  event, instead of being handled live.
+
 ## 0. Summary
 
-Today a width change resubmits the job. Every channel of the region, the PE that holds the
-split and the PE that holds the merge get a new AADL, so they get new pods. Their tuples in
-flight and their operators' state are lost.
+Today a width change resubmits the job and restarts every PE whose AADL changed:
 
-**Recommendation: option A, a live update.** The controller still builds the new
-generation's model as it does today. It then classifies each PE's AADL change instead of
-restarting every PE whose AADL hash changed. A PE whose AADL changed only in width-related
-ways stays running and is told about the change:
+- the region's channels (`maxChannels`);
+- the PE that holds the split (new ports);
+- the PE that holds the merge (new connections).
 
-- the new width (`getMaxChannels`);
-- the split's added or retired channels;
-- the merge's added or removed senders.
+Their tuples in flight and their state are lost (section 1).
 
-New channels start as new PEs. Removed channels are first sealed at the split with a final
-punctuation, which drains them into the merge, and are deleted once drained. Anything the
-planner does not recognise falls back, PE by PE, to today's restart. Nothing is worse than
-today, and the common case keeps every running PE:
+**In A1, an eligible scale-up keeps every running PE:**
 
-- a round-robin or broadcast region fed by a split in another PE;
-- legacy fusion, one channel per PE (the autoscaling setup of `autoscale.sh` and
-  `parallel.sh`).
+1. The controller builds the new generation's model as today.
+2. It checks, with a normalised AADL comparison and a short list of structural rules (3.1),
+   that every PE except the new channels' changes only in those three ways.
+3. It then drives the change in four phases (3.2):
+   1. **prepare:** the merges expect the new senders;
+   2. **create:** the new channels' PEs start;
+   3. **activate:** the splits connect to the new channels and only then route to them;
+   4. **commit:** the kept channels' `getMaxChannels()` becomes the new width.
+4. A change that cannot complete within the activation timeout finishes the restart way.
+5. A newer width that arrives before any split activated reverts the change and replaces it.
 
-Partitioned regions (`partitionBy`) keep today's restart. Moving keys to running channels
-would leave their keyed state wrong (75 % of keys move at 3→4, section 6). A follow-up
-stage (A3) can replace their channels while the neighbours stay live.
-
-**Size:** large. About 4 kLOC of product code (Java about 2.1k, C++ about 1.9k) and 3.5 to
-4 kLOC of tests, e2e and docs. Three stages, A1 to A3 (section 11). Per-tuple changes are
-small but touch the split and the transport's write, so the benchmark gate applies, with
-two new parallel benchmarks (section 8).
-
----
-
+Anything the planner cannot classify with certainty restarts, as today, with the reason in a
+`ParallelRegionWidthChangeRestart` event.
 ## 1. How it works today
 
 ### 1.1 Controller: a width change is a resubmission
@@ -185,9 +185,16 @@ Existing tests assert the restarts: `ParallelRegionsTest.parallelRegionDynamicWi
 - **Event time.** Watermark receivers build their per-connection table from the AADL
   connections (`rt/Operator/EventTime/WatermarkReceiver.cpp:35-83`; the `eventTime`
   annotation is checked in `EventTimeContextImpl.cpp:251`).
-- **Receiver.** The TCP receiver accepts any sender of the same job; with TLS, the job of
-  its certificate is checked (`trans/TCPReceiver.cpp:427-443`). It does not check against the
-  static list, so **a new channel can connect to a running merge as is.**
+- **Receiver.** The TCP receiver accepts a connection from any sender of the same job (with
+  TLS, the job of its certificate is checked, `trans/TCPReceiver.cpp:427-443`), but after
+  start-up `takeConnections()` (`:1107-1124`) calls `rejectUnexpectedSender()`
+  (`:1248-1261`), which closes every *required* connection whose sender label is not in the
+  listener's `recipients`. `recipients` is built once, from the AADL's static connections
+  (`rt/ProcessingElement/PETransportPorts.cpp:388-395`, copied at `TCPReceiver.cpp:306-307`).
+  **A new channel is rejected by a running merge** (review B1; the phase-1 claim here was
+  wrong): its handshake is write-only, so it believes it is connected, writes, is closed,
+  reconnects, and loses what it wrote in between. A1 adds the new senders to `recipients`
+  on the receive-loop thread before anything is routed to them (3.3).
 - **Connectivity.** The thread seeds its table with the static labels
   (`k8s/K8SConnectivityThread.cpp:49-64`). A static (non-optional) connection that closes
   stays in the table as `CLOSED` (`:159-172`), so the PE reports `Partial` for good. Removed
@@ -278,6 +285,9 @@ Our current behaviour is the 4.x behaviour. The compatible semantics to keep:
 
 ## 2. Options
 
+A1 implements option A, narrowed after the review (section 3). The comparison below is the
+phase-1 one.
+
 ### Option A: live update of split, merge and channels (recommended)
 
 The controller computes the new generation as today, then classifies every PE (4.1):
@@ -353,352 +363,451 @@ maximum.
 
 ---
 
-## 3. Protocol between controller and PEs (option A)
+## 3. A1: live scale-up (implemented)
 
-### 3.1 Messages
+### 3.1 What goes live and what restarts
 
-| Direction | Message | Use |
+**Policy.** `widthChange` is a field of `ParallelRegionSpec`, shared by the ParallelRegion
+resource and the job's `spec.parallelRegions`. Its values are `Restart` (the default) and
+`Live`. Two more optional fields go with it: `maxWidth` and `activationTimeoutSeconds`.
+
+**The live path is taken only when all of the following hold.** Otherwise the change
+restarts, as today, and every rule except the first two names itself in a
+`ParallelRegionWidthChangeRestart` event on the job:
+
+1. The region's `widthChange` is `Live`.
+2. The width grows. **A narrowing always restarts** in this version.
+3. The job has no consistent region (already refused today).
+4. **One split, round-robin.** The region has exactly one kind of split, `RoundRobin`:
+   - `Hash` (`partitionBy`, section 9) restarts;
+   - `Broadcast` restarts.
+5. **Not nested.** No operator of the region is in another parallel region.
+6. **Fed only by the split** (review S7a). Every input port of every region operator is fed
+   only by the region's split or by operators of the same channel:
+   - no source in the region (a parallel source restarts);
+   - no import, internal Beacon, or input from outside the region.
+7. **No Java operator** (an operator with `jvmArguments`) in the region. A running JVM's
+   `OperatorContext` keeps its channel values in final fields (section 1.7). Restarting is
+   smaller than a JNI update.
+8. **Every PE classifies** (3.4) as exactly one of:
+   - NEW (only in the new model, and only the new channels' operators);
+   - UNCHANGED (same AADL);
+   - SPLIT, MERGE or KEPT.
+   A PE that is two of SPLIT, MERGE and KEPT restarts. So does any AADL difference the rules
+   do not name.
+9. **No event-time merge.** No MERGE operator input that a new connection reaches has an
+   `eventTime` annotation: watermark receivers are sized from the AADL.
+10. **Every SPLIT, MERGE and KEPT PE is ready:**
+    - it registered the `liveWidth/1` capability for its current launch (3.3);
+    - its pod is Running;
+    - it is not waiting in relaunch backoff;
+    - its pod's stamps (cluster TLS, the job's API token, data-plane TLS) are the ones the
+      controller would give it now (review S7d). This is the same predicate as
+      `JobRecovery.relaunchPesOfOtherSettings` (`ctl/instance/jobs/JobRecovery.java:436-510`),
+      factored out.
+11. **Capacity.** Every SPLIT PE's split capacity (3.5), reported at registration, is at
+    least the new width.
+
+**All or nothing.** If any of these fails, the whole change restarts. There is no mix of
+live and restarted PEs. A restarted split would connect to the new channels before the
+merges expect them, and a restarted kept channel would see the new width before the new
+channels are activated (review S6).
+
+**Final punctuation scope (review S7b).** `finalPunctuationPortScope` is compiled into each
+operator's code (`src/cpp/SPL/script/impl/bin/SPL/CodeGenHelper.pm:1535-1565`). It is in
+neither the ADL nor the AADL, so the controller cannot read it. Rule 6 is what makes it
+irrelevant: a new channel is the same operators with the same inputs, all fed from the
+split, so it forwards a final punctuation under exactly the scope the old channels use. An
+operator with an input from outside the split, the case where a scope could leave a new
+channel's final behind, already restarts by rule 6.
+
+**What goes live in practice.** A round-robin `@parallel` region of operators that read only
+the split, without Java operators, under any fusion that gives each new channel PEs of its
+own. That is legacy fusion, the setup of `parallel.sh`, `autoscale.sh` and the
+autoscaling examples. With `manual` or `automatic` fusion, new channel operators join
+existing PEs, whose AADLs then differ by more than the named deltas: rule 8 restarts the
+change.
+
+### 3.2 Phases
+
+The planner runs in `JobLauncher.updateParallelWidth` (`ctl/instance/jobs/JobLauncher.java:849-902`),
+after the model is built. The live plan is written into the job's
+`streams.ibm.com/parallelRegionWidthChange` annotation, in the same update that starts
+generation g+1: roles per PE, the change ID (= g+1), and the start time.
+
+`addResources` then:
+
+- updates the SPLIT, MERGE and KEPT PEs' config maps **in place**: same name, the new AADL,
+  the old one kept under `previous.aadl`, the content annotation and generation label moved;
+- sets their `spec.contentId` to the new content, with a `streams.ibm.com/live-change`
+  annotation `{changeId, from, applied}` and **without** a launch count increment;
+- **defers the NEW PEs.**
+
+Then the live-change coordinator (`ctl/instance/jobs/LiveWidthChanges.java`) drives:
+
+1. **prepare** (MERGE PEs). Each expects the new senders:
+   - adds their labels to the receiver's `recipients` (B1, 3.3);
+   - adds one expected final punctuation per new `interPeConnection`;
+   - adds the new connectivity labels.
+2. **create.** Once every MERGE PE acked prepare, the NEW PE resources are created and their
+   pods start. Their outputs connect to merges that already expect them.
+3. **activate** (SPLIT PEs). Each:
+   - creates the new output ports in spare slots;
+   - connects them, without blocking heartbeats (S4);
+   - only then publishes the new channels to its splitter.
+   Nothing is routed to a new channel before this point.
+4. **commit** (every SPLIT, MERGE and KEPT PE), once every SPLIT PE acked activate:
+   - the PE adopts the new AADL as its base;
+   - KEPT channels switch `getMaxChannels()` to the new width now, after activation
+     (review S6).
+5. **done.** Once every PE acked commit:
+   - the pods' content annotation moves to the new content;
+   - the `live-change` annotations and `previous.aadl` are removed;
+   - a `ParallelRegionWidthChangeLive` event is sent;
+   - the job state machine is poked.
+
+A new state `WAIT_FOR_LIVE`, between `WAIT_FOR_PODS` and `DELETE_PES`
+(`ctl/crds/jobs/fsm/JobStateMachine.java:363-369`), waits for done. The job then becomes
+`Submitted` as today.
+
+**Activation deadline (review S5).** The whole change must reach done within
+`activationTimeoutSeconds`: the region's value, else the controller's
+`STREAMS_PR_ACTIVATION_TIMEOUT_SECONDS`, else **300 s**. Why 300 s:
+
+- it covers a new pod's scheduling, a cold image pull and the bundle pull;
+- it equals the relaunch backoff's 5-minute cap, so a crash-looping PE is caught within one
+  backoff;
+- it is half a Deployment's default `progressDeadlineSeconds` (600 s);
+- an autoscaler is held back at most that long, as by a slow restart today.
+
+On expiry the change **finishes the restart way**:
+
+- create any NEW PE not created yet;
+- every PE with a `live-change` annotation whose pod has not committed is relaunched (launch
+  count + 1; its spec and config map already hold the new AADL);
+- annotations removed, a `ParallelRegionWidthChangeRestart` event ("activation timed out"),
+  done.
+
+`WAIT_FOR_PODS` counts pods in any phase (`ctl/k8s/pods/PodStore.java:74-86`), so the job
+reaches `Submitted` even when a new pod stays Pending, as today.
+
+**Supersede (review S5).** A newer width asked for while the change runs, before any SPLIT
+PE acked activate, supersedes it:
+
+1. MERGE PEs get the phase `revert` (their recipients, expected finals and connectivity
+   labels are removed).
+2. SPLIT PEs get `revert` too, which cancels a connect in progress. No channel was published.
+3. NEW PEs are deleted.
+4. Config maps are restored from `previous.aadl`, and `spec.contentId` from `from`.
+5. Once every reverted PE acked, the job is resubmitted at once as generation g+2, from the
+   prior widths to the newest one. That may be a plain resubmission to the old width, with
+   no restart: every AADL equals the running one.
+6. The job state machine resets its progress when the generation changes while
+   `Submitting`. Today it resets only on Submitted → Submitting,
+   `JobStateMachine.java:487-529`.
+
+After a split's activate ack the change can only complete: commit is quick. The newer width
+then waits, as today.
+
+**PEs that fail mid-change.** A SPLIT, MERGE or KEPT PE whose pod ends is relaunched as usual.
+Its spec and config map already hold the new AADL, so it starts at the target and
+registers with that content, which counts as its commit.
+
+- `PodController` and the relauncher accept a pod whose content is the `live-change`'s
+  `from` as this launch's. Today they ignore a content mismatch: `PodController.java:207`,
+  `:323`; `ProcessingElementRelauncher.java:570-587`.
+- A PE that keeps failing is relaunched with the usual backoff until the deadline finishes
+  the change.
+- A PE already in backoff at planning time restarts the change (rule 10).
+
+**Controller restart mid-change.** Everything is persisted:
+
+- the plan and its start time in the job's annotation;
+- each PE's progress in its `live-change` annotation (`applied`);
+- the old AADLs in the config maps.
+
+`JobLauncher.resume` rebuilds the model from the annotations as today. `addPes` sees the plan:
+no launch bump for live PEs, NEW PEs deferred until prepare is done. The coordinator resumes
+from the persisted progress and sends the current phase again. PEs answer idempotently with
+their level.
+
+### 3.3 Protocol between controller and PEs
+
+| Direction | Message | Notes |
 |---|---|---|
-| PE → ctl | `PUT /api/state/job/{job}/pe/{pe}/runtime` `{"contentId", "capabilities":["liveWidth/1"], "splitCapacity":{"<regionIndex>":N}}` | At start. `contentId` comes from a new env `STREAMS_PE_CONTENT_ID`, the content the pod was launched with. The controller records it in the PE's status. A PE of an older runtime never calls it, so it is never sent anything new and is always RESTART |
-| ctl → PE | UDP datagram `reconfigure` to `<pe-service>:10000` (next to `deadbeef`) | "A target is pending". Sent only to PEs with the capability. Sent again every 5 s while pending. The 60 s poll of the subscriptions thread also checks the target, so a lost datagram costs at most a minute |
-| PE → ctl | `GET /api/state/job/{job}/pe/{pe}/target` → `{"changeId":"<gen>","baseContentId","contentId","phase":"prepare\|activate\|retire\|finish","drainTimeoutSeconds","aadl":"<xml>"}` or 204 | The PE fetches the full target AADL and keeps it as its current model. It checks `baseContentId` against what it runs |
-| PE → ctl | `PUT /api/state/job/{job}/pe/{pe}/applied` `{"changeId","contentId","phase","result":"applied\|refused","reason"}` | Ack. Idempotent: applying a target already applied answers `applied` |
-| PE → ctl | `PUT /api/state/job/{job}/pe/{pe}/drained` | A REMOVED channel: every PE input port processed a final punctuation, and every PE output port submitted one |
+| PE → ctl | `PUT /api/state/job/{job}/pe/{pe}/runtime` `{"launchCount","contentId","capabilities":["liveWidth/1"],"splitCapacity"}` | After the PE's ports are open. `contentId` comes from a new env `STREAMS_PE_CONTENT_ID`, the content the pod was launched with. Stored on the PE as the `streams.ibm.com/runtime` annotation, **valid only while its launch count is the PE's** (review NIT) |
+| ctl → PE | UDP datagram `reconfigure` to the PE's service, port 10000 | Only to a PE registered for its current launch. An old runtime would abort on it (`k8s/K8SSubscriptionsThread.cpp:166-175` parses unknown datagrams as JSON). Sent again every 5 s while pending |
+| PE → ctl | `GET /api/state/job/{job}/pe/{pe}/target` → `{"changeId","baseContentId","contentId","phase","aadl"}`, or 204 | The PE also asks every 30 s, so a lost datagram costs little. `phase` is one of `prepare`, `activate`, `commit` or `revert` |
+| PE → ctl | `PUT /api/state/job/{job}/pe/{pe}/applied` `{"changeId","contentId","phase","result":"applied\|refused","reason"}` | Rejected (409) unless `changeId` and `contentId` are the plan's for that PE (review NIT). `refused` finishes the change the restart way at once |
 
-All endpoints are `JobScope OWN_JOB` (the job's own token). The AADL carries nothing that
-the PE's config map does not already carry. `ApiAuthorizationTest` gets the new rows.
+All endpoints are `JobScope OWN_JOB`. The AADL is what the PE's config map holds already.
 
-**Why the full AADL, with the delta computed in the PE.** The PE's in-memory model should
-equal its config map, which a relaunch reads. The PE recomputes the delta from its running
-model and the target with fixed rules (3.3), and refuses anything else. The controller's
-planner applies the same rules (4.1), so both sides must agree, and a refusal falls back to
-a restart.
+**PE side** (`PEImpl::applyWidthChange`, called from a new K8S worker thread, never from the
+subscriptions thread). The PE keeps:
 
-### 3.2 Sequencing
+- its base, the AADL it launched with or last committed;
+- the target;
+- its level: none, prepared, activated, committed.
 
-The plan is written into the job's `streams.ibm.com/parallelRegionWidthChange` annotation
-together with generation g+1, in the same update as today (`JobLauncher.update`, `:618-667`):
+A phase applies everything up to its level, so a split's `activate` also does `prepare`,
+which has nothing to do there. Repeating a phase is a no-op. The PE checks:
 
-```json
-{"region": "...", "priorWidths": {...}, "mode": "live",
- "plan": {"live": [..], "restart": [..], "new": [..], "removed": [..], "reasons": {"pe": "..."}}}
-```
+- that `baseContentId` is its base;
+- that the target's output ports extend its own (same IDs and indexes, new ones appended,
+  each a channel of a splitter it has);
+- that its input ports are the same, with connections only added.
 
-A restarted controller therefore never has to classify again (3.4).
+Anything else is `refused`. The controller's normalised comparison (3.4) is the full check;
+the PE's is a guard.
 
-**Scale-up (w → W):**
+- **prepare.**
+  - Senders in the target's PE input port static connections that are not in the base are
+    added to that port's receiver `recipients`. This goes through a request queue and an
+    eventfd that the receive loop reads, so `recipients` is only ever touched on the
+    receive-loop thread (B1). The call returns once the loop applied it. The
+    unexpected-sender check is unchanged.
+  - Each new operator `interPeConnection` adds one expected final punctuation
+    (`ProcessSignal::addSenders`, a `fetch_add` on `unresolvedFinalPuncts_`). A port already
+    closed (its stream ended) refuses.
+  - The connectivity thread is told to expect the new labels.
+- **activate.** For each new output port:
+  - extend the per-port tables (3.5);
+  - create its `PETransportOPort` with a static sender;
+  - connect it **before registering it with `TCPInstance`**, so heartbeats and `recheckPeers`
+    never wait on it (S4);
+  - register it.
+  When every new port of a splitter is connected, the splitter gets its new
+  `ParallelChannel`s and publishes its count (release store).
+  - **Upstream final race (review NIT).** `SubmitSignal::finalMarkerSent_` becomes
+    `std::atomic<bool>`, stored seq_cst. The splitter's punctuation loop loads the count
+    seq_cst. After publishing, the worker loads the flag seq_cst; if it is set, it sends the
+    new channels a final punctuation through `sendFinalPunctMessage`. One side always sees
+    the other; a duplicate final is dropped by the merge's `seen_`.
+- **commit.** For every operator whose `parallelRegion` max-channel values differ in the
+  target, store the new values (atomics in `OperatorContextImpl`). The target becomes the
+  base.
+- **revert.** Undo prepare: remove the added recipients, expected finals and labels. Stop a
+  connect in progress: shut the unpublished port's sender down. Its slot is not reused.
+  Refused after activate.
 
-1. **Resources.** `addResources`:
-   - NEW PEs as today; their pods start, register their input endpoints, and connect their
-     outputs to the merge. Nothing flows into them yet.
-   - LIVE PEs: their config map is updated in place (same name; new data, content
-     annotation and generation label).
-   - LIVE PEs: `spec.contentId` := target, plus a `streams.ibm.com/live-content`
-     annotation `{"from": old, "changeId", "phase": "prepare"}`, without a launch count
-     increment.
-   - RESTART PEs as today.
-2. **prepare.** Merge PEs and kept channels apply:
-   - merge: expect the new senders, i.e. final count += W−w per operator input port, and
-     add the connectivity labels;
-   - kept channels: `getMaxChannels` := W.
-   Ack.
-3. **activate.** Split PEs apply, in a worker thread:
-   - create the ports in spare slots;
-   - connect each one synchronously, as a required static connection, which waits for the
-     new channel's endpoint;
-   - publish the channels to the splitter (release store of the active count).
-   Ack. Before this point nothing is sent to a new channel, and the old channels keep the
-   stream going.
-4. **Done.** `WAIT_FOR_LIVE` sees every LIVE PE acked. The job continues to `DELETE_PES`,
-   then `Submitted`. The region's status width becomes W, and a
-   `ParallelRegionWidthChangeSuccess` event says "live: N kept, M started, R restarted
-   (reasons)".
+### 3.4 The planner's AADL comparison
 
-**Scale-down (W → w'):**
+`WidthChangePlanner` (pure; unit-tested) parses the running and the new AADL of each PE
+(DOM), neutralises the named deltas and compares the canonical serialisations. A PE with
+equal AADLs is UNCHANGED. Otherwise it gets exactly one role:
 
-1. **Resources.** As above. REMOVED channel PEs (previous generation) get
-   `streams.ibm.com/draining` with a deadline: the relauncher does not relaunch them, and
-   `DELETE_PES` waits for them.
-2. **retire (split PEs).** For each removed channel:
-   - lower the splitter's active count to w';
-   - write a final punctuation and seal the channel's port, under the connection lock (4.3).
-   Kept channels apply `getMaxChannels` := w' at the same time. Ack.
-3. **Drain.** Each removed channel:
-   - processes what it had queued, then the final punctuation;
-   - its windows flush, and its operators forward the final punctuation to the merge, whose
-     final count drops by one per removed sender;
-   - then it reports `drained`.
-   The controller waits for all, or for the deadline (default 60 s, `spec.drainTimeoutSeconds`
-   of the region).
-4. **finish.**
-   - Merge PEs forget the removed senders: remove their connectivity labels; for a sender
-     whose final never came (crash or timeout), decrement the final count if not in `seen_`.
-   - Split PEs retire the sealed ports (close the senders, no reconnect).
-   Ack.
-5. **Delete.** `DELETE_PES` deletes the removed channels.
+- **KEPT:** only the `localMaxChannels`/`globalMaxChannels` of region R's
+  `parallelRegion` elements differ.
+- **SPLIT:**
+  - the new AADL's output ports are the running ones followed by new ports, each with one
+    static connection to a NEW PE, connected to splitter s of region R with a new channel
+    index;
+  - splitter s's `parallelChannel` list gains exactly those channels.
+- **MERGE:**
+  - PE input ports are the same;
+  - their static connections and the operators' `interPeConnection` lists gain entries,
+    all from NEW PEs.
 
-Both directions keep today's "one change at a time" (`ParallelRegionReconciler.java:206-210`).
+Anything else restarts. Two notes:
 
-### 3.3 What a PE applies (the delta rules)
+- **Port order.** `Pe.java` orders ports by the lowest PE ID they connect to, through a
+  `PriorityQueue` without a tie-break (`sam/model/Pe.java:173-209`). Ties could renumber
+  ports between two builds of the same model, and so give spurious restarts. A1 adds the
+  fused container port index as the tie-break (review NIT).
+- **Config maps.** `deleteResourcesNotInModel` (`JobLauncher.java:1328-1356`) compares a
+  config map's content with the rebuilt model. A test checks that it never deletes the
+  config map that a LIVE pod mounts, mid-change or after a controller restart (review NIT).
 
-Given its running model M and the target T, the PE takes the region index from the change.
+### 3.5 Runtime: tables, capacity, and who reads them
 
-1. **Width.** For every operator with `parallelRegion@regionIndex = R`, the new
-   `localMaxChannels`/`globalMaxChannels`.
-2. **Splits.** For every splitter of region R in an operator output port:
-   - channels in T and not in M → add, with the T output port whose
-     `operInstanceConnection` names that splitter and channel;
-   - channels in M and not in T → retire.
-3. **Merges.** For every operator input port, `interPeConnection` entries in T and not in M
-   → expect; in M and not in T → forget. Applied to the PE input port's static connections
-   and the connectivity labels.
+**Split capacity.** `STREAMS_PE_SPLIT_CAPACITY` is set on every PE pod:
+`max(16, 2 × width, maxWidth)` over the job's regions. At start, a PE with splitters
+reserves room in its port tables for every splitter to reach that many channels. It reports
+the value at registration, and the planner checks it (rule 11). A scale-up beyond it
+restarts.
 
-After the delta is applied, the PE keeps T as its model and the old one alive, because
-operators hold references into it (`OperatorContextImpl::operModel_`). It acks with T's
-content ID. Anything else in T that differs from M → `refused`.
+**Splitter** (`rt/Operator/Port/Splitter.h`):
 
-### 3.4 Controller restart, PE failure and lost messages
+- `_channels` gets the capacity at construction;
+- the channel count and `SplitterAlgorithm::activeChannels_` become `std::atomic<uint32_t>`;
+- the algorithms and the broadcast loop load the count with **acquire** (review S1; free on
+  x86, one `ldar` on ARM); the punctuation loop loads it **seq_cst** (3.3);
+- adding a channel writes the slot, then stores the count with release;
+- the count never shrinks in A1, so round-robin needs no clamp.
 
-The table lists each failure point (start → done) and what handles it.
+**PE output-port tables (review S3).** Every per-port table gets the capacity at start, and
+a new port is appended under a new `oportsMutex_`; nothing is ever reallocated or swapped.
+The hot path keeps indexing the tables' storage directly, through `data()` so that a
+`_GLIBCXX_ASSERTIONS` build never reads a size that another thread is writing. Other readers
+use a published count or take the mutex. **`peModel_` is not swapped:** its 22 readers keep
+the launch model. Readers found at 44ad434, and what each one gets:
 
-| Failure | What happens | Handling |
+| Reader (thread) | Tables | Change |
 |---|---|---|
-| Controller stops at any point | Plan is in the job annotation; per-PE `live-content` (with phase), `draining` deadlines, `spec.contentId` targets are in the PE resources | `JobRecovery` → `resume()` takes the plan from the annotation and does not reclassify. `addPes` skips the launch-count bump for LIVE PEs. The coordinator rebuilds its state from the annotations and sends the pending phase again. PEs answer idempotently |
-| Datagram lost | — | Resent every 5 s; the PE's 60 s poll checks the target |
-| LIVE PE fails before its ack | Pod ends | `PodController`/relauncher accept a pod whose `content-id` equals the PE's `live-content.from` as "this launch" (today a mismatch is ignored, `PodController.java:207`, `:323`). The relaunch mounts the updated config map, so it starts with the target and registers it, which counts as the ack |
-| LIVE PE refuses (other delta, base mismatch, no capacity) | `result: refused` | That PE becomes RESTART: launch count +1, roll forward. Event with the reason |
-| New channel PE never runs (Pending, crash loop) | Split's `activate` waits on its connect | No loss: the old channels keep running and nothing is routed to the new one. The job stays `Submitting`, as today. Optional (4.6): a later width supersedes a change not yet activated |
-| Split PE fails before `retire` | Removed channels never get a final | They drain nothing more. At the deadline they are deleted; their queued tuples are lost, as with any PE failure. Merge forgets them (decrement if no final seen). The split relaunches with the target |
-| Split PE fails after `retire` | Removed channels have their final | Drain completes normally; the split relaunches with the target |
-| Removed channel PE fails while draining | Not relaunched (`draining`) | Merge forgets it with the decrement; event notes possible loss |
-| Merge PE fails mid-change | Relaunch with target | Its counts come fresh from the target AADL |
-| Drain deadline passes | — | Delete anyway; `ParallelRegionDrainTimeout` warning event with the region and the PEs |
+| `sendMessage`/`submitDataToPort`/`sendFinalPunctMessage` (operator threads; `PEImpl.h:687-1005`) | `facadeOPorts_`, `multiThreadedOPorts_`, `oportBuffers_`, `(*outputPorts_)[p]`, `outputPortToOperPort_`, metrics block `p` | reach a new port only through the splitter's acquire; index through `data()` |
+| `routingInfoNotificationHandler` (subscriptions thread; `PEImpl.cpp:2092-2188`) | `oportIdToPortIndex_`, `outputPorts_`, `exportedPortsBlockOnCongestion_`, `outputPortToOperPort_` | map lookup under `oportsMutex_`; exported ports are never new |
+| `getOutputPortIndex(id)`, `getOutputPortId(i)`, `getNumberOfOutputPorts()` (`PEImpl.h:187`, `:397-431`) | the two ID↔index maps | under `oportsMutex_`; the count from a published atomic |
+| `getOutputPortIndex(peOp, oper, opOp)` (`PEImpl.h:1130-1138`; caller `OperatorContextImpl.cpp:100`, at start) | `operPortToOportIndex_` | not extended (it maps an operator port to one PE port; a split's ports overwrite it at start, last one wins); read under `oportsMutex_` |
+| `getOutputPortConnections`/`getOutputPortCongestionFactor` (operator-callable; `PEImpl.cpp:2460-2530`), `getCongestionFactors*` (`PETransportPorts.cpp:692-718`) | `outputPorts_` | already under the collection's `statusMutex_` with a bounds check; the append takes `statusMutex_` |
+| `getConnectionStates` (connectivity; `PETransportPorts.cpp:721-740`), `shutdown` | `outputPorts_` | under `statusMutex_`; a new port is in the collection before it connects, so shutdown closes it |
+| `PEMetricsImpl::getMetrics` (metrics thread; `PEMetricsImpl.cpp:155-200`) | metrics blocks | counts ports by the published count, not by `peModel_` |
+| `K8SMetricsThread::collectPEOutputMetrics` (metrics thread; `k8s/K8SMetricsThread.cpp:241-330`) | its label sets | appends label sets for new ports when the count grows |
+| `PETransportOPortCollection::open` (start), `isExportedPort` (start) | `autoRetryAfterReconnect_`, `exportedPorts_`, `exportedPortsBlockOnCongestion_` | extended with the new port's values (not exported; auto-retry from its operator, as at start) |
 
-**Rollback.** There is none as such. A change rolls forward: a failed live step becomes a
-restart of that PE. Going back to the old width is just another change, planned against
-what the PEs run.
+**Merge** (`rt/Operator/Port/ProcessSignal.cpp`). `addSenders(int)` and `removeSenders(int)`
+change `unresolvedFinalPuncts_` with `fetch_add`/`fetch_sub`. A revert that brings the count
+to 0 closes the port through the normal port path (review NIT). The receiver gets
+`addRecipients`/`removeRecipients`, run on its receive loop. The connectivity thread gets
+`expect`/`forget`.
 
----
+**getMaxChannels.** `OperatorContextImpl`'s max-channel values become
+`std::atomic<int32_t>`, read relaxed (`OperatorContextImpl.h:97-112`). The channel index never
+changes.
 
-## 4. Option A in detail
+### 3.6 Width as operators see it
 
-### 4.1 The planner (controller)
+- **On the live path only,** `getMaxChannels()` (SPL, C++) of a kept channel returns the new
+  width from its PE's commit on. That is after the split activated the new channels.
+  - A broadcast filter of the form `hash % getMaxChannels() == getChannel()` therefore never
+    sees a gap. It can see a moment where two channels both take the new share.
+  - New channels start with the new width.
+  - `getChannel()` never changes.
+- **Values cached at initialisation stay at the old width for good** (review S6): SPL
+  `state:` initialisers, C++ constructors, parameters evaluated once.
+- **How an application learns of it:** by reading `getMaxChannels()` again, from the PE log
+  line, or from the region's status and events. There is no callback.
+- **Compatible behaviour.** An application that needs IBM Streams 4.x semantics (a width
+  that is constant for an operator's life, section 1.9) keeps the default `Restart`.
+  Parallel sources (rule 6) and Java operators (rule 7) always restart.
+- These semantics are documented in KUBERNETES.md and in the SPL function docs of
+  `getMaxChannels`.
 
-`WidthChangePlanner` (new, `ctl/instance/jobs/`) is a pure function. Its inputs:
+### 3.7 PE IDs (review B5)
 
-- the running AADLs of the current generation (from `cmCache`, as
-  `ParallelRegionReconciler.getPeIdToOperatorNames` reads them, `:311-330`);
-- the target AADLs of the new model;
-- the region and the widths;
-- the region's `widthChange` policy;
-- each PE's registered capability and split capacity.
+New PEs get max(current IDs) + 1 (`sam/model/JobUtils.java:33-66`), so after a narrowing an
+ID can come back.
 
-**Rules:**
+In A1 every narrowing restarts the split, the merges and the kept channels. A reused ID
+therefore always meets a merge and a split that started after the PE that last had it was
+gone, with empty `seen_` and receiver port data. The e2e cycle 2→3 live, 3→2 restart,
+2→3 live (section 5) shows it.
 
-1. **Job-level fallbacks to RESTART** (today's path), each with a reason:
-   - **Policy:** `widthChange: Restart`.
-   - **Partitioned** (`splitter@kind = Hash`; section 6).
-   - **No split:** a parallel source; each channel decides what it reads, through
-     `getChannel()`/`getMaxChannels()`.
-   - **Nested region**, inside or containing another parallel region: node names and
-     splitter indexes change (`TopologyApplication.java:727-737`, phase 3 from `:803`).
-   - **Consistent regions:** already refused.
-2. **Per-PE classification.** Normalise both AADLs (M and T):
-   - zero the max-channel attributes of region R;
-   - drop the split channels and PE output ports of region R whose channel index is
-     ≥ min(w, W);
-   - drop the merge connections from PEs that are channels ≥ min(w, W);
-   - drop the AADL-wide attributes a generation may change.
-   Then compare the canonical serialisations:
-   - **equal → LIVE**, if all of the following hold:
-     - the PE advertised `liveWidth/1`;
-     - its split capacity holds W;
-     - no merge operator of the delta has an `eventTime` annotation (watermark receivers
-       are sized from the AADL);
-     - no removed channel port has more than one connection (4.3 relies on one);
-   - **different → RESTART**, with the first differing path as the reason. This catches:
-     - renumbered ports (1.2);
-     - fused operator-set changes (4.7);
-     - export/placement strings derived from `getMaxChannels()`.
-3. PEs only in T are NEW; PEs only in M are REMOVED.
+B5 becomes real only with a live narrowing (A2).
 
-Unit-testable without a cluster (section 9).
+## 4. Per-tuple path impact and gate
 
-### 4.2 Controller changes
+**Per-tuple changes:**
 
-- **Resources.**
-  - `ParallelRegionSpec` (`ctl/crds/prs/ParallelRegionSpec.java:28-30`, shared with the
-    job's `spec.parallelRegions`) gets `widthChange: Auto|Restart` (default `Auto`),
-    `maxWidth` (capacity hint) and `drainTimeoutSeconds`.
-  - `ParallelRegionStatus` gets `lastChange {mode, restartedPes, reasons, started, completed}`.
-  - The CRDs in `deploy/helm/osstreams/crds/` change, and `tests/helm/validate.sh` with them.
-- **Job.** `JobLauncher.updateParallelWidth` calls the planner and records the plan.
-  `addPes` (`:373-450`) handles LIVE PEs (target content, no bump, in-place config map) and
-  REMOVED PEs (`draining`).
-- **Live-change coordinator** (new). Sends notifications, tracks phases and acks, watches
-  `drained` and deadlines, falls back on refusals, and drives the phase order of 3.2.
-- **Job state machine.** A new `WAIT_FOR_LIVE` state between `WAIT_FOR_PODS` and
-  `DELETE_PES` (`JobStateMachine.java:363-369`). `DELETE_PES` deletes REMOVED PEs once
-  drained or past their deadline.
-- **Pods.**
-  - `PodStateMachine.onModification(PE)` (`:846-861`) keeps the pod when the content
-    changes with `live-content` set and the launch count unchanged.
-  - `PodController` (`:108-112`, `:207`, `:323`) and `ProcessingElementRelauncher`
-    (`:570-587`) treat `live-content.from` as the pod's content.
-  - After the ack, the coordinator patches the pod's `content-id` annotation to the target
-    and removes `live-content`.
-- **Pod environment.** `PodSpecBuilder` adds `STREAMS_PE_CONTENT_ID`, and
-  `STREAMS_PE_SPLIT_CAPACITY` for PEs that hold a split. The capacity default is
-  `max(16, 2 × width)` channels, or the region's `maxWidth`. It is recorded in the PE spec,
-  so the planner knows whether a scale-up fits.
-- **Config maps.** Config maps of LIVE PEs are updated in place, so a running pod never
-  mounts a deleted config map.
-  - `addConfigMaps` (`JobLauncher.java:204-223`) passes the existing name for LIVE PEs
-    instead of `getConfigMapNameForContentId` (`ConfigMapFactory.java:167`).
-  - The plan is persisted first, so the old AADL is no longer needed after a restart.
-- **Telemetry.** The width-change span (`JobTraces.WIDTH_CHANGE`) gets phase events.
+- **The splitter's count.**
+  - round-robin and hash: an acquire load instead of a plain load (the same instruction on
+    x86);
+  - broadcast and punctuation loops: bounded by the atomic count instead of `size()`;
+  - punctuations: seq_cst.
+- **`SubmitSignal::finalMarkerSent_`.** The check on every submit becomes a relaxed atomic
+  load, the same instruction; the store happens once.
+- **PE port tables:** `data()[p]` instead of `[p]`, the same code.
 
-### 4.3 Runtime changes
+No new lock, no new atomic read-modify-write, and no allocation per tuple.
 
-**Split (per tuple; section 8):**
+**Gate (review S8).** Standalone benchmarks have no PE output ports, and `fused_parallel`
+would mostly measure the threaded port. A1 adds a harness, `benchmarks/peout`: Splitter →
+`PEOutputPortParallelConnection` → `PEImpl::sendMessage` → `TCPSender`, over loopback to a
+`TCPReceiver` in the same process. The gate:
 
-- `Splitter` keeps `ParallelChannel* _channels` as a fixed-capacity array (capacity from
-  `STREAMS_PE_SPLIT_CAPACITY`, else the model's count) and `std::atomic<uint32_t> active_`.
-  - Algorithms take `active` from a relaxed load; on x86-64 and aarch64 that is the same
-    instruction as today's plain load.
-  - Broadcast and punctuation loops are bounded by `active`, so draining channels get
-    nothing more.
-- `RoundRobin` clamps: when `next_ ≥ active` after a shrink, it restarts at 0. That is one
-  compare and a predicted branch, beside the existing CAS.
-- Adding channel k:
-  1. construct the `ParallelChannel` and its connection;
-  2. store it in slot k;
-  3. `active_.store(k+1, release)`.
-  Readers index only below the active count they loaded, so no barrier is needed to grow.
+- Callgrind instructions per tuple on that harness and on `transbench` (`benchmarks/trans.sh`),
+  baseline 44ad434 against the candidate;
+- the plain A/B/A of the default set (BENCHMARKS.md);
+- with BENCH_RUNNING held, owner line and trap.
 
-**PE output port tables:**
+## 5. Tests
 
-- The vectors of 1.3 and the metrics blocks become fixed-capacity arrays, allocated once at
-  start with the spare slots.
-- The base pointer never changes, and indexing compiles as before (checked with instruction
-  counts, section 8).
-- A published count, written under the PE's port mutex and read by the metrics,
-  connectivity and Prometheus code, replaces `size()`.
-- **No allocation per tuple; none on the hot path at all.**
+- **Java** (platform-test, 498 today):
+  - `WidthChangePlannerTest`: every rule of 3.1 and every role of 3.4, on the
+    `apps.parallel` fixture (Region1: source split, Region2 channels as merges) and new ADL
+    fixtures where needed;
+  - `LiveWidthChangeTest` (mock instance with a mock PE that answers the protocol):
+    - a live scale-up keeps the split, merge and kept PEs' pods and launch counts;
+    - NEW PEs are created after prepare;
+    - commit after activate;
+    - refusal and deadline finish the restart way;
+    - supersede reverts and resubmits;
+    - a LIVE PE that fails is relaunched at the target;
+    - `Restart` and narrowing are unchanged;
+  - `ControllerRestartTest`: the controller stops between phases;
+  - `ApiAuthorizationTest`: the new endpoints;
+  - a `deleteResourcesNotInModel` test.
+- **C++ ctest** (55 today), all under both sanitizer builds:
+  - `transport-recipients-test`: a new sender is rejected by a running receiver until
+    `addRecipients`, then accepted. It fails without the fix;
+  - `splitter-grow-test`: channels added while several threads submit, under TSan;
+  - `transport-unregistered-connect-test`: heartbeats and `recheckPeers` keep running while a
+    new sender waits for a receiver that is not there.
+- **e2e:**
+  - `parallel.sh`, on a `Live` region whose channels keep a counter:
+    - **live 2→3:** the pod UIDs and launch counts of the source, the sink and channels 0 and
+      1 are unchanged; every sequence number reaches the sink exactly once; each kept
+      channel's counter keeps increasing; kept channels' width tag switches to 3;
+    - **then the cycle:** 3→2 (restart), 2→3 (live);
+    - the restart path, HPA, refused 0 and REST steps as before.
+  - `autoscale.sh`: the sink is read across widths. Its check of one source run without
+    duplicates or gaps spans the whole scenario.
 
-**Retiring a channel without losing or misordering tuples.**
+## 6. Size
 
-The problem: another thread may have chosen channel k before the active count dropped and
-still be about to write.
+| Part | LOC |
+|---|---|
+| Controller | about 1.5k (planner, coordinator, REST, state machine and pod handling) |
+| Runtime | about 1k (splitter, PE tables, apply, receiver, sender, K8S worker) |
+| Tests, e2e, harness, docs | about 2k |
+## 7. A2 redesign: live narrowing (not implemented)
 
-- Every inter-PE write takes `TCPConnection::mutex_` (1.8).
-- The retire step calls a new `TCPConnection::writeAndSeal(final punctuation)`. It writes
-  the final punctuation and sets `sealed_` **under that mutex**.
-- Every message written before it precedes the final punctuation in the TCP stream.
-- A write after it finds `sealed_` (one branch under the existing lock) and throws
-  `ConnectionSealed`.
-- `PEImpl::submitDataToPort` maps that to a sentinel. `PEOutputPortParallelConnection`
-  **re-splits** the tuple among the active channels; for broadcast, the tuple is dropped
-  for that channel, since every other channel got it.
+Phase 1 proposed to narrow a region live: seal the removed channels at the split with a final
+punctuation, let them drain into the merges, and delete them. The review found that protocol
+unsafe. The problems, and the shape of a fix for each, are kept here for a later decision.
+Nothing of this is built.
 
-Consequences:
-
-- **No tuple is lost and none follows the final punctuation.** No barrier and no new atomic
-  per tuple.
-- This needs one connection per retired port; the planner checks it.
-- A writer blocked in the reconnect loop of a sealed connection must give up: the seal is
-  also a flag the loop checks, next to `closed_` (`TCPConnection.cpp:834`).
-- Retiring the port later shuts its sender down: no reconnect, removed from connectivity.
-
-Rejected alternative: an RCU-style barrier with `membarrier()`. It costs two thread-local
-stores per split call, needs thread registration (Java threads too) and depends on seccomp
-allowing the syscall. The lock already exists.
-
-**Merge:**
-
-- `ProcessSignal` gets `addSenders(n)` and `removeSender(stream)` (`fetch_add`/`fetch_sub`
-  on `unresolvedFinalPuncts_`, guarded by the PE's `seen_`).
-- Removing the last pending sender closes the port, as a final punctuation would.
-- Connectivity: `K8SConnectivityThread` gets `expect(label)`/`forget(label)`.
-
-**getMaxChannels:**
-
-- `OperatorContextImpl`'s max-channel values become `std::atomic<int32_t>`; the channel
-  index never changes.
-- Java: a new `JavaSPLRuntime::parallelWidthUpdate`, like `logLevelUpdate`, sets volatile
-  copies in `OpInvocationInfo`.
-
-**K8S layer:**
-
-- `runtime` registration at start.
-- A `reconfigure` datagram in the subscriptions thread wakes a new worker thread. It fetches
-  the target, applies it with `PEImpl::applyTarget(...)`, and acks. The subscriptions
-  thread is never blocked by a connect.
-- Drain detection: PE metrics already count final punctuations per port
-  (`PEMetricsImpl.cpp:56,64`). When all are in, the PE PUTs `drained`.
-
-**TRANS:**
-
-- `writeAndSeal`, the `sealed_` check, `ConnectionSealed`;
-- a way to create and connect a static sender after the PE started (to check: `TCPInstance`
-  registers senders for heartbeats);
-- retiring a static connection;
-- the TLS socket path goes through the same `TCPConnection`.
-
-### 4.4 Width as operators see it (getMaxChannels)
-
-- **Decision:** in a LIVE change, `getMaxChannels()` (SPL, C++ and Java) returns the region's
-  current width.
-  - Kept channels see it change when their PE applies the change: before new channels are
-    activated, or when old ones are retired.
-  - New channels start with it.
-  - `getChannel()` never changes: removed channels are always the highest indexes.
-- **Why not freeze it** at the launch value: channels would disagree, and a relaunch after a
-  failure would read the target AADL, giving a third value. A live value is coherent across
-  channels within seconds.
-- **Difference from Streams 4.x:** the value can now change during an operator's life
-  (1.9). The API docs do not promise constancy (1.7). The transient is documented: an
-  operator that filters with `hash % getMaxChannels() == getChannel()` in a broadcast region
-  can, for a moment, see a gap or an overlap between channels.
-- **How an application learns of it:**
-  - by calling `getMaxChannels()` again (it is cheap: a relaxed load);
-  - a PE log line, and the region's status and event.
-  - No callback in this work; one is a possible follow-up (an operator hook), recorded in
-    API-CHANGES.md.
-- **Compatible mode:** an application whose operators cache the width, or partition work by
-  it, sets `widthChange: Restart` and gets 4.x semantics. Parallel sources get them
-  automatically (4.1).
-
-### 4.5 Fusion
-
-The planner decides per PE, so there is no special case:
-
-- **Legacy fusion** (each channel in its own PE, as in `parallel.sh` and `autoscale.sh`):
-  everything LIVE.
-- **Manual or automatic fusion:** with a fixed PE count, new channel operators land in
-  existing PEs.
-  - Those PEs' operator sets change → RESTART.
-  - A PE whose AADL changes only by the allowed deltas (often the source's) stays LIVE.
-  - This mirrors 4.x refusing `channelExlocation` and restarting "collateral operators fused
-    with targets".
-- **Intra-PE channels** (injected threaded ports, `FusedContainer.java:506-512`) are never
-  added or removed live: adding one means creating operators in a running PE.
-
-### 4.6 Optional in phase 2: superseding a pending scale-up
-
-If the new channels never run, the user or an autoscaler may ask for another width. Before
-`activate` acked, nothing was routed to them. The controller can then:
-
-- plan a new change from what the PEs actually run;
-- delete the unactivated PEs;
-- revert the merges' expected senders.
-
-Today the request waits for `Submitted`, which never comes. Worth doing if cheap; not
-required for the goal.
-
----
-
-## 5. Consistent regions (still refused)
+- **B2: drained must be confirmed by the receiver.**
+  - Problem: the sending PE counts its final punctuation before the write
+    (`PEImpl.h:972` vs `:988`), and the write can block holding the connection lock. So a
+    removed channel could report "drained" with its final and buffered tuples still unsent,
+    and be deleted.
+  - Fix: each merge reports that the removed sender's final reached its `seen_`. A removed PE
+    is deleted only when all its receivers confirm, or at a deadline.
+- **B3: forgetting a sender must be atomic.**
+  - Problem: a late final arriving after a deadline-driven `forget` decrements the count a
+    second time. The merge port then closes and forwards a final downstream, and the job
+    goes silent.
+  - Fix: under `finalPunctMutex_`, insert the sender into `seen_` if it is absent and
+    decrement only then. Close the sender's connection on the receiver.
+- **B4: sealing must not wait on a stuck writer.**
+  - Problem: the reconnect loop and `block()` hold the connection mutex. Taking it to seal
+    can wait forever on a writer stuck on a dead channel.
+  - Fix, a two-phase seal:
+    - an atomic `sealing_` flag, set before taking the lock and checked by both loops (the
+      stuck writer gives up and re-splits its tuple);
+    - `ConnectionSealed` not derived from `ConnectionRemovedException` (`TCPSender.cpp:285-305`
+      would delete connections from a data thread);
+    - heartbeats skip sealed connections;
+    - `draining` set only after the split acks the seal;
+    - an ack timeout that falls back to a restart.
+- **B5: PE IDs are reused.**
+  - Problem: new PEs get max+1, so after 3→2 the next new channel gets the removed one's ID.
+    A live merge would still hold that ID in `seen_` and in the receiver's port data.
+  - Fix: a per-job high-water mark of PE IDs, persisted in an annotation, or receiver state
+    and `seen_` keyed by incarnation and purged when a sender is expected again.
+- **B6: fused removed channels.**
+  - Problem: a removed channel's operators in a PE that stays (fusion) make that PE restart
+    before the seal, and the live split spins on a port that no longer exists.
+  - Fix: the planner restarts the split and the merges in that case, or restarts such PEs
+    only after the drain.
+- **S2: slots are a lifetime budget.**
+  - Reusing a sealed slot races with stragglers (a round-robin value computed before the
+    shrink). So slots are never reused, and `ParallelChannel`, `PETransportOPort` and
+    senders are never freed while the PE runs.
+  - A retired sender must keep throwing: after `shutdown()`, `TCPSender::write` drops
+    silently (`TCPSender.cpp:289`).
+  - Round-robin needs a clamp for a shrunk count.
+## 8. Consistent regions (still refused)
 
 They are still refused (`JobLauncher.java:864-870`). For the future work item, this design
 changes:
@@ -720,7 +829,7 @@ changes:
 
 ---
 
-## 6. Partitioned regions: semantics and evidence
+## 9. Partitioned regions: semantics and evidence
 
 `AttributeHash` sends a tuple to `hash % width` (`Splitter.h:74`). That mapping is a checked
 compatibility property: `tools/hashcheck` compares "the channel of 40 tuples in five
@@ -772,197 +881,3 @@ That is worse than today's honest reset.
 
 ---
 
-## 7. Failure handling and rollback
-
-See 3.4. The principles:
-
-- **Level-triggered.** Every PE converges to its target, and every step can be repeated.
-- **Persisted.** The plan is in the job annotation; per-PE markers are on the PE resources.
-- **Roll forward.** A failed live step becomes a restart of that PE, never a stuck job.
-- **No silent loss.** Loss only happens where today's design loses too, and then with an
-  event:
-  - a PE crash;
-  - a drain past its deadline;
-  - a split PE that must restart (capacity or refusal), whose removed channels then get no
-    final punctuation.
-
----
-
-## 8. Per-tuple path impact and benchmark gate
-
-**Changes on the per-tuple path:**
-
-1. **`Splitter::split`, `Splitter::submit(Punctuation&)`, `ParallelChannel` loops.** A
-   fixed-capacity array instead of a vector, with the same codegen. Loops are bounded by a
-   relaxed atomic load instead of `size()`.
-2. **`RoundRobin`.** A relaxed load of `active` and one predicted compare for the clamp,
-   next to the existing CAS (`Splitter.h:55-58`). `AttributeHash`: a relaxed load.
-3. **`PEOutputPortParallelConnection::submit`.** One compare of the return value (the
-   sealed sentinel).
-4. **`TCPConnection::write` (both overloads).** One load and branch of `sealed_` under the
-   existing mutex. This applies to **every inter-PE message**.
-5. **PE port tables.** Arrays instead of vectors, indexed identically.
-
-No allocation per tuple, no new atomic RMW, no new lock.
-
-**Gate:**
-
-- **Measurement gap.** No current benchmark has a parallel region
-  (`docs/modernization/BENCHMARKS.md:46-59`), and standalone runs cannot exercise PE-to-PE
-  TRANS (`:119-134`).
-- **New benchmarks.** Add `fused_parallel` (source → `@parallel(width=4)` Functor → sink,
-  round-robin) and `fused_parallel_hash` (`partitionBy`) to the `default` set. Fused, they
-  exercise the split with injected threaded ports. Both installs build them, so A/B/A works
-  from the first run.
-- **Runs.**
-  - `benchmarks/run.sh` default set, A/B/A in both orders, 5 % plus noise, with the lock
-    (BENCHMARKS.md, Comparing and the regression gate);
-  - `benchmarks/trans.sh` (transbench, plain and TLS), A/B/A, for item 4;
-  - Callgrind: instructions and allocations per tuple for `fused_parallel` and
-    `fused_pipeline`.
-  - Expected: under 1 % of instructions per tuple and 0 new allocations.
-- **Not needed:** the `scheduler` set. Threaded ports, `ScheduledQueue` and elasticity do
-  not change.
-
----
-
-## 9. Tests
-
-**Java (platform-test; at least 498 today).**
-
-- `WidthChangePlannerTest`: classification, from ADL fixtures in the style of `PipelineTest`
-  (`src/test/.../instance/sam/PipelineTest.java:171-260`):
-  - `apps.parallel.Parallel` legacy: Region2 3→6 and 6→3. Region1 feeds Region2 directly,
-    so its channels are splits and Region2's channels are merges. All LIVE, plus NEW or
-    REMOVED.
-  - Manual fusion: RESTART reasons.
-  - Partitioned, broadcast, parallel source, nested (`spl.runtime.udpNestedPEBoundary.adl`),
-    event-time merge, `getMaxChannels()` in an export property, renumbered ports, capacity
-    exceeded, PE without the capability.
-  - New fixtures, compiled with `sc` in the builder and committed like the existing ones:
-    a partitioned region, a broadcast region, a parallel source and an event-time merge.
-- `LiveWidthChangeTest` (mock instance, like `ParallelRegionsTest`), with a mock PE agent
-  that answers the protocol:
-  - scale up and down without restarts: `assertPeDidNotRestart` for the split, the merge
-    and kept channels, launch count 1, same pod names;
-  - NEW PEs; REMOVED PEs deleted after `drained`;
-  - drain timeout;
-  - refusal → restart;
-  - PE failure before ack → relaunch with the target;
-  - one change at a time;
-  - `Restart` policy unchanged;
-  - status and events.
-- `ParallelRegionsTest`'s restart assertions (`:220-325`) move to the `Restart` policy and
-  the non-eligible cases.
-- `ControllerRestartTest`: the controller stops in each phase (prepare, activate, retire,
-  drain, finish) → resumed without relaunching LIVE PEs.
-- `PodStateMachine`/`PodController`/relauncher: content change with `live-content` keeps
-  the pod; a failed pod whose content is `live-content.from` is relaunched.
-- `ApiAuthorizationTest`: the new endpoints, own job only (401/403 table).
-
-**C++ (ctest, `src/cpp/SPL/TestSrc/Runtime/`; 55 today, so about 59 after; all under the
-sanitizers).**
-
-- `splitter-resize-test`:
-  - grow and shrink with round-robin, hash and broadcast;
-  - the round-robin clamp;
-  - punctuations only to active channels;
-  - several submitter threads while channels are added and retired;
-  - TSan/ASan clean in the sanitizer CI.
-- `transport-seal-test` (next to `TransportReconnectTest.cpp`): a sender and a receiver,
-  concurrent writers and `writeAndSeal`. The receiver sees every message written before the
-  final punctuation and none after; late writers get `ConnectionSealed`. Plain and TLS.
-- `merge-senders-test`: `ProcessSignal` final counts with added and removed senders, removal
-  with and without a seen final, closing when the last sender goes.
-- `port-table-test`: publishing new port slots while a reader indexes old ones.
-
-**e2e (kind).**
-
-- `parallel.sh`. The application becomes: Beacon → `@parallel` Custom keeping a per-channel
-  counter it tags tuples with → sink printing seq, channel, width and counter.
-  - Live 2→3 and 3→1. Before and after each change, record
-    `{pe, pod UID, launch-count label}` of every PE pod.
-    - Pods of the Beacon, the sink and the kept channels must be unchanged, launch count 1.
-    - Channel 2 is new and then deleted after `drained`.
-  - **No loss:** every Beacon seq from the first to the last minus SLACK printed exactly
-    once across all changes. The Beacon never restarts, so there is one run.
-  - **State kept:** each kept channel's counter strictly increases across the changes; kept
-    channels switch their `width` tag to the new width and never back.
-  - The sink's port is not closed by the removed channels' final punctuations: tuples keep
-    arriving.
-  - A `widthChange: Restart` step still restarts the region (today's path).
-  - A partitioned region (second job) shows "restart: partitioned region" in its status and
-    event.
-  - Existing HPA, `--replicas=0` and REST API steps unchanged.
-- `autoscale.sh`.
-  - `check_tuples` (`tests/e2e/autoscale.sh:578-601`) reads only the sink's current pod. With
-    live changes that pod spans every width, so the check becomes: **one source run across
-    all phases**, no duplicates, none missing but the last SLACK; widths per tuple
-    non-decreasing in phase 2 and non-increasing in phase 3.
-  - Load and Sink pod UIDs unchanged, launch counts 1.
-  - The "dip after the restart" disappears. The phase-2 hold window stays valid; KUBERNETES.md
-    gets the new timings.
-- All other scenarios unchanged; CI e2e-kind: 13 scenarios and the chart.
-
----
-
-## 10. Documentation
-
-- **KUBERNETES.md:**
-  - rewrite "What a width change does" (`:1885-1941`): live path, eligibility, fallbacks and
-    reasons, drain, `widthChange`, `maxWidth`, `drainTimeoutSeconds`, getMaxChannels
-    semantics;
-  - Autoscaling: no dip and no loss, so shorter windows become possible;
-  - Controller restarts: live changes.
-- **API-CHANGES.md:** `getMaxChannels()` can change at runtime in live mode;
-  `widthChange: Restart` for 4.x semantics.
-- **HANDOFF.md:** close the autoscaling item (`:245`); open A3 and consistent regions.
-- **BENCHMARKS.md:** a result section for the gate.
-
----
-
-## 11. Recommendation, staging and size
-
-**Option A, in three stages on `mod/width-keep`.** Each stage is mergeable on its own, with
-the full CI and benchmark gate on its final SHA.
-
-| Stage | Content | Product LOC | Test/e2e/doc LOC |
-|---|---|---|---|
-| A1 | Planner, protocol, capability, live **scale-up** (split capacity, add channel, merge senders, getMaxChannels C++/Java), `WAIT_FOR_LIVE`, PE/pod handling, CRD fields, e2e scale-up, new benchmarks | ~2.5k (Java 1.4k, C++ 1.1k) | ~2k |
-| A2 | Live **scale-down**: transport seal, re-split, drain/`drained`, retire ports, merge forget, draining PEs and deadlines, e2e scale-down, autoscale.sh | ~1.5k (Java 0.6k, C++ 0.9k) | ~1.5k |
-| A3 (follow-up) | Partitioned regions: replace channels with live neighbours | ~0.6k | ~0.6k |
-
-- **Total for A1+A2:** about 4 kLOC product and 3.5 kLOC tests, e2e and docs. Large.
-- **Calendar:** multiple sessions, each ending with platform-test, ctest, the sanitizers,
-  e2e-kind and a benchmark gate run.
-- **Main risk:** the PE-side reconfiguration of a running PE (port tables, transport). It is
-  confined by the capacity rule, the refuse-to-restart fallback, and the sanitizer-covered
-  tests.
-
-**Points for the reviewer to decide:**
-
-1. `widthChange` default `Auto` (live where eligible), or opt-in?
-2. `getMaxChannels` updated in place (recommended) or frozen at launch?
-3. Removed channels drain through a **final** punctuation, which flushes their windows and
-   runs `onPunct` for final. This is a semantic change from "killed". Alternatively, drop
-   windowed state without flushing.
-4. Default split capacity `max(16, 2 × width)`, with `maxWidth` to raise it.
-5. A3 in this workstream or as a follow-up.
-
-**Verified in the code above:**
-
-- the transport lock per write;
-- one PE output port per channel and one PE input port per operator input port;
-- port ordering by PE ID;
-- final counts from static connections;
-- a receiver accepting new same-job senders;
-- the subscriptions thread choking on unknown JSON;
-- the unused `setActiveChannels`;
-- the hashcheck invariant.
-
-**To verify early in phase 2:**
-
-- `TCPInstance` accepting a static sender created after start;
-- that no PE code calls `size()` on the port vectors off the hot path without a lock;
-- that no PE code reads the AADL after start in a way the model swap would confuse (the
-  Java `PEModel` in particular).
