@@ -1091,9 +1091,11 @@ _Iter _DecNumber::_GetMantissa(_Iter _Beg,
                 {
                 if (_FoundLeadingZeros)
                         {
+                        // zero, with the exponent its digits give ("0.00"
+                        // is 0E-2)
                         _Acc.push_back(_Zero);
                         digits = 1;
-                        exponent = 0;
+                        exponent = -static_cast<int32_t>(_FractionalLeadingZeros);
                         }
                 else
                         {
@@ -1105,6 +1107,22 @@ _Iter _DecNumber::_GetMantissa(_Iter _Beg,
                 {
                 digits = _Acc.length();
                 exponent = _DecPtPos - digits - _FractionalLeadingZeros;
+                }
+
+        // lsu holds DECNUMDIGITS digits. Keep the first DECNUMDIGITS - 1
+        // and, in place of the rest, a digit that is not 0 if any of them is
+        // not: the conversion to the decimal format rounds to at most 34
+        // digits, which gives the same result.
+        if (_Acc.length() > DECNUMDIGITS)
+                {
+                const size_t _Keep = DECNUMDIGITS - 1;
+                const bool _Inexact =
+                        _Acc.find_first_not_of(_Zero, _Keep) != _MyStrT::npos;
+                exponent += static_cast<int32_t>(_Acc.length() - DECNUMDIGITS);
+                _Acc.resize(_Keep);
+                _Acc.push_back(_Inexact ?
+                               _WidenChar<_CharType>(_F.getloc(), '1') : _Zero);
+                digits = DECNUMDIGITS;
                 }
 
         // encode the mantissa
@@ -1165,12 +1183,16 @@ _Iter _DecNumber::_GetExponent(_Iter _Beg,
                         return _Beg;
                         }
 
-                // Get the digits.
+                // Get the digits. Stop accumulating beyond any exponent a
+                // decimal can have (999999999), before _Exp overflows.
                 for (; _Beg != _End && _CType.is(std::ctype_base::digit, *_Beg)
                      ; ++_Beg)
                         {
-                        _Exp *= 10;
-                        _Exp += *_Beg - _Zero;
+                        if (_Exp < 100000000)
+                                {
+                                _Exp *= 10;
+                                _Exp += *_Beg - _Zero;
+                                }
                         }
 
                 if (_NegExponent)
