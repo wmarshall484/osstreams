@@ -29,7 +29,9 @@ class ElasticThreadAdapter
     ElasticThreadAdapter();
     ~ElasticThreadAdapter();
     void initialize(uint32_t minThreads, uint32_t maxThreads, uint32_t activeThreads);
-    uint32_t calculateThreads(double throughput, bool& loadChanged);
+    // The thread count for the throughput of the last period. It grows to at most limit (and
+    // maxThreads); decreases do not depend on limit.
+    uint32_t calculateThreads(double throughput, bool& loadChanged, uint32_t limit);
     void untrustAbove();
     void untrustLevel(uint32_t level, double t);
 
@@ -148,7 +150,7 @@ class ElasticThreadAdapter
     bool trustAbove();
     void untrustOtherData(double throughput);
     void decreaseLevel();
-    void increaseLevel();
+    void increaseLevel(uint32_t limit);
     bool isCPUUsageAcceptable();
 
     static CPUStat getCPUStat();
