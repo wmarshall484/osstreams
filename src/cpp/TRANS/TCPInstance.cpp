@@ -80,7 +80,8 @@ void TCPInstance::init()
 
 TCPInstance::~TCPInstance()
 {
-    FIPS_mode_set(0);
+    // FIPS mode is never turned on, so there is nothing to turn off
+    // (FIPS_mode_set() is gone from OpenSSL 3).
     ENGINE_cleanup();
     EVP_cleanup();
     CRYPTO_cleanup_all_ex_data();
