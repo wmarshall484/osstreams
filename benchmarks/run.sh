@@ -45,6 +45,11 @@
 #       --sc-jobs N            Parallel make jobs for sc (default 2).
 #       --extra-sc-flags STR   Extra sc flags for every app (recorded).
 #       --timeout SECS         Per-run timeout (default 600).
+#       --allocator NAME       Heap allocator of the PEs: STREAMS_ALLOCATOR=NAME
+#                              (mimalloc or glibc; see
+#                              system/impl/bin/streams-allocator). Default: the
+#                              install's default, mimalloc where the image has
+#                              it. Recorded either way.
 #   -h, --help                 Show this help.
 #
 # Exit status: 0 ok, 1 build/run failure, 3 load too high with --require-idle,
@@ -77,6 +82,7 @@ BUILD_ONLY=0
 SC_JOBS=2
 EXTRA_SC_FLAGS=""
 RUN_TIMEOUT=600
+ALLOCATOR=""
 
 usage() { sed -n '2,/^# Exit status/p' "$0" | sed 's/^# \{0,1\}//'; exit "${1:-0}"; }
 die() { echo "run.sh: ERROR: $*" >&2; exit 1; }
@@ -103,6 +109,7 @@ while [ $# -gt 0 ]; do
         --sc-jobs) SC_JOBS="$2"; shift 2 ;;
         --extra-sc-flags) EXTRA_SC_FLAGS="$2"; shift 2 ;;
         --timeout) RUN_TIMEOUT="$2"; shift 2 ;;
+        --allocator) ALLOCATOR="$2"; shift 2 ;;
         -h|--help) usage 0 ;;
         *) echo "run.sh: unknown option '$1'" >&2; usage 2 ;;
     esac
@@ -162,6 +169,7 @@ fi
         echo "harness_dirty=no"
     fi
     echo "install_commit=$INSTALL_COMMIT"
+    echo "allocator_arg=$ALLOCATOR"
     echo "image=$IMAGE"
     if [ "$IMAGE" != none ]; then
         echo "image_id=$(docker image inspect --format '{{.Id}}' "$IMAGE" 2>/dev/null)"
@@ -186,11 +194,12 @@ INNER_ARGS+=(--set "$SET")
 [ "$SKIP_BUILD" = 1 ] && INNER_ARGS+=(--skip-build)
 [ "$BUILD_ONLY" = 1 ] && INNER_ARGS+=(--build-only)
 
-echo "[bench] label=$LABEL image=$IMAGE install=${SI:-<image default>} benchmarks=${BENCHES:-set $SET} reps=$REPS profile=$PROFILE scale=$SCALE cpus=${CPUS:-<unpinned>}"
+echo "[bench] label=$LABEL image=$IMAGE install=${SI:-<image default>} benchmarks=${BENCHES:-set $SET} reps=$REPS profile=$PROFILE scale=$SCALE cpus=${CPUS:-<unpinned>} allocator=${ALLOCATOR:-<default>}"
 echo "[bench] output: $OUT"
 
 if [ "$IMAGE" = none ]; then
     if [ -n "$SI" ]; then export STREAMS_INSTALL="$SI"; fi
+    if [ -n "$ALLOCATOR" ]; then export STREAMS_ALLOCATOR="$ALLOCATOR"; fi
     [ -n "${STREAMS_INSTALL:-}" ] || die "--image none needs --streams-install or STREAMS_INSTALL"
     bash "$BENCH_DIR/lib/inner.sh" "${INNER_ARGS[@]}"
     RC=$?
@@ -200,6 +209,9 @@ else
                  -v "$BENCH_DIR:$BENCH_DIR:ro" -v "$OUT:$OUT")
     if [ -n "$SI" ]; then
         DOCKER_ARGS+=(-v "$SI:$SI:ro" -e "STREAMS_INSTALL=$SI")
+    fi
+    if [ -n "$ALLOCATOR" ]; then
+        DOCKER_ARGS+=(-e "STREAMS_ALLOCATOR=$ALLOCATOR")
     fi
     DOCKER_ARGS+=("$IMAGE" bash "$BENCH_DIR/lib/inner.sh")
     docker "${DOCKER_ARGS[@]}" "${INNER_ARGS[@]}"
