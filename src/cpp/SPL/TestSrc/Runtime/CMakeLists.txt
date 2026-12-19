@@ -52,8 +52,10 @@ if(REDIS_SERVER)
 endif()
 set_property(TEST data-store-adapter-test-test PROPERTY ENVIRONMENT
   ${DATA_STORE_TEST_ENVIRONMENT})
+set_property(TEST data-store-adapter-test-test PROPERTY TIMEOUT 300)
 if(MIMALLOC_LIBRARY AND NOT SANITIZE)
   add_test(NAME data-store-adapter-test-mimalloc-test COMMAND data-store-adapter-test)
   set_property(TEST data-store-adapter-test-mimalloc-test PROPERTY ENVIRONMENT
     ${DATA_STORE_TEST_ENVIRONMENT} "LD_PRELOAD=${MIMALLOC_LIBRARY}")
+  set_property(TEST data-store-adapter-test-mimalloc-test PROPERTY TIMEOUT 300)
 endif()
