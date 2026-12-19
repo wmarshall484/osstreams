@@ -90,8 +90,12 @@
           src/main/resources
         </directory>
       </resource>
+      <!--
+       The PE JVM starts with -Dlog4j.configuration naming this file as a class path
+       resource (JNIUtils.cpp), and it sits next to its appender classes.
+       -->
       <resource>
-        <directory>src</directory>
+        <directory>src/main/java</directory>
         <includes>
           <include>com/ibm/streams/operator/internal/logtrace/log4j/log4j.properties</include>
         </includes>
