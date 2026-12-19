@@ -108,7 +108,7 @@ in_builder = docker run --rm $(DOCKER_TTY) \
 	$(BUILDER_IMAGE) $(BUILDER_ENTRY) $(call shell_quote,$(1))
 
 BUILDER_TARGETS := platform platform-test runtime runtime-doc runtime-test format lint \
-	python-toolkit python-test messages-test threading-test tuples-test java-test
+	messages-test threading-test tuples-test java-test
 # Targets that run in FUZZ_IMAGE instead of BUILDER_IMAGE.
 FUZZ_TARGETS_IN_IMAGE := fuzz-build fuzz-run
 
@@ -184,14 +184,6 @@ format:
 
 lint:
 	@make -C src -f Makefile BUILD_TYPE=$(BUILD_TYPE) lint
-
-# Python applications (contrib/streamsx.topology): build the toolkit into the
-# install tree, and compile and run the sample application standalone.
-python-toolkit:
-	@STREAMS_INSTALL=$(shell tools/build-info --installdir) contrib/streamsx.topology/build.sh
-
-python-test:
-	@STREAMS_INSTALL=$(shell tools/build-info --installdir) contrib/streamsx.topology/tests/standalone.sh
 
 messages-test:
 	@STREAMS_INSTALL=$(shell tools/build-info --installdir) tests/toolkits/messageset/test.sh

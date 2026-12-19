@@ -10,9 +10,8 @@
 #   runtime  streams-runtime:7.<arch>.<build type>. What runs on Kubernetes:
 #            the instance operator (controller), its bundle repository
 #            (redis-server) and the processing elements, whose bootstrap
-#            fetches the bundle with redis-cli and unpacks it with unzip, and
-#            Python 3.12 for Python applications. The Java runtime, not the
-#            JDK, and no C++ compiler. Runs as the
+#            fetches the bundle with redis-cli and unpacks it with unzip.
+#            The Java runtime, not the JDK, and no C++ compiler. Runs as the
 #            streams user (uid 2098, gid 2015), the identity the controller
 #            gives the processing element pods.
 #   sdk      streams-runtime-modern:7.<arch>.<build type>. The runtime plus
@@ -94,14 +93,6 @@ RUN apt-get update \
         redis-tools \
  && rm -rf /var/lib/apt/lists/*
 
-# Python 3.12 for processing elements of Python applications
-# (contrib/streamsx.topology): their operators load libpython3.12 and
-# unpickle the application's functions with dill, the same distribution
-# packages as in the builder. About 40 MB.
-RUN apt-get update \
- && apt-get install -y --no-install-recommends libpython3.12t64 python3-dill \
- && rm -rf /var/lib/apt/lists/*
-
 # Libraries built from source in the builder (libantlr3c, XQilla, decNumber++,
 # aws-sdk-cpp, prometheus-cpp, ...).
 COPY --from=builder /usr/local/lib/ /usr/local/lib/
@@ -176,7 +167,6 @@ RUN apt-get update \
         libxerces-c-dev \
         libxml2-dev \
         openjdk-17-jdk-headless \
-        python3-dev \
         zlib1g-dev \
  && rm -rf /var/lib/apt/lists/*
 

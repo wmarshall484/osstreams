@@ -152,7 +152,6 @@ $TRACE"
 }
 
 check_scenario kind.sh 'E2E received tuple SEQ doubled=TWO'
-check_scenario python.sh 'PYTHON received n=SEQ square=SQR'
 check_scenario placement.sh 'PLACEMENT received seq=SEQ'
 check_scenario parallel.sh 'PRS received seq=SEQ channel=TWO width=SQR'
 check_scenario restart.sh 'PRS received seq=SEQ channel=TWO width=SQR'

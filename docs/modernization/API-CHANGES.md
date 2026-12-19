@@ -171,7 +171,7 @@ changed only inside a function (`try_emplace` instead of `insert`).
 
 ### Serialization
 
-Tuples reach the network, checkpoints and the Java and Python operators only
+Tuples reach the network, checkpoints and the Java operators only
 through their serialization functions or through the facade data pointer,
 never as the bytes of the object:
 
@@ -183,11 +183,10 @@ never as the bytes of the object:
   operators `<<` and `>>`, which call `serialize`/`deserialize` attribute by
   attribute;
 - Java operators (JNI): `getSerializedDataPtr()` of facade tuples, otherwise
-  `serialize`;
-- Python operators (`contrib/streamsx.topology`): attribute accessors.
+  `serialize`.
 
-No code in the runtime, the standard toolkit templates, the Java operator
-bridge or the Python toolkit copies a tuple object with `memcpy`, takes
+No code in the runtime, the standard toolkit templates or the Java operator
+bridge copies a tuple object with `memcpy`, takes
 `sizeof` of a generated tuple class, or constructs one in raw storage
 (placement `new`): tuples are created with `new` or held in standard
 containers, which honor the 16-byte alignment without aligned `new`.

@@ -1987,8 +1987,7 @@ mimalloc, and a Java operator (`spl.utility::JavaOp` with the API's
 4000 tuples through JNI with the same output as with glibc. `sc` itself
 aborts under mimalloc: `spl-make-toolkit` loads `libjvm.so` with
 `RTLD_DEEPBIND` too (`Core/MakeToolkit.cpp`), as does the PE for checkpoint
-store adapters (`DataStoreAdapterFactory.cpp`). Python operators were not
-tried.
+store adapters (`DataStoreAdapterFactory.cpp`).
 
 **Verdict: not adopted, neither as the default nor as an option.** As the
 runtime loads the JVM, a preloaded (or linked) mimalloc aborts every PE that
@@ -2439,7 +2438,7 @@ glibc`:
   and its resident set stopped growing where glibc's still grew;
 - every Java path works on it (`make java-test`: JVM in the PE, `sc` and
   `spl-make-toolkit`, Java primitive operators, Java functions, AWT; the
-  checkpoint store adapters; the kind tests, Python and consistent regions
+  checkpoint store adapters; the kind tests, consistent regions
   included, with every PE pod on mimalloc), and sanitizer builds refuse it.
 
 ## Result: scheduler false sharing

@@ -63,7 +63,7 @@
 #                  or true (only the controller writes the data plane's
 #                  secrets; with DATA_TLS only)
 #
-# Another application (tests/e2e/python.sh) sets, with SAB:
+# Another application (tests/e2e/consistent.sh, for one) sets, with SAB:
 #   JOB            job name, as in the manifest (default e2e)
 #   JOB_MANIFEST   the Job resource (default tests/e2e/manifests/job.yaml)
 #   SAB_NAME       bundle name in the repository, as in the manifest

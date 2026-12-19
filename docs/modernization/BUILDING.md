@@ -55,8 +55,6 @@ you, so files in `build/` stay owned by your user.
 | `platform-test` | Runs the Maven unit tests. Tests use the install tree, so build the runtime first. |
 | `runtime-test` | Runs the C++ tests (`ninja test`, i.e. CTest) in `build/objects`. |
 | `runtime-doc` | Generates the SPL and C++ API documentation. |
-| `python-toolkit` | Builds the Python application toolkit (`contrib/streamsx.topology`) into the install tree, `toolkits/com.ibm.streamsx.topology`; needs `runtime` first. See [PYTHON.md](PYTHON.md). |
-| `python-test` | Compiles the sample Python application into a bundle and runs it standalone, checking its output; needs `python-toolkit`. |
 | `java-test` | Compiles `tests/runtime/java` (an annotated Java primitive operator that uses AWT, Java functions, `JavaOp`), with typed and facade tuples, and runs it standalone with each heap allocator (`STREAMS_ALLOCATOR=glibc` and `mimalloc`); the output must match `expected.txt`. See [Heap allocator](#heap-allocator). |
 | `messages-test` | Indexes the test toolkit `tests/toolkits/messageset` with the install's `spl-make-toolkit`, which turns its XLIFF message files into a C++ header, a Perl module and an ICU bundle (`spl-make-resource`), and checks all three; needs `runtime` first. |
 | `format`, `lint` | clang-format and clang-tidy over the C++ sources (`format` rewrites files). CI fails when `make format` would change a file; the formatting-only commits are listed in `.git-blame-ignore-revs` (`git config blame.ignoreRevsFile .git-blame-ignore-revs`). |

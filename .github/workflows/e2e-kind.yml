@@ -14,9 +14,7 @@
 #         clusters of the oldest supported and of a current Kubernetes: the
 #         chart is installed, an SPL job is submitted, and its processing
 #         elements must run and pass tuples to each other. Then the same
-#         with a Python application (tests/e2e/python.sh: the toolkit of
-#         contrib/streamsx.topology and samples/pipeline.py) on the current
-#         Kubernetes, with the bundle in OCI registries
+#         on the current Kubernetes with the bundle in OCI registries
 #         (tests/e2e/oci.sh: two local registries on the kind network, one
 #         with credentials; the jobs name their bundle by an oci:// URL, are
 #         pinned to it, and their PE pods pull it by digest), and
@@ -252,14 +250,13 @@ jobs:
           mkdir -p ~/.m2
           cp .github/maven-settings.xml ~/.m2/settings.xml
 
-      - name: Build platform, runtime and Python toolkit
+      - name: Build platform and runtime
         timeout-minutes: 200
         run: |
           mkdir -p "$LOG_DIR"
           docker image inspect "$BUILDER_IMAGE" > /dev/null
           make platform 2>&1 | tee "$LOG_DIR/platform.log"
           make runtime 2>&1 | tee "$LOG_DIR/runtime.log"
-          make python-toolkit 2>&1 | tee "$LOG_DIR/python-toolkit.log"
 
       # The image build fetches from outside: Ubuntu's archives, which briefly
       # serve indexes that do not match their files while they sync or
@@ -330,15 +327,6 @@ jobs:
         run: |
           [ -f "$SAB" ] || unset SAB
           tests/e2e/kind.sh
-
-      - name: End-to-end test, Python application
-        if: ${{ !cancelled() && steps.e2e-current.conclusion != 'skipped' }}
-        timeout-minutes: 30
-        env:
-          KIND_NODE_IMAGE: ${{ env.NODE_IMAGE_CURRENT }}
-          CLUSTER: e2e-python
-          ARTIFACTS: build/e2e/python
-        run: tests/e2e/python.sh
 
       - name: End-to-end test, bundles in OCI registries
         if: ${{ !cancelled() && steps.e2e-current.conclusion != 'skipped' }}

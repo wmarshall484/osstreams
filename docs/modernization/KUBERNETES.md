@@ -760,7 +760,7 @@ the data plane's secrets, `tls.dataPlane.admissionPolicy`, see
 yet).
 
 **Who can use the API.** The code of an application (operators, native
-functions, Java and Python operators) can read its PE's token and use the
+functions, Java operators) can read its PE's token and use the
 API with it, for its own job only: it can register endpoints, change the
 properties of its exports and the subscriptions of its imports, report its
 PEs' connectivity and its consistent regions' progress, and read the name
@@ -3300,9 +3300,8 @@ existing cluster is reused and kept), `KIND_NODE_IMAGE`, `NAMESPACE`,
 `POD_SECURITY`, `ARTIFACTS`, `TIMEOUT`, `MIN_TUPLES`, `PE_ALLOCATOR`, `KEEP`. Another
 application is tested by setting `SAB` and `JOB`, `JOB_MANIFEST`,
 `SAB_NAME` and `SINK_RECORD` (its job, bundle name and an extended regular
-expression of the whole record its sink prints per tuple):
-`tests/e2e/python.sh` does so for a Python application
-([PYTHON.md](PYTHON.md)). `CHART_SET` adds chart values.
+expression of the whole record its sink prints per tuple), as the other
+scenarios do. `CHART_SET` adds chart values.
 
 Every scenario reads what its application prints in the logs of its PEs
 with `tests/e2e/lib/sink.sh` (`sink_records`, `log_lines`): the log is cut
@@ -3736,7 +3735,7 @@ tails. `KEEP=1` keeps the cluster.
 The CI workflow `.github/workflows/e2e-kind.yml` runs on pushes to the
 branches its trigger names and on demand: chart validation, then a
 Release build, the runtime image and the end-to-end test on kind node images
-1.37.0 and 1.29.14, the Python application, the OCI registries, the
+1.37.0 and 1.29.14, the OCI registries, the
 parallel region widths, the pinned bundles of OCI registries, the
 controller restarts, the placement in tagged host pools, the import and
 export of streams, the consistent regions (with the relaunch backoff),

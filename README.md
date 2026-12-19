@@ -37,8 +37,7 @@ helm install osstreams deploy/helm/osstreams -n streams --create-namespace ...
 [KUBERNETES.md](docs/modernization/KUBERNETES.md) has the whole procedure:
 submitting jobs with bundles from the bundle repository or an OCI registry,
 changing and autoscaling the width of parallel regions, and the kind
-end-to-end tests CI runs. Python applications (streamsx.topology) are
-described in [PYTHON.md](docs/modernization/PYTHON.md).
+end-to-end tests CI runs.
 
 ## Building Streams
 
