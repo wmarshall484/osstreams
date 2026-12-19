@@ -316,7 +316,7 @@ sub isBMap($)
 sub isEnum($)
 {
     my ($type) = @_;
-    return $type =~ /^enum{.*}$/;
+    return $type =~ /^enum\{.*\}$/;
 }
 
 ## @fn bool isBoolean ($type)
@@ -757,7 +757,7 @@ sub getAttributeNames($)
 sub getEnumValues($)
 {
     my ($type) = @_;
-    if ($type =~ /^enum{(.*)}$/) {
+    if ($type =~ /^enum\{(.*)\}$/) {
         $type = $1;
         my @names;
         my $i = index $type, ',';
