@@ -1292,11 +1292,8 @@ void MakefileGenerator::createHeader(ofstream& mf)
         cppFlags = "-O3 -DNDEBUG ";
     }
 
-    if (_config.getCxxLangLevel() == CompilerConfiguration::LangLevelCxx98) {
-        cppFlags += " -std=gnu++98 ";
-    } else if (_config.getCxxLangLevel() == CompilerConfiguration::LangLevelCxx11) {
-        cppFlags += " -std=gnu++11 -Wno-deprecated ";
-    }
+    // The runtime headers need C++11.
+    cppFlags += " -std=gnu++11 -Wno-deprecated ";
 
     if (_config.isSet(CompilerConfiguration::CxxFlags)) {
         cppFlags += _config.getStringValue(CompilerConfiguration::CxxFlags);
