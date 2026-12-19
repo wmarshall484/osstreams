@@ -64,11 +64,7 @@ public class Annotation implements IXmlSerializer<AnnotationType> {
     }
     sb.append("}");
     dumper.line(
-        "<annotation tag=\""
-            + tag
-            + "\" value=\""
-            + ModelDumper.escapeXml(sb.toString())
-            + "\"/>");
+        "<annotation tag=\"" + tag + "\" value=\"" + ModelDumper.escapeXml(sb.toString()) + "\"/>");
     return dumper.toString();
   }
 
