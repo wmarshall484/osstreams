@@ -78,6 +78,10 @@ class DistilleryExceptionCode
     friend std::ostream& operator<<(std::ostream& o, const DistilleryExceptionCode& e);
 };
 
+// Namespace-scope declarations of the friend operators defined in the .cpp file
+// with a qualified name.
+std::ostream& operator<<(std::ostream& o, const DistilleryExceptionCode& e);
+
 UTILS_NAMESPACE_END
 
 #endif
