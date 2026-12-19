@@ -247,7 +247,7 @@ namespace SPL
         void adopt(void *buffer)
         {
             if (deallocate_) {
-                delete [] info_;
+                delete info_; // allocated by initialize() with new Data
             }
             info_ = reinterpret_cast<Data*>(buffer);
             deallocate_ = false;
@@ -313,7 +313,7 @@ namespace SPL
         ~bstring()
         {
             if (deallocate_) {
-                delete [] info_;
+                delete info_; // allocated by initialize() with new Data
             }
         }
 
