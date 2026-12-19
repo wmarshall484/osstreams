@@ -1,0 +1,6 @@
+# Formatting-only commits: `git config blame.ignoreRevsFile .git-blame-ignore-revs`
+# (GitHub applies this file automatically).
+# clang-format 18 (make format)
+29b64a99e6a5dea52331f7bf2f61aadfd3288725
+# .clang-format Standard: c++17
+859434ea5d3ad65b1a2bc7945c205e2fc1a40c68
