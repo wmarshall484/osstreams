@@ -18,6 +18,7 @@ package com.ibm.streams.mock.server;
 
 import com.ibm.streams.controller.instance.utils.JobUtils;
 import com.ibm.streams.mock.instance.MockResource;
+import io.fabric8.kubernetes.client.dsl.NonDeletingOperation;
 import java.util.Properties;
 import org.junit.Ignore;
 import org.junit.Rule;
@@ -46,7 +47,7 @@ public class KubernetesServerStressTest {
      * Create the job.
      */
     var job = JobUtils.makeJob(jobName, JobUtils.parallelSab, reqPes, props);
-    mock.getJobClient().createOrReplace(job);
+    mock.getJobClient().resource(job).createOr(NonDeletingOperation::update);
     mock.assertJobSubmitted(jobName, DELAY_IN_SEC);
     /*
      * Wait for the proper conditions.

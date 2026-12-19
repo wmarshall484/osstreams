@@ -22,6 +22,7 @@ import static org.junit.Assert.assertNotNull;
 import com.ibm.streams.controller.crds.jobs.Job;
 import com.ibm.streams.controller.instance.utils.JobUtils;
 import com.ibm.streams.mock.instance.MockResource;
+import io.fabric8.kubernetes.client.dsl.NonDeletingOperation;
 import org.junit.Rule;
 import org.junit.Test;
 
@@ -32,7 +33,7 @@ public class ConsistentRegionsTest {
   @Test
   public void parseConsistentRegionApplication() {
     Job job = JobUtils.makeJob("test", "apps.consistent.ConsistentRegion.sab", 1);
-    mock.getJobClient().createOrReplace(job);
+    mock.getJobClient().resource(job).createOr(NonDeletingOperation::update);
     mock.assertJobSubmitted("test", 600);
     assertEquals(1, mock.getCRClient().list().getItems().size());
     assertEquals(1, mock.getCROClient().list().getItems().size());

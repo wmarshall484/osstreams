@@ -21,6 +21,7 @@ import io.fabric8.kubernetes.api.model.KubernetesResource;
 import io.fabric8.kubernetes.api.model.Quantity;
 import io.fabric8.kubernetes.api.model.ResourceRequirements;
 import java.math.BigInteger;
+import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.Map;
@@ -105,7 +106,9 @@ public class ProcessingElementSpec implements KubernetesResource {
     this.imagePullPolicy = "Always";
     this.runtimeTraceLevel = "INFO";
     this.transportSecurityType = "none";
-    this.resources = new ResourceRequirements(new HashMap<String, Quantity>(), defaultRequests);
+    this.resources =
+        new ResourceRequirements(
+            new ArrayList<>(), new HashMap<String, Quantity>(), defaultRequests);
     /*
      * Debug.
      */
@@ -150,7 +153,8 @@ public class ProcessingElementSpec implements KubernetesResource {
     this.bundleName = spec.bundleName;
     this.transportSecurityType = spec.transportSecurityType;
     this.resources =
-        new ResourceRequirements(spec.resources.getLimits(), spec.resources.getRequests());
+        new ResourceRequirements(
+            new ArrayList<>(), spec.resources.getLimits(), spec.resources.getRequests());
     /*
      * Debug.
      */

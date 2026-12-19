@@ -16,6 +16,7 @@
 
 package com.ibm.streams.controller.crds.cros;
 
-import io.fabric8.kubernetes.client.CustomResourceList;
+import io.fabric8.kubernetes.api.model.DefaultKubernetesResourceList;
 
-public class ConsistentRegionOperatorList extends CustomResourceList<ConsistentRegionOperator> {}
+public class ConsistentRegionOperatorList
+    extends DefaultKubernetesResourceList<ConsistentRegionOperator> {}

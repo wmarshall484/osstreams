@@ -30,6 +30,7 @@ import io.fabric8.kubernetes.api.model.OwnerReference;
 import io.fabric8.kubernetes.api.model.Pod;
 import io.fabric8.kubernetes.api.model.PodSpec;
 import io.fabric8.kubernetes.client.KubernetesClient;
+import io.fabric8.kubernetes.client.dsl.NonDeletingOperation;
 import java.util.Collections;
 import java.util.HashMap;
 import java.util.concurrent.ConcurrentHashMap;
@@ -125,7 +126,11 @@ public class PodFactory {
     /*
      * Create the pod.
      */
-    client.pods().inNamespace(pe.getMetadata().getNamespace()).createOrReplace(pod);
+    client
+        .pods()
+        .inNamespace(pe.getMetadata().getNamespace())
+        .resource(pod)
+        .createOr(NonDeletingOperation::update);
   }
 
   public void markFailedPodAsZombie(ProcessingElement pe, Pod pod) {
@@ -152,7 +157,11 @@ public class PodFactory {
     /*
      * Create the pod.
      */
-    client.pods().inNamespace(pe.getMetadata().getNamespace()).createOrReplace(newPod);
+    client
+        .pods()
+        .inNamespace(pe.getMetadata().getNamespace())
+        .resource(newPod)
+        .createOr(NonDeletingOperation::update);
   }
 
   public void updatePodGenerationId(ProcessingElement pe, Pod pod) {
@@ -181,6 +190,10 @@ public class PodFactory {
     /*
      * Create the pod.
      */
-    client.pods().inNamespace(pe.getMetadata().getNamespace()).createOrReplace(newPod);
+    client
+        .pods()
+        .inNamespace(pe.getMetadata().getNamespace())
+        .resource(newPod)
+        .createOr(NonDeletingOperation::update);
   }
 }

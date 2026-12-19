@@ -22,7 +22,6 @@ import com.ibm.streams.controller.consistent.utils.ConsistentRegionOperatorMetri
 import com.ibm.streams.controller.crds.cros.ConsistentRegionOperator;
 import com.ibm.streams.controller.crds.cros.ConsistentRegionOperatorFactory;
 import com.ibm.streams.controller.crds.cros.ConsistentRegionOperatorList;
-import com.ibm.streams.controller.crds.cros.DoneableConsistentRegionOperator;
 import com.ibm.streams.controller.crds.crs.ConsistentRegionFactory;
 import com.ibm.streams.controller.crds.crs.ConsistentRegionStore;
 import com.ibm.streams.controller.crds.crs.consistent.ConsistentRegionController;
@@ -30,8 +29,8 @@ import com.ibm.streams.controller.crds.pes.ProcessingElementStore;
 import com.ibm.streams.controller.crds.pes.consistent.ProcessingElementController;
 import com.ibm.streams.controller.k8s.pods.PodStore;
 import com.ibm.streams.controller.k8s.pods.crs.PodController;
-import io.fabric8.kubernetes.client.DefaultKubernetesClient;
 import io.fabric8.kubernetes.client.KubernetesClient;
+import io.fabric8.kubernetes.client.KubernetesClientBuilder;
 import io.fabric8.kubernetes.client.KubernetesClientException;
 import java.io.IOException;
 import java.util.concurrent.locks.Condition;
@@ -98,7 +97,7 @@ public class Main {
       /*
        * Grab a new Kube client.
        */
-      final KubernetesClient client = new DefaultKubernetesClient();
+      final KubernetesClient client = new KubernetesClientBuilder().build();
 
       /*
        * Update the loggers.
@@ -119,11 +118,7 @@ public class Main {
       String croName = jobName + "-consistent-region-operator";
       ConsistentRegionOperator consistentRegionOperator =
           client
-              .customResources(
-                  croFactory.getContext(),
-                  ConsistentRegionOperator.class,
-                  ConsistentRegionOperatorList.class,
-                  DoneableConsistentRegionOperator.class)
+              .resources(ConsistentRegionOperator.class, ConsistentRegionOperatorList.class)
               .inNamespace(myNs)
               .withName(croName)
               .get();

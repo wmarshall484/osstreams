@@ -16,6 +16,6 @@
 
 package com.ibm.streams.controller.crds.imports;
 
-import io.fabric8.kubernetes.client.CustomResourceList;
+import io.fabric8.kubernetes.api.model.DefaultKubernetesResourceList;
 
-public class ImportList extends CustomResourceList<Import> {}
+public class ImportList extends DefaultKubernetesResourceList<Import> {}

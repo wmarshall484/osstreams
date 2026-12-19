@@ -89,14 +89,7 @@ public class ParallelRegionController extends GenericEventQueueConsumer<Parallel
      */
     controller =
         new Controller<>(
-            client
-                .customResources(
-                    prFactory.getContext(),
-                    ParallelRegion.class,
-                    ParallelRegionList.class,
-                    DoneableParallelRegion.class)
-                .inNamespace(ns),
-            this);
+            client.resources(ParallelRegion.class, ParallelRegionList.class).inNamespace(ns), this);
   }
 
   @Override

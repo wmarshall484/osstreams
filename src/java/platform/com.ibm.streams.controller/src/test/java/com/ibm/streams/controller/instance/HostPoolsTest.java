@@ -22,6 +22,7 @@ import static org.junit.Assert.assertTrue;
 import com.ibm.streams.controller.crds.jobs.Job;
 import com.ibm.streams.controller.instance.utils.JobUtils;
 import com.ibm.streams.mock.instance.MockResource;
+import io.fabric8.kubernetes.client.dsl.NonDeletingOperation;
 import java.util.List;
 import java.util.stream.Collectors;
 import org.junit.Rule;
@@ -37,7 +38,7 @@ public class HostPoolsTest {
   public void addHostPoolsForJob() {
     String jobName = "hostpoolsTest";
     Job job = JobUtils.makeJob(jobName, "apps.hostpools.HostPools.sab", 3);
-    mock.getJobClient().createOrReplace(job);
+    mock.getJobClient().resource(job).createOr(NonDeletingOperation::update);
     mock.assertJobSubmitted(jobName, 60);
     /*
      * The sab has 2 explicit hostpools, and we always also have the 1 default hostpool.

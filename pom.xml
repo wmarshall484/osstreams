@@ -87,7 +87,9 @@
     <targets.directory>${build.directory}/targets</targets.directory>
     <target.directory>${targets.directory}/${project.artifactId}</target.directory>
     <!-- Version properties -->
-    <jackson.version>2.11.2</jackson.version>
+    <bouncycastle.version>1.87</bouncycastle.version>
+    <jackson.version>2.23.0</jackson.version>
+    <kubernetes-client.version>7.9.0</kubernetes-client.version>
     <jaxb.version>2.3.9</jaxb.version>
   </properties>
 
@@ -162,30 +164,17 @@
         <artifactId>aws-java-sdk-core</artifactId>
         <version>1.11.500</version>
       </dependency>
+      <!--
+       All Jackson modules on one version, including the ones fabric8 kubernetes-client brings
+       (jackson-datatype-jsr310, jackson-dataformat-yaml). The BOM also knows that
+       jackson-annotations has a two-part version (2.NN) since 2.20.
+       -->
       <dependency>
-        <groupId>com.fasterxml.jackson.core</groupId>
-        <artifactId>jackson-annotations</artifactId>
+        <groupId>com.fasterxml.jackson</groupId>
+        <artifactId>jackson-bom</artifactId>
         <version>${jackson.version}</version>
-      </dependency>
-      <dependency>
-        <groupId>com.fasterxml.jackson.core</groupId>
-        <artifactId>jackson-core</artifactId>
-        <version>${jackson.version}</version>
-      </dependency>
-      <dependency>
-        <groupId>com.fasterxml.jackson.core</groupId>
-        <artifactId>jackson-databind</artifactId>
-        <version>${jackson.version}</version>
-      </dependency>
-      <dependency>
-        <groupId>com.fasterxml.jackson.dataformat</groupId>
-        <artifactId>jackson-dataformat-yaml</artifactId>
-        <version>${jackson.version}</version>
-      </dependency>
-      <dependency>
-        <groupId>com.fasterxml.jackson.module</groupId>
-        <artifactId>jackson-module-jaxb-annotations</artifactId>
-        <version>${jackson.version}</version>
+        <type>pom</type>
+        <scope>import</scope>
       </dependency>
       <dependency>
         <groupId>com.google.code.gson</groupId>
@@ -216,26 +205,6 @@
         <groupId>com.github.wnm3</groupId>
         <artifactId>API4JSON</artifactId>
         <version>2.0</version>
-      </dependency>
-      <dependency>
-        <groupId>com.squareup.okhttp3</groupId>
-        <artifactId>logging-interceptor</artifactId>
-        <version>3.12.1</version>
-      </dependency>
-      <dependency>
-        <groupId>com.squareup.okhttp3</groupId>
-        <artifactId>okhttp</artifactId>
-        <version>3.12.1</version>
-      </dependency>
-      <dependency>
-        <groupId>com.squareup.okhttp3</groupId>
-        <artifactId>mockwebserver</artifactId>
-        <version>3.12.1</version>
-      </dependency>
-      <dependency>
-        <groupId>com.squareup.okio</groupId>
-        <artifactId>okio</artifactId>
-        <version>1.15.0</version>
       </dependency>
       <dependency>
         <groupId>com.thoughtworks.qdox</groupId>
@@ -290,52 +259,29 @@
       <dependency>
         <groupId>io.fabric8</groupId>
         <artifactId>mockwebserver</artifactId>
-        <version>0.1.8</version>
-        <exclusions>
-          <exclusion>
-            <groupId>com.sun</groupId>
-            <artifactId>tools</artifactId>
-          </exclusion>
-        </exclusions>
-      </dependency>
-      <dependency>
-        <groupId>io.fabric8</groupId>
-        <artifactId>kubernetes-api</artifactId>
-        <version>3.0.12</version>
+        <version>${kubernetes-client.version}</version>
       </dependency>
       <dependency>
         <groupId>io.fabric8</groupId>
         <artifactId>kubernetes-client</artifactId>
-        <version>4.11.1</version>
+        <version>${kubernetes-client.version}</version>
         <exclusions>
-          <!-- Superseded by jakarta.xml.bind:jakarta.xml.bind-api (same javax.xml.bind classes) -->
+          <!-- Use the JDK HTTP client (kubernetes-httpclient-jdk) instead of Vert.x and Netty -->
           <exclusion>
-            <groupId>javax.xml.bind</groupId>
-            <artifactId>jaxb-api</artifactId>
+            <groupId>io.fabric8</groupId>
+            <artifactId>kubernetes-httpclient-vertx</artifactId>
           </exclusion>
         </exclusions>
       </dependency>
       <dependency>
         <groupId>io.fabric8</groupId>
-        <artifactId>kubernetes-model</artifactId>
-        <version>4.11.1</version>
-        <exclusions>
-          <!-- Superseded by jakarta.xml.bind:jakarta.xml.bind-api (same javax.xml.bind classes) -->
-          <exclusion>
-            <groupId>javax.xml.bind</groupId>
-            <artifactId>jaxb-api</artifactId>
-          </exclusion>
-        </exclusions>
-      </dependency>
-      <dependency>
-        <groupId>io.fabric8</groupId>
-        <artifactId>kubernetes-server-mock</artifactId>
-        <version>4.11.1</version>
+        <artifactId>kubernetes-httpclient-jdk</artifactId>
+        <version>${kubernetes-client.version}</version>
       </dependency>
       <dependency>
         <groupId>io.fabric8</groupId>
         <artifactId>zjsonpatch</artifactId>
-        <version>0.3.0</version>
+        <version>${kubernetes-client.version}</version>
       </dependency>
       <dependency>
         <groupId>io.prometheus</groupId>
@@ -585,8 +531,18 @@
       </dependency>
       <dependency>
         <groupId>org.bouncycastle</groupId>
-        <artifactId>bcpkix-jdk15on</artifactId>
-        <version>1.66</version>
+        <artifactId>bcpkix-jdk18on</artifactId>
+        <version>${bouncycastle.version}</version>
+      </dependency>
+      <dependency>
+        <groupId>org.bouncycastle</groupId>
+        <artifactId>bcprov-jdk18on</artifactId>
+        <version>${bouncycastle.version}</version>
+      </dependency>
+      <dependency>
+        <groupId>org.bouncycastle</groupId>
+        <artifactId>bcutil-jdk18on</artifactId>
+        <version>${bouncycastle.version}</version>
       </dependency>
       <dependency>
         <groupId>org.eclipse.platform</groupId>
@@ -756,11 +712,6 @@
         <version>3.22.0-GA</version>
       </dependency>
       <dependency>
-        <groupId>org.microbean</groupId>
-        <artifactId>microbean-kubernetes-controller</artifactId>
-        <version>0.3.0</version>
-      </dependency>
-      <dependency>
         <groupId>org.projectlombok</groupId>
         <artifactId>lombok</artifactId>
         <version>1.18.48</version>
@@ -889,9 +840,9 @@
           <version>3.5.4</version>
           <dependencies>
             <!--
-             All the tests are JUnit 4 tests. Pin the JUnit 4 provider: kubernetes-server-mock
-             brings junit-jupiter-api on the test class path, which would otherwise make surefire
-             pick the JUnit Platform provider and its vintage engine.
+             All the tests are JUnit 4 tests. Pin the JUnit 4 provider, so that a junit-jupiter-api
+             jar that a test dependency may bring on the test class path does not make surefire pick
+             the JUnit Platform provider and its vintage engine.
              -->
             <dependency>
               <groupId>org.apache.maven.surefire</groupId>
