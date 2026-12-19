@@ -117,7 +117,7 @@ class SourceCodeModelExtractor : public AstVisitor
 
     ParserContext& pCtx_;
     xmlns::prod::streams::spl::sourceCode::compilationUnitType* compUnit_; //< the xml model
-    std::vector< ::xml_schema::type*> stack_;
+    std::vector<::xml_schema::type*> stack_;
 };
 
 } // namespace SPL

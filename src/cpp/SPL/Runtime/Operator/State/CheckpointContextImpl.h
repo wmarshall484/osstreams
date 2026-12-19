@@ -140,7 +140,7 @@ class DLL_PUBLIC CheckpointContextImpl : private boost::noncopyable
     /// @throws DataStoreException if there is any error
     static void finalize();
 
-    typedef std::vector<std::pair<int64_t, uint32_t> > CkptIDs;
+    typedef std::vector<std::pair<int64_t, uint32_t>> CkptIDs;
 
 #ifndef DOXYGEN_SKIP_FOR_USERS
   private:

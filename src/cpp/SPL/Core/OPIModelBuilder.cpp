@@ -526,7 +526,7 @@ void OPIModelBuilder::populateContext(PrimitiveOperatorInstance const& ir,
 
     // If there are any type map entries, add them
     if (typeMap.size()) {
-        vector<pair<string, int> >& table = oiContext.getTypeTable();
+        vector<pair<string, int>>& table = oiContext.getTypeTable();
         for (TypeMap::const_iterator it = typeMap.begin(); it != typeMap.end(); it++) {
             table.push_back(make_pair(it->first, it->second));
         }

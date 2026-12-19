@@ -300,7 +300,7 @@ void ScheduledQueue::start()
 {
     APPTRC(L_INFO, "ScheduledQueue allocating freePorts queue of size " << _startupFreePorts.size(),
            SPL_PE_DBG);
-    _freePorts = new boost::lockfree::queue<ProcessSignal*, boost::lockfree::fixed_sized<true> >(
+    _freePorts = new boost::lockfree::queue<ProcessSignal*, boost::lockfree::fixed_sized<true>>(
       _startupFreePorts.size());
     for (size_t i = 0; i < _startupFreePorts.size(); ++i) {
         _freePorts->push(_startupFreePorts[i]);
@@ -698,7 +698,7 @@ void ScheduledQueue::turnOnScheduledPort(std::vector<uint32_t>& operators, std::
 {
     unsigned int toChange = 0;
     for (int i = p.first; i < p.second; ++i) {
-        std::unordered_map<int32_t, std::vector<ProcessSignal*> >::iterator it =
+        std::unordered_map<int32_t, std::vector<ProcessSignal*>>::iterator it =
           operatorSigMap.find(operators[i]);
         if (it != operatorSigMap.end()) {
             for (unsigned int j = 0; j < it->second.size(); ++j) {
@@ -715,7 +715,7 @@ void ScheduledQueue::turnOnScheduledPort(std::vector<uint32_t>& operators, std::
         double timeStart = getTimeOfDay();
         while (true) {
             for (int i = p.first; i < p.second; ++i) {
-                std::unordered_map<int32_t, std::vector<ProcessSignal*> >::iterator it =
+                std::unordered_map<int32_t, std::vector<ProcessSignal*>>::iterator it =
                   operatorSigMap.find(operators[i]);
                 if (it != operatorSigMap.end()) {
                     for (unsigned int j = 0; j < it->second.size(); ++j) {
@@ -744,7 +744,7 @@ void ScheduledQueue::turnOnScheduledPort(std::vector<uint32_t>& operators, std::
 
         // mark the port as nonchangeable
         for (int i = p.first; i < p.second; ++i) {
-            std::unordered_map<int32_t, std::vector<ProcessSignal*> >::iterator it =
+            std::unordered_map<int32_t, std::vector<ProcessSignal*>>::iterator it =
               operatorSigMap.find(operators[i]);
             if (it != operatorSigMap.end()) {
                 for (unsigned int j = 0; j < it->second.size(); ++j) {
@@ -768,7 +768,7 @@ void ScheduledQueue::turnOffScheduledPort(std::vector<uint32_t>& operators, std:
 {
     unsigned int toChange = 0;
     for (int i = p.first; i < p.second; ++i) {
-        std::unordered_map<int32_t, std::vector<ProcessSignal*> >::iterator it =
+        std::unordered_map<int32_t, std::vector<ProcessSignal*>>::iterator it =
           operatorSigMap.find(operators[i]);
         if (it != operatorSigMap.end()) {
             for (unsigned int j = 0; j < it->second.size(); ++j) {
@@ -785,7 +785,7 @@ void ScheduledQueue::turnOffScheduledPort(std::vector<uint32_t>& operators, std:
         double timeStart = getTimeOfDay();
         while (true) {
             for (int i = p.first; i < p.second; ++i) {
-                std::unordered_map<int32_t, std::vector<ProcessSignal*> >::iterator it =
+                std::unordered_map<int32_t, std::vector<ProcessSignal*>>::iterator it =
                   operatorSigMap.find(operators[i]);
                 if (it != operatorSigMap.end()) {
                     for (unsigned int j = 0; j < it->second.size(); ++j) {
@@ -815,7 +815,7 @@ void ScheduledQueue::turnOffScheduledPort(std::vector<uint32_t>& operators, std:
 
         // mark the port as nonchangeable
         for (int i = p.first; i < p.second; ++i) {
-            std::unordered_map<int32_t, std::vector<ProcessSignal*> >::iterator it =
+            std::unordered_map<int32_t, std::vector<ProcessSignal*>>::iterator it =
               operatorSigMap.find(operators[i]);
             if (it != operatorSigMap.end()) {
                 for (unsigned int j = 0; j < it->second.size(); ++j) {
@@ -841,7 +841,7 @@ void ScheduledQueue::turnOffScheduledPort(std::set<uint32_t>& operators)
 {
     unsigned int toChange = 0;
     for (std::set<uint32_t>::iterator ij = operators.begin(); ij != operators.end(); ij++) {
-        std::unordered_map<int32_t, std::vector<ProcessSignal*> >::iterator it =
+        std::unordered_map<int32_t, std::vector<ProcessSignal*>>::iterator it =
           operatorSigMap.find(*ij);
         if (it != operatorSigMap.end()) {
             for (unsigned int j = 0; j < it->second.size(); ++j) {
@@ -857,7 +857,7 @@ void ScheduledQueue::turnOffScheduledPort(std::set<uint32_t>& operators)
         double timeStart = getTimeOfDay();
         while (true) {
             for (std::set<uint32_t>::iterator ij = operators.begin(); ij != operators.end(); ij++) {
-                std::unordered_map<int32_t, std::vector<ProcessSignal*> >::iterator it =
+                std::unordered_map<int32_t, std::vector<ProcessSignal*>>::iterator it =
                   operatorSigMap.find(*ij);
                 if (it != operatorSigMap.end()) {
                     for (unsigned int j = 0; j < it->second.size(); ++j) {
@@ -887,7 +887,7 @@ void ScheduledQueue::turnOffScheduledPort(std::set<uint32_t>& operators)
 
         // mark the port as nonchangeable
         for (std::set<uint32_t>::iterator ij = operators.begin(); ij != operators.end(); ij++) {
-            std::unordered_map<int32_t, std::vector<ProcessSignal*> >::iterator it =
+            std::unordered_map<int32_t, std::vector<ProcessSignal*>>::iterator it =
               operatorSigMap.find(*ij);
             if (it != operatorSigMap.end()) {
                 for (unsigned int j = 0; j < it->second.size(); ++j) {

@@ -33,13 +33,13 @@
 
 namespace SPL {
 /// Class that represents when partitions should be evicted from the window
-template<class T, class G = int32_t, class D = std::deque<T>, class S = std::unordered_map<G, D> >
+template<class T, class G = int32_t, class D = std::deque<T>, class S = std::unordered_map<G, D>>
 class PartitionAgePartitionEvictionImpl;
-template<class T, class G = int32_t, class D = std::deque<T>, class S = std::unordered_map<G, D> >
+template<class T, class G = int32_t, class D = std::deque<T>, class S = std::unordered_map<G, D>>
 class PartitionCountPartitionEvictionImpl;
-template<class T, class G = int32_t, class D = std::deque<T>, class S = std::unordered_map<G, D> >
+template<class T, class G = int32_t, class D = std::deque<T>, class S = std::unordered_map<G, D>>
 class TupleCountPartitionEvictionImpl;
-template<class T, class G = int32_t, class D = std::deque<T>, class S = std::unordered_map<G, D> >
+template<class T, class G = int32_t, class D = std::deque<T>, class S = std::unordered_map<G, D>>
 class PartitionEvictionImpl
 {
   public:

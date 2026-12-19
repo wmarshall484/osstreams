@@ -34,7 +34,7 @@ namespace std {
 // std::unordered_map/set have == and != since C++11 (TR1 did not).
 
 template<class U, class V>
-struct hash<std::pair<U, V> >
+struct hash<std::pair<U, V>>
 {
     inline size_t operator()(const std::pair<U, V>& p) const
     {

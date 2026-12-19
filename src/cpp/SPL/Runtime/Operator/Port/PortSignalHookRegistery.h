@@ -54,7 +54,7 @@ class PortSignalHookRegistery
     void removeHooks();
 
     // hooks registered: hookId, hook, callFirst
-    std::unordered_map<uint32_t, std::pair<DebugHookPtr, bool> > hooks_;
+    std::unordered_map<uint32_t, std::pair<DebugHookPtr, bool>> hooks_;
     // hooks pending removal: hookId
     std::unordered_set<uint32_t> removedHooks_;
     // registry mutex

@@ -168,7 +168,7 @@ class MakefileGenerator
                                 std::unordered_set<std::string>& duplicates,
                                 std::string& objectDeps,
                                 std::string& linkCmd);
-        void grabLinkInformation(std::vector<std::shared_ptr<Common::Library> > const& libs,
+        void grabLinkInformation(std::vector<std::shared_ptr<Common::Library>> const& libs,
                                  uint32_t toolkitIndex,
                                  std::string& linkCmd,
                                  std::unordered_set<std::string>& dups);
@@ -194,7 +194,7 @@ class MakefileGenerator
       const boost::filesystem::path& tgtDir,
       const std::vector<std::string>& includeRegExs,
       const std::vector<std::string>& excludeRegExs,
-      std::vector<std::pair<boost::filesystem::path, boost::filesystem::path> >& files) const;
+      std::vector<std::pair<boost::filesystem::path, boost::filesystem::path>>& files) const;
 
     // Helpers
     const CompilerConfiguration& _config;

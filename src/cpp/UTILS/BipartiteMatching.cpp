@@ -111,8 +111,8 @@ void BipartiteMatching::EfficientHeuristic(int flag)
 {
 
     // available edges
-    unordered_map<int, unordered_set<int> > lhs_avail_edges;
-    unordered_map<int, unordered_set<int> > rhs_avail_edges;
+    unordered_map<int, unordered_set<int>> lhs_avail_edges;
+    unordered_map<int, unordered_set<int>> rhs_avail_edges;
 
     // can derive cost 4 and cost 5 from the size of the set
     // can derive available (2) from elements still in map.
@@ -177,7 +177,7 @@ void BipartiteMatching::EfficientHeuristic(int flag)
 
         // pick vertex with least cost 4
         bestcost1 = num_rhs + 1;
-        for (unordered_map<int, unordered_set<int> >::iterator vertiter = lhs_avail_edges.begin();
+        for (unordered_map<int, unordered_set<int>>::iterator vertiter = lhs_avail_edges.begin();
              vertiter != lhs_avail_edges.end(); vertiter++) {
 
             int currindex = vertiter->first;

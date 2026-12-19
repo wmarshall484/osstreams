@@ -107,7 +107,7 @@ class Context
     const std::string& getProductVersion() const { return productVersion_; }
     std::string& getProductVersion() { return productVersion_; }
 
-    std::vector<std::pair<std::string, int> >& getTypeTable() { return typeTable_; }
+    std::vector<std::pair<std::string, int>>& getTypeTable() { return typeTable_; }
 
     void getCodeGenSignature(std::ostream& ostr) const;
 
@@ -146,7 +146,7 @@ class Context
     std::vector<std::string> includes_;
     std::vector<StateVariablePtr> svars_;
     std::vector<RuntimeConstantPtr> runtimeConsts_;
-    std::vector<std::pair<std::string, int> > typeTable_;
+    std::vector<std::pair<std::string, int>> typeTable_;
     std::vector<AnnotationPtr> annotations_;
     std::vector<ToolkitPtr> toolkits_;
 };

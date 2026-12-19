@@ -532,7 +532,7 @@ class OperatorImpl
 
     // Window registry
     Distillery::Mutex windowMutex_;
-    typedef std::unordered_map<uint32_t, std::vector<BaseWindow*> > WindowRegistry;
+    typedef std::unordered_map<uint32_t, std::vector<BaseWindow*>> WindowRegistry;
     typedef WindowRegistry::key_type BaseWindowPortIndexType;
     typedef WindowRegistry::mapped_type::value_type BaseWindowIndexType;
 
@@ -540,12 +540,12 @@ class OperatorImpl
 
     // Active queue registry
     Distillery::Mutex activeQueueMutex_;
-    std::unordered_map<uint32_t, std::vector<ActiveQueue*> > activeQueues_;
+    std::unordered_map<uint32_t, std::vector<ActiveQueue*>> activeQueues_;
 
     // Shutdown handling
     Distillery::Mutex shutdownFuncMutex_;
     typedef void (*ShutdownFunction)(void*);
-    std::vector<std::pair<ShutdownFunction, void*> > shutdownFunc_;
+    std::vector<std::pair<ShutdownFunction, void*>> shutdownFunc_;
 
     uint32_t index_;        // Operator index
     uint32_t toolkitIndex_; // toolkit index
@@ -587,8 +587,8 @@ class OperatorImpl
     friend class ProcessSignal;
 
   public:
-    std::vector<std::shared_ptr<ProcessSignal> > process_; ///< Process signals for the operator
-    std::vector<std::shared_ptr<SubmitSignal> > submit_;   ///< Submit signals for the operator
+    std::vector<std::shared_ptr<ProcessSignal>> process_; ///< Process signals for the operator
+    std::vector<std::shared_ptr<SubmitSignal>> submit_;   ///< Submit signals for the operator
     bool connected_; /// Ports have been connected between operators
 
     void visualizeTuple(uint32_t port, const NativeByteBuffer& rawTuple);

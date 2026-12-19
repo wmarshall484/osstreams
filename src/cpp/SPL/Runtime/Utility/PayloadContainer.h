@@ -88,7 +88,7 @@ class DLL_PUBLIC PayloadContainer
     static Payload& createPayload(const std::string& name);
 
   private:
-    std::vector<std::pair<std::string, Payload*> > _payloads;
+    std::vector<std::pair<std::string, Payload*>> _payloads;
 };
 };
 

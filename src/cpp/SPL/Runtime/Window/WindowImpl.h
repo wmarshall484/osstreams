@@ -85,7 +85,7 @@ struct Referencer<T const*>
 };
 
 template<typename T>
-struct Referencer<boost::shared_ptr<T> >
+struct Referencer<boost::shared_ptr<T>>
 {
     typedef T dereference_t;
     typedef T* reference_t;
@@ -96,7 +96,7 @@ struct Referencer<boost::shared_ptr<T> >
 };
 
 template<typename T>
-struct Referencer<boost::shared_ptr<T const> >
+struct Referencer<boost::shared_ptr<T const>>
 {
     typedef T const dereference_t;
     typedef T const* reference_t;
@@ -105,7 +105,7 @@ struct Referencer<boost::shared_ptr<T const> >
 };
 
 template<typename T>
-struct Referencer<std::shared_ptr<T> >
+struct Referencer<std::shared_ptr<T>>
 {
     typedef T dereference_t;
     typedef T* reference_t;
@@ -116,7 +116,7 @@ struct Referencer<std::shared_ptr<T> >
 };
 
 template<typename T>
-struct Referencer<std::shared_ptr<T const> >
+struct Referencer<std::shared_ptr<T const>>
 {
     typedef T const dereference_t;
     typedef T const* reference_t;
@@ -142,7 +142,7 @@ struct Creator<T*>
 };
 
 template<typename T>
-struct Creator<boost::shared_ptr<T> >
+struct Creator<boost::shared_ptr<T>>
 {
     static boost::shared_ptr<T> create(T const& t) { return boost::shared_ptr<T>(new T(t)); }
     // This assumes ownership of the pointer.
@@ -150,7 +150,7 @@ struct Creator<boost::shared_ptr<T> >
 };
 
 template<typename T>
-struct Creator<std::shared_ptr<T> >
+struct Creator<std::shared_ptr<T>>
 {
     static std::shared_ptr<T> create(T const& t) { return std::shared_ptr<T>(new T(t)); }
     // This assumes ownership of the pointer.
@@ -664,7 +664,7 @@ class WindowImpl
     std::atomic<bool> isShutdown_;
     WindowType& window_;
     StorageType& data_;
-    std::unique_ptr<PartitionEvictionImpl<T, G, D, S> > partitionEviction_;
+    std::unique_ptr<PartitionEvictionImpl<T, G, D, S>> partitionEviction_;
     std::unique_ptr<PartitionEvictionPolicy> partionEvictionPolicy_;
     typedef typename WindowEventType::TimeOrderedPartition TimeOrderedPartition;
     typedef std::unordered_map<PartitionType, typename TimeOrderedPartition::iterator>

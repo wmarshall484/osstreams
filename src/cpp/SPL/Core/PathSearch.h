@@ -289,7 +289,7 @@ class DLL_PUBLIC PathSearch : public Singleton<PathSearch>
                              bool& success);
     bool loadTheToolkits();
     std::vector<const Toolkit*> _toolkits;
-    typedef std::unordered_map<std::string, std::vector<OneToolkit> > ToolkitMap;
+    typedef std::unordered_map<std::string, std::vector<OneToolkit>> ToolkitMap;
     ToolkitMap _allToolkits;
     static bool toolkitSorter(const Toolkit* left, const Toolkit* right);
     std::vector<const xmlns::prod::streams::spl::toolkit::toolkitModelType*> _modelsToDelete;
