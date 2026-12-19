@@ -2097,7 +2097,7 @@ int runCommand(const vector<string>& args,
     do {                                                                                           \
         stringstream strm3eeb7ad3306cdc1;                                                          \
         strm3eeb7ad3306cdc1 << stmt << endl;                                                       \
-        write(2, strm3eeb7ad3306cdc1.str().c_str(), strm3eeb7ad3306cdc1.str().length());           \
+        writeAll(2, strm3eeb7ad3306cdc1.str().c_str(), strm3eeb7ad3306cdc1.str().length());        \
     } while (0)
 
         close_pipe_in_1.now();  // Read side of pipe not used by child

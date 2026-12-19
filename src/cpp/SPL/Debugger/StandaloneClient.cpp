@@ -31,6 +31,7 @@
 #include <SPL/Runtime/Operator/Port/PortSignal.h>
 #include <SPL/Runtime/Operator/Port/ProcessSignal.h>
 #include <TRC/DistilleryDebugLogger.h>
+#include <UTILS/SupportFunctions.h>
 
 #include <cstdio>
 #include <iomanip>
@@ -376,9 +377,12 @@ GL_FD_EVENT_FN(outputHandler)
     // reset the terminal to a raw mode when this method returns.
     gl_normal_io(gl);
 
-    // read the byte that activated this callback, and throw it away.
+    // read the byte that activated this callback, and throw it away. If there
+    // is none (an interrupted read), the queued lines are printed all the same.
     char buffer[1];
-    read(fd, buffer, sizeof(buffer));
+    if (read(fd, buffer, sizeof(buffer)) != 1) {
+        SPCDBG(L_DEBUG, "No event byte on the output pipe", SPL_APP_DBG);
+    }
 
     while (!_outputLines.empty()) {
         string* outputLine = _outputLines.front();
@@ -564,7 +568,9 @@ void StandaloneClient::asyncPrintTuple(uint32_t hookId, ProbePoint* probePoint, 
     asyncPrintTuple(tuple);
 
     // activate the gl_get_line() callback with a read event
-    write(_outputEventPipe[1], "r", 1);
+    if (!writeAll(_outputEventPipe[1], "r", 1)) {
+        cerr << "Error writing to the output event pipe" << endl;
+    }
 }
 
 void StandaloneClient::asyncPrintPunctuation(uint32_t hookId,
@@ -578,7 +584,9 @@ void StandaloneClient::asyncPrintPunctuation(uint32_t hookId,
     asyncPrintPunctuation(p);
 
     // activate the gl_get_line() callback with a read event
-    write(_outputEventPipe[1], "r", 1);
+    if (!writeAll(_outputEventPipe[1], "r", 1)) {
+        cerr << "Error writing to the output event pipe" << endl;
+    }
 }
 
 /*
@@ -2282,7 +2290,9 @@ void StandaloneClient::executeCommand(istringstream& inputCommand)
                      << gdbCommandFileName << ' ' << fqPathExeFileName << ' ' << getpid() << " &";
 
         SPCDBG(L_DEBUG, "launching: " + debugCommand.str(), SPL_APP_DBG);
-        system(debugCommand.str().c_str());
+        if (system(debugCommand.str().c_str()) != 0) {
+            cerr << "command failed: " << debugCommand.str() << endl << flush;
+        }
     } else {
         cerr << "command - " << commandName << " not recognized" << endl << flush;
         cerr << "enter \"h\" for help" << endl << flush;
