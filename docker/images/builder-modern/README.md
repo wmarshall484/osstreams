@@ -66,7 +66,7 @@ Example:
 
 ```sh
 make -C docker builder-modern NPROC=2 \
-  BUILD_CA=/root/.ccr/ca-bundle.crt DOCKER_BUILD_ARGS="--network host"
+  BUILD_CA=/etc/ssl/certs/proxy-ca.pem DOCKER_BUILD_ARGS="--network host"
 ```
 
 ## Using the image
