@@ -159,7 +159,10 @@ Everything is generated under `build/` at the top of the tree:
 `sc` compiles the C++ it generates as C++17 (`-std=gnu++17`), with `-O3
 -DNDEBUG` for optimized builds as before, and with Ubuntu's default hardening
 (`_FORTIFY_SOURCE`, stack protector, stack clash protection, CET) turned off,
-as the legacy toolchain generated it. A toolkit with C++ code that is not
+as the legacy toolchain generated it. The runtime itself is built `-O3` without
+`-DNDEBUG`, as in Streams 6: its asserts stay on. The window templates are
+header-only, so a window's checkpoint format (debug builds add markers and
+hashes) follows the application's flags, not the runtime's. A toolkit with C++ code that is not
 C++17 compatible (for example `std::tr1` or `register`) has to be ported; see
 [PORT.md](PORT.md). In the builder:
 
@@ -192,11 +195,12 @@ Unlike the legacy runtime image, it does not include `kubectl`.
 
 ## Continuous integration
 
-One workflow runs on a push (`.github/workflows`).
+Two workflows run on a push (`.github/workflows`).
 
 | Workflow | Runs on | Jobs (side by side unless marked) |
 |---|---|---|
 | `build` | every push and pull request, except documentation-only changes | `Platform tests`: platform build and `make platform-test`. `Build and test`: platform and Release runtime build, the formatting check (C++ and Java), `make runtime-test` (ctest), the hash check (`tools/hashcheck`, see below), message sets. |
+| `sanitizers` | pushes to the branches its trigger names, weekly, on demand | The runtime built with ASan+UBSan and with TSan, and ctest under each (see [SANITIZERS.md](SANITIZERS.md)). |
 
 Each job uploads its logs and test reports as an artifact
 (`platform-test-reports`, `build-reports`). The jobs read Maven Central
@@ -214,7 +218,7 @@ new branch fills them; pull requests read their own and the base branch's.
 |---|---|---|---|
 | Builder image | `builder-modern-v<N>-<hash>`: N is `KEY_VERSION` in `.github/actions/builder-image/action.yml`, the hash is of `docker/images/builder-modern/Dockerfile`, its `scripts/`, `docker/images/builder/doas` and `docker/packages/decnumber/` | The image's `docker save` tar, loaded in about a minute | By a job that missed it, after building the image with buildx; jobs that miss it at once all build it, the first to finish saves it |
 | Builder layers | buildx's `type=gha,scope=builder-modern` | The image's layers, every stage's (`mode=max`) | Only when the builder image is built |
-| ccache | `ccache-<kind>-<builder key>-<commit>`, kind `release`; restored from the newest entry of its kind and builder key | The objects of one runtime build | After a runtime build that succeeded, unless its entry came from this commit; first the entries this build did not use are dropped |
+| ccache | `ccache-<kind>-<builder key>-<commit>`, kind `release` (`build`), `asan`, `tsan`; restored from the newest entry of its kind and builder key | The objects of one runtime build | After a runtime build that succeeded, unless its entry came from this commit; first the entries this build did not use are dropped |
 | Maven | `m2-Linux-<hash of the pom.xml files>` | `~/.m2/repository` | By `actions/cache` at the end of a job that missed it |
 
 ccache decides itself what is a hit, with no sloppiness: the compiler (its
