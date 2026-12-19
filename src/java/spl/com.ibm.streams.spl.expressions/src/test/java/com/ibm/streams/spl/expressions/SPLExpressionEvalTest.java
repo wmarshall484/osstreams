@@ -89,7 +89,7 @@ public class SPLExpressionEvalTest {
     assertEquals(exp.toString(), "id");
 
     exp = tryReduce(exp, "id", new SPLInt64(13));
-    assertEquals(exp.toString(), "14");
+    assertEquals(exp.toString(), "13");
 
     exp = tryParse("42");
     assertEquals(exp.toString(), "42");
