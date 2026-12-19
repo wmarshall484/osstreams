@@ -17,6 +17,7 @@
 #include "WindowTestCommon.h"
 #include <SPL/Runtime/Operator/Operator.h>
 #include <boost/lexical_cast.hpp>
+#include <SPL/TestSrc/Runtime/UnusedOperator.h>
 
 using namespace std;
 using namespace Distillery;
@@ -190,7 +191,7 @@ class WindowTest11 : public WindowTestBase
   private:
     void runTests()
     {
-        Operator& oper = *((Operator*)NULL);
+        Operator& oper = unusedOperator();
 
         // Window and partition eviction policies
         CountWindowPolicy policy_C5(winSize);

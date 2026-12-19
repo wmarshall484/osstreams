@@ -22,6 +22,7 @@
 #include <UTILS/SBuffer.h>
 
 #include <cstdlib>
+#include <cstring>
 
 using namespace std;
 using namespace SPL;
@@ -142,7 +143,7 @@ class OperatorStateTest : public DistilleryApplication
     void testCheckpointNonBinary()
     {
         NonBinaryData original;
-        NonBinaryData* restoredPointer;
+        NonBinaryData restored;
         OperatorState cpSaved;
         OperatorState cpRestored;
         char fileName[50];
@@ -174,13 +175,18 @@ class OperatorStateTest : public DistilleryApplication
             SBuffer ckptRst((unsigned char*)cpRestored.getOperatorState(0),
                             cpRestored.getOperatorStateSize(0));
             uint32_t rstSize;
-            restoredPointer = (NonBinaryData*)ckptRst.getBlob(rstSize);
+            // The blob follows a 4-byte length, so it is not aligned for
+            // NonBinaryData: copy it out instead of casting the pointer.
+            const unsigned char* restoredBytes = ckptRst.getBlob(rstSize);
+            memset(&restored, 0, sizeof(restored));
+            memcpy(&restored, restoredBytes,
+                   rstSize < sizeof(restored) ? rstSize : sizeof(restored));
 
             if (rstSize != sizeof(NonBinaryData))
                 TEST_ERROR(iter_, "Size of saved and restore operator differ");
             cpInFile.close();
 
-            compareNonBinaryData(original, *restoredPointer);
+            compareNonBinaryData(original, restored);
             cpRestored.clear();
 
             ckptOrg.setICursor(0);

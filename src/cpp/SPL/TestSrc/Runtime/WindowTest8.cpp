@@ -16,6 +16,7 @@
 
 #include "WindowTestCommon.h"
 #include <SPL/Runtime/Operator/Operator.h>
+#include <SPL/TestSrc/Runtime/UnusedOperator.h>
 
 using namespace std;
 using namespace Distillery;
@@ -41,7 +42,7 @@ class WindowTest8 : public WindowTestBase
   private:
     void runTests()
     {
-        Operator& oper = *((Operator*)NULL);
+        Operator& oper = unusedOperator();
 
         DeltaWindowPolicy<TType,           // tuple type
                           TType::age_type, // attribute type
