@@ -81,12 +81,22 @@ in_builder = docker run --rm $(DOCKER_TTY) \
 
 BUILDER_TARGETS := platform platform-test runtime runtime-doc runtime-test format lint
 
-.PHONY: all info prepare builder $(BUILDER_TARGETS) shell interactive clean \
-	test image
+.PHONY: all info prepare builder builder-legacy $(BUILDER_TARGETS) shell \
+	interactive clean test image
 
 all: info platform runtime
 
+# Build the modern builder image locally (push it with
+# `make -C docker builder-modern-push`).
 builder:
+	@make -C docker \
+		DOCKER_NAMESPACE=$(DOCKER_NAMESPACE) \
+		DOCKER_REGISTRY=$(DOCKER_REGISTRY) \
+		builder-modern
+
+# Build the legacy builder image and the package images it is made of, and
+# push them all.
+builder-legacy:
 	@make -C docker builder
 
 info:
@@ -166,6 +176,26 @@ runtime-image-push:
 		runtime-img-push
 
 image-push: runtime-image-push
+
+#
+# Runtime image of the modern toolchain (streams-runtime-modern), from the
+# install tree of the last `make runtime`. The targets above package a legacy
+# build.
+#
+
+runtime-modern-image-build:
+	@make -C docker \
+		DOCKER_NAMESPACE=$(DOCKER_NAMESPACE) \
+		DOCKER_REGISTRY=$(DOCKER_REGISTRY) \
+		BUILD_TYPE=$(BUILD_TYPE) \
+		runtime-modern
+
+runtime-modern-image-push:
+	@make -C docker \
+		DOCKER_NAMESPACE=$(DOCKER_NAMESPACE) \
+		DOCKER_REGISTRY=$(DOCKER_REGISTRY) \
+		BUILD_TYPE=$(BUILD_TYPE) \
+		runtime-modern-push
 
 #
 # Image manifest build - x86 only (for testing)
