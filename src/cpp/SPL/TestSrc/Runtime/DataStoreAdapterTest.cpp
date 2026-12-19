@@ -135,6 +135,8 @@ void byteBuffers(DataStoreEntry& entry, DataStoreAdapter& adapter)
         b->finishWrite();
     }
     entry.put("batched", rstring("in the batch"), batch.get());
+    entry.put("removed", rstring("removed in the batch"));
+    entry.remove("removed", batch.get());
     batch->commit();
     CHECK(batch->getState() == DataStoreUpdateBatch::COMMITTED);
     CHECK(entry.isExistingByteBuffer("buffer"));
@@ -155,6 +157,7 @@ void byteBuffers(DataStoreEntry& entry, DataStoreAdapter& adapter)
     bool exists = false;
     entry.get("batched", s, exists);
     CHECK(exists && s == "in the batch");
+    CHECK(!entry.isExistingKey("removed"));
     entry.removeByteBuffer("buffer");
     CHECK(!entry.isExistingByteBuffer("buffer"));
 }
