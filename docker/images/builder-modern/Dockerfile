@@ -229,9 +229,13 @@ ENV LANG=en_US.UTF-8 \
     LC_ALL=en_US.UTF-8
 
 # JDK 17 first so that maven and ant do not pull the distro default JDK.
+# libjvm.so is in $JAVA_HOME/lib/server on JDK 9+ (JDK 8: jre/lib/<arch>/server);
+# put it in the loader path as the legacy image does for its JDK 8.
 RUN apt-get update \
  && apt-get install -y --no-install-recommends openjdk-17-jdk-headless openjdk-17-jdk \
  && ln -s "$(dirname "$(dirname "$(readlink -f /usr/bin/javac)")")" /usr/lib/jvm/java-17 \
+ && echo /usr/lib/jvm/java-17/lib/server > /etc/ld.so.conf.d/openjdk.conf \
+ && ldconfig \
  && rm -rf /var/lib/apt/lists/*
 ENV JAVA_HOME=/usr/lib/jvm/java-17
 
@@ -267,6 +271,7 @@ RUN apt-get update \
         libcurl4-openssl-dev \
         libhiredis-dev \
         libiberty-dev \
+        icu-devtools \
         libicu-dev \
         libldap-dev \
         libpam0g-dev \
