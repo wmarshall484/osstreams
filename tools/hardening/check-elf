@@ -1,0 +1,119 @@
+#!/usr/bin/env bash
+# SPDX-License-Identifier: Apache-2.0
+#
+# Reports the hardening of ELF executables and shared objects, and with
+# --require fails when one lacks what the default build gives (see
+# docs/modernization/HARDENING.md).
+#
+# Usage: tools/hardening/check-elf [--require] [--markdown] PATH...
+#   PATH       ELF files, or directories searched for them (object files and
+#              archives are skipped).
+#   --require  exit 1 unless every file has full RELRO (GNU_RELRO and
+#              BIND_NOW) and a non-executable stack, and every executable is
+#              position-independent.
+#   --markdown print a Markdown table instead of aligned columns.
+#
+# Columns: type (exe, pie or so), relro (no, partial, full), stack (nx or
+# EXEC), canary (imports __stack_chk_fail: the stack protector instrumented at
+# least one function), fortify (number of distinct fortified *_chk functions
+# imported), cet (x86 IBT/SHSTK property notes; every linked object must have
+# them for the output to get them). Stack clash protection leaves no mark in
+# the binary; it is checked in the compile flags only.
+#
+# Needs readelf (binutils).
+
+set -euo pipefail
+
+require=0
+markdown=0
+paths=()
+for arg in "$@"; do
+  case "$arg" in
+    --require) require=1 ;;
+    --markdown) markdown=1 ;;
+    -h | --help) sed -n '3,22p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
+    -*) echo "unknown option: $arg" >&2; exit 2 ;;
+    *) paths+=("$arg") ;;
+  esac
+done
+[ "${#paths[@]}" -gt 0 ] || { echo "usage: $0 [--require] [--markdown] PATH..." >&2; exit 2; }
+
+is_elf() { [ -f "$1" ] && [ "$(head -c 4 "$1" | od -An -tx1 | tr -d ' \n')" = 7f454c46 ]; }
+
+files=()
+for p in "${paths[@]}"; do
+  if [ -d "$p" ]; then
+    while IFS= read -r -d '' f; do
+      is_elf "$f" && files+=("$f")
+    done < <(find "$p" -type f -print0 | sort -z)
+  elif is_elf "$p"; then
+    files+=("$p")
+  else
+    echo "not an ELF file or directory: $p" >&2
+    exit 2
+  fi
+done
+
+if [ "$markdown" = 1 ]; then
+  echo "| file | type | relro | stack | canary | fortify | cet |"
+  echo "|---|---|---|---|---|---|---|"
+else
+  printf '%-60s %-4s %-7s %-5s %-6s %-7s %s\n' file type relro stack canary fortify cet
+fi
+
+bad=0
+for f in "${files[@]}"; do
+  header=$(readelf -hW "$f")
+  etype=$(awk '/^ *Type:/ {print $2}' <<< "$header")
+  [ "$etype" = EXEC ] || [ "$etype" = DYN ] || continue
+  segments=$(readelf -lW "$f" 2> /dev/null || true)
+  dynamic=$(readelf -dW "$f" 2> /dev/null || true)
+  if [ "$etype" = EXEC ]; then
+    type=exe
+  elif grep -q 'Flags:.* PIE' <<< "$dynamic" || grep -q '^ *INTERP' <<< "$segments"; then
+    type=pie
+  else
+    type=so
+  fi
+  relro=no
+  if grep -q '^ *GNU_RELRO' <<< "$segments"; then
+    relro=partial
+    if grep -qE '\(BIND_NOW\)|\(FLAGS\).*BIND_NOW|\(FLAGS_1\).*Flags:.* NOW' <<< "$dynamic"; then
+      relro=full
+    fi
+  fi
+  stack=EXEC
+  if grep -qE '^ *GNU_STACK .* RW  ' <<< "$segments"; then
+    stack=nx
+  fi
+  symbols=$(readelf --dyn-syms -W "$f" 2> /dev/null | awk '$7 == "UND" {print $8}' | sed 's/@.*//' || true)
+  canary=no
+  grep -qx '__stack_chk_fail' <<< "$symbols" && canary=yes
+  fortify=$( (grep -E '^__[a-z0-9_]+_chk$' <<< "$symbols" || true) | (grep -vx '__stack_chk_fail' || true) | sort -u | wc -l)
+  cet=$(readelf -nW "$f" 2> /dev/null | sed -n 's/.*x86 feature: \([A-Z, ]*\).*/\1/p' | head -1 | tr -d ' ' || true)
+  cet=${cet:-none}
+  if [ "$markdown" = 1 ]; then
+    echo "| \`$f\` | $type | $relro | $stack | $canary | $fortify | $cet |"
+  else
+    printf '%-60s %-4s %-7s %-5s %-6s %-7s %s\n' "$f" "$type" "$relro" "$stack" "$canary" "$fortify" "$cet"
+  fi
+  if [ "$require" = 1 ]; then
+    problems=()
+    [ "$type" != exe ] || problems+=("executable is not position-independent")
+    [ "$relro" = full ] || problems+=("RELRO is $relro, not full")
+    [ "$stack" = nx ] || problems+=("executable stack")
+    if [ "${#problems[@]}" -gt 0 ]; then
+      bad=$((bad + 1))
+      for p in "${problems[@]}"; do echo "FAIL: $f: $p" >&2; done
+    fi
+  fi
+done
+
+echo "${#files[@]} ELF files checked" >&2
+if [ "$require" = 1 ]; then
+  if [ "$bad" -gt 0 ]; then
+    echo "FAIL: $bad of ${#files[@]} files lack required hardening" >&2
+    exit 1
+  fi
+  echo "PASS: full RELRO, non-executable stack, position-independent executables" >&2
+fi
