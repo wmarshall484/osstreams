@@ -399,7 +399,7 @@ TimeIntervalWindowImpl<T, G, D, S>::getWindow(time_point_interval const& interva
         WindowPanePtrType win(
           WindowPaneType::newInstance(window_, interval.left(), interval.right()));
         std::pair<Interval2PaneIteratorType, bool> result =
-          windows_.insert(std::make_pair<time_point_interval, WindowPanePtrType>(interval, win));
+          windows_.insert(std::make_pair(interval, win));
         newWindow = result.second;
         return result.first;
     } else {
