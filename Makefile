@@ -30,6 +30,7 @@ IMAGE_BUILD = $(shell echo "$(BUILD_TYPE)" | tr '[:upper:]' '[:lower:]')
 #  DOCKER_RUN_ARGS  extra `docker run` arguments: proxy variables, extra mounts,
 #                   `--network host`, ... Quote values that contain spaces, e.g.
 #                   DOCKER_RUN_ARGS='-e JAVA_TOOL_OPTIONS="-Da=1 -Db=2"'.
+#                   Newlines are allowed; whitespace runs collapse to a space.
 #  DOCKER_TTY       terminal flags for `docker run`: `-it` when stdin is a
 #                   terminal, empty otherwise (CI, pipes, cron).
 #  AS_UID, AS_GID   identity the build runs as (default: the caller). The
@@ -70,7 +71,7 @@ in_builder = docker run --rm $(DOCKER_TTY) \
 	-e DOCKER=1 -e SOURCE_PATH=$(PWD) -w $(PWD) \
 	-v $(PWD):$(PWD):rw \
 	-v $(M2_DIR):$(BUILDER_HOME)/.m2:rw \
-	$(DOCKER_RUN_ARGS) \
+	$(strip $(DOCKER_RUN_ARGS)) \
 	$(BUILDER_IMAGE) $(BUILDER_ENTRY) $(call shell_quote,$(1))
 
 BUILDER_TARGETS := platform platform-test runtime runtime-doc runtime-test format lint
