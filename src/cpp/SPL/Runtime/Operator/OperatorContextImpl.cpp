@@ -164,8 +164,7 @@ OperatorContextImpl::OperatorContextImpl(uint32_t index, PEImpl& pe, OperatorImp
 
 OperatorContextImpl::~OperatorContextImpl()
 {
-    for (std::unordered_map<std::string, OptionalContext*>::iterator it =
-           optContextMap_.begin();
+    for (std::unordered_map<std::string, OptionalContext*>::iterator it = optContextMap_.begin();
          it != optContextMap_.end(); ++it) {
         delete it->second;
     }
@@ -431,9 +430,9 @@ void OperatorContextImpl::removeStreamProperties(uint32_t opOIdx, vector<string>
         APPTRC(L_DEBUG, "Running in standalone mode -- this call is ignored", SPL_OPER_DBG);
     } else {
         APPTRC(L_DEBUG,
-               "Removing properties [" << join(spc, ",") << "]"
-                                       << " for operator's output port #" << opOIdx
-                                       << " (PE's oportid: " << getPeOPortId(opOIdx) << ")...",
+               "Removing properties [" << join(spc, ",") << "]" << " for operator's output port #"
+                                       << opOIdx << " (PE's oportid: " << getPeOPortId(opOIdx)
+                                       << ")...",
                SPL_OPER_DBG);
         SAM_INTERFACE::streamPropertyNamesType names;
         names.scope(SAM_INTERFACE::streamPropertyNamesScopingType::listed);

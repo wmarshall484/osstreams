@@ -75,7 +75,7 @@ using namespace std;
     do {                                                                                           \
         try {                                                                                      \
             stringstream _ts(_str);                                                                \
-            unique_ptr<_func##Type> _tobj = _func(_ts, SAM_XSD_FLAGS);                               \
+            unique_ptr<_func##Type> _tobj = _func(_ts, SAM_XSD_FLAGS);                             \
             _var = *_tobj;                                                                         \
         } catch (const xml_schema::exception& e) {                                                 \
             THROW(MalformedXMLObject,                                                              \
@@ -100,7 +100,7 @@ using namespace std;
 #define SAM_XML_STREAM_TO_OBJ(_str, _func, _var)                                                   \
     do {                                                                                           \
         try {                                                                                      \
-            unique_ptr<_func##Type> _tobj = _func(_str, SAM_XSD_FLAGS);                              \
+            unique_ptr<_func##Type> _tobj = _func(_str, SAM_XSD_FLAGS);                            \
             _var = *_tobj;                                                                         \
         } catch (const xml_schema::exception& e) {                                                 \
             THROW(MalformedXMLObject,                                                              \
@@ -127,7 +127,10 @@ using namespace std;
         SAM_OBJ_TO_XML_STRING(dtype, var, s);                                                      \
         return s;                                                                                  \
     }                                                                                              \
-    void fromString(dtype##Type& var, const string& s) { SAM_XML_STRING_TO_OBJ(s, dtype, var); }
+    void fromString(dtype##Type& var, const string& s)                                             \
+    {                                                                                              \
+        SAM_XML_STRING_TO_OBJ(s, dtype, var);                                                      \
+    }
 
 // DRH Note this macro was needed to avoid a signature collision with toString(JobIdType)
 // also note the toString2 functions also created for this reason.
@@ -138,7 +141,10 @@ using namespace std;
         SAM_OBJ_TO_XML_STRING(dtype, var, s);                                                      \
         return s;                                                                                  \
     }                                                                                              \
-    void fromString2(dtype##Type& var, const string& s) { SAM_XML_STRING_TO_OBJ(s, dtype, var); }
+    void fromString2(dtype##Type& var, const string& s)                                            \
+    {                                                                                              \
+        SAM_XML_STRING_TO_OBJ(s, dtype, var);                                                      \
+    }
 
 SAM_NAMESPACE_BEGIN
 

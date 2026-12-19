@@ -82,9 +82,7 @@ class supp_func : public DistilleryApplication
         }
 
         stringstream ss;
-        ss << "Henrique"
-           << "\t"
-           << "Andrade" << endl
+        ss << "Henrique" << "\t" << "Andrade" << endl
            << "loves C++" << endl
            << " is testing this\n";
         cout << "Unsanitized string: [" << ss.str() << "]" << endl;

@@ -75,7 +75,6 @@ struct equal_to<SPL::ConsistentCutRegion::MergedPair>
     }
 };
 
-
 template<>
 struct hash<SPL::ConsistentCutRegion::MergedPair>
 {

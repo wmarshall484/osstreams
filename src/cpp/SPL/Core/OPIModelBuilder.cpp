@@ -1224,7 +1224,8 @@ ExpressionPtr OPIModelBuilder::buildGetToolkitDirectoryRelativeExpression(
 
     const FunctionHeadSym& funcSym = SymbolTable::instance().getToolkitDirectorySym();
     string compositeName;
-    unique_ptr<Expression> expr(new CallExpression(rstringType, loc, funcSym, *elist, compositeName));
+    unique_ptr<Expression> expr(
+      new CallExpression(rstringType, loc, funcSym, *elist, compositeName));
 
     if (!relativePath.empty()) {
         lit = new Literal(rstringType, new ExpressionValue(SPL::rstring(relativePath)));
@@ -1291,7 +1292,8 @@ bool OPIModelBuilder::simplifyAndReplaceLiterals(unique_ptr<Expression>& expr,
     return litsBeforeReplace != litRep.getLiterals().size();
 }
 
-void OPIModelBuilder::simplifyAndReplaceLiterals(unique_ptr<Statement>& stmt, LiteralReplacer& litRep)
+void OPIModelBuilder::simplifyAndReplaceLiterals(unique_ptr<Statement>& stmt,
+                                                 LiteralReplacer& litRep)
 {
     // First see if we can simplify the expression and replace any constants with runtime constants.
     ExpressionEvaluator ee(CompilerConfiguration::instance());

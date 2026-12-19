@@ -616,9 +616,10 @@ void EventTimeRegionBuilder::synthesizeAnnotations()
                                                 TypeFactory::instance().primitiveT("rstring"),
                                                 SourceLocation::invalidSourceLocation));
 
-        std::unique_ptr<SPLSimpleAnnotation::KeyValuePair> type(new SPLSimpleAnnotation::KeyValuePair(
-          "type", ports->info.type, TypeFactory::instance().primitiveT("rstring"),
-          SourceLocation::invalidSourceLocation));
+        std::unique_ptr<SPLSimpleAnnotation::KeyValuePair> type(
+          new SPLSimpleAnnotation::KeyValuePair("type", ports->info.type,
+                                                TypeFactory::instance().primitiveT("rstring"),
+                                                SourceLocation::invalidSourceLocation));
 
         // TODO make this properly exception safe.
         values.push_back(attribute.release());

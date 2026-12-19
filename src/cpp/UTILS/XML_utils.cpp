@@ -69,18 +69,18 @@ string XML_utils::getRawTextValue(DOMNode* pCurrent)
         XMLString::release(&str);
     } catch (const XERCES_CPP_NAMESPACE_QUALIFIER OutOfMemoryException& ex) {
         stringstream msg;
-        msg << __FUNCTION__ << ": An error occurred during parsing/rewriting "
-            << ": " << ex.getType() << " (" << ex.getMessage() << ")";
+        msg << __FUNCTION__ << ": An error occurred during parsing/rewriting " << ": "
+            << ex.getType() << " (" << ex.getMessage() << ")";
         THROW(ParseError, msg.str());
     } catch (const XERCES_CPP_NAMESPACE_QUALIFIER IOException& ex) {
         stringstream msg;
-        msg << __FUNCTION__ << ": An error occurred during parsing/rewriting "
-            << ": " << ex.getType() << " (" << ex.getMessage() << ")";
+        msg << __FUNCTION__ << ": An error occurred during parsing/rewriting " << ": "
+            << ex.getType() << " (" << ex.getMessage() << ")";
         THROW(ParseError, msg.str());
     } catch (const XMLException& ex) {
         stringstream msg;
-        msg << __FUNCTION__ << ": An error occurred during parsing/rewriting "
-            << ": " << ex.getType() << " (" << ex.getMessage() << ")";
+        msg << __FUNCTION__ << ": An error occurred during parsing/rewriting " << ": "
+            << ex.getType() << " (" << ex.getMessage() << ")";
         THROW(ParseError, msg.str());
     } catch (const DOMException& ex) {
         stringstream msg;

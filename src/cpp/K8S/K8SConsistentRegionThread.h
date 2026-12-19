@@ -22,9 +22,9 @@
 #include <UTILS/Thread.h>
 #include <atomic>
 #include <boost/property_tree/ptree.hpp>
-#include <memory>
 #include <curl/curl.h>
 #include <map>
+#include <memory>
 
 K8S_NAMESPACE_BEGIN
 

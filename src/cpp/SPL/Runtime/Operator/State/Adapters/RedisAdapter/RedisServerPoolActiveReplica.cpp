@@ -34,10 +34,10 @@
 #include <boost/lexical_cast.hpp>
 #include <boost/property_tree/json_parser.hpp>
 #include <boost/property_tree/ptree.hpp>
-#include <memory>
 #include <exception>
 #include <hiredis/hiredis.h>
 #include <map>
+#include <memory>
 #include <sstream>
 #include <stdlib.h>
 #include <time.h>
@@ -783,9 +783,8 @@ bool RedisServerPoolActiveReplica::isExistingRedisStoreEntry(const std::string& 
                        << name << ": no majority of servers returned success");
 }
 
-void RedisServerPoolActiveReplica::getRedisStoreEntryNames(
-  const std::string& prefix,
-  std::unordered_set<std::string>& names)
+void RedisServerPoolActiveReplica::getRedisStoreEntryNames(const std::string& prefix,
+                                                           std::unordered_set<std::string>& names)
 {
     uint32_t totalNumservers = numReplicas_ * numShards_;
     for (uint32_t i = 0; i < totalNumservers; i++) {

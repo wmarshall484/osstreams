@@ -1031,21 +1031,21 @@ Statement* BackwardStoreMotion::backwardStoreMotionOutOfLoop(BsmContext& bsm)
                         break;
                     }
                 } else // moving decl out of loop
-                  if (!constantInit ||
-                      !emptyTuple) { // be more strict... only allow empty tuple init
-                    if (_traceBackwardStoreMotion) {
-                        SysOut::debug("Decl not initialized with constant");
+                    if (!constantInit ||
+                        !emptyTuple) { // be more strict... only allow empty tuple init
+                        if (_traceBackwardStoreMotion) {
+                            SysOut::debug("Decl not initialized with constant");
+                        }
+                        failed = true;
+                        break;
                     }
-                    failed = true;
-                    break;
-                }
                 if (removeStmt.find(&declStmt) ==
                     removeStmt.end()) { // multiple candidates can share one tuple decl stmt
                     declList.push_back(&declStmt);
                     removeStmt.insert(&declStmt);
                 }
                 break; // no more dots
-            }          //   if (pos < 0)
+            } //   if (pos < 0)
             id = id.substr(0, pos);
             if (_traceBackwardStoreMotion) {
                 SysOut::debug(id);

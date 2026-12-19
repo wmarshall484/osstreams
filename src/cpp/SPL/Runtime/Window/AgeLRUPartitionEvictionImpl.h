@@ -29,10 +29,7 @@
 
 namespace SPL {
 /// Class that responds selects least recently used partitions for eviction (for age evictions)
-template<class T,
-         class G = int32_t,
-         class D = std::deque<T>,
-         class S = std::unordered_map<G, D> >
+template<class T, class G = int32_t, class D = std::deque<T>, class S = std::unordered_map<G, D> >
 class AgeLRUPartitionEvictionImpl : public WindowEvent<T, G, D, S>
 {
     typedef WindowEvent<T, G, D, S> BaseClass;

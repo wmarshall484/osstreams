@@ -125,10 +125,10 @@ icu::UnicodeString PrintMessageToString(
 ///          default is true
 /// @return - UnicodeString representing the formatted message
 icu::UnicodeString PrintMessageToString(ResourceBundleHelper& rscBndHelper,
-                                   const std::string& msgid,
-                                   const std::vector<SubstitutionObject>& substitutionText,
-                                   const std::string& bundleName = "",
-                                   const bool printMessagePrefix = true);
+                                        const std::string& msgid,
+                                        const std::vector<SubstitutionObject>& substitutionText,
+                                        const std::string& bundleName = "",
+                                        const bool printMessagePrefix = true);
 
 /// Function to generate message and print to an ostream
 /// @param - an ostream object to print to
@@ -184,10 +184,10 @@ void GetBundle(const std::string& bundleName,
 ///          default is true
 /// @return - UnicodeString representing the formatted message
 icu::UnicodeString FormatMsgAndPrint(ResourceBundleHelper& rscBndHelper,
-                                const std::string& messageID,
-                                const int32_t numArgs,
-                                icu::Formattable* argPtr,
-                                bool printMsgPrefix);
+                                     const std::string& messageID,
+                                     const int32_t numArgs,
+                                     icu::Formattable* argPtr,
+                                     bool printMsgPrefix);
 
 // a few common exceptions
 

@@ -118,8 +118,7 @@ inline SerializationBuffer& operator<<(SerializationBuffer& sbuf,
 }
 
 template<class K, class V>
-inline SerializationBuffer& operator>>(SerializationBuffer& sbuf,
-                                       std::unordered_map<K, V>& map)
+inline SerializationBuffer& operator>>(SerializationBuffer& sbuf, std::unordered_map<K, V>& map)
 {
     uint32_t size = sbuf.getUInt32();
     map.clear();
@@ -132,12 +131,10 @@ inline SerializationBuffer& operator>>(SerializationBuffer& sbuf,
 }
 
 template<class T>
-inline SerializationBuffer& operator<<(SerializationBuffer& sbuf,
-                                       const std::unordered_set<T>& set)
+inline SerializationBuffer& operator<<(SerializationBuffer& sbuf, const std::unordered_set<T>& set)
 {
     sbuf.addUInt32(static_cast<uint32_t>(set.size()));
-    for (typename std::unordered_set<T>::const_iterator it = set.begin(); it != set.end();
-         ++it) {
+    for (typename std::unordered_set<T>::const_iterator it = set.begin(); it != set.end(); ++it) {
         sbuf << (*it);
     }
     return sbuf;

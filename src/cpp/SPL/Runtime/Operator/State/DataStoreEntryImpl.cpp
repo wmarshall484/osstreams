@@ -26,8 +26,8 @@
 #include <SPL/Runtime/Operator/State/DataStoreUpdateBatchImpl.h>
 #include <UTILS/HostToNetwork.h>
 #include <assert.h>
-#include <memory>
 #include <exception>
+#include <memory>
 #include <string>
 #include <vector>
 
@@ -47,8 +47,8 @@ DataStoreEntryImpl::~DataStoreEntryImpl() {}
 void DataStoreEntryImpl::remove(const std::unordered_set<std::string>& keys,
                                 DataStoreUpdateBatchImpl* batch)
 {
-    for (std::unordered_set<std::string>::const_iterator iter = keys.begin();
-         iter != keys.end(); ++iter) {
+    for (std::unordered_set<std::string>::const_iterator iter = keys.begin(); iter != keys.end();
+         ++iter) {
         remove(*iter, batch);
     }
 }

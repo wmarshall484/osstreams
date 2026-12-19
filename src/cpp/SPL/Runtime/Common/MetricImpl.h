@@ -91,8 +91,7 @@ class MetricImpl : public Metric
     /// @param increment increment
     void incrementValueNoLock(int64_t increment = 1)
     {
-        value_.store(value_.load(std::memory_order_relaxed) + increment,
-                     std::memory_order_relaxed);
+        value_.store(value_.load(std::memory_order_relaxed) + increment, std::memory_order_relaxed);
     }
 
     /// Destructor

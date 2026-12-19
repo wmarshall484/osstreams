@@ -26,9 +26,9 @@
 #include <SPL/Runtime/Window/PartitionEvictionPolicy.h>
 #include <atomic>
 #include <boost/shared_ptr.hpp>
-#include <stdexcept>
 #include <functional>
 #include <memory>
+#include <stdexcept>
 #include <type_traits>
 #include <unordered_map>
 

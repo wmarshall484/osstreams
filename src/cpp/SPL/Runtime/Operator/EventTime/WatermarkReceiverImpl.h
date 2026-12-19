@@ -21,10 +21,10 @@
 #include <UTILS/DistilleryException.h>
 #include <UTILS/Mutex.h>
 
-#include <sstream>
-#include <string>
 #include <array>
 #include <cstdlib>
+#include <sstream>
+#include <string>
 #include <vector>
 
 namespace SPL {

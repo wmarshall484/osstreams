@@ -44,14 +44,14 @@ class OperatorModel
     const bool isJavaOperator() const { return javaExecSettings_.get() != NULL; }
     const JavaOpExecutionSettings& getJavaOpExecutionSettings() const { return *javaExecSettings_; }
     static std::unique_ptr<opmodel::opModelType> convert(const opmodel::javaOpModelType& xml,
-                                                       bool noErrorCheck = false);
+                                                         bool noErrorCheck = false);
 
   private:
     void checkCustomOutputFunctions(const OutputFunctions&);
     static std::unique_ptr<opmodel::operatorModelType> getOperatorModel(std::string const& path);
     static std::unique_ptr<opmodel::contextType> convert(opmodel::javaOpContextType const& rawModel,
-                                                       opmodel::contextType const& baseModel,
-                                                       bool noErrorCheck = false);
+                                                         opmodel::contextType const& baseModel,
+                                                         bool noErrorCheck = false);
     static std::unique_ptr<opmodel::parametersType> convert(
       opmodel::javaOpParametersType const& rawModel,
       opmodel::parametersType const& baseModel,
@@ -82,8 +82,9 @@ class JavaOpExecutionSettings
     const std::vector<LibraryPtr>& getLibraryDependencies() const { return libraryDependencies_; }
 
   private:
-    static std::unique_ptr<cmnmodel::libraryType> convert(cmnmodel::javaOpLibraryType const& rawModel,
-                                                        bool noErrorCheck = false);
+    static std::unique_ptr<cmnmodel::libraryType> convert(
+      cmnmodel::javaOpLibraryType const& rawModel,
+      bool noErrorCheck = false);
     std::string className_;
     std::vector<std::string> vmArgs_;
     std::vector<LibraryPtr> libraryDependencies_;
