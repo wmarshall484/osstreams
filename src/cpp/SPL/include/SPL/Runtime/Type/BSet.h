@@ -77,6 +77,11 @@ namespace SPL
         bset_iterator(const bset_iterator & ot)
             : set_(ot.set_), index_(ot.index_) {}
 
+        /// Assignment operator
+        /// @param ot iterator to assign from
+        /// @return this
+        bset_iterator & operator=(const bset_iterator & ot) = default;
+
         /// Constructor
         /// @param set bounded set
         /// @param index index to start from
@@ -131,6 +136,11 @@ namespace SPL
         /// @param ot iterator to construct from
         const_bset_iterator(const const_bset_iterator & ot)
             : set_(ot.set_), index_(ot.index_) {}
+
+        /// Assignment operator
+        /// @param ot iterator to assign from
+        /// @return this
+        const_bset_iterator & operator=(const const_bset_iterator & ot) = default;
 
         /// Copy constructor
         /// @param ot iterator to construct from

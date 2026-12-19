@@ -113,6 +113,10 @@ typedef std::string RString;   // original/old definition of base class
         template<class InputIterator>
         rstring(InputIterator beginIn, InputIterator endIn) : RString(beginIn, endIn) {}
 
+        /// Copy constructor
+        /// @param o rstring to copy
+        rstring(const rstring & o) = default;
+
         /// Assignment operator
         /// @param o rstring to assign from
         /// @return this
