@@ -1320,8 +1320,14 @@ ostream& FilterExpression::print(ostream& s) const
                      operation != _item->_arithmeticOperations.rend(); ++operation) {
                     ArithmeticOp op = operation->getOperator();
                     if (op == BNot) {
-                        // Special case for bit not: prefix unary operator
+                        // Special case for bit not: prefix unary operator.
+                        // "~~a" does not parse: write "~(~a)".
                         s << op;
+                        ArithmeticOperationsVector::reverse_iterator inner = operation + 1;
+                        if (inner != _item->_arithmeticOperations.rend() &&
+                            inner->getOperator() == BNot) {
+                            s << "(";
+                        }
                     } else {
                         // Everything else is infix binary
                         s << "(";
@@ -1336,8 +1342,12 @@ ostream& FilterExpression::print(ostream& s) const
                      operation != _item->_arithmeticOperations.end(); ++operation) {
                     ArithmeticOp op = operation->getOperator();
                     if (op == BNot) {
-                        // Special case for bit not: prefix unary operator .
-                        // Nothing needed here.
+                        // Special case for bit not: prefix unary operator.
+                        // Close the parenthesis around an inner bit not.
+                        if (operation != _item->_arithmeticOperations.begin() &&
+                            (operation - 1)->getOperator() == BNot) {
+                            s << ")";
+                        }
                     } else {
                         // Everything else is infix binary
                         s << " " << operation->getOperator() << " " << operation->getOperand()
@@ -1560,6 +1570,10 @@ struct FilterParserState
     void clear()
     {
         expressions.clear();
+        // A failed parse can leave a symbol behind, which the next parse
+        // would take for the subject of a literal predicate ("5").
+        currentSymbol.clear();
+        currentLiteral = FilterExpression::Literal();
         currentOperator = FilterExpression::None;
         currentArithmeticOperator = FilterExpression::NoArithmeticOp;
         arithmeticOperations.clear();
@@ -1739,9 +1753,18 @@ struct FilterParserState
         currentSymbol.clear();
     }
 
+    // An operand of && or || that is not a predicate, as in "5 && a > 1",
+    // pushed no expression: reject the filter.
+    void checkOperands()
+    {
+        if (expressions.size() < 2) {
+            THROW(SPLRuntimeFilterValidationFailed, "An operand of && or || is not a predicate");
+        }
+    }
+
     void do_and(const char* b, const char* e)
     {
-        assert(expressions.size() >= 2);
+        checkOperands();
         FilterExpressionPtr r = expressions.back();
         expressions.pop_back();
         FilterExpressionPtr l = expressions.back();
@@ -1759,7 +1782,7 @@ struct FilterParserState
 
     void do_or(const char* b, const char* e)
     {
-        assert(expressions.size() >= 2);
+        checkOperands();
         FilterExpressionPtr r = expressions.back();
         expressions.pop_back();
         FilterExpressionPtr l = expressions.back();
@@ -2159,6 +2182,48 @@ static void allocateParser()
 }
 } // end nameless namespace
 
+// Parse s with the per-thread parser. A filter that does not validate
+// yields null; one that does not parse throws SPLRuntimeFilterParseFailed.
+static FilterExpressionPtr parseFilter(const FilterExpression::NameValidator& validator,
+                                       const string& s)
+{
+    if (!parser_) {
+        allocateParser();
+    }
+    // The parser state outlives this parse: reset it however the parse ends,
+    // or the next parse on this thread starts with this one's leftovers.
+    struct StateReset
+    {
+        FilterParserState& state;
+        ~StateReset() { state.clear(); }
+    } reset = { parser_->state };
+    reset.state.setValidator(validator);
+
+    parse_info<> info;
+    try {
+        info = parse(s.c_str(), *parser_, space_p);
+    } catch (const SPLRuntimeFilterException& rfe) {
+        APPTRC(L_ERROR, rfe.what(), SPL_FUNC_DBG);
+        return FilterExpressionPtr(); // empty == failure
+    }
+
+    if (!info.full) {
+        if (info.hit) {
+            APPTRCMSGANDTHROW(SPLRuntimeFilterParseFailed, L_ERROR,
+                              SPL_RUNTIME_FILTER_PARSE_FAILED_AT(s, info.stop), SPL_FUNC_DBG);
+        } else {
+            APPTRCMSGANDTHROW(SPLRuntimeFilterParseFailed, L_ERROR,
+                              SPL_RUNTIME_FILTER_PARSE_FAILED(s), SPL_FUNC_DBG);
+        }
+    }
+    // Text that parses but is no predicate, as "5", leaves no expression.
+    if (reset.state.expressions.size() != 1) {
+        APPTRCMSGANDTHROW(SPLRuntimeFilterParseFailed, L_ERROR, SPL_RUNTIME_FILTER_PARSE_FAILED(s),
+                          SPL_FUNC_DBG);
+    }
+    return reset.state.expressions[0];
+}
+
 FilterExpressionPtr FilterExpression::fromString(const Tuple& oTuple, const string& str)
 {
     string s = boost::trim_copy(str);
@@ -2172,37 +2237,8 @@ FilterExpressionPtr FilterExpression::fromString(const Tuple& oTuple, const stri
         return p;
     }
 
-    if (!parser_) {
-        allocateParser();
-    }
-
     TupleValidator validator(oTuple);
-    parser_->state.setValidator(validator);
-    FilterExpressionPtr result;
-    parse_info<> info;
-    try {
-        info = parse(s.c_str(), *parser_, space_p);
-    } catch (const SPLRuntimeFilterException& rfe) {
-        APPTRC(L_ERROR, rfe.what(), SPL_FUNC_DBG);
-        parser_->state.clear();
-        return result; // empty == failure
-    }
-
-    if (info.full) { // worked
-        assert(parser_->state.expressions.size() == 1);
-        result = parser_->state.expressions[0];
-    } else {
-        if (info.hit) {
-            APPTRCMSGANDTHROW(SPLRuntimeFilterParseFailed, L_ERROR,
-                              SPL_RUNTIME_FILTER_PARSE_FAILED_AT(s, info.stop), SPL_FUNC_DBG);
-        } else {
-            APPTRCMSGANDTHROW(SPLRuntimeFilterParseFailed, L_ERROR,
-                              SPL_RUNTIME_FILTER_PARSE_FAILED(s), SPL_FUNC_DBG);
-        }
-    }
-
-    parser_->state.clear();
-    return result;
+    return parseFilter(validator, s);
 }
 
 FilterExpressionPtr FilterExpression::fromString(const NameValidator& validator, const string& str)
@@ -2217,33 +2253,7 @@ FilterExpressionPtr FilterExpression::fromString(const NameValidator& validator,
         return p;
     }
 
-    if (!parser_) {
-        allocateParser();
-    }
-    FilterExpressionPtr result;
-    parser_->state.setValidator(validator);
-    parse_info<> info;
-    try {
-        info = parse(s.c_str(), *parser_, space_p);
-    } catch (const SPLRuntimeFilterException& rfe) {
-        APPTRC(L_ERROR, rfe.what(), SPL_FUNC_DBG);
-        parser_->state.clear();
-        return result; // empty == failure
-    }
-    if (info.full) { // worked
-        assert(parser_->state.expressions.size() == 1);
-        result = parser_->state.expressions[0];
-    } else {
-        if (info.hit) {
-            APPTRCMSGANDTHROW(SPLRuntimeFilterParseFailed, L_ERROR,
-                              SPL_RUNTIME_FILTER_PARSE_FAILED_AT(s, info.stop), SPL_FUNC_DBG);
-        } else {
-            APPTRCMSGANDTHROW(SPLRuntimeFilterParseFailed, L_ERROR,
-                              SPL_RUNTIME_FILTER_PARSE_FAILED(s), SPL_FUNC_DBG);
-        }
-    }
-    parser_->state.clear();
-    return result;
+    return parseFilter(validator, s);
 }
 
 FilterExpression::ArithmeticOperationsVector::size_type
