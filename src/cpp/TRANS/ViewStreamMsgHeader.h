@@ -248,7 +248,11 @@ class ViewStreamMsgHeader
 
     uint8_t* getExtendedHeader() const
     {
-        uint8_t* dataPtr = (uint8_t*)&data_;
+        // The extended header follows data_ in the message buffer: count from
+        // the start of the object, as an address computed from &data_ is
+        // taken to stay within data_ (data_ is the only member, at offset 0).
+        static_assert(sizeof(ViewStreamMsgHeader) == sizeof(data_), "data_ is the only member");
+        uint8_t* dataPtr = (uint8_t*)this;
         return (dataPtr + originalHeaderSize(getNumViewIds()));
     }
 
