@@ -9,15 +9,10 @@ resources like _Jobs_ or _Processing Elements_.
 See [docs/modernization/BUILDING.md](docs/modernization/BUILDING.md) for the
 full list of targets and variables, non-interactive builds and proxy setup.
 
-This tutorial assumes that you have a docker registry running on
-`localhost:5000` and that your docker namespace is `$USER`. To change either,
-use the `DOCKER_REGISTRY` or `DOCKER_NAMESPACE` variables when calling `make`.
+Everything builds in a Docker image (Ubuntu 24.04, gcc 13, OpenJDK 17), so the
+host needs Docker and GNU make.
 
-### (Optional) Install a local registry
-
-See [the official documentation](https://docs.docker.com/registry/deploying/).
-
-### Building and pushing the builder image
+### Building the builder image
 ```bash
 $ make builder
 ```
@@ -30,16 +25,15 @@ $ make
 $ make platform-test
 $ make runtime-test
 ```
-### Building and pushing the runtime image
+### Building the runtime image
 ```bash
-$ make runtime-image-build
-$ make runtime-image-push
+$ make runtime-modern-image-build
 ```
-### Building and pushing the runtime manifest
-```bash
-$ make runtime-manifest-build-x86
-$ make runtime-manifest-push
-```
+Images are built locally. To push them, set `DOCKER_REGISTRY` and
+`DOCKER_NAMESPACE` and use `make -C docker builder-modern-push` and
+`make runtime-modern-image-push`. The `runtime-image-*` and
+`runtime-manifest-*` targets still package a build of the legacy toolchain.
+
 ## Running Streams
 
 The wiki contains a page about running Streams applications on Kubernetes.

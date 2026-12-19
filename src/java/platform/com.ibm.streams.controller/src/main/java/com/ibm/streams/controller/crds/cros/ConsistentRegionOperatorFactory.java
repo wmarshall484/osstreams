@@ -34,7 +34,6 @@ import io.fabric8.kubernetes.client.KubernetesClient;
 import io.fabric8.kubernetes.client.dsl.base.CustomResourceDefinitionContext;
 import java.util.Collections;
 import java.util.HashMap;
-import lombok.var;
 
 public class ConsistentRegionOperatorFactory {
 

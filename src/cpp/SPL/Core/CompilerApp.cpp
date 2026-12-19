@@ -145,7 +145,7 @@ void CompilerApp::mySigIntHandler(int /*signum*/)
         return;
     ostringstream ostr;
     ostr << "\n" << SPL_CORE_INTERRUPTED << "\n";
-    async_safe_printf(1, ostr.str().c_str());
+    async_safe_printf(1, "%s", ostr.str().c_str());
     exit(EXIT_FAILURE);
 }
 
@@ -1052,11 +1052,11 @@ void CompilerApp::setDefaultRestartable(const option_t* option, const char* valu
 void CompilerApp::setCxxLangLevel(const option_t* option, const char* value)
 {
     string v(value);
-    if ("c++11" == v) {
-        _config->setCxxLangLevel(CompilerConfiguration::LangLevelCxx11);
-    } else if ("c++98" == v) {
-        // The runtime headers need C++11, so generated code is always compiled
-        // as C++11.
+    if ("c++17" == v) {
+        _config->setCxxLangLevel(CompilerConfiguration::LangLevelCxx17);
+    } else if ("c++98" == v || "c++11" == v) {
+        // The runtime headers need C++17, so generated code is always compiled
+        // as C++17.
         SysOut::errorln(SPL_CORE_UNSUPPORTED_OPTION_IGNORED("--c++std=" + v));
     } else {
         optionError(SPL_CORE_UNKNOWN_CXX_LANG_LEVEL(value));

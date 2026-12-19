@@ -1,8 +1,11 @@
 #
-# Build and test OSStreams in the published builder image
-# (openstreams/streams-builder:6, CentOS 7 / gcc 4.8 / Java 8).
+# Build and test OSStreams with the modern toolchain image
+# (openstreams/streams-builder-modern:7, Ubuntu 24.04 / gcc 13 / Java 17).
 #
-# Every build step goes through the top-level Makefile, which runs the
+# The builder image is built from docker/images/builder-modern with the
+# GitHub Actions cache as layer cache: when its sources did not change, the
+# image build is all cache hits and the job goes on to build the code inside
+# it. Every build step goes through the top-level Makefile, which runs the
 # in-container (DOCKER=1) targets in the builder image as the runner user.
 #
 name: build
@@ -33,11 +36,11 @@ defaults:
 
 jobs:
   build-and-test:
-    name: Build and test (streams-builder 6)
+    name: Build and test (streams-builder-modern 7)
     runs-on: ubuntu-24.04
     timeout-minutes: 330
     env:
-      BUILDER_IMAGE: docker.io/openstreams/streams-builder:6.x86_64
+      BUILDER_IMAGE: docker.io/openstreams/streams-builder-modern:7.x86_64
       BUILD_TYPE: Release
       # Retry transient network errors when Maven downloads dependencies.
       DOCKER_RUN_ARGS: >-
@@ -78,14 +81,49 @@ jobs:
           restore-keys: |
             m2-${{ runner.os }}-
 
-      - name: Pull builder image
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@v4
+
+      # All cache hits, and quick, when docker/images/builder-modern and what
+      # it copies did not change.
+      # Ubuntu mirrors briefly serve inconsistent indexes while they sync
+      # ("File has unexpected size ... Mirror sync in progress?"). Retry the
+      # image build once; layers that succeeded come back from the cache.
+      - name: Build builder image
+        id: builder
+        continue-on-error: true
+        timeout-minutes: 150
+        uses: docker/build-push-action@v7
+        with:
+          context: docker
+          file: docker/images/builder-modern/Dockerfile
+          build-args: |
+            NPROC=4
+          tags: ${{ env.BUILDER_IMAGE }}
+          load: true
+          push: false
+          cache-from: type=gha,scope=builder-modern
+          cache-to: type=gha,scope=builder-modern,mode=max
+
+      - name: Build builder image (retry)
+        if: steps.builder.outcome == 'failure'
+        timeout-minutes: 150
+        uses: docker/build-push-action@v7
+        with:
+          context: docker
+          file: docker/images/builder-modern/Dockerfile
+          build-args: |
+            NPROC=4
+          tags: ${{ env.BUILDER_IMAGE }}
+          load: true
+          push: false
+          cache-from: type=gha,scope=builder-modern
+          cache-to: type=gha,scope=builder-modern,mode=max
+
+      - name: Check builder image
         run: |
-          for attempt in 1 2 3; do
-            docker pull "$BUILDER_IMAGE" && break
-            echo "docker pull failed (attempt ${attempt}), retrying"
-            sleep 30
-          done
           docker image inspect "$BUILDER_IMAGE" > /dev/null
+          docker run --rm "$BUILDER_IMAGE" cat /usr/local/share/streams-builder/versions
           mkdir -p "$LOG_DIR"
 
       # Maven Central answers shared CI runners with HTTP 429 at times; read it

@@ -92,6 +92,7 @@ PETransportIPort::PETransportIPort(DataReceiver::port_data_t opdata,
     switch (transport.getValue()) {
         case PETransportType::TCP_SECURE:
             TCPInstance::instance()->setSecureMethod(sectype);
+            [[fallthrough]];
         case PETransportType::TCP:
             receiver_ = new TCPReceiver(pdata_);
             waiter_.reset(new TransportWaiter(receiver_));
@@ -142,6 +143,7 @@ PETransportOPort::PETransportOPort(uint64_t peId,
     switch (transport.getValue()) {
         case PETransportType::TCP_SECURE:
             TCPInstance::instance()->setSecureMethod(sectype);
+            [[fallthrough]];
         case PETransportType::TCP:
             if (exported) {
                 sender_ = new DynDataSender(

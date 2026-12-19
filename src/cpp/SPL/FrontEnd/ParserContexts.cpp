@@ -4694,7 +4694,6 @@ EqExprQContext::~EqExprQContext()
         case 0:
             break;
         case 1:
-            (NULL == _expr);
             setReturn(SPL::AST::noneT::create());
             break;
         case 2:

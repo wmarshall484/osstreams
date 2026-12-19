@@ -27,6 +27,7 @@ if(XSD_EXECUTABLE)
 else(XSD_EXECUTABLE)
   find_program(XSD_EXECUTABLE
     NAMES
+    xsdcxx
     xsd
     PATHS
     /usr/bin
@@ -55,6 +56,14 @@ MACRO(XSD FILE VAR FLAGS)
     MAIN_DEPENDENCY
     ${CMAKE_CURRENT_SOURCE_DIR}/${FILE}.xsd
     VERBATIM)
+  # The .ixx files hold inline definitions that the .h files include. CMake
+  # 3.28 and later compile .ixx sources as C++ module units: mark them as
+  # headers.
+  SET_SOURCE_FILES_PROPERTIES(${CMAKE_CURRENT_BINARY_DIR}/${FILE}.ixx
+    PROPERTIES HEADER_FILE_ONLY TRUE)
+  # xsd 4.0 generates classes with a copy constructor but no copy assignment.
+  SET_SOURCE_FILES_PROPERTIES(${CMAKE_CURRENT_BINARY_DIR}/${FILE}.cpp
+    PROPERTIES COMPILE_OPTIONS -Wno-deprecated-copy)
   LIST(APPEND ${VAR}
     ${CMAKE_CURRENT_BINARY_DIR}/${FILE}.cpp
     ${CMAKE_CURRENT_BINARY_DIR}/${FILE}.h

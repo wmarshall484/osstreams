@@ -24,6 +24,7 @@
 
 #include <string>
 #include <sys/syscall.h>
+#include <unistd.h> // gettid() (glibc 2.30+)
 
 #define UTILS_NAMESPACE Distillery
 #define UTILS_NAMESPACE_BEGIN namespace UTILS_NAMESPACE {
@@ -45,8 +46,6 @@
     }
 #define UTILS_RUNTIME_NS ::xmlns::prod::streams::runtime::utils
 #define UTILS_RUNTIME_NS_USE using namespace UTILS_RUNTIME_NS;
-
-#define gettid() syscall(SYS_gettid)
 
 UTILS_NAMESPACE_BEGIN
 /**

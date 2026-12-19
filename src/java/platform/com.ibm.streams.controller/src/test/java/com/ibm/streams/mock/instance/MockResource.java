@@ -110,7 +110,6 @@ import java.io.IOException;
 import java.math.BigInteger;
 import java.time.Instant;
 import java.util.concurrent.TimeUnit;
-import lombok.var;
 import org.apache.log4j.Level;
 import org.apache.log4j.LogManager;
 import org.microbean.kubernetes.controller.Controller;

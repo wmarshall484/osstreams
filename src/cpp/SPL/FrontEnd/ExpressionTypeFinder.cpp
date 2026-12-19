@@ -697,6 +697,7 @@ static RootTyp const& infixExprHelper(ParserContext const& pCtx,
                     result = res;
                     constrained = &ExpressionTypeFinder::elementType(type0);
                 }
+                [[fallthrough]];
             case T0_ELEMOF_T1:
                 if (ExpressionTypeFinder::isMappableContainer(type1) &&
                     ExpressionTypeFinder::isElementOf(type0, type1)) {
