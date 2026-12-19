@@ -7,9 +7,9 @@
 #  platform  builds the Java platform and runs its tests (make platform-test).
 #  runtime   builds the platform and the C++ runtime, checks the formatting
 #            of both, and runs the runtime's tests (ctest) and the end-to-end
-#            tests that need no cluster (hardening, build options, the hello
-#            sample, message sets, threading models, tuple types, Java
-#            operators).
+#            tests that need no cluster (hash values, hardening, build
+#            options, the hello sample, message sets, threading models, tuple
+#            types, Java operators).
 #
 # Both load the builder image (docker/images/builder-modern) from the GitHub
 # Actions cache, or build it on a miss (.github/actions/builder-image). The
@@ -271,6 +271,20 @@ jobs:
         if: ${{ !cancelled() && steps.runtime.outcome == 'success' }}
         timeout-minutes: 90
         run: make runtime-test 2>&1 | tee "$LOG_DIR/runtime-test.log"
+
+      # Hash values, the order of map and set values and the channels of
+      # parallel regions are visible to users: tools/hashcheck compiles three
+      # applications with sc, runs them standalone and compares what they
+      # print with the output of Streams 6.
+      - name: Check hash values
+        id: hashcheck
+        if: ${{ !cancelled() && steps.runtime.outcome == 'success' }}
+        timeout-minutes: 20
+        run: |
+          # The builder's shell expands $(...), not this one.
+          # shellcheck disable=SC2016
+          make shell CMD='STREAMS_INSTALL=$(tools/build-info --installdir) tools/hashcheck/run.sh' \
+            2>&1 | tee "$LOG_DIR/hashcheck.log"
 
       # Hardening (docs/modernization/HARDENING.md), default level: every ELF
       # file of the install and of an application that sc compiles has full

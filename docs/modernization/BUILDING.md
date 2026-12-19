@@ -298,7 +298,7 @@ the push to the last workflow's result.
 
 | Workflow | Runs on | Jobs (side by side unless marked) |
 |---|---|---|
-| `build` | every push and pull request, except documentation-only changes | `Platform tests`: platform build and `make platform-test`. `Build and test`: platform and Release runtime build, the formatting check (C++ and Java), `make runtime-test` (ctest), hardening, build options, the hello sample, message sets, threading models, tuple types, Java operators. |
+| `build` | every push and pull request, except documentation-only changes | `Platform tests`: platform build and `make platform-test`. `Build and test`: platform and Release runtime build, the formatting check (C++ and Java), `make runtime-test` (ctest), the hash values, hardening, build options, the hello sample, message sets, threading models, tuple types, Java operators. |
 | `sanitizers` | pushes to the branches its trigger names, weekly, on demand | The runtime built with ASan+UBSan and with TSan, and ctest under each (see [SANITIZERS.md](SANITIZERS.md)). |
 | `e2e-kind` | pushes to the branches its trigger names, on demand (`gh workflow run e2e-kind.yml --ref <branch>`) | `chart` (Helm lint, schema validation, the sink and pipefail checks); `build`, then the scenario shards (after `build`), then `summary` (after the shards). |
 
