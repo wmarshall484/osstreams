@@ -183,6 +183,11 @@ public class DeploymentFactory {
     /*
      * Create the pod.
      */
-    client.apps().deployments().inNamespace(cro.getMetadata().getNamespace()).create(dep);
+    client
+        .apps()
+        .deployments()
+        .inNamespace(cro.getMetadata().getNamespace())
+        .resource(dep)
+        .create();
   }
 }
