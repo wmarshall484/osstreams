@@ -152,6 +152,11 @@ both at their host paths.
   to it.
 * **The modern toolchain build:** the same, with the modern builder or runtime
   image and the modern install.
+* **Heap allocator:** the PEs run on the install's default, mimalloc where the
+  image has `libmimalloc2.0` (the builder image does) and glibc's `malloc`
+  where it does not, or for installs from before `streams-allocator`;
+  `--allocator glibc|mimalloc` sets `STREAMS_ALLOCATOR` for them. Compare like
+  with like; see [Result: the JVM without RTLD_DEEPBIND, and mimalloc](#result-the-jvm-without-rtld_deepbind-and-mimalloc).
 * **No container:** `--image none --streams-install DIR` runs `lib/inner.sh`
   directly; the machine needs the install's runtime dependencies, `g++`, `java`
   (`JAVA_HOME` or on `PATH`) and `taskset` if pinning.
@@ -163,8 +168,9 @@ The environment is recorded with every run: harness git commit and dirty flag,
 image ID and digest, `STREAMS_INSTALL`, the SHA-256 of
 `libstreams-spl-runtime.so` (identifies the runtime build), the install's
 `build.json` if present, compiler and Java versions, the `-std` used for the
-generated code, OS, kernel, CPU model, CPU count, pinning, frequency governor,
-and the load average at start and end.
+generated code, the PEs' heap allocator (`allocator`; `compare.py` warns when
+base and candidate differ), OS, kernel, CPU model, CPU count, pinning,
+frequency governor, and the load average at start and end.
 
 ### Known issue: standalone PEs fail to start in the Streams 6 build
 
@@ -255,12 +261,16 @@ What else the result sections below taught:
 
 - **Threading changes** (threaded ports, the dynamic threading model, elasticity) also run
   the `scheduler` set with 10 runs per install (`--set scheduler --reps 10`), A/B/A in both
-  orders.
+  orders and with both allocators (`--allocator glibc` and the default).
 - **Code layout.** The fused benchmarks move by several percent with any shift of the
   runtime's hot code. When B executes no more instructions per tuple than A (Cachegrind) but
   measures slower, build both with `CMAKE_ARGS='-DALIGN_FUNCTIONS=64 -DALIGN_LOOPS=32'` and
   run the A/B/A again before concluding. A change to a runtime header that inline code uses
   everywhere moves the whole runtime.
+- **The allocator is part of the comparison.** PEs run on mimalloc where the image has it and
+  on glibc's `malloc` elsewhere; `results.json` records it and `compare.py` warns when the two
+  sides differ. Changes that add or remove allocations per tuple, or change what a PE
+  allocates at start (queues, windows, metrics), run the default set with both.
 - **Code generation changes** (generator templates, generated tuple classes, the SPL value
   types) also run `make tuples-test` and count allocations per tuple with Callgrind
   ([below](#result-fewer-heap-allocations-per-tuple)).
@@ -1630,9 +1640,11 @@ CPU per tuple), `latency_fused` 20% lower p90 (facade tuples);
 `fused_pipeline_strings` +17-21% (moves); `windowed_aggregate` +11% (facade
 tuples) and +28% (window). No benchmark got slower: the first gate of the moves
 showed two fused benchmarks 5-6% slower at the same instruction count, and with
-aligned builds neither is. mimalloc is not adopted: preloaded, it aborts every PE at the start of its
-JVM, which the runtime loads with `RTLD_DEEPBIND` (measured without that flag:
+aligned builds neither is. mimalloc was not adopted here: preloaded, it aborted every PE at the start of its
+JVM, which the runtime loaded with `RTLD_DEEPBIND` (measured without that flag:
 `fused_pipeline_strings` +32%, memory +2-3%; [below](#a-faster-allocator-mimalloc-not-adopted)).
+A later change removed the flag and made mimalloc the default
+([result](#result-the-jvm-without-rtld_deepbind-and-mimalloc)).
 
 ### Method
 
@@ -1875,6 +1887,11 @@ are their usual scatter.
 
 ### A faster allocator: mimalloc (not adopted)
 
+*The runtime now loads the JVM without
+`RTLD_DEEPBIND` and processing elements run on mimalloc by default; see
+[Result: the JVM without RTLD_DEEPBIND, and mimalloc](#result-the-jvm-without-rtld_deepbind-and-mimalloc).
+This section is the measurement that led to it.*
+
 mimalloc 2.1.2 (Ubuntu 24.04's `libmimalloc2.0`), preloaded (`LD_PRELOAD`) into
 the benchmark containers.
 
@@ -1980,6 +1997,432 @@ With it, mimalloc pays where tuples still allocate (`fused_pipeline_strings`
 2-3% more memory, and is neutral on the benchmarks that the changes above made
 free of allocations (`threaded_dynamic`'s +21-23% is not explained by
 allocation and needs a look of its own).
+
+## Result: the JVM without RTLD_DEEPBIND, and mimalloc
+
+The allocation work above measured mimalloc and could not adopt it: the runtime
+loaded the JVM with `RTLD_DEEPBIND`, so the JVM's libraries took glibc's
+`malloc` while the rest of the PE took mimalloc's, and every PE that starts a
+JVM (every standalone PE, and every distributed PE with Java operators)
+aborted, as did `sc`. Two changes followed, each with its own evidence:
+
+1. **The JVM and the checkpoint store adapters are loaded without
+   `RTLD_DEEPBIND`** (`8599e36`: `JNIUtils.cpp`, `MakeToolkit.cpp`,
+   `DataStoreAdapterFactory.cpp`). The flag guarded against no symbol of the
+   runtime, its dependencies or the tools; the one binding it changed was the
+   allocator's ([below](#loading-the-jvm-without-rtld_deepbind)).
+2. **Standalone processing elements run on mimalloc by default**
+   (`620cb1d`): `system/impl/bin/streams-allocator` names the library to
+   preload for `STREAMS_ALLOCATOR` (`mimalloc` or `glibc`; unset: mimalloc
+   where it is installed), the standalone launcher preloads it, and the
+   runtime image installs `libmimalloc2.0`. How to use it:
+   [BUILDING.md](BUILDING.md#heap-allocator).
+
+New tests: `make java-test` (CI) runs the JVM of `sc`, `spl-make-toolkit` and
+the PE (a Java primitive operator that uses AWT, Java functions, `JavaOp`,
+typed and facade tuples) with each allocator; the ctest
+`data-store-adapter-test` the file system and Redis checkpoint stores, also
+under mimalloc.
+
+**Result:**
+
+- `RTLD_DEEPBIND` changed one binding of 1393 in a PE with Java operators
+  (`frexp`, which glibc exports from libc and from libm alike) and no
+  symbol of the 67 objects that a PE, `sc` or `spl-make-toolkit` can have in
+  its global scope clashes with what the JDK's 37 libraries or the adapters
+  import. Same instructions per tuple; the first gate's 6-10% on the fused
+  benchmarks was code placement (48 bytes), gone with aligned builds.
+- mimalloc: `fused_pipeline_strings` +32% (every run; 31% fewer
+  instructions, 344 instead of 1100 of them in the allocator),
+  `threaded_dynamic` +17-21% in both orders (false sharing that glibc's
+  packing creates: padding every glibc block to a cache line gains the same,
+  as do jemalloc and tcmalloc), `elastic_adapt` +2-4%, `windowed_aggregate`
+  +3-4% in long runs; nothing slower beyond its scatter. 2-5% more resident
+  memory (8-14 MB per PE), no growth where glibc's still grew.
+- `sc` and `spl-make-toolkit` work under mimalloc (they aborted before), and
+  compile 3-4% faster; they are not preloaded.
+
+### Method
+
+- **Installs**: base = `modernization` at `2d16bec` (Release, default
+  options, the builder image of 2026-12-12 22:18 UTC); `8599e36` (no
+  `RTLD_DEEPBIND`) built incrementally in the same worktree. The allocator
+  gates compare `8599e36` with itself: the same install and applications,
+  once with mimalloc preloaded into the benchmark container (the launcher's
+  JVM and the PE; `streams-allocator` preloads it into the PE alone), once
+  without. The scripts and Java of `620cb1d` do not change the runtime's
+  libraries.
+- **Gates**: A/B/A as in the sections above, pinned to CPUs 1-3, idle
+  machine; the default set with 5 runs per install, the scheduler set with
+  10, in both orders (A = glibc and A = mimalloc). A, B and A2 of a gate
+  always in one boot. The DEEPBIND and default-set allocator gates ran on
+  2026-12-14 (2.30 GHz Xeon), the rest on 2026-12-15 (2.10 GHz), in the
+  boots between the machine's reboots.
+- **Instructions per tuple**: Cachegrind (Valgrind 3.22.0), each benchmark's
+  native PE at two tuple counts, the difference divided by the difference in
+  tuples, JVM in interpreter mode, as in the sections above; "in the
+  allocator": `malloc`, `free`, `operator new`/`delete` and mimalloc's
+  functions.
+- **Bindings**: `LD_DEBUG=bindings` of the PE of `tests/runtime/java`,
+  started directly (not through the launcher), with each install and
+  allocator; static: `nm -D` and `ldd` over the install, its dependencies and
+  the JDK of the builder image (OpenJDK 17.0.21.1).
+
+### Loading the JVM without RTLD_DEEPBIND
+
+The runtime opened four libraries with `dlopen(..., RTLD_LAZY | RTLD_DEEPBIND)`:
+
+| Where | What | Why, as far as recorded |
+|---|---|---|
+| `Runtime/Utility/JNIUtils.cpp`, `JVMFactory::createJavaVM` (every PE that starts a JVM, and `sc` when it checks a Java operator) | `libjvm.so` | nothing recorded |
+| the same | `libawt.so`, loaded before the JVM needs it | "RTC20738: Load libawt.so and set its symbol scoping to be self-contained so the JNI_OnLoad from librum.so is not selected as the JNI_OnLoad for libawt.so" (an IBM defect; `librum.so` is not part of OSStreams or of OpenJDK) |
+| `Core/MakeToolkit.cpp` (`spl-make-toolkit`, and `sc`, which indexes the application's directory) | `libjvm.so` | nothing recorded |
+| `Runtime/Operator/State/DataStoreAdapterFactory.cpp` | the Redis and object storage checkpoint store adapters | nothing recorded |
+
+Upstream's history starts with one commit of 2021, so these lines have no
+history. `RTLD_DEEPBIND` makes the loaded library, and every library loaded
+with it, look a symbol up in its own dependencies before the global scope.
+It matters only where an object of the global scope (the executable, what it
+links, `LD_PRELOAD`, and libraries opened with `RTLD_GLOBAL`, as the PE opens
+operator libraries) defines a name that these libraries import.
+
+**Which names clash.** Two checks, on the install of the change and the
+builder image's OpenJDK 17.0.21.1:
+
+- *Statically* (`nm -D`, `ldd`): the global scope of a PE, `sc` and
+  `spl-make-toolkit` is at most the closure of `streams-k8s-pe`, `sc`,
+  `spl-make-toolkit`, `libstreams-spl-runtime-standalone.so` and the standard
+  toolkit's libraries: 67 objects (the runtime's libraries, Boost, ICU 74,
+  xerces-c, libxml2, XQilla, RocksDB, curl, OpenSSL, the AWS SDK, ...),
+  112,851 exported names. For each of the 37 native libraries of the JDK
+  (`libjvm.so` and the 36 in `lib/`) and the two adapters, the names that it
+  and the libraries it brings in import are exported by none of the 67
+  objects outside its own dependency closure (libc, libm, libz, libstdc++,
+  libgcc_s, the JDK's own libraries; hiredis; the AWS SDK). With and without
+  `RTLD_DEEPBIND` the dynamic loader finds them in the same objects; the
+  runtime's ICU, xerces, libxml2, zlib and libstdc++ are the very objects the
+  JDK uses, or export nothing it imports.
+- *At run time* (`LD_DEBUG=bindings`, the PE of `tests/runtime/java`: a
+  `JavaOp`, a Java operator that draws with AWT, Java functions): of the 1393
+  bindings of the 12 JDK libraries the PE loads, one differs between the
+  two builds: `libjvm.so`'s `frexp` resolves to `libm.so.6` with
+  `RTLD_DEEPBIND` and to `libc.so.6` without; glibc exports the same `frexp`
+  from both. No object outside the JDK binds to a JDK symbol (the JVM's
+  libraries are loaded `RTLD_LOCAL`). With mimalloc preloaded and without
+  `RTLD_DEEPBIND`, 35 bindings move to `libmimalloc.so.2`: `malloc`,
+  `calloc`, `realloc`, `free`, `posix_memalign` and `operator new`/`delete`
+  of every JDK library, and nothing else. With `RTLD_DEEPBIND` 11 of them
+  stay with glibc while the rest of the process uses mimalloc: the PE dies
+  of `SIGSEGV` as the JVM starts, `spl-make-toolkit` of `free(): invalid
+  pointer`.
+
+So `RTLD_DEEPBIND` protected the JDK from no definition in the runtime, its
+dependencies or the tools; it only kept the JDK on glibc's allocator when
+the process had another.
+
+**`librum.so` and `JNI_OnLoad`.** The JVM calls a library's `JNI_OnLoad`
+after it loads it, and looks it up with `dlsym` on that library's handle
+(`JVM_FindLibraryEntry`), which searches the library and its dependencies
+only, never the global scope; `libawt.so` defines its own and has no relocation
+against the name. A `JNI_OnLoad` in an operator library (loaded
+`RTLD_GLOBAL`) therefore cannot be taken for the JDK's. `make java-test`
+checks it: an operator library of the test application exports a
+`JNI_OnLoad` that aborts, and the JVM loads `libjava`, `libzip`, `libnio`,
+`libnet`, `libawt` and `libawt_headless` without calling it. The preload of
+`libawt.so` existed only for its `RTLD_DEEPBIND`, and is gone: the JVM loads
+`libawt.so` itself when Java code first uses AWT (`Draw` in the test does).
+
+**The checkpoint store adapters.** With `RTLD_DEEPBIND` and mimalloc
+preloaded, `LD_DEBUG` shows hiredis's `malloc`, `calloc`, `realloc` and
+`free` and the Redis adapter's `free` bound to glibc, while the adapter's
+`operator new`/`delete` reach mimalloc through libstdc++: one library on two
+allocators. No name they import clashes (above), so the adapters are loaded
+without the flag too, and run on the process's allocator. The Redis
+adapter's `create()` result, its byte buffers and the values it returns
+(`new[]` in the adapter, `delete[]` in the runtime) cross the boundary; the
+new ctest `data-store-adapter-test` exercises both adapters (file system
+and Redis, against a `redis-server` of its own) with glibc and with mimalloc.
+Under ASan the test found that a Redis update batch frees the `HSET` and
+`HDEL` commands of batched `put` and `remove`, which hiredis allocates with
+`malloc`, with `delete[]`: harmless on one allocator, a crash with the
+adapter on glibc's (`RTLD_DEEPBIND`) and the runtime on mimalloc; fixed
+([SANITIZERS.md](SANITIZERS.md#findings)). The object storage adapter (AWS
+SDK) has no test: it needs an S3 endpoint, and Kubernetes never selects it.
+
+**What changes for applications.** An operator library, or a library it
+links, that exports a name the JDK imports (a C library function, a zlib
+function) now overrides it for the JDK too, as it already did for the runtime
+and every other library of the PE; before, the JDK's own dependencies won.
+This is how every C++ program that embeds a JVM behaves, and the one case
+the runtime itself creates, an allocator, is the one that has to be shared.
+
+### Gate of the RTLD_DEEPBIND change
+
+The change touches no per-tuple code: in `libstreams-spl-runtime.so` the
+`dlopen` flags are immediates, and the `libawt.so` preload is gone: the
+library is 104 bytes smaller, and the cold part of `createJavaVM`, which the
+linker puts before the hot code, 48 bytes shorter. So every hot function of
+the library sits 48 bytes lower; `libstreams-spl-runtime-standalone.so` and `streams-k8s-pe` are
+byte-identical.
+
+A/B/A, A = `modernization` at `2d16bec`, B = `8599e36` (built incrementally in
+the same worktree), default set, 5 runs per install, builder image, idle
+machine (2.30 GHz Xeon, 2026-12-14):
+
+| benchmark | metric | A | B | A2 | B vs A, A2 | A2 drift | CV A / B / A2 | B runs above / below both |
+|---|---|---:|---:|---:|---:|---:|---:|---:|
+| fused_pipeline | throughput | 22.347 M/s | 20.526 M/s | 23.025 M/s | -9.5% | +3.0% | 2.6 / 2.1 / 0.8% | 0 / 5 of 5 |
+| fused_pipeline_nofacade | throughput | 23.393 M/s | 21.342 M/s | 23.572 M/s | -9.1% | +0.8% | 1.0 / 1.5 / 4.1% | 0 / 5 of 5 |
+| fused_pipeline_strings | throughput | 6.333 M/s | 6.171 M/s | 6.435 M/s | -3.3% | +1.6% | 3.9 / 4.1 / 0.6% | 0 / 5 of 5 |
+| threaded_port | throughput | 6.448 M/s | 6.317 M/s | 6.745 M/s | -4.2% | +4.6% | 27.9 / 25.1 / 25.3% | 1 / 4 of 5 |
+| threaded_dynamic | throughput | 2.564 M/s | 1.898 M/s | 1.770 M/s | -12.4% | -31.0% | 22.3 / 15.0 / 7.0% | 0 / 1 of 5 |
+| threaded_elastic | throughput | 18.395 M/s | 17.244 M/s | 18.309 M/s | -6.0% | -0.5% | 2.3 / 0.9 / 1.8% | 0 / 5 of 5 |
+| threaded_elastic | CPU/tuple | 55 ns | 58 ns | 55 ns | -6.5% | -0.4% | 2.3 / 0.8 / 1.5% | 0 / 5 of 5 |
+| windowed_aggregate | throughput | 7.407 M/s | 8.003 M/s | 7.355 M/s | +8.4% | -0.7% | 9.8 / 9.5 / 10.6% | 3 / 2 of 5 |
+| latency_fused | p90 | 186 ns | 203 ns | 188 ns | -8.6% | -1.1% | 4.8 / 2.2 / 1.9% | 0 / 5 of 5 |
+| latency_threaded | p99 | 55.2 us | 58.6 us | 75.8 us | +10.5% | -37.4% | 28.4 / 110.2 / 42.8% | 1 / 1 of 5 |
+| tcp_hop | throughput | 9.296 M/s | 10.088 M/s | 9.666 M/s | +6.4% | +4.0% | 1.5 / 4.1 / 4.9% | 3 / 0 of 5 |
+| latency_tcp | p90 | 22.5 us | 26.8 us | 26.9 us | -8.7% | -19.2% | 16.7 / 7.7 / 16.9% | 0 / 2 of 5 |
+
+The fused benchmarks, `threaded_elastic` and `latency_fused` are 6-10% slower
+in every run, `tcp_hop` and `windowed_aggregate` 6-8% faster: the pattern of a
+move of hot code (as in the first gate of the `rstring` and `list` moves, 5-6%), not of a
+change in what the code does. Cachegrind counts the same instructions per
+tuple for A and B (below). As for any such case, both installs again with
+`CMAKE_ARGS='-DALIGN_FUNCTIONS=64 -DALIGN_LOOPS=32'`, built from scratch in
+checkouts with paths of the same length; same boot (2.10 GHz, 2026-12-15):
+
+| benchmark | metric | A | B | A2 | B vs A, A2 | A2 drift | CV A / B / A2 | B runs above / below both |
+|---|---|---:|---:|---:|---:|---:|---:|---:|
+| fused_pipeline | throughput | 15.888 M/s | 15.985 M/s | 15.882 M/s | +0.6% | -0.0% | 1.3 / 1.7 / 2.5% | 4 / 1 of 5 |
+| fused_pipeline_nofacade | throughput | 16.658 M/s | 16.481 M/s | 16.257 M/s | +0.1% | -2.4% | 2.0 / 3.5 / 2.6% | 2 / 1 of 5 |
+| fused_pipeline_strings | throughput | 4.612 M/s | 4.424 M/s | 4.436 M/s | -2.2% | -3.8% | 1.7 / 4.6 / 6.8% | 1 / 3 of 5 |
+| threaded_port | throughput | 7.876 M/s | 7.794 M/s | 8.043 M/s | -2.1% | +2.1% | 4.3 / 2.3 / 4.1% | 1 / 3 of 5 |
+| threaded_dynamic | throughput | 2.582 M/s | 2.612 M/s | 2.521 M/s | +2.4% | -2.3% | 3.1 / 9.5 / 7.2% | 4 / 1 of 5 |
+| threaded_elastic | throughput | 13.591 M/s | 13.329 M/s | 13.270 M/s | -0.8% | -2.4% | 5.4 / 3.2 / 3.0% | 0 / 2 of 5 |
+| threaded_elastic | CPU/tuple | 74 ns | 75 ns | 75 ns | -1.0% | -2.2% | 5.4 / 2.9 / 2.8% | 0 / 2 of 5 |
+| windowed_aggregate | throughput | 6.341 M/s | 6.241 M/s | 6.316 M/s | -1.4% | -0.4% | 4.7 / 1.0 / 2.0% | 0 / 5 of 5 |
+| latency_fused | p90 | 294 ns | 286 ns | 292 ns | +2.4% | +0.7% | 3.0 / 24.9 / 4.9% | 3 / 1 of 5 |
+| latency_threaded | p99 | 165.4 us | 86.5 us | 128.9 us | +41.2% | +22.1% | 51.8 / 63.5 / 50.6% | 3 / 2 of 5 |
+| tcp_hop | throughput | 7.585 M/s | 6.985 M/s | 6.929 M/s | -3.8% | -8.7% | 5.7 / 4.8 / 6.9% | 1 / 0 of 5 |
+| latency_tcp | p90 | 30.7 us | 34.4 us | 32.8 us | -8.1% | -7.0% | 13.1 / 21.6 / 20.5% | 2 / 3 of 5 |
+
+With aligned builds the fused benchmarks are within 1% (`fused_pipeline`
++0.6%, `fused_pipeline_nofacade` +0.1%), `threaded_elastic` -0.8% with the
+same CPU time per tuple, `fused_pipeline_strings` between A and A2;
+`windowed_aggregate` is 1.4% below both A medians in every run, within its
+1-5% CV and with the same code; `tcp_hop` and `latency_tcp` scatter with
+their A2 (-8.7%, -7.0%). So the change costs nothing, and the first gate's
+6-10% was where the hot code landed, as in the gate of the `rstring` and `list`
+moves. The runtime keeps the unaligned layout: the next change that
+moves hot code may give the 6-10% back, or take more.
+
+### mimalloc: preloaded by the launchers
+
+mimalloc 2.1.2 (Ubuntu 24.04's `libmimalloc2.0`, default options). The
+standalone launcher preloads it (`BundleLoaderImpl`, which starts the
+standalone process; not its own JVM), through
+`system/impl/bin/streams-allocator` and `STREAMS_ALLOCATOR`
+([BUILDING.md](BUILDING.md#heap-allocator)). Why preloading rather than
+linking it into `streams-k8s-pe` and every `standalone.exe`:
+
+- one switch for every PE, at run time (`STREAMS_ALLOCATOR`), and the same
+  binaries on both allocators, so one install can be measured or debugged
+  on either;
+- applications need nothing new to build (no `-lmimalloc`, no
+  `libmimalloc-dev` for `sc`), and bundles compiled before run on it too;
+- sanitizer builds refuse it in one place (their run-time library replaces
+  `malloc`), and valgrind and debuggers get glibc's by default.
+
+What linking would have given: programs that a PE starts would not inherit
+`LD_PRELOAD`, and a `standalone.exe` started by hand would get it. Neither is
+worth an allocator that cannot be turned off.
+
+### Instructions per tuple
+
+Cachegrind, instructions per tuple (without the JVM's startup: the
+difference of two tuple counts) and, in brackets, those in the allocator:
+
+| benchmark | `2d16bec` (glibc) | `8599e36`, glibc | `8599e36`, mimalloc | mimalloc vs glibc |
+|---|---:|---:|---:|---:|
+| `fused_pipeline` (no allocation per tuple) | 645.5 (0) | 646.8 (0) | 646.5 (0) | 0% |
+| `fused_pipeline_strings` (7 per tuple) | 2421.8 (1100) | 2423.1 (1100) | 1663.1 (344) | -31.4% |
+| `windowed_aggregate` (1 per tuple) | - | 1644.6 (171) | 1519.8 (50) | -7.6% |
+
+The JVM's own code is left out (the functions of the JDK's libraries, and the
+interpreter's code); the runtime's code is the same in both builds, and so
+is the count, to about one instruction (what is left of the JVM's threads).
+mimalloc takes 344 instead of 1100 instructions for the 7 allocations and
+frees per tuple of `fused_pipeline_strings` (about 49 instead of 157 per
+pair), and 50 instead of 171 for `windowed_aggregate`'s copy of each tuple
+into its window; with no allocation per tuple nothing changes. These match
+the earlier Callgrind counts (1100 and 392, 170 and 50).
+
+### Gates: mimalloc against glibc's malloc
+
+A = `8599e36` with glibc's `malloc`, B = the same install and applications
+with mimalloc preloaded. Default set, 5 runs per install (2026-12-14, 2.30
+GHz):
+
+| benchmark | metric | A | B | A2 | B vs A, A2 | A2 drift | CV A / B / A2 | B runs above / below both |
+|---|---|---:|---:|---:|---:|---:|---:|---:|
+| fused_pipeline | throughput | 20.794 M/s | 21.050 M/s | 21.009 M/s | +0.7% | +1.0% | 1.0 / 1.3 / 2.2% | 4 / 1 of 5 |
+| fused_pipeline_nofacade | throughput | 21.523 M/s | 21.685 M/s | 21.707 M/s | +0.3% | +0.9% | 1.0 / 1.5 / 2.1% | 2 / 2 of 5 |
+| fused_pipeline_strings | throughput | 6.198 M/s | 8.316 M/s | 6.438 M/s | +31.6% | +3.9% | 1.6 / 1.9 / 1.3% | 5 / 0 of 5 |
+| threaded_port | throughput | 6.661 M/s | 7.378 M/s | 6.634 M/s | +11.0% | -0.4% | 26.0 / 25.0 / 14.5% | 3 / 2 of 5 |
+| threaded_dynamic | throughput | 1.775 M/s | 2.630 M/s | 2.241 M/s | +31.0% | +26.2% | 12.2 / 20.1 / 18.3% | 4 / 0 of 5 |
+| threaded_elastic | throughput | 17.540 M/s | 17.590 M/s | 17.692 M/s | -0.1% | +0.9% | 1.1 / 0.9 / 2.2% | 1 / 2 of 5 |
+| threaded_elastic | CPU/tuple | 57 ns | 57 ns | 57 ns | +0.0% | +1.0% | 1.1 / 0.9 / 2.1% | 0 / 2 of 5 |
+| windowed_aggregate | throughput | 8.336 M/s | 7.742 M/s | 7.746 M/s | -3.7% | -7.1% | 10.8 / 10.6 / 7.4% | 1 / 3 of 5 |
+| latency_fused | p90 | 189 ns | 186 ns | 177 ns | -1.6% | +6.3% | 1.3 / 5.4 / 6.3% | 1 / 0 of 5 |
+| latency_threaded | p99 | 38.8 us | 44.0 us | 37.8 us | -14.9% | +2.6% | 32.8 / 28.3 / 10.0% | 1 / 4 of 5 |
+| tcp_hop | throughput | 9.763 M/s | 9.927 M/s | 10.071 M/s | +0.1% | +3.2% | 5.0 / 1.9 / 5.6% | 1 / 1 of 5 |
+| latency_tcp | p90 | 25.5 us | 23.5 us | 20.5 us | -2.2% | +19.5% | 7.3 / 10.7 / 11.2% | 1 / 1 of 5 |
+
+`fused_pipeline_strings`, with its 7 allocations per tuple, gains 32% in
+every run, as measured before. `threaded_dynamic` +31% (A2 drifted
+by +26%: bimodal, see the scheduler gates and below), `threaded_port` +11%
+with a CV of 25%. The other benchmarks allocate nothing per tuple and do not
+move beyond their scatter; `windowed_aggregate` (-3.7%, 1 run of 5 below both
+A medians, CV 8-11%) is within it, and its long runs below gain 2-5%.
+
+The scheduler set, 10 runs per install, in both orders (2026-12-15, 2.10
+GHz). A = glibc, B = mimalloc:
+
+| benchmark | metric | A | B | A2 | B vs A, A2 | A2 drift | CV A / B / A2 | B runs above / below both |
+|---|---|---:|---:|---:|---:|---:|---:|---:|
+| threaded_port | throughput | 6.369 M/s | 6.599 M/s | 6.546 M/s | +2.2% | +2.8% | 6.4 / 6.0 / 8.2% | 6 / 3 of 10 |
+| threaded_dynamic | throughput | 2.111 M/s | 2.456 M/s | 1.957 M/s | +20.8% | -7.3% | 9.7 / 6.0 / 9.4% | 10 / 0 of 10 |
+| threaded_elastic | throughput | 14.193 M/s | 13.911 M/s | 14.048 M/s | -1.5% | -1.0% | 3.3 / 2.7 / 7.9% | 3 / 7 of 10 |
+| threaded_elastic | CPU/tuple | 70 ns | 72 ns | 71 ns | -2.0% | -0.4% | 4.3 / 2.6 / 8.8% | 3 / 7 of 10 |
+| latency_threaded | p99 | 201.4 us | 155.1 us | 166.4 us | +15.6% | +17.4% | 50.8 / 52.5 / 84.4% | 6 / 3 of 10 |
+| elastic_adapt | throughput | 0.369 M/s | 0.379 M/s | 0.372 M/s | +2.2% | +0.9% | 2.1 / 1.9 / 3.2% | 9 / 0 of 10 |
+
+A = mimalloc, B = glibc:
+
+| benchmark | metric | A | B | A2 | B vs A, A2 | A2 drift | CV A / B / A2 | B runs above / below both |
+|---|---|---:|---:|---:|---:|---:|---:|---:|
+| threaded_port | throughput | 6.307 M/s | 6.159 M/s | 7.052 M/s | -7.8% | +11.8% | 11.6 / 7.9 / 8.1% | 1 / 6 of 10 |
+| threaded_dynamic | throughput | 2.362 M/s | 2.121 M/s | 2.515 M/s | -13.0% | +6.5% | 4.8 / 10.8 / 6.1% | 2 / 8 of 10 |
+| threaded_elastic | throughput | 13.144 M/s | 13.195 M/s | 14.828 M/s | -5.7% | +12.8% | 11.3 / 13.5 / 2.6% | 0 / 4 of 10 |
+| threaded_elastic | CPU/tuple | 76 ns | 76 ns | 68 ns | -5.2% | +10.9% | 13.9 / 15.5 / 2.6% | 0 / 4 of 10 |
+| latency_threaded | p99 | 137.5 us | 94.0 us | 59.9 us | +4.8% | +56.5% | 81.5 / 104.7 / 21.2% | 1 / 1 of 10 |
+| elastic_adapt | throughput | 0.375 M/s | 0.370 M/s | 0.395 M/s | -3.8% | +5.4% | 5.3 / 1.9 / 1.3% | 0 / 8 of 10 |
+
+`threaded_dynamic` is faster on mimalloc in both orders: +20.8% (10 of 10
+runs above both glibc medians), and glibc 13.0% slower (8 of 10 below both
+mimalloc medians). `elastic_adapt` +2.2% and -3.8% (9 and 8 of 10 runs), a
+small gain. `threaded_elastic` (throughput and CPU time per tuple) and
+`threaded_port` do not move consistently: `threaded_elastic` -1.5% on
+mimalloc in one order and +5.7% in the other (the reverse gate's A and B runs
+had outliers of 9-10 M/s, and its A2 drifted by +13%), `threaded_port` +2.2%
+and +7.8% with A2 drifts of 3-12%. Across the six runs of the two gates,
+`threaded_elastic`'s medians are 13.1-14.8 M/s on mimalloc and 13.2-14.2 M/s
+on glibc. `latency_threaded`'s p99 scatters by 50-100%.
+
+### Why `threaded_dynamic` gains
+
+`threaded_dynamic` allocates nothing per tuple (Callgrind, above),
+yet it gains 17-21% (default set and both scheduler gates; +21-23% in the
+earlier measurement). The PE's threads share
+what it allocates at start: each scheduled port's `CircularQueue` (32 bytes:
+`head_`, `tail_`, written by the consumer and the producer for every tuple),
+its `SPSCEnforcer` (the producer and consumer lock flags, taken with a
+compare-and-swap for every push and pop), and other small objects. glibc's
+`malloc` puts small blocks next to each other, each behind a 16-byte header,
+so these land on cache lines shared with blocks that other threads write.
+Other allocators place blocks by size class or pad them. `threaded_dynamic`,
+10 runs of each, round robin, pinned to CPUs 1-3, the same install and
+application (2026-12-15):
+
+| allocator (preloaded) | median | vs glibc | min - max | CV |
+|---|---:|---:|---:|---:|
+| glibc's `malloc` | 2.093 M/s | +0.0% | 1.82 - 2.55 M/s | 9.7% |
+| mimalloc 2.1.2 | 2.451 M/s | +17.2% | 2.22 - 2.62 M/s | 5.0% |
+| jemalloc 5.3.0 | 2.507 M/s | +19.8% | 2.22 - 2.71 M/s | 6.1% |
+| tcmalloc (gperftools 2.15, minimal) | 2.445 M/s | +16.9% | 2.21 - 2.74 M/s | 6.8% |
+| glibc's, every block 64-byte aligned and padded to 64 bytes (shim) | 2.426 M/s | +16.0% | 2.14 - 2.57 M/s | 5.9% |
+
+Every allocator that keeps blocks apart gains the same 16-20%, and so does
+glibc's own `malloc` when a preloaded shim (`__libc_memalign`) gives every
+block a cache line of its own. Which blocks: the same experiment in the next
+boot, 10 runs each, padding only the blocks of up to 64 bytes (the queues'
+control objects among them) gives +17.8%, padding only the larger ones (the
+queues' slot arrays among them, which glibc starts 16 bytes into a cache
+line) +13.3%, mimalloc +14.2% (glibc 2.635 M/s; that boot's host ran this
+benchmark 25% faster). So the gain is false sharing between the threads of
+the dynamic model, which glibc's packing creates and
+which the PE's layout does not prevent: padding the queue's head
+and tail, and the lock flags, apart would
+give it to glibc too, and would take `threaded_dynamic`'s placement lottery
+(it moved by 20-30% between builds and boots in earlier gates) out of its
+numbers. That change touches `CircularQueue.h`, a toolkit header that applications
+compile against, and is left to a change of its own.
+
+### Memory and long runs
+
+One run per allocator and twice in turn, the PE started directly (no
+launcher), pinned to CPUs 1-3; throughput, the PE's maximum resident set
+(its JVM included, `wait4`) and its resident set sampled every 2 s:
+
+| run | glibc `malloc` | mimalloc |
+|---|---:|---:|
+| `windowed_aggregate`, 100 million tuples, 4096 partitions | 6.90 / 6.80 M/s, 165 / 167 MB | 7.24 / 6.98 M/s (+3.8%), 173 / 176 MB (+5%, 8 MB) |
+| `windowed_aggregate`, 100 million tuples, 262144 partitions (4.2 million tuples in the windows) | 4.99 / 4.93 M/s, 638 / 621 MB | 5.14 / 5.12 M/s (+3.4%), 642 / 644 MB (+2%) |
+| `fused_pipeline_strings`, 60 million tuples | 4.52 / 4.43 M/s, 180 / 158 MB | 5.63 / 5.59 M/s (+25%), 167 / 157 MB |
+
+The 4096-partition runs ran on 2026-12-15 before the reboot of 01:14, the
+others after it. mimalloc keeps 2-5% more resident (about 8 MB of a PE
+that holds little, 10-20 MB with 4 million tuples in its windows), as
+measured before. The windows hold the most tuples, are filled and
+emptied all through the run, and are where fragmentation would show: with
+262144 partitions glibc's resident set still grew in the second half of the
+run (by 12 MB), mimalloc's did not (it shrank by 2 MB).
+
+### `sc`
+
+`sc` and `spl-make-toolkit` work under mimalloc now (they aborted before);
+`make java-test` compiles one variant that way. Compile time with mimalloc
+preloaded into the whole `sc` process tree (`sc`, its JVMs, `make`, `g++`),
+`sc -a -j 3` pinned to CPUs 1-3, 3 runs each, alternating:
+
+| application | glibc `malloc` | mimalloc |
+|---|---:|---:|
+| `tests/runtime/tuples` (`tuples::Main`) | 57.9 / 53.9 / 54.5 s | 55.7 / 52.7 / 50.2 s (-3.3%, medians) |
+| `bench::FusedPipelineStrings` | 7.2 / 6.8 / 7.0 s | 6.7 / 6.7 / 5.9 s (-4.4%) |
+
+3-4% is not worth a wrapper around `bin/sc` (an ELF program that tools and
+users call directly), so `sc` is not preloaded; `LD_PRELOAD=libmimalloc.so.2
+sc ...` gives it to those who want it.
+
+### Verdict
+
+**`RTLD_DEEPBIND`: removed** from the JVM, `spl-make-toolkit` and the
+checkpoint store adapters. It protected against no symbol of the runtime,
+its dependencies or the tools, and only kept the JDK and the adapters on
+glibc's allocator when the process had another; the `JNI_OnLoad` case it was
+added for cannot happen with OpenJDK. Same instructions per tuple, and with
+aligned builds the same throughput; the unaligned layout moved the hot code
+by 48 bytes, which costs the fused benchmarks 6-10% until the next change
+moves it again.
+
+**mimalloc: the default** for standalone processing elements wherever it is
+installed (the runtime image, the builder image), off with
+`STREAMS_ALLOCATOR=glibc`:
+
+- it pays where tuples allocate: `fused_pipeline_strings` +32% (31% fewer
+  instructions), `windowed_aggregate` 7.6% fewer instructions and 3-4%
+  more throughput in long runs; most real applications carry strings,
+  lists or windows;
+- `threaded_dynamic` +17-21%, because glibc's packing puts the dynamic
+  model's shared control words on shared cache lines; any allocator that
+  keeps blocks apart does the same;
+- nothing else moves beyond its scatter (`elastic_adapt` +2-4%);
+- it keeps 2-5% more memory resident (8-14 MB per PE in the long runs),
+  and its resident set stopped growing where glibc's still grew;
+- every Java path works on it (`make java-test`: JVM in the PE, `sc` and
+  `spl-make-toolkit`, Java primitive operators, Java functions, AWT; the
+  checkpoint store adapters), and sanitizer builds refuse it.
 
 ## Noise and how to get trustworthy numbers
 
