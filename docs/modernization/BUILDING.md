@@ -9,7 +9,9 @@ host you only need Docker and GNU make.
 
 The legacy image `openstreams/streams-builder:6.<arch>` (CentOS 7, gcc 4.8.5,
 OpenJDK 8) is still selectable with `BUILDER_IMAGE`. It builds trees from
-before the C++17/Java 17 port; it cannot build the current tree.
+before the C++17/Java 17 port, such as release 6.0.0.0 for the reference
+numbers of [BENCHMARKS.md](BENCHMARKS.md#reference-numbers-legacy-baseline);
+it cannot build the current tree.
 
 ## Prerequisites
 

@@ -41,3 +41,6 @@ output/
 .cache/
 __pycache__/
 /.m2/
+
+# Benchmark run outputs (benchmarks/run.sh)
+/benchmarks/results/
