@@ -411,6 +411,40 @@ public class DataPlaneTlsTest {
   }
 
   /*
+   * The emergency rotation, the way to cut off a key that is out (there is no revocation): with
+   * the switch delay and the overlap at 0, the round that makes the new CA gives every job its
+   * certificate of the new CA and a ca.crt with the new CA alone. The PEs that have read these
+   * files refuse the previous CA's certificates and close the connections made with them. In
+   * place: the job's secret stays.
+   */
+  @Test
+  public void emergencyRotationCutsOffThePreviousCa() throws Exception {
+    mock.setDataTlsDurations(
+        Duration.ofHours(10),
+        Duration.ofHours(4),
+        Duration.ofDays(3650),
+        Duration.ZERO,
+        Duration.ZERO);
+    var tls = start();
+    submit("leaked", 1);
+    var name = secretNameOf(job("leaked"));
+    var uid = secret(name).getMetadata().getUid();
+    var oldCa = caOf(secret(CA_SECRET));
+    var oldCert = certificate(secret(name));
+    assertTrue(DataPlaneCertificates.issuedBy(oldCert, oldCa));
+    mock.setDataTlsCaRotation("a-key-is-out");
+    tls.maintain();
+    var newCa = caOf(secret(CA_SECRET));
+    assertNotEquals(fp(oldCa), fp(newCa));
+    assertEquals(List.of(fp(newCa)), trusted(secret(name)));
+    var cert = certificate(secret(name));
+    assertNotEquals(oldCert, cert);
+    assertTrue(DataPlaneCertificates.issuedBy(cert, newCa));
+    assertFalse(DataPlaneCertificates.issuedBy(cert, oldCa));
+    assertEquals(uid, secret(name).getMetadata().getUid());
+  }
+
+  /*
    * During the switch delay, a certificate of the previous CA, which every PE trusts already,
    * stays even if it is due; it is issued again by the new CA once the delay has passed. The
    * previous CA's key is never kept: nothing is issued by it again. A new job gets a certificate
