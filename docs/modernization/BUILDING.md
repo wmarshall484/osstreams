@@ -9,7 +9,9 @@ host you only need Docker and GNU make.
 
 The legacy image `openstreams/streams-builder:6.<arch>` (CentOS 7, gcc 4.8.5,
 OpenJDK 8) is still selectable with `BUILDER_IMAGE`. It builds trees from
-before the C++17/Java 17 port; it cannot build the current tree.
+before the C++17/Java 17 port, such as release 6.0.0.0 for the reference
+numbers of [BENCHMARKS.md](BENCHMARKS.md#reference-numbers-legacy-baseline);
+it cannot build the current tree.
 
 ## Prerequisites
 
@@ -246,7 +248,7 @@ Two workflows run on a push (`.github/workflows`).
 | Workflow | Runs on | Jobs (side by side unless marked) |
 |---|---|---|
 | `build` | every push and pull request, except documentation-only changes | `Platform tests`: platform build and `make platform-test`. `Build and test`: platform and Release runtime build, the formatting check (C++ and Java), `make runtime-test` (ctest), the hash check (`tools/hashcheck`, see below), hardening, build options, message sets, threading models, tuple types. |
-| `sanitizers` | pushes to the branches its trigger names, weekly, on demand | The runtime built with ASan+UBSan and with TSan, and ctest under each (see [SANITIZERS.md](SANITIZERS.md)). |
+| `sanitizers` | every push and pull request, except documentation-only changes; weekly; on demand | The runtime built with ASan+UBSan and with TSan, and ctest under each (see [SANITIZERS.md](SANITIZERS.md)). |
 
 Each job uploads its logs and test reports as an artifact
 (`platform-test-reports`, `build-reports`). The jobs read Maven Central
