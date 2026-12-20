@@ -51,7 +51,7 @@ you, so files in `build/` stay owned by your user.
 | `platform` | Builds the Java modules with Maven (`mvn package`). |
 | `runtime` | Configures CMake/ninja in `build/objects`, builds the C++ compiler and runtime, installs into `build/install/Streams/<version>`, indexes the SPL standard toolkit (`spl-make-toolkit`) and generates its SPLDOC (`spl-make-doc`). Needs `platform` first. |
 | `platform-test` | Runs the Maven unit tests. Tests use the install tree, so build the runtime first. |
-| `runtime-test` | Runs the C++ tests (`ninja test`, i.e. CTest) in `build/objects`. |
+| `runtime-test` | Runs the C++ tests (`ninja test`, i.e. CTest) in `build/objects`. A test that sets no `TIMEOUT` of its own gets 300 s (the CMake cache variable `TEST_TIMEOUT`); ctest has no default. |
 | `runtime-doc` | Generates the SPL and C++ API documentation. |
 | `format`, `lint` | clang-format and clang-tidy over the C++ sources (`format` rewrites files). CI fails when `make format` would change a file; the formatting-only commits are listed in `.git-blame-ignore-revs` (`git config blame.ignoreRevsFile .git-blame-ignore-revs`). |
 | `shell CMD='...'` | Runs a shell command line in the builder, from the source tree, e.g. `make shell CMD='gcc --version && mvn -v'`. Without `CMD`, opens a shell. |
@@ -77,6 +77,7 @@ environment.
 | `DOCKER_TTY` | `-it` if stdin is a terminal, else empty | Terminal flags for `docker run`. |
 | `AS_UID`, `AS_GID` | your uid and gid | Identity the build runs as in the container. With uid 0 the build runs directly as root. |
 | `M2_DIR` | `~/.m2` | Host Maven directory mounted into the container (repository cache and `settings.xml`). |
+| `CCACHE_DIR` | empty | Host directory of a ccache cache: it is mounted into the container at the same path, and the runtime's C and C++ compilations go through ccache (the builder image has it). CI sets it. |
 | `CMD` | empty | Command line for `make shell`. It reaches the container shell unchanged, so `$VAR` refers to the container's environment. |
 
 Inside the container `DOCKER=1` selects the in-container targets and
@@ -190,16 +191,47 @@ Unlike the legacy runtime image, it does not include `kubectl`.
 
 ## Continuous integration
 
-`.github/workflows/build.yml` runs on every push and pull request (except
-documentation-only changes). It builds the builder image from
-`docker/images/builder-modern` with the GitHub Actions cache as layer cache
-(an unchanged image is all cache hits), then builds the platform and a Release
-runtime, runs both test suites in it through the targets above and checks the
-hash values that users can observe (`tools/hashcheck`, see below). It caches
-`~/.m2/repository` and uploads the logs and test reports as the
-`build-reports` artifact. It reads Maven Central through a mirror
-(`.github/maven-settings.xml`), because Central rate-limits shared runners. On a
-fork, enable GitHub Actions in the repository's Actions tab first.
+One workflow runs on a push (`.github/workflows`).
+
+| Workflow | Runs on | Jobs (side by side unless marked) |
+|---|---|---|
+| `build` | every push and pull request, except documentation-only changes | `Platform tests`: platform build and `make platform-test`. `Build and test`: platform and Release runtime build, the formatting check (C++ and Java), `make runtime-test` (ctest) and the hash check (`tools/hashcheck`, see below). |
+
+Each job uploads its logs and test reports as an artifact
+(`platform-test-reports`, `build-reports`). The jobs read Maven Central
+through a mirror (`.github/maven-settings.xml`), because Central rate-limits
+shared runners. On a fork, enable GitHub Actions in the repository's Actions
+tab first.
+
+### Caches
+
+Everything is in the GitHub Actions cache (no image registry). A branch
+reads its own entries and those of the default branch, so the first run on a
+new branch fills them; pull requests read their own and the base branch's.
+
+| Cache | Key | What is in it | Written |
+|---|---|---|---|
+| Builder image | `builder-modern-v<N>-<hash>`: N is `KEY_VERSION` in `.github/actions/builder-image/action.yml`, the hash is of `docker/images/builder-modern/Dockerfile`, its `scripts/`, `docker/images/builder/doas` and `docker/packages/decnumber/` | The image's `docker save` tar, loaded in about a minute | By a job that missed it, after building the image with buildx; jobs that miss it at once all build it, the first to finish saves it |
+| Builder layers | buildx's `type=gha,scope=builder-modern` | The image's layers, every stage's (`mode=max`) | Only when the builder image is built |
+| ccache | `ccache-<kind>-<builder key>-<commit>`, kind `release`; restored from the newest entry of its kind and builder key | The objects of one runtime build | After a runtime build that succeeded, unless its entry came from this commit; first the entries this build did not use are dropped |
+| Maven | `m2-Linux-<hash of the pom.xml files>` | `~/.m2/repository` | By `actions/cache` at the end of a job that missed it |
+
+ccache decides itself what is a hit, with no sloppiness: the compiler (its
+size and time, within one builder image: the builder's key is part of the
+cache's), every option, and the preprocessed source with every header it
+reads. A hit gives the object the compiler would give.
+The `Build and test` job reports the hit rate in its summary (`ccache
+(release): ... hits`). `make` uses ccache when `CCACHE_DIR` names a cache
+directory on the host (see Variables), as CI does.
+
+A cancelled or failed job saves nothing: the saves come after the build
+step succeeded, and an interrupted upload is never committed.
+
+To clear a cache: delete its entries in the repository's Actions tab
+(Caches; filter by the key's prefix) or with `gh cache delete <key>` (`gh
+cache list` shows them), or change its key: `KEY_VERSION` for the builder
+image (and with it every ccache), a `pom.xml` for Maven. A new builder key
+starts with an empty ccache.
 
 To reproduce a CI run locally:
 

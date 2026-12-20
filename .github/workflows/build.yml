@@ -2,11 +2,20 @@
 # Build and test OSStreams with the modern toolchain image
 # (openstreams/streams-builder-modern:7, Ubuntu 24.04 / gcc 13 / Java 17).
 #
-# The builder image is built from docker/images/builder-modern with the
-# GitHub Actions cache as layer cache: when its sources did not change, the
-# image build is all cache hits and the job goes on to build the code inside
-# it. Every build step goes through the top-level Makefile, which runs the
-# in-container (DOCKER=1) targets in the builder image as the runner user.
+# Two jobs, side by side:
+#
+#  platform  builds the Java platform and runs its tests (make platform-test).
+#  runtime   builds the platform and the C++ runtime, checks the formatting
+#            of both, and runs the runtime's tests (ctest) and the hash check.
+#
+# Both load the builder image (docker/images/builder-modern) from the GitHub
+# Actions cache, or build it on a miss (.github/actions/builder-image). The
+# runtime is compiled through ccache, kept in the Actions cache per toolchain
+# (.github/actions/ccache-restore, ccache-save). Every build step goes
+# through the top-level Makefile, which runs the in-container (DOCKER=1)
+# targets in the builder image as the runner user. The caches, their keys
+# and how to clear them: docs/modernization/BUILDING.md, Continuous
+# integration.
 #
 name: build
 
@@ -35,6 +44,118 @@ defaults:
     shell: bash
 
 jobs:
+  platform:
+    name: Platform tests (streams-builder-modern 7)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 180
+    env:
+      BUILDER_IMAGE: docker.io/openstreams/streams-builder-modern:7.x86_64
+      BUILD_TYPE: Release
+      # Retry transient network errors when Maven downloads dependencies.
+      DOCKER_RUN_ARGS: >-
+        -e "MAVEN_OPTS=-Dmaven.wagon.http.retryHandler.count=3"
+      MIN_FREE_GB: 40
+      LOG_DIR: build/ci-logs
+    steps:
+      - name: Free disk space
+        run: |
+          df -h /
+          avail_gb=$(df --output=avail -BG / | tail -n 1 | tr -dc '0-9')
+          if [ "$avail_gb" -lt "$MIN_FREE_GB" ]; then
+            echo "Only ${avail_gb} GB free, removing unused preinstalled toolchains"
+            sudo rm -rf \
+              /opt/ghc /usr/local/.ghcup \
+              /opt/hostedtoolcache/CodeQL \
+              /usr/local/lib/android \
+              /usr/local/share/boost \
+              /usr/local/share/chromium \
+              /usr/local/share/powershell \
+              /usr/share/dotnet \
+              /usr/share/swift
+            docker image prune --all --force > /dev/null
+            sudo apt-get clean
+            df -h /
+          fi
+
+      - name: Check out sources
+        uses: actions/checkout@v7
+
+      - name: Cache Maven repository
+        uses: actions/cache@v6
+        with:
+          path: ~/.m2/repository
+          key: m2-${{ runner.os }}-${{ hashFiles('**/pom.xml') }}
+          restore-keys: |
+            m2-${{ runner.os }}-
+
+      - name: Builder image
+        id: builder
+        uses: ./.github/actions/builder-image
+        with:
+          image: ${{ env.BUILDER_IMAGE }}
+
+      - name: Check builder image
+        run: |
+          docker image inspect "$BUILDER_IMAGE" > /dev/null
+          docker run --rm "$BUILDER_IMAGE" cat /usr/local/share/streams-builder/versions
+          mkdir -p "$LOG_DIR"
+
+      # Maven Central answers shared CI runners with HTTP 429 at times; read it
+      # through Google's mirror (the container sees ~/.m2 through M2_DIR).
+      - name: Configure Maven mirror
+        run: |
+          mkdir -p ~/.m2
+          cp .github/maven-settings.xml ~/.m2/settings.xml
+
+      # The Java formatter reformats the sources in place here; the runtime
+      # job, which builds the platform too, fails when it changed a file.
+      - name: Build platform
+        id: platform
+        timeout-minutes: 60
+        run: make platform 2>&1 | tee "$LOG_DIR/platform.log"
+
+      - name: Test platform
+        id: platform-test
+        timeout-minutes: 90
+        run: make platform-test 2>&1 | tee "$LOG_DIR/platform-test.log"
+
+      - name: Summarize test results
+        if: ${{ !cancelled() }}
+        run: |
+          {
+            echo "### Platform tests (Maven surefire)"
+            python3 - <<'EOF'
+          import glob
+          import xml.etree.ElementTree as ET
+
+          totals = dict(tests=0, failures=0, errors=0, skipped=0)
+          failed = []
+          for path in sorted(glob.glob("build/targets/*/surefire-reports/TEST-*.xml")):
+              suite = ET.parse(path).getroot()
+              for key in totals:
+                  totals[key] += int(suite.get(key, 0))
+              if int(suite.get("failures", 0)) or int(suite.get("errors", 0)):
+                  failed.append(suite.get("name"))
+          print("{tests} tests, {failures} failures, {errors} errors, "
+                "{skipped} skipped".format(**totals))
+          for name in failed:
+              print("- " + name)
+          EOF
+          } >> "$GITHUB_STEP_SUMMARY"
+          df -h /
+
+      - name: Upload test reports and logs
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@v7
+        with:
+          name: platform-test-reports
+          overwrite: true
+          if-no-files-found: warn
+          retention-days: 14
+          path: |
+            build/ci-logs/
+            build/targets/*/surefire-reports/
+
   build-and-test:
     name: Build and test (streams-builder-modern 7)
     runs-on: ubuntu-24.04
@@ -81,44 +202,17 @@ jobs:
           restore-keys: |
             m2-${{ runner.os }}-
 
-      - name: Set up Docker Buildx
-        uses: docker/setup-buildx-action@v4
-
-      # All cache hits, and quick, when docker/images/builder-modern and what
-      # it copies did not change.
-      # Ubuntu mirrors briefly serve inconsistent indexes while they sync
-      # ("File has unexpected size ... Mirror sync in progress?"). Retry the
-      # image build once; layers that succeeded come back from the cache.
-      - name: Build builder image
+      - name: Builder image
         id: builder
-        continue-on-error: true
-        timeout-minutes: 150
-        uses: docker/build-push-action@v7
+        uses: ./.github/actions/builder-image
         with:
-          context: docker
-          file: docker/images/builder-modern/Dockerfile
-          build-args: |
-            NPROC=4
-          tags: ${{ env.BUILDER_IMAGE }}
-          load: true
-          push: false
-          cache-from: type=gha,scope=builder-modern
-          cache-to: type=gha,scope=builder-modern,mode=max
+          image: ${{ env.BUILDER_IMAGE }}
 
-      - name: Build builder image (retry)
-        if: steps.builder.outcome == 'failure'
-        timeout-minutes: 150
-        uses: docker/build-push-action@v7
+      - name: Restore the ccache
+        uses: ./.github/actions/ccache-restore
         with:
-          context: docker
-          file: docker/images/builder-modern/Dockerfile
-          build-args: |
-            NPROC=4
-          tags: ${{ env.BUILDER_IMAGE }}
-          load: true
-          push: false
-          cache-from: type=gha,scope=builder-modern
-          cache-to: type=gha,scope=builder-modern,mode=max
+          kind: release
+          toolchain: ${{ steps.builder.outputs.key }}
 
       - name: Check builder image
         run: |
@@ -143,6 +237,12 @@ jobs:
         timeout-minutes: 180
         run: make runtime 2>&1 | tee "$LOG_DIR/runtime.log"
 
+      - name: Save the ccache
+        if: ${{ !cancelled() && steps.runtime.outcome == 'success' }}
+        uses: ./.github/actions/ccache-save
+        with:
+          kind: release
+
       # The sources the format targets cover must be formatted (clang-format
       # 18, .clang-format): make format must change nothing.
       - name: Check formatting
@@ -162,14 +262,9 @@ jobs:
           df -h /
           du -sh build/* 2>/dev/null | sort -h
 
-      - name: Test platform
-        id: platform-test
-        timeout-minutes: 90
-        run: make platform-test 2>&1 | tee "$LOG_DIR/platform-test.log"
-
       - name: Test runtime
         id: runtime-test
-        # Run even when the platform tests failed, as long as the runtime built.
+        # Run even when the formatting check failed, as long as the runtime built.
         if: ${{ !cancelled() && steps.runtime.outcome == 'success' }}
         timeout-minutes: 90
         run: make runtime-test 2>&1 | tee "$LOG_DIR/runtime-test.log"
@@ -192,27 +287,12 @@ jobs:
         if: ${{ !cancelled() }}
         run: |
           {
-            echo "### Platform tests (Maven surefire)"
-            python3 - <<'EOF'
-          import glob
-          import xml.etree.ElementTree as ET
-
-          totals = dict(tests=0, failures=0, errors=0, skipped=0)
-          failed = []
-          for path in sorted(glob.glob("build/targets/*/surefire-reports/TEST-*.xml")):
-              suite = ET.parse(path).getroot()
-              for key in totals:
-                  totals[key] += int(suite.get(key, 0))
-              if int(suite.get("failures", 0)) or int(suite.get("errors", 0)):
-                  failed.append(suite.get("name"))
-          print("{tests} tests, {failures} failures, {errors} errors, "
-                "{skipped} skipped".format(**totals))
-          for name in failed:
-              print("- " + name)
-          EOF
-            echo
             echo "### Runtime tests (CTest)"
             grep -h -E 'tests passed|tests failed' "$LOG_DIR/runtime-test.log" 2> /dev/null \
+              || echo "not run"
+            echo
+            echo "### Hash check"
+            grep -h -E 'same as Streams 6|DIFFERS' "$LOG_DIR/hashcheck.log" 2> /dev/null \
               || echo "not run"
           } >> "$GITHUB_STEP_SUMMARY"
           df -h /
@@ -227,7 +307,6 @@ jobs:
           retention-days: 14
           path: |
             build/ci-logs/
-            build/targets/*/surefire-reports/
             build/objects/Testing/Temporary/
             build/objects/CMakeFiles/CMakeOutput.log
             build/objects/CMakeFiles/CMakeError.log

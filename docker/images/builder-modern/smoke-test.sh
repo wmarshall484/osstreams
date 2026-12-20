@@ -528,6 +528,7 @@ check perl perl -MXML::Simple -MXML::SAX -MXML::SAX::Expat -MParse::RecDescent -
 check gcc      bash -c 'gcc --version | head -n 1'
 check cmake    bash -c 'cmake --version | head -n 1'
 check ninja    bash -c 'echo "ninja $(ninja --version)"'
+check ccache   bash -c 'ccache --version | sed -n 1p'
 check java     bash -c 'java -version 2>&1 | head -n 1'
 check javac    bash -c 'javac -version 2>&1'
 check mvn      bash -c 'mvn -v 2>&1 | head -n 1'
