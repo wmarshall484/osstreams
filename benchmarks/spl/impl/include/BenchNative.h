@@ -49,6 +49,21 @@ inline SPL::int64 spinUntil(SPL::int64 target)
     return now;
 }
 
+/// A fixed amount of CPU work per call: `rounds` rounds of a 64-bit mixing
+/// function (xorshift and multiply, a dependent chain of about 5 cycles per
+/// round). The result depends on every round, so the compiler cannot drop the
+/// loop. Used to give operators a per-tuple cost that is worth a thread.
+inline SPL::int64 burn(SPL::int64 x, SPL::int32 rounds)
+{
+    SPL::uint64 v = static_cast<SPL::uint64>(x);
+    for (SPL::int32 i = 0; i < rounds; ++i) {
+        v ^= v >> 33;
+        v *= 0xff51afd7ed558ccdULL;
+        v ^= v >> 29;
+    }
+    return static_cast<SPL::int64>(v);
+}
+
 } // namespace osstreams_bench
 
 #endif /* OSSTREAMS_BENCH_NATIVE_H */
