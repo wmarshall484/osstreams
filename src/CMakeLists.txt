@@ -179,8 +179,9 @@ endif()
 #   ON (default)  _FORTIFY_SOURCE=3, PIE, full RELRO, non-executable stack:
 #                 nothing on the per-tuple path. The stack protector, stack
 #                 clash protection and CET stay off (Ubuntu's GCC turns them
-#                 on by default): they cost instructions in every function a
-#                 tuple passes through.
+#                 on by default): they cost instructions per tuple, CET in
+#                 every function and PLT stub a tuple passes through, the
+#                 stack protector in the code sc generates.
 #   FULL          ON plus -fstack-protector-strong, -fstack-clash-protection
 #                 and -fcf-protection=full.
 #   OFF           as Streams 6 was built: no hardening flags, and Ubuntu's

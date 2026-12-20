@@ -117,18 +117,10 @@ class OperatorImpl
             portTypeCheck(tuple, port);
         }
 
-        timestamp ts;
-        if (watermarkFromOutputEventTime_) {
-            ts = eventTimeContext_->getEventTimeForOutput(tuple, port);
-        }
-
-        submit_[port]->submit(tuple);
-
-        if (watermarkFromOutputEventTime_) {
-            // Determine the watermark value which corresponds to the specified timestamp
-            // Takes into account the current watermark, the lag, etc.
-            Watermark wm = eventTimeContext_->getWatermarkFor(ts);
-            eventTimeContext_->setWatermark(wm);
+        if (UNLIKELY(watermarkFromOutputEventTime_)) {
+            submitWithOutputEventTime(*submit_[port], tuple, port);
+        } else {
+            submit_[port]->submit(tuple);
         }
     }
 
@@ -174,18 +166,10 @@ class OperatorImpl
             badConstTuple(port);
         }
 
-        timestamp ts;
-        if (watermarkFromOutputEventTime_) {
-            ts = eventTimeContext_->getEventTimeForOutput(tuple, port);
-        }
-
-        s->submit(const_cast<Tuple&>(tuple));
-
-        if (watermarkFromOutputEventTime_) {
-            // Determine the watermark value which corresponds to the specified timestamp
-            // Takes into account the current watermark, the lag, etc.
-            Watermark wm = eventTimeContext_->getWatermarkFor(ts);
-            eventTimeContext_->setWatermark(wm);
+        if (UNLIKELY(watermarkFromOutputEventTime_)) {
+            submitWithOutputEventTime(*s, const_cast<Tuple&>(tuple), port);
+        } else {
+            s->submit(const_cast<Tuple&>(tuple));
         }
     }
 
@@ -582,6 +566,13 @@ class OperatorImpl
     bool watermarkFromOutputEventTime_;
 
     EventTimeContext::impl* getEventTimeContext() const { return eventTimeContext_; }
+
+    /// Submit a tuple and advance the watermark from its event time (operators that generate
+    /// watermarks from the event time of the tuples they submit). Out of line: the timestamps
+    /// it passes around would give the inline submit functions a stack protector.
+    __attribute__((noinline)) void submitWithOutputEventTime(SubmitSignal& signal,
+                                                             Tuple& tuple,
+                                                             uint32_t port);
 
     // Access to EventTimeContext::impl
     friend class ProcessSignal;

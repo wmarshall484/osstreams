@@ -349,6 +349,15 @@ Metric& OperatorMetricsImpl::getOperatorMetric(SystemMetricName metric)
     return *systemMetrics_[metric];
 }
 
+void OperatorMetricsImpl::traceCounter(char const* function,
+                                       char const* file,
+                                       int line,
+                                       char const* text,
+                                       std::atomic<int64_t> const& counter)
+{
+    APPTRC_AT(L_TRACE, text << counter, SPL_OPER_DBG, function, file, line);
+}
+
 void OperatorMetricsImpl::flush() const
 {
     return; // nothing to do
