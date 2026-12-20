@@ -190,7 +190,7 @@ class WindowTest11 : public WindowTestBase
   private:
     void runTests()
     {
-        Operator& oper = *((Operator*)NULL);
+        Operator& oper = BaseWindow::noOperator();
 
         // Window and partition eviction policies
         CountWindowPolicy policy_C5(winSize);

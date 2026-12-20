@@ -52,7 +52,7 @@ class WindowTest10 : public WindowTestBase
   private:
     void runTests()
     {
-        Operator& oper = *((Operator*)NULL);
+        Operator& oper = BaseWindow::noOperator();
 
         // Window policies - count based
         CountWindowPolicy policy_C5(winSize);

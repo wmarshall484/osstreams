@@ -42,7 +42,7 @@ class WindowTest9 : public WindowTestBase
     void runTests()
     {
         // window policies: count based
-        Operator& oper = *((Operator*)NULL);
+        Operator& oper = BaseWindow::noOperator();
         CountWindowPolicy policy_C5(winSize);
         PartitionAgePartitionEvictionPolicy ageEviction(age);
 

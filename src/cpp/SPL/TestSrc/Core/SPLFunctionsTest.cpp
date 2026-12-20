@@ -135,6 +135,20 @@ class SPLFunctionsTest : public DistilleryApplication
         FASSERT(round(100.0 * stddev(fl1)) == 327);
         set(il1, 6, 2, 4, 2, 5, 6, 5);
         FASSERT(countDistinct(il1) == 4);
+        {
+            // reverse() of an empty list read before its start
+            SPL::list<SPL::int32> rl, rr;
+            FASSERT(reverse(rl).empty());
+            set(rl, 3, 1, 2, 3);
+            set(rr, 3, 3, 2, 1);
+            FASSERT(reverse(rl) == rr);
+            SPL::blist<SPL::int32, 4> bl;
+            FASSERT(reverse(bl).empty());
+            bl.push_back(1);
+            bl.push_back(2);
+            SPL::blist<SPL::int32, 4> br = reverse(bl);
+            FASSERT(br.size() == 2 && br[0] == 2 && br[1] == 1);
+        }
         SPL::set<SPL::int32> s1, s2, s3;
         set(s1, 3, 2, 3, 5);
         set(s2, 2, 3, 6);

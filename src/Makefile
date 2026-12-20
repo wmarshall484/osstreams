@@ -33,6 +33,11 @@ BUILD_TYPE ?= Debug
 CMAKE_ARGS ?=
 NINJA_ARGS ?=
 
+# Sanitizers to build with, e.g. SANITIZE=address,undefined. Always passed, so
+# that leaving it out resets a previously configured build directory.
+SANITIZE ?=
+override CMAKE_ARGS += -DSANITIZE=$(SANITIZE)
+
 # Compile through ccache when CCACHE_DIR names its cache and ccache is
 # installed (CI: the top-level Makefile passes CCACHE_DIR into the builder).
 # Always passed, so that leaving it out resets a configured build directory.
@@ -73,8 +78,15 @@ install:
 	$(PKG_CONFIG_INSTALL) pkgconfigcfg/*.pc.tmpl
 	$(PKG_CONFIG_INSTALL) ${DST_BUILD_DIR}/cpp/SPL/pkgconfigcfg/*.pc
 
+# Extra ctest arguments, e.g. CTEST_ARGS='-E expression-evaluator-test'.
+CTEST_ARGS ?=
+
 test:
+ifeq ($(strip $(CTEST_ARGS)),)
 	$(NINJA) -C $(DST_BUILD_DIR) test
+else
+	cd $(DST_BUILD_DIR) && ctest --force-new-ctest-process $(CTEST_ARGS)
+endif
 
 format:
 	$(NINJA) -C $(DST_BUILD_DIR) streams_format

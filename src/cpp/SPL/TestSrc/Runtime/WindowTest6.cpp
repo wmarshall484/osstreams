@@ -41,7 +41,7 @@ class WindowTest6 : public WindowTestBase
   private:
     void runTests()
     {
-        Operator& oper = *((Operator*)NULL);
+        Operator& oper = BaseWindow::noOperator();
 
         CountWindowPolicy policy_C5(winSize);
         DeltaWindowPolicy<TType,           // tuple type

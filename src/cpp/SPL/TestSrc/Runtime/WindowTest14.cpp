@@ -41,7 +41,7 @@ class WindowTest14 : public WindowTestBase
   private:
     void runTests()
     {
-        Operator& oper = *((Operator*)NULL);
+        Operator& oper = BaseWindow::noOperator();
 
         // Window policies - Delta based
         DeltaWindowPolicy<TType,           // tuple type
