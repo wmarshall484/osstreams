@@ -151,13 +151,24 @@ class ActiveQueue
         }
 
         updateMetricsInPush(item, (int64_t)queueLength + 1);
+        // Wake the consumer if the queue held at most one item when this push began, or is empty
+        // now: the consumer pops an item after processing it, so it may be processing the one
+        // item, pop it and find the queue empty before this push is visible to it. Taking
+        // mutexCons_ after the push orders the two: the consumer checks the queue again under
+        // the mutex before it waits. With two items or more, it must process another one
+        // before it can find the queue empty.
         bool wasEmpty = queueLF_->empty();
         queueLF_->push_back();
 
-        if (wasEmpty) {
-            Distillery::AutoMutex am(mutexCons_);
-            consCV_.signal();
+        if (wasEmpty || queueLength <= 1) {
+            signalConsumer();
         }
+    }
+
+    __attribute__((noinline)) void signalConsumer()
+    {
+        Distillery::AutoMutex am(mutexCons_);
+        consCV_.signal();
     }
 
     static constexpr size_t shutDownWhileWaiting = ~size_t(0);
