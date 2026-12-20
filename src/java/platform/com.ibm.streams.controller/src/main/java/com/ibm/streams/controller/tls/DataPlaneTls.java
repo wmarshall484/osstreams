@@ -130,8 +130,8 @@ import org.slf4j.LoggerFactory;
  * <p><b>No revocation.</b> A certificate is good until it expires or its CA leaves {@code ca.crt}.
  * A deleted job's secret goes with it; to cut off a certificate that is out, rotate the CA (with
  * the switch delay and the overlap at 0 the previous CA leaves {@code ca.crt} at once, otherwise
- * once both have passed; the runtime closes the connections whose peer no longer verifies when
- * its files change).
+ * once both have passed; the runtime closes the connections whose peer no longer verifies when its
+ * files change).
  *
  * <p><b>Rotations.</b> A new CA (its secret deleted, a new value of the chart's caRotation, the CA
  * expiring) is vouched for by the CA it replaces (DataPlaneCertificates.vouch, kept in the CA's
