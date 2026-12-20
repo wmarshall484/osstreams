@@ -838,6 +838,46 @@ public class DataPlaneTlsTest {
   }
 
   /*
+   * A job deleted in the foreground: the garbage collector deletes its secret while the job is
+   * still there, being deleted (a finalizer holds it). The controller sees the secret go, and
+   * gives a job that is being deleted no other one.
+   */
+  @Test
+  public void jobBeingDeletedGetsNoOtherSecret() throws Exception {
+    var tls = start();
+    submit("foreground", 1);
+    var name = secretNameOf(job("foreground"));
+    var job = job("foreground");
+    var uid = job.getMetadata().getUid();
+    job.getMetadata().setFinalizers(List.of("foregroundDeletion"));
+    job.getMetadata().setDeletionTimestamp(Instant.now().toString());
+    mock.getJobClient().resource(job).update();
+    mock.getClient().secrets().inNamespace(NS).withName(name).delete();
+    Probe.watchUntil("Deleted", TIMEOUT, () -> secret(name) == null, true);
+    /* The check of the job's secret (by the watch, or by this round) finds it gone: once. */
+    tls.maintain();
+    Probe.watchUntil(
+        "The controller saw the secret go",
+        TIMEOUT,
+        () ->
+            logs.countLogged("Job foreground: its data-plane TLS secret " + name + " was deleted"),
+        1L);
+    tls.maintain();
+    assertEquals(name, secretNameOf(job("foreground")));
+    assertEquals(
+        List.of(),
+        mock.getClient().secrets().inNamespace(NS).list().getItems().stream()
+            .filter(s -> DataPlaneTls.SECRET_TYPE.equals(s.getType()))
+            .filter(
+                s ->
+                    s.getMetadata().getOwnerReferences().stream()
+                        .anyMatch(o -> uid.equals(o.getUid())))
+            .map(s -> s.getMetadata().getName())
+            .collect(Collectors.toList()));
+    assertEquals(0, warnings("DataTlsFailed", "foreground"));
+  }
+
+  /*
    * Contents of a job's secret that the controller did not write (a certificate of another CA and
    * that CA to trust, a key that is not the certificate's), or a secret of its name made again by
    * someone else: repaired in place (DataTlsRepaired), never given to the PEs as they were.
