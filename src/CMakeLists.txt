@@ -171,19 +171,101 @@ if(CMAKE_CXX_COMPILER_ID STREQUAL "GNU")
 endif()
 
 #
-# Ubuntu's GCC hardens code by default (_FORTIFY_SOURCE=3, stack protector,
-# stack clash protection, CET). The GCC of the legacy toolchain did not. Turn
-# these off so that the code is generated as in the legacy build; adopting them
-# is a separate change, to be measured.
+# Hardening; see docs/modernization/HARDENING.md. The flags are set explicitly
+# so that every toolchain gets the same code, whatever it turns on by default.
+# Applications that sc compiles get the same set (see
+# cpp/SPL/CodeGen/CMakeLists.txt). Levels:
 #
-if(CMAKE_CXX_COMPILER_ID STREQUAL "GNU" AND
-   CMAKE_CXX_COMPILER_VERSION VERSION_GREATER_EQUAL "8")
-  set(LEGACY_CODEGEN_FLAGS "-U_FORTIFY_SOURCE -fno-stack-protector")
-  set(LEGACY_CODEGEN_FLAGS "${LEGACY_CODEGEN_FLAGS} -fno-stack-clash-protection")
-  set(LEGACY_CODEGEN_FLAGS "${LEGACY_CODEGEN_FLAGS} -fcf-protection=none")
-  set(CMAKE_C_FLAGS "${CMAKE_C_FLAGS} ${LEGACY_CODEGEN_FLAGS}")
-  set(CMAKE_CXX_FLAGS "${CMAKE_CXX_FLAGS} ${LEGACY_CODEGEN_FLAGS}")
+#   ON (default)  _FORTIFY_SOURCE=3, PIE, full RELRO, non-executable stack:
+#                 nothing on the per-tuple path. The stack protector, stack
+#                 clash protection and CET stay off (Ubuntu's GCC turns them
+#                 on by default): they cost instructions in every function a
+#                 tuple passes through.
+#   FULL          ON plus -fstack-protector-strong, -fstack-clash-protection
+#                 and -fcf-protection=full.
+#   OFF           as Streams 6 was built: no hardening flags, and Ubuntu's
+#                 defaults (including _FORTIFY_SOURCE) turned off.
+#
+set(HARDENING ON CACHE STRING "Hardening level: OFF, ON or FULL")
+set_property(CACHE HARDENING PROPERTY STRINGS OFF ON FULL)
+option(HARDENING_GLIBCXX_ASSERTIONS
+       "Also check C++ standard library preconditions (-D_GLIBCXX_ASSERTIONS)" OFF)
+option(HARDENING_AUTO_VAR_INIT
+       "Also zero-initialize automatic variables (-ftrivial-auto-var-init=zero)" OFF)
+
+string(TOUPPER "${HARDENING}" HARDENING_LEVEL)
+if(HARDENING_LEVEL MATCHES "^(1|TRUE|YES|Y)$")
+  set(HARDENING_LEVEL ON)
+elseif(HARDENING_LEVEL MATCHES "^(0|FALSE|NO|N)$")
+  set(HARDENING_LEVEL OFF)
 endif()
+if(NOT HARDENING_LEVEL MATCHES "^(OFF|ON|FULL)$")
+  message(FATAL_ERROR "HARDENING must be OFF, ON or FULL, not '${HARDENING}'")
+endif()
+
+include(CheckCXXCompilerFlag)
+
+set(HARDENING_FLAGS "")
+set(HARDENING_FORTIFY OFF)
+set(HARDENING_LINK_FLAGS "")
+if(HARDENING_LEVEL STREQUAL "FULL")
+  set(HARDENING_CODEGEN_FLAGS -fstack-protector-strong -fstack-clash-protection -fcf-protection=full)
+else()
+  set(HARDENING_CODEGEN_FLAGS -fno-stack-protector -fno-stack-clash-protection -fcf-protection=none)
+endif()
+foreach(FLAG ${HARDENING_CODEGEN_FLAGS})
+  string(MAKE_C_IDENTIFIER "HAVE${FLAG}" FLAG_VAR)
+  check_cxx_compiler_flag(${FLAG} ${FLAG_VAR})
+  if(${FLAG_VAR})
+    set(HARDENING_FLAGS "${HARDENING_FLAGS} ${FLAG}")
+  endif()
+endforeach()
+if(HARDENING_LEVEL STREQUAL "OFF")
+  set(HARDENING_FLAGS " -U_FORTIFY_SOURCE${HARDENING_FLAGS}")
+else()
+  #
+  # _FORTIFY_SOURCE needs optimization (glibc warns about it at -O0, and Debug
+  # builds -O0). Level 3 needs GCC 12 or clang 9 and glibc 2.34; older ones
+  # fall back to level 2. Undefine it first: the compiler may predefine it.
+  # Sanitizer builds (SANITIZE=...) go without: the sanitizers check memory
+  # accesses themselves and do not see into glibc's checking functions.
+  #
+  if(NOT SANITIZE)
+    set(HARDENING_FORTIFY ON)
+    add_compile_options($<$<NOT:$<CONFIG:Debug>>:-U_FORTIFY_SOURCE>
+                        $<$<NOT:$<CONFIG:Debug>>:-D_FORTIFY_SOURCE=3>)
+  endif()
+  if(HARDENING_GLIBCXX_ASSERTIONS)
+    add_definitions(-D_GLIBCXX_ASSERTIONS)
+  endif()
+  if(HARDENING_AUTO_VAR_INIT)
+    set(HARDENING_FLAGS "${HARDENING_FLAGS} -ftrivial-auto-var-init=zero")
+  endif()
+  #
+  # Position-independent executables (-fPIE/-pie): CMake adds -pie to
+  # executables only under policy CMP0083 (CMake 3.14 and later).
+  #
+  if(POLICY CMP0083)
+    cmake_policy(SET CMP0083 NEW)
+    include(CheckPIESupported)
+    check_pie_supported()
+  endif()
+  set(CMAKE_POSITION_INDEPENDENT_CODE ON)
+  #
+  # Full RELRO (relocations read-only after start-up, including the GOT of
+  # the shared objects) and a non-executable stack.
+  #
+  if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
+    set(HARDENING_LINK_FLAGS "-Wl,-z,relro -Wl,-z,now -Wl,-z,noexecstack")
+    set(CMAKE_EXE_LINKER_FLAGS "${CMAKE_EXE_LINKER_FLAGS} ${HARDENING_LINK_FLAGS}")
+    set(CMAKE_SHARED_LINKER_FLAGS "${CMAKE_SHARED_LINKER_FLAGS} ${HARDENING_LINK_FLAGS}")
+    set(CMAKE_MODULE_LINKER_FLAGS "${CMAKE_MODULE_LINKER_FLAGS} ${HARDENING_LINK_FLAGS}")
+  endif()
+endif()
+set(CMAKE_C_FLAGS "${CMAKE_C_FLAGS} ${HARDENING_FLAGS}")
+set(CMAKE_CXX_FLAGS "${CMAKE_CXX_FLAGS} ${HARDENING_FLAGS}")
+message(STATUS "Hardening: ${HARDENING_LEVEL} (fortify: ${HARDENING_FORTIFY},"
+               " assertions: ${HARDENING_GLIBCXX_ASSERTIONS}):${HARDENING_FLAGS} ${HARDENING_LINK_FLAGS}")
 
 #
 # Ubuntu's linker writes run paths as DT_RUNPATH by default; the legacy one

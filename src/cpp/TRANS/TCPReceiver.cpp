@@ -25,6 +25,7 @@
 #include <UTILS/HostInfo.h>
 #include <UTILS/RuntimeMessages.h>
 #include <UTILS/SBuffer.h>
+#include <UTILS/SupportFunctions.h>
 #include <UTILS/auto_array.h>
 
 #include <sys/epoll.h>
@@ -597,7 +598,10 @@ void TCPReceiver::shutdown()
 {
     _shutdown_requested = true;
     char c = 'x';
-    write(_shutdown_fd, &c, 1);
+    if (!writeAll(_shutdown_fd, &c, 1)) {
+        ErrnoString s(errno);
+        SPCDBG(L_ERROR, "Cannot post the shutdown request: " << s.c_str(), CORE_TRANS_TCP);
+    }
 
     SPCDBG(L_INFO, "Posting shutdown request", CORE_TRANS_TCP);
 }

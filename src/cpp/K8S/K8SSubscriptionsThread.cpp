@@ -58,7 +58,10 @@ K8SSubscriptionsThread::K8SSubscriptionsThread(PE const& pe,
     /*
      * Create the shutdown pipe.
      */
-    pipe(m_shutdown_pipe);
+    if (pipe(m_shutdown_pipe) != 0) {
+        const int err = errno;
+        THROW(K8SPlatform, "Cannot create the shutdown pipe: " << strerror(err));
+    }
 }
 
 K8SSubscriptionsThread::~K8SSubscriptionsThread()
@@ -175,7 +178,10 @@ void K8SSubscriptionsThread::stop()
 {
     int data = 0;
     m_running = false;
-    write(m_shutdown_pipe[1], &data, sizeof(data));
+    if (!writeAll(m_shutdown_pipe[1], &data, sizeof(data))) {
+        const int err = errno;
+        SPCDBG(L_ERROR, "Cannot wake up the thread: " << strerror(err), K8S_GENERAL);
+    }
 }
 
 size_t K8SSubscriptionsThread::callback(void* content, size_t size, size_t nmemb, void* userp)

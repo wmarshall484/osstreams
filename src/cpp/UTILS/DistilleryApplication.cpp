@@ -1606,7 +1606,7 @@ void DistilleryApplication::faultHandler(int sig)
         char mapsbuf[4096];
         int n;
         while ((n = read(mapsfd, mapsbuf, 4096)) > 0) {
-            write(2, mapsbuf, n);
+            writeAll(2, mapsbuf, n);
         }
     }
     //

@@ -2624,8 +2624,8 @@ void freadfile(SPL::blob& res, const SPL::uint64 file, SPL::int32& err)
     }
     uint64_t len = st.st_size;
     unsigned char* data = new unsigned char[len];
-    fread(data, len, 1, f);
-    if (feof(f) || ferror(f)) {
+    const size_t items = fread(data, len, 1, f);
+    if ((len != 0 && items != 1) || feof(f) || ferror(f)) {
         delete[] data;
         err = errno;
         return;

@@ -82,6 +82,8 @@ environment.
 | `M2_DIR` | `~/.m2` | Host Maven directory mounted into the container (repository cache and `settings.xml`). |
 | `CCACHE_DIR` | empty | Host directory of a ccache cache: it is mounted into the container at the same path, and the runtime's C and C++ compilations go through ccache (the builder image has it). CI sets it. |
 | `CMD` | empty | Command line for `make shell`. It reaches the container shell unchanged, so `$VAR` refers to the container's environment. |
+| `HARDENING` | `ON` | Hardening level of the runtime and of the applications `sc` compiles: `ON` (fortify, PIE, full RELRO), `FULL` (also stack protector, stack clash protection, CET) or `OFF` (as Streams 6). See [HARDENING.md](HARDENING.md). |
+| `CMAKE_ARGS` | empty | Extra CMake arguments for the runtime, e.g. `CMAKE_ARGS=-DHARDENING_GLIBCXX_ASSERTIONS=ON`. |
 
 Inside the container `DOCKER=1` selects the in-container targets and
 `SOURCE_PATH` (required by the Maven build) points at the source tree. To use
@@ -93,9 +95,12 @@ docker run --rm -e DOCKER=1 -e SOURCE_PATH="$PWD" -v "$PWD:$PWD" -w "$PWD" \
   make BUILD_TYPE=Release platform runtime
 ```
 
-`make -C src` accepts `CMAKE_ARGS` for the CMake configure step, for example
-`CMAKE_ARGS=-DWARNINGS_AS_ERRORS=OFF` to build past new compiler warnings
-(the default, `ON`, compiles the runtime with `-Werror`).
+`make runtime` (and `make -C src`) accept `CMAKE_ARGS` for the CMake configure
+step, for example `CMAKE_ARGS=-DWARNINGS_AS_ERRORS=OFF` to build past new
+compiler warnings (the default, `ON`, compiles the runtime with `-Werror`).
+`HARDENING=FULL` adds the stack protector, stack clash protection and CET to
+the default hardening of the runtime and of the applications `sc` compiles,
+`HARDENING=OFF` builds both without hardening; see [HARDENING.md](HARDENING.md).
 
 ## Running non-interactively
 
@@ -159,9 +164,9 @@ Everything is generated under `build/` at the top of the tree:
 ## Compiling applications
 
 `sc` compiles the C++ it generates as C++17 (`-std=gnu++17`), with `-O3
--DNDEBUG` for optimized builds as before, and with Ubuntu's default hardening
-(`_FORTIFY_SOURCE`, stack protector, stack clash protection, CET) turned off,
-as the legacy toolchain generated it. The runtime itself is built `-O3` without
+-DNDEBUG` for optimized builds as before, and with the hardening level the
+runtime was built with (by default `_FORTIFY_SOURCE`, PIE and full RELRO; see
+[HARDENING.md](HARDENING.md)). The runtime itself is built `-O3` without
 `-DNDEBUG`, as in Streams 6: its asserts stay on. The window templates are
 header-only, so a window's checkpoint format (debug builds add markers and
 hashes) follows the application's flags, not the runtime's. A toolkit with C++ code that is not
@@ -201,7 +206,7 @@ Two workflows run on a push (`.github/workflows`).
 
 | Workflow | Runs on | Jobs (side by side unless marked) |
 |---|---|---|
-| `build` | every push and pull request, except documentation-only changes | `Platform tests`: platform build and `make platform-test`. `Build and test`: platform and Release runtime build, the formatting check (C++ and Java), `make runtime-test` (ctest), the hash check (`tools/hashcheck`, see below), message sets. |
+| `build` | every push and pull request, except documentation-only changes | `Platform tests`: platform build and `make platform-test`. `Build and test`: platform and Release runtime build, the formatting check (C++ and Java), `make runtime-test` (ctest), the hash check (`tools/hashcheck`, see below), hardening, message sets. |
 | `sanitizers` | every push and pull request, except documentation-only changes; weekly; on demand | The runtime built with ASan+UBSan and with TSan, and ctest under each (see [SANITIZERS.md](SANITIZERS.md)). |
 
 Each job uploads its logs and test reports as an artifact

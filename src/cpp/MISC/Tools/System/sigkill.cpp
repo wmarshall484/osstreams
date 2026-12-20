@@ -43,7 +43,7 @@ static void try_print(ostream& strm, int fd, const char* msg, int idx)
         case 2: {
             stringstream sstrm;
             sstrm << msg << " " << idx << endl;
-            write(2, sstrm.str().data(), sstrm.str().length());
+            writeAll(2, sstrm.str().data(), sstrm.str().length());
         } break;
         case 3:
             async_safe_printf(2, "%s %d\n", msg, idx);

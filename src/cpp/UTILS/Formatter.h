@@ -168,10 +168,14 @@ class ErrnoString
 {
   private:
     char _buf[1024];
+    const char* _str;
 
   public:
-    explicit ErrnoString(int e) { strerror_r(e, _buf, 1024); }
-    const char* c_str() { return _buf; }
+    // GNU strerror_r returns the message, which need not be in _buf.
+    explicit ErrnoString(int e)
+      : _str(strerror_r(e, _buf, sizeof(_buf)))
+    {}
+    const char* c_str() { return _str; }
 };
 
 /// Simple epoll event to string converter.
