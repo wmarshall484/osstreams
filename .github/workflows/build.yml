@@ -7,8 +7,8 @@
 #  platform  builds the Java platform and runs its tests (make platform-test).
 #  runtime   builds the platform and the C++ runtime, checks the formatting
 #            of both, and runs the runtime's tests (ctest), the hash check
-#            and the end-to-end tests that need no cluster (hardening,
-#            message sets).
+#            and the end-to-end tests that need no cluster (hardening, build
+#            options, message sets).
 #
 # Both load the builder image (docker/images/builder-modern) from the GitHub
 # Actions cache, or build it on a miss (.github/actions/builder-image). The
@@ -299,6 +299,18 @@ jobs:
           make shell CMD='STREAMS_INSTALL=$(tools/build-info --installdir) tools/hardening/run.sh && tools/hardening/check-levels' \
             2>&1 | tee "$LOG_DIR/hardening.log"
 
+      # Build options for speed (docs/modernization/BUILDING.md): the default
+      # and each option configure with their flags (CMake only), and the
+      # runtime just built reads its thread-local variables without
+      # __tls_get_addr (TLS_MODEL=initial-exec).
+      - name: Check build options
+        id: build-options
+        if: ${{ !cancelled() && steps.runtime.outcome == 'success' }}
+        timeout-minutes: 10
+        run: |
+          make shell CMD='tools/check-build-options --install $(tools/build-info --installdir)' \
+            2>&1 | tee "$LOG_DIR/build-options.log"
+
       # Toolkit message sets: index tests/toolkits/messageset with the
       # install's spl-make-toolkit (spl-make-resource, ICU genrb/pkgdata)
       # and check the generated header, Perl module and bundle.
@@ -322,6 +334,9 @@ jobs:
             echo
             echo "### Hardening"
             grep -h -E '^(PASS|FAIL)' "$LOG_DIR/hardening.log" 2> /dev/null || echo "not run"
+            echo
+            echo "### Build options"
+            grep -h -E '^(PASS|FAIL)' "$LOG_DIR/build-options.log" 2> /dev/null || echo "not run"
             echo
             echo "### Toolkit message sets"
             grep -h -E '^(=== PASS|FAIL)' "$LOG_DIR/messages-test.log" 2> /dev/null \
