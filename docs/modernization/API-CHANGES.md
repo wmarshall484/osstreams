@@ -125,6 +125,72 @@ version has semantics that `std` lacks:
   Lockfree, Spirit, Property Tree, Regex, Program Options, Multiprecision,
   Format, Tuple/MPL (`TMPTuple.h`), `lexical_cast`, `noncopyable`.
 
+## Move operations, tuple constructors and facade tuple layout
+
+To cut heap allocations per tuple ([BENCHMARKS.md](BENCHMARKS.md#result-fewer-heap-allocations-per-tuple)),
+`rstring` and `list` can be moved, the generated tuple classes move string and
+list arguments into the tuple, and facade tuples keep their data in the tuple
+object. All of it is source compatible: existing operator and native-function
+code compiles unchanged and does what it did.
+
+### Runtime headers: additions
+
+| Header | Added | Effect on your code |
+|---|---|---|
+| `SPL/Runtime/Type/String.h` | `rstring(rstring &&) noexcept`, `rstring(std::string &&) noexcept`, `const rstring & operator=(rstring &&) noexcept` | A temporary `rstring` (the result of `+`, of a function returning `rstring`) or `std::string` is moved into the `rstring` instead of copied. |
+| `SPL/Runtime/Type/List.h` | `list(list<T> &&) noexcept`, `list(std::vector<T> &&) noexcept`, `operator=(list<T> &&)`, `operator=(std::vector<T> &&)` (both `noexcept`) | The same for `list`; a `std::vector` of `list`s moves its elements when it grows. |
+
+The only change in behavior: an `rstring` or `list` named in `std::move(x)`
+is now moved from and left empty; before, it was copied and kept its value.
+Code that reads a variable after `std::move`-ing it relied on that copy (with
+`std::string` and `std::vector`, which these classes extend, it was already
+moved). No other class in the runtime headers changed, and the installed
+window implementation header `Runtime/Window/StarCountSlidingWindowImpl.h`
+changed only inside a function (`try_emplace` instead of `insert`).
+
+### Generated tuple classes
+
+| Tuple class | Change | Effect on your code |
+|---|---|---|
+| Typed tuples (`tuple_h.cgt`, the default) | The constructor that takes every attribute takes `rstring` and `list<T>` attributes by value and moves them into the tuple; the others by `const &` as before. | None: any argument that converted to the attribute type still does. A temporary is moved instead of copied; an lvalue is copied once, as before. |
+| Facade tuples (`facade_tuple_h.cgt`, `sc -k`) | The data (a type byte and the attributes, as before) is a 16-byte aligned array member of the tuple object, no longer allocated with `new[]`, unless it is larger than 1024 bytes. The default constructor zeroes it. | `sizeof` of the class grows by the data size (rounded to 16) and its alignment is 16; the default constructor's attribute values are zero instead of indeterminate. The layout of the data itself, which `getDataPtr()`, `getSerializedDataPtr()` and `adopt()` expose, is unchanged. |
+
+### Binary compatibility
+
+- **Runtime headers:** no class changed its size, layout or virtual
+  functions; the new members are inline. Toolkit libraries built for this
+  release before the change (native functions in `impl/lib`) work with code
+  built after it, and need not be rebuilt for it. Libraries built for Streams
+  6 must be rebuilt anyway (gcc 13, C++17, see the top of this file).
+- **Generated tuple classes:** their layout (facade tuples) and the
+  signature of the attribute constructor (typed tuples) changed. They are
+  generated into every application and compiled with it, and the runtime
+  only sees them as `SPL::Tuple`; no library outside the application links
+  against them. Applications compiled with an older `sc` run unchanged (they
+  keep their own tuple code); they get the gain when they are compiled again.
+
+### Serialization
+
+Tuples reach the network, checkpoints and the Java operators only
+through their serialization functions or through the facade data pointer,
+never as the bytes of the object:
+
+- network: `serialize(NativeByteBuffer &)` (facade: the data after the type
+  byte, unchanged), `deserialize`, and on receipt `adopt()` of the received
+  bytes; threaded and scheduled ports copy tuples with `assign` or the copy
+  constructor;
+- checkpoints (operator state, windows, `IncrDeque`): the `ByteBuffer`
+  operators `<<` and `>>`, which call `serialize`/`deserialize` attribute by
+  attribute;
+- Java operators (JNI): `getSerializedDataPtr()` of facade tuples, otherwise
+  `serialize`.
+
+No code in the runtime, the standard toolkit templates or the Java operator
+bridge copies a tuple object with `memcpy`, takes
+`sizeof` of a generated tuple class, or constructs one in raw storage
+(placement `new`): tuples are created with `new` or held in standard
+containers, which honor the 16-byte alignment without aligned `new`.
+
 ## Migration recipe (`std::auto_ptr`)
 
 1. Replace the name: `std::auto_ptr` to `std::unique_ptr` (and a bare

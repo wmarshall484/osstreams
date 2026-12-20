@@ -1,0 +1,134 @@
+// SPDX-License-Identifier: Apache-2.0
+namespace tuples;
+
+// Standard operators that build, copy, move or keep tuples with string, list, map, set, blob,
+// nested tuple, optional and bounded attributes, from tuple literals, attribute assignments,
+// concatenations, list literals and output assignments. The sink prints every tuple and
+// punctuation; tests/runtime/tuples/test.sh compiles the application with typed tuples and
+// with facade tuples (sc -k) and compares the sorted output with expected.txt (made with the
+// Streams 6 code generation: rstring and list without move operations, facade tuples with heap
+// buffers).
+type Inner = int32 a, rstring b;
+type Rich = int64 id, rstring s, ustring u, list<int32> li, list<rstring> ls, map<rstring, int32> m,
+            set<int64> st, blob bl, Inner nt, list<Inner> lt, optional<rstring> os, optional<int32> oi,
+            rstring[8] bs, list<int32>[4] bli, timestamp ts, decimal64 d, complex64 c, float64 f, boolean flag;
+type Fixed = int64 id, float64 v, int32 k, boolean flag, rstring[12] bs, list<int32>[3] bli, timestamp ts;
+
+rstring tag(rstring x) { return x + "!"; }
+list<int32> mk(int32 k) { return [k, k * 2, k * 3]; }
+
+composite Main {
+  graph
+    stream<Rich> Src = Custom() {
+      logic onProcess : {
+        mutable int32 i = 0;
+        while (i < 40) {
+          mutable Rich r = {};
+          r.id = (int64)i;
+          r.s = "sensor-location-" + (rstring)(100000 + i);
+          r.u = (ustring)("u-" + (rstring)i);
+          r.li = [i, i + 1, i + 2, i + 3];
+          r.ls = ["a" + (rstring)i, "bbbbbbbbbbbbbbbbbbbbbbbbb" + (rstring)i];
+          r.m = {"k" + (rstring)(i % 3) : i};
+          r.st = {(int64)(i % 5)};
+          r.bl = (blob)[(uint8)i, 2ub];
+          r.nt = {a = i, b = "nested-string-longer-than-sso-" + (rstring)i};
+          r.lt = [{a = i, b = "x"}, {a = i + 1, b = r.s}];
+          if (i % 2 == 0) { r.os = r.s + "/opt"; }
+          r.oi = i;
+          r.bs = (rstring[8])("b" + (rstring)(i % 10));
+          r.bli = (list<int32>[4])[i, i];
+          r.ts = createTimestamp((int64)i, 5u);
+          r.d = (decimal64)i / (decimal64)4;
+          r.c = (complex64)[(float64)i, 1.0];
+          r.f = (float64)i * 0.5;
+          r.flag = i % 3 == 0;
+          submit(r, Src);
+          submit({id = (int64)(1000 + i), s = tag(r.s), u = r.u, li = mk(i), ls = concat(r.ls, ["c"]), m = r.m, st = r.st,
+                  bl = r.bl, nt = {a = 7, b = r.nt.b + "/2"}, lt = r.lt, os = r.os, oi = r.oi, bs = r.bs,
+                  bli = r.bli, ts = r.ts, d = r.d, c = r.c, f = r.f, flag = !r.flag}, Src);
+          i++;
+        }
+      }
+    }
+    stream<Rich> Mapped = Functor(Src) {
+      logic state : { mutable int32 n = 0; }
+            onTuple Src : { n++; }
+      output Mapped : s = Src.s + "/f" + (rstring)n, li = concat(Src.li, [n]), ls = Src.ls, nt = {a = n, b = Src.s},
+                      os = Src.os, lt = [{a = 1, b = Src.s + Src.s}];
+    }
+    stream<Rich> Kept = Filter(Mapped) { param filter : id % 7l != 3l; }
+    stream<Rich> Kept2 = Filter(Src) { param filter : length(s) > 3; }
+    stream<int64 id, rstring s, list<int32> li> Narrow = Functor(Kept) {
+      output Narrow : s = upper(Kept.s), li = Kept.li;
+    }
+    stream<rstring[8] key, int32 n, rstring maxS, list<rstring> all, int64 sum> Agg = Aggregate(Kept) {
+      window Kept : sliding, count(4), count(1), partitioned;
+      param partitionBy : has(Kept.m, "k0") ? "z" : (rstring)Kept.bs;
+      output Agg : key = Any(Kept.bs), n = Count(), maxS = Max(Kept.s), all = Collect(Kept.s), sum = Sum(Kept.id);
+    }
+    stream<rstring key, int32 n, list<rstring> all> AggT = Aggregate(Mapped) {
+      window Mapped : tumbling, count(5);
+      param groupBy : Mapped.flag;
+      output AggT : key = Any(Mapped.s), n = Count(), all = Collect(Mapped.s);
+    }
+    stream<Rich l, Rich r> Joined = Join(Kept; Kept2) {
+      window Kept : sliding, count(3);
+             Kept2 : sliding, count(3);
+      param equalityLHS : Kept.flag; equalityRHS : Kept2.flag;
+      output Joined : l = Kept, r = Kept2;
+    }
+    stream<Rich> Sorted = Sort(Mapped) {
+      window Mapped : tumbling, count(10);
+      param sortBy : s;
+    }
+    stream<Rich> Dedup = DeDuplicate(Mapped) { param key : s; count : 100ul; }
+    (stream<Rich> S0; stream<Rich> S1) = Split(Mapped) { param index : id % 2l; }
+    stream<int64 id, rstring s> U = Union(S0; S1) {}
+    stream<rstring a, rstring b> Bar = Barrier(S0; S1) {
+      output Bar : a = S0.s, b = S1.s + "|";
+    }
+    stream<Rich> Punct = Punctor(Mapped) {
+      param punctuate : id % 5l == 0l; position : after;
+    }
+    stream<Rich> Del = Delay(Mapped) { param delay : 0.001; }
+    stream<Rich> Thr = Throttle(Mapped) { param rate : 100000.0; }
+    stream<Rich> Sw = Switch(Mapped; Fx) {
+      param initialStatus : true; status : true;
+    }
+    stream<blob line> Fmt = Format(Narrow) { param format : csv; output Fmt : line = Output(); }
+    stream<int64 id, rstring s, list<int32> li> Parsed = Parse(Fmt) { param format : csv; }
+    stream<Fixed> Fx = Beacon() {
+      param iterations : 20u;
+      output Fx : id = (int64)IterationCount(), v = (float64)IterationCount() * 1.5, k = (int32)IterationCount(),
+                  flag = true, bs = (rstring[12])("fixed-" + (rstring)IterationCount()), bli = (list<int32>[3])[1, 2], ts = createTimestamp(1l, 2u);
+    }
+    stream<Fixed> FxM = Functor(Fx) { output FxM : bs = (rstring[12])((rstring)Fx.bs + "m"), v = Fx.v * 2.0; }
+    stream<Fixed> FxS = Sort(FxM) { window FxM : tumbling, count(4); param sortBy : v; order : descending; }
+    stream<rstring[12] key, float64 mx, int32 n> FxA = Aggregate(FxS) {
+      window FxS : sliding, count(3), count(1);
+      output FxA : key = Max(FxS.bs), mx = Max(FxS.v), n = Count();
+    }
+    () as Out = Custom(Mapped; Kept2; Narrow; Agg; AggT; Joined; Sorted; Dedup; U; Bar; Punct; Del; Thr; Sw; Parsed; FxM; FxS; FxA) {
+      logic
+        onTuple Mapped : printStringLn("Mapped " + (rstring)Mapped);
+        onTuple Kept2 : printStringLn("Kept2 " + (rstring)Kept2);
+        onTuple Narrow : printStringLn("Narrow " + (rstring)Narrow);
+        onTuple Agg : printStringLn("Agg " + (rstring)Agg);
+        onTuple AggT : printStringLn("AggT " + (rstring)AggT);
+        onTuple Joined : printStringLn("Joined " + (rstring)Joined);
+        onTuple Sorted : printStringLn("Sorted " + (rstring)Sorted);
+        onTuple Dedup : printStringLn("Dedup " + (rstring)Dedup);
+        onTuple U : printStringLn("U " + (rstring)U);
+        onTuple Bar : printStringLn("Bar " + (rstring)Bar);
+        onTuple Punct : printStringLn("Punct " + (rstring)Punct);
+        onPunct Punct : printStringLn("Punct punct " + (rstring)currentPunct());
+        onTuple Del : printStringLn("Del " + (rstring)Del);
+        onTuple Thr : printStringLn("Thr " + (rstring)Thr);
+        onTuple Sw : printStringLn("Sw " + (rstring)Sw);
+        onTuple Parsed : printStringLn("Parsed " + (rstring)Parsed);
+        onTuple FxM : printStringLn("FxM " + (rstring)FxM);
+        onTuple FxS : printStringLn("FxS " + (rstring)FxS);
+        onTuple FxA : printStringLn("FxA " + (rstring)FxA);
+    }
+}
