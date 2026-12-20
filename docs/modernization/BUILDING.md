@@ -302,6 +302,12 @@ the push to the last workflow's result.
 | `sanitizers` | every push and pull request, except documentation-only changes; weekly; on demand | The runtime built with ASan+UBSan and with TSan, and ctest under each (see [SANITIZERS.md](SANITIZERS.md)). |
 | `e2e-kind` | every push and pull request, except documentation-only changes; on demand (`gh workflow run e2e-kind.yml --ref <branch>`) | `chart` (Helm lint, schema validation, the sink and pipefail checks); `build`, then the scenario shards (after `build`), then `summary` (after the shards). |
 
+Each job uploads its logs and test reports as an artifact
+(`platform-test-reports`, `build-reports`). The jobs read Maven Central
+through a mirror (`.github/maven-settings.xml`), because Central rate-limits
+shared runners. On a fork, enable GitHub Actions in the repository's Actions
+tab first.
+
 `e2e-kind`'s `build` job builds the platform, the Release runtime and the
 runtime image once, and hands the install tree (with `build/pkgconfig`) and
 the runtime image to the shards as the artifact `e2e-build` (zstd tar
@@ -330,16 +336,15 @@ change its shard's `scenarios`.
 ### Caches
 
 Everything is in the GitHub Actions cache (no image registry). A branch
-reads its own entries and those of the default branch (`main`, which has
-none), so the first run on a new branch fills them; pull requests read
-their own and the base branch's.
+reads its own entries and those of the default branch, so the first run on a
+new branch fills them; pull requests read their own and the base branch's.
 
 | Cache | Key | What is in it | Written |
 |---|---|---|---|
-| Builder image | `builder-modern-v<N>-<hash>`: N is `KEY_VERSION` in `.github/actions/builder-image/action.yml`, the hash is of `docker/images/builder-modern/Dockerfile`, its `scripts/`, `docker/images/builder/doas` and `docker/packages/decnumber/` | The image's `docker save` tar (2.2 GB; 640 MB in the cache, loaded in about a minute) | By a job that missed it, after building the image with buildx; jobs that miss it at once all build it, the first to finish saves it |
+| Builder image | `builder-modern-v<N>-<hash>`: N is `KEY_VERSION` in `.github/actions/builder-image/action.yml`, the hash is of `docker/images/builder-modern/Dockerfile`, its `scripts/`, `docker/images/builder/doas` and `docker/packages/decnumber/` | The image's `docker save` tar, loaded in about a minute | By a job that missed it, after building the image with buildx; jobs that miss it at once all build it, the first to finish saves it |
 | Builder layers | buildx's `type=gha,scope=builder-modern` | The image's layers, every stage's (`mode=max`) | Only when the builder image is built |
-| ccache | `ccache-<kind>-<builder key>-<commit>`, kind `release` (`build` and `e2e-kind`), `asan`, `tsan`; restored from the newest entry of its kind and builder key | The objects of one runtime build: 47 MB (release), 570 MB (asan), 347 MB (tsan) in the cache | After a runtime build that succeeded, unless its entry came from this commit; first the entries this build did not use are dropped |
-| Maven | `m2-Linux-<hash of the pom.xml files>` | `~/.m2/repository` (120 MB) | By `actions/cache` at the end of a job that missed it |
+| ccache | `ccache-<kind>-<builder key>-<commit>`, kind `release` (`build` and `e2e-kind`), `asan`, `tsan`; restored from the newest entry of its kind and builder key | The objects of one runtime build | After a runtime build that succeeded, unless its entry came from this commit; first the entries this build did not use are dropped |
+| Maven | `m2-Linux-<hash of the pom.xml files>` | `~/.m2/repository` | By `actions/cache` at the end of a job that missed it |
 
 ccache decides itself what is a hit, with no sloppiness: the compiler (its
 size and time, within one builder image: the builder's key is part of the
@@ -356,9 +361,9 @@ the build makes from `.cgt` templates with two includes (`TCPSource_cpp.pm`,
 `UDPSource_cpp.pm`, `FileSource_cpp.pm`, `Parse_cpp.pm`), whose `#
 SPL_CGT_INCLUDE:` comment lines come in Perl's hash order, which changes from
 run to run.
-The `build` jobs report the hit rate in their summary (`ccache (release):
-... hits`). `make` uses ccache when `CCACHE_DIR` names a cache directory on
-the host (see Variables), as CI does.
+The `Build and test` job reports the hit rate in its summary (`ccache
+(release): ... hits`). `make` uses ccache when `CCACHE_DIR` names a cache
+directory on the host (see Variables), as CI does.
 
 A cancelled or failed job saves nothing: the saves come after the build
 step succeeded, and an interrupted upload is never committed.
