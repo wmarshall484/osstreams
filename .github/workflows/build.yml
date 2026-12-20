@@ -6,8 +6,8 @@
 #
 #  platform  builds the Java platform and runs its tests (make platform-test).
 #  runtime   builds the platform and the C++ runtime, checks the formatting
-#            of both, and runs the runtime's tests (ctest) and the end-to-end
-#            tests that need no cluster (hash values, hardening, build
+#            of both, and runs the runtime's tests (ctest), the hash check
+#            and the end-to-end tests that need no cluster (hardening, build
 #            options, the hello sample, message sets, threading models, tuple
 #            types, Java operators).
 #
@@ -366,6 +366,10 @@ jobs:
           {
             echo "### Runtime tests (CTest)"
             grep -h -E 'tests passed|tests failed' "$LOG_DIR/runtime-test.log" 2> /dev/null \
+              || echo "not run"
+            echo
+            echo "### Hash check"
+            grep -h -E 'same as Streams 6|DIFFERS' "$LOG_DIR/hashcheck.log" 2> /dev/null \
               || echo "not run"
             echo
             echo "### Hardening"
