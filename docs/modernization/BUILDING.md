@@ -53,6 +53,7 @@ you, so files in `build/` stay owned by your user.
 | `platform-test` | Runs the Maven unit tests. Tests use the install tree, so build the runtime first. |
 | `runtime-test` | Runs the C++ tests (`ninja test`, i.e. CTest) in `build/objects`. A test that sets no `TIMEOUT` of its own gets 300 s (the CMake cache variable `TEST_TIMEOUT`); ctest has no default. |
 | `runtime-doc` | Generates the SPL and C++ API documentation. |
+| `messages-test` | Indexes the test toolkit `tests/toolkits/messageset` with the install's `spl-make-toolkit`, which turns its XLIFF message files into a C++ header, a Perl module and an ICU bundle (`spl-make-resource`), and checks all three; needs `runtime` first. |
 | `format`, `lint` | clang-format and clang-tidy over the C++ sources (`format` rewrites files). CI fails when `make format` would change a file; the formatting-only commits are listed in `.git-blame-ignore-revs` (`git config blame.ignoreRevsFile .git-blame-ignore-revs`). |
 | `shell CMD='...'` | Runs a shell command line in the builder, from the source tree, e.g. `make shell CMD='gcc --version && mvn -v'`. Without `CMD`, opens a shell. |
 | `interactive` | Opens a shell in the builder. |
@@ -195,7 +196,7 @@ One workflow runs on a push (`.github/workflows`).
 
 | Workflow | Runs on | Jobs (side by side unless marked) |
 |---|---|---|
-| `build` | every push and pull request, except documentation-only changes | `Platform tests`: platform build and `make platform-test`. `Build and test`: platform and Release runtime build, the formatting check (C++ and Java), `make runtime-test` (ctest) and the hash check (`tools/hashcheck`, see below). |
+| `build` | every push and pull request, except documentation-only changes | `Platform tests`: platform build and `make platform-test`. `Build and test`: platform and Release runtime build, the formatting check (C++ and Java), `make runtime-test` (ctest), the hash check (`tools/hashcheck`, see below), message sets. |
 
 Each job uploads its logs and test reports as an artifact
 (`platform-test-reports`, `build-reports`). The jobs read Maven Central

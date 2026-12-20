@@ -6,7 +6,8 @@
 #
 #  platform  builds the Java platform and runs its tests (make platform-test).
 #  runtime   builds the platform and the C++ runtime, checks the formatting
-#            of both, and runs the runtime's tests (ctest) and the hash check.
+#            of both, and runs the runtime's tests (ctest), the hash check
+#            and the end-to-end tests that need no cluster (message sets).
 #
 # Both load the builder image (docker/images/builder-modern) from the GitHub
 # Actions cache, or build it on a miss (.github/actions/builder-image). The
@@ -283,6 +284,15 @@ jobs:
           make shell CMD='STREAMS_INSTALL=$(tools/build-info --installdir) tools/hashcheck/run.sh' \
             2>&1 | tee "$LOG_DIR/hashcheck.log"
 
+      # Toolkit message sets: index tests/toolkits/messageset with the
+      # install's spl-make-toolkit (spl-make-resource, ICU genrb/pkgdata)
+      # and check the generated header, Perl module and bundle.
+      - name: Test toolkit message sets
+        id: messages-test
+        if: ${{ !cancelled() && steps.runtime.outcome == 'success' }}
+        timeout-minutes: 10
+        run: make messages-test 2>&1 | tee "$LOG_DIR/messages-test.log"
+
       - name: Summarize test results
         if: ${{ !cancelled() }}
         run: |
@@ -293,6 +303,10 @@ jobs:
             echo
             echo "### Hash check"
             grep -h -E 'same as Streams 6|DIFFERS' "$LOG_DIR/hashcheck.log" 2> /dev/null \
+              || echo "not run"
+            echo
+            echo "### Toolkit message sets"
+            grep -h -E '^(=== PASS|FAIL)' "$LOG_DIR/messages-test.log" 2> /dev/null \
               || echo "not run"
           } >> "$GITHUB_STEP_SUMMARY"
           df -h /
@@ -307,6 +321,7 @@ jobs:
           retention-days: 14
           path: |
             build/ci-logs/
+            build/messageset/index.log
             build/objects/Testing/Temporary/
             build/objects/CMakeFiles/CMakeOutput.log
             build/objects/CMakeFiles/CMakeError.log

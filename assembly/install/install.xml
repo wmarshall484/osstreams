@@ -90,4 +90,11 @@
             </binaries>
         </moduleSet>
     </moduleSets>
+    <fileSets>
+        <!-- XLIFF schemas for spl-make-resource (toolkit message sets) -->
+        <fileSet>
+            <directory>../../etc/xliff</directory>
+            <outputDirectory>ext/etc/xliff</outputDirectory>
+        </fileSet>
+    </fileSets>
 </assembly>
