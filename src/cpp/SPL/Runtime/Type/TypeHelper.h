@@ -297,8 +297,8 @@ inline void parseWithNanAndInfs(std::istream& s, T& v)
     s >> v;
 
     // on x86_64, extra check for v > 0 is needed as decimal library may return a negative
-    // value from s >> v
-    if (isNeg && v > 0) {
+    // value from s >> v; and "-0" is negative zero (which prints as "-0")
+    if (isNeg && (v > 0 || v == 0)) {
         v = -v;
     }
 }
