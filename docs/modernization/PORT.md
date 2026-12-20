@@ -159,11 +159,11 @@ ones (`-Wno-deprecated-declarations`, `-Wno-ignored-qualifiers`,
 `-Wno-unused-parameter`, `-Wno-unused-local-typedefs`) plus
 `-Wno-dangling-reference` (gcc 13+), and the three per-file exceptions above.
 Generated applications are compiled with `-Wall` without `-Werror`, as before;
-the smoke application and the hash check compile without warnings. The code
-that `TCPSink` and `Join` (equality match with partitions) generate was
-re-indented for `-Wmisleading-indentation`; other operator templates were not
-compiled in all their variants, so applications may still see a few such
-warnings.
+the smoke application, the hash check and the benchmarks compile without
+warnings. The code that `TCPSink` and `Join` (equality match with partitions)
+generate was re-indented for `-Wmisleading-indentation`; other operator
+templates were not compiled in all their variants, so applications may still
+see a few such warnings.
 
 ## Verification
 
@@ -186,6 +186,7 @@ make runtime-test BUILD_TYPE=Release
 | SPL standard toolkit index and SPLDOC (`spl-make-toolkit`, `spl-make-doc`) | built | built; the same 128 SPLDOC files |
 | `sc` standalone smoke application (Beacon to Custom, 10 tuples) | prints 10 tuples | prints 10 tuples; `sc` 0 warnings |
 | Hash check application (values, `map`/`set` order, parallel channels) | reference output | `hashCode()`, `map`/`set` and channels byte-identical (36 and 200 lines); partitioned windows: the same 80 lines in another order |
+| `benchmarks/run.sh --profile smoke`, 10 benchmarks | all run | all 10 run; `sc` 0 warnings |
 | `streams-runtime-modern` image: smoke application inside it | - | all 20 ELF files of the install resolve their libraries; the smoke application compiles and prints 10 tuples |
 
 The smoke application, `Smoke.spl` in an empty directory:
@@ -214,6 +215,9 @@ tools/hashcheck/run.sh                              # hash check
 On the host:
 
 ```bash
+benchmarks/run.sh --profile smoke --reps 1 \
+  --image openstreams/streams-builder-modern:7.x86_64 \
+  --streams-install "$PWD/build/install/Streams/6.0.0.0"
 make runtime-modern-image-build BUILD_TYPE=Release   # runtime image
 docker run --rm -v "$PWD:$PWD" -w "$PWD" \
   openstreams/streams-runtime-modern:7.x86_64.release tools/hashcheck/run.sh build/hashcheck-img
