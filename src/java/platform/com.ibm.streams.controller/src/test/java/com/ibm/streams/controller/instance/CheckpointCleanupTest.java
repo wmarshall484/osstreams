@@ -12,6 +12,7 @@ import static org.junit.Assert.assertTrue;
 
 import com.ibm.streams.controller.crds.jobs.Job;
 import com.ibm.streams.controller.executor.DefaultExecutor;
+import com.ibm.streams.controller.instance.jobs.JobIds;
 import com.ibm.streams.controller.instance.utils.JobUtils;
 import com.ibm.streams.mock.instance.MockResource;
 import com.ibm.streams.utils.LogCapture;
@@ -24,6 +25,7 @@ import io.fabric8.kubernetes.api.model.PodBuilder;
 import io.fabric8.kubernetes.api.model.batch.v1.JobConditionBuilder;
 import io.fabric8.kubernetes.api.model.batch.v1.JobStatusBuilder;
 import io.fabric8.kubernetes.client.dsl.NonDeletingOperation;
+import java.math.BigInteger;
 import java.util.List;
 import java.util.concurrent.TimeUnit;
 import java.util.stream.Collectors;
@@ -258,6 +260,117 @@ public class CheckpointCleanupTest {
     awaitEvent(job, "CheckpointCleanupFailed", "BackoffLimitExceeded");
     Probe.watchUntil("RecordDeleted", TIMEOUT, () -> hasRecord(job), false);
     assertEquals(1, cleanupJobs().size());
+    /*
+     * Its checkpoints are still there: after a restart of the controller, with no job and no
+     * record left, the next job does not get its ID.
+     */
+    mock.getBatchJobClient().withName(cleanup.getMetadata().getName()).delete();
+    Probe.watchUntil("CleanupJobDeleted", TIMEOUT, () -> cleanupJobs().size(), 0);
+    mock.restartController();
+    var next = submit(claimJob("next"));
+    assertTrue(
+        next.getSpec().getId() + " > " + job.getSpec().getId(),
+        next.getSpec().getId().compareTo(job.getSpec().getId()) > 0);
+    assertEquals(
+        next.getSpec().getId().add(BigInteger.ONE).toString(),
+        mock.getConfigMapClient().withName(JobIds.NAME).get().getData().get("next"));
+  }
+
+  /*
+   * A namespace without the config map of the next job ID (an upgrade): the next job's ID is past
+   * those of the jobs, and the config map is created.
+   */
+  @Test
+  public void jobIdsWithoutTheirConfigMap() {
+    var first = submit(JobUtils.makeJob("first", JobUtils.parallelSab, 1));
+    mock.stopController();
+    mock.getConfigMapClient().withName(JobIds.NAME).delete();
+    Probe.watchUntil(
+        "IdsDeleted",
+        TIMEOUT,
+        () -> mock.getConfigMapClient().withName(JobIds.NAME).get() == null,
+        true);
+    mock.startController(new DefaultExecutor());
+    var second = submit(JobUtils.makeJob("second", JobUtils.parallelSab, 1));
+    assertEquals(first.getSpec().getId().add(BigInteger.ONE), second.getSpec().getId());
+    var ids = mock.getConfigMapClient().withName(JobIds.NAME).get();
+    assertEquals("job-ids", ids.getMetadata().getLabels().get("svc"));
+    assertEquals(
+        second.getSpec().getId().add(BigInteger.ONE).toString(), ids.getData().get("next"));
+    /*
+     * The job name of that config map is not for a job.
+     */
+    mock.getJobClient()
+        .resource(JobUtils.makeJob(JobIds.NAME, JobUtils.parallelSab, 1))
+        .createOr(NonDeletingOperation::update);
+    Probe.watchUntil(
+        "Reserved",
+        TIMEOUT,
+        () ->
+            mock.getEventClient().list().getItems().stream()
+                .anyMatch(
+                    e ->
+                        JobIds.NAME.equals(e.getInvolvedObject().getName())
+                            && "SubmissionFailed".equals(e.getReason())
+                            && e.getMessage().contains("is reserved")),
+        true);
+    assertEquals(
+        "job-ids",
+        mock.getConfigMapClient().withName(JobIds.NAME).get().getMetadata().getLabels().get("svc"));
+  }
+
+  /*
+   * A config map and a Job of the name of a job's record and cleanup Job that are not theirs (here
+   * made by hand): the controller does not take them for its own, and deletes neither.
+   */
+  @Test
+  public void namesTakenByOthersAreLeftAlone() {
+    createClaim();
+    mock.stopController();
+    mock.getJobClient().resource(claimJob("taken")).createOr(NonDeletingOperation::update);
+    var created = mock.getJobClient().withName("taken").get();
+    var name = recordName(created);
+    mock.getConfigMapClient()
+        .resource(
+            new ConfigMapBuilder()
+                .withNewMetadata()
+                .withName(name)
+                .addToLabels("app", "other")
+                .endMetadata()
+                .addToData("owner", "someone else")
+                .build())
+        .create();
+    mock.getBatchJobClient()
+        .resource(
+            new io.fabric8.kubernetes.api.model.batch.v1.JobBuilder()
+                .withNewMetadata()
+                .withName(name)
+                .endMetadata()
+                .withNewSpec()
+                .withNewTemplate()
+                .withNewSpec()
+                .addNewContainer()
+                .withName("other")
+                .withImage("other")
+                .endContainer()
+                .withRestartPolicy("Never")
+                .endSpec()
+                .endTemplate()
+                .endSpec()
+                .build())
+        .create();
+    mock.startController(new DefaultExecutor());
+    mock.assertJobSubmitted("taken", TIMEOUT);
+    var job = mock.getJobClient().withName("taken").get();
+    deleteJob(job);
+    awaitEvent(job, "CheckpointCleanupFailed", "a Job named " + name + " exists");
+    settle();
+    var cm = mock.getConfigMapClient().withName(name).get();
+    assertNotNull(cm);
+    assertEquals("someone else", cm.getData().get("owner"));
+    var other = mock.getBatchJobClient().withName(name).get();
+    assertNotNull(other);
+    assertEquals("other", other.getSpec().getTemplate().getSpec().getContainers().get(0).getName());
   }
 
   /*

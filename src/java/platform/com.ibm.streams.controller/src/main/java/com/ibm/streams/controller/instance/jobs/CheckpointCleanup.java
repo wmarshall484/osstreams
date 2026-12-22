@@ -7,6 +7,7 @@ package com.ibm.streams.controller.instance.jobs;
 import static com.ibm.streams.controller.crds.ICustomResourceCommons.STREAMS_APP_LABEL_KEY;
 import static com.ibm.streams.controller.crds.ICustomResourceCommons.STREAMS_APP_LABEL_VALUE;
 import static com.ibm.streams.controller.crds.ICustomResourceCommons.STREAMS_JOB_LABEL_KEY;
+import static com.ibm.streams.controller.crds.ICustomResourceCommons.STREAMS_JOB_UID_LABEL_KEY;
 import static com.ibm.streams.controller.crds.ICustomResourceCommons.STREAMS_SVC_CHECKPOINT_CLEANUP_LABEL_VALUE;
 import static com.ibm.streams.controller.crds.ICustomResourceCommons.STREAMS_SVC_LABEL_KEY;
 import static com.ibm.streams.controller.crds.ICustomResourceEvents.CHECKPOINTS_DELETED;
@@ -23,6 +24,7 @@ import com.ibm.streams.controller.k8s.pods.EPodPhase;
 import com.ibm.streams.controller.k8s.pods.PodStore;
 import com.ibm.streams.controller.k8s.utils.EventUtils;
 import com.ibm.streams.controller.utils.CommonEnvironment;
+import io.fabric8.kubernetes.api.model.ConfigMap;
 import io.fabric8.kubernetes.api.model.HasMetadata;
 import io.fabric8.kubernetes.api.model.Pod;
 import io.fabric8.kubernetes.api.model.batch.v1.JobCondition;
@@ -61,20 +63,25 @@ import org.slf4j.LoggerFactory;
  * stay in Terminating, its PEs running, while the controller is down or uninstalled). So the
  * cleanup is recorded before the job can be deleted: when the job gets its ID, the controller
  * creates the record, a config map that the job does not own, named as the cleanup Job will be. A
- * controller that starts reads the records (before it launches any job: a new job must not get
- * the ID of a deleted job whose checkpoints are still there), and resumes them:
+ * controller that starts reads the records before it launches any job (it waits for the API server
+ * until it can), and resumes them; job IDs never go back (JobIds), so no new job gets the ID, and
+ * the directory, of a deleted job:
  *
  *  - a record whose job exists waits for the job's deletion;
- *  - a record whose job is gone (by UID), with no PE and no running pod left of it or of another
- *    deleted job with its ID (a pod that terminates may still write to the directory), no running
- *    job with its ID, and whose claim exists: the controller creates the cleanup Job (once: its name
- *    is the record's), with an event and a log line;
+ *  - a record whose job is gone (by UID, in the store and in the API server), with no PE and no
+ *    running pod left of it or of another deleted job with its ID (a pod that terminates may still
+ *    write to the directory), no job with its ID (in the store and in the API server), and whose
+ *    claim exists: the controller creates the cleanup Job (once: its name is the record's), with an
+ *    event and a log line;
  *  - a record whose cleanup Job exists: the controller waits for it to finish, reports how it
  *    finished (an event and a log line), then deletes the record. A failed cleanup is reported and
  *    not tried again (the Job tried BACKOFF_LIMIT times): its checkpoints are deleted by hand.
  *
  * The controller checks the records every CHECK_SECONDS, against its stores (no request to the API
  * server while nothing is due) and, for a cleanup Job that runs, the Job's status.
+ *
+ * Names can collide (a job named like a record): what the controller finds under a record's or a
+ * cleanup Job's name is its own only with its labels and the job's UID; it deletes nothing else.
  */
 public class CheckpointCleanup {
 
@@ -99,9 +106,12 @@ public class CheckpointCleanup {
     State state;
     /* False while the record could not be created: it is tried again. */
     boolean persisted;
-    /* When the controller last logged that the cleanup waits, or that it failed. */
+    /* When the controller last logged that the cleanup waits, and why. */
     Instant reported;
     String reportedReason;
+    /* When the controller last logged an error of the cleanup, and which. */
+    Instant errorReported;
+    String errorReason;
 
     Cleanup(CheckpointRecord record, State state, boolean persisted) {
       this.record = record;
@@ -155,57 +165,53 @@ public class CheckpointCleanup {
 
   /*
    * Read the records and cleanup Jobs: called when the controller starts, before the job
-   * controller launches any job. If it fails, the checks try again, and until then no cleanup runs.
+   * controller launches any job. Throws KubernetesClientException if the API server cannot tell:
+   * the controller waits until it can (StreamsInstance).
    */
   public synchronized void load() {
     if (loaded) {
       return;
     }
-    try {
-      var jobs =
-          client.batch().v1().jobs().inNamespace(ns)
-              .withLabel(STREAMS_APP_LABEL_KEY, STREAMS_APP_LABEL_VALUE)
-              .withLabel(STREAMS_SVC_LABEL_KEY, STREAMS_SVC_CHECKPOINT_CLEANUP_LABEL_VALUE).list()
-              .getItems().stream()
-              .map(j -> j.getMetadata().getName())
-              .collect(Collectors.toSet());
-      var records =
-          client
-              .configMaps()
-              .inNamespace(ns)
-              .withLabel(STREAMS_APP_LABEL_KEY, STREAMS_APP_LABEL_VALUE)
-              .withLabel(STREAMS_SVC_LABEL_KEY, STREAMS_SVC_CHECKPOINT_CLEANUP_LABEL_VALUE)
-              .list()
-              .getItems();
-      for (var cm : records) {
-        if (cm.getMetadata().getDeletionTimestamp() != null) {
-          continue;
-        }
-        CheckpointRecord record;
-        try {
-          record = CheckpointRecord.fromConfigMap(cm, ns);
-        } catch (IllegalArgumentException e) {
-          LOGGER.error(
-              "The checkpoint record {} is not valid, it is ignored: {}",
-              cm.getMetadata().getName(),
-              e.getMessage());
-          continue;
-        }
-        var state = jobs.contains(record.getName()) ? State.RUNNING : State.RECORDED;
-        cleanups.putIfAbsent(record.getName(), new Cleanup(record, state, true));
-        maxJobId = maxJobId.max(record.getJobId());
+    var jobs = listCleanupJobs();
+    var records =
+        client
+            .configMaps()
+            .inNamespace(ns)
+            .withLabel(STREAMS_APP_LABEL_KEY, STREAMS_APP_LABEL_VALUE)
+            .withLabel(STREAMS_SVC_LABEL_KEY, STREAMS_SVC_CHECKPOINT_CLEANUP_LABEL_VALUE)
+            .list()
+            .getItems();
+    for (var cm : records) {
+      if (cm.getMetadata().getDeletionTimestamp() != null) {
+        continue;
       }
-      loaded = true;
-      LOGGER.info(
-          "{} checkpoint record(s), {} with a cleanup Job",
-          cleanups.size(),
-          cleanups.values().stream().filter(c -> c.state == State.RUNNING).count());
-    } catch (KubernetesClientException e) {
-      reportError(
-          "Cannot read the checkpoint records and cleanup Jobs: the checkpoints of deleted jobs"
-              + " are not deleted until it can",
-          e);
+      CheckpointRecord record;
+      try {
+        record = CheckpointRecord.fromConfigMap(cm, ns);
+      } catch (IllegalArgumentException e) {
+        LOGGER.error(
+            "The checkpoint record {} is not valid, it is ignored: {}",
+            cm.getMetadata().getName(),
+            e.getMessage());
+        /*
+         * Its ID, if it has one, is not given to a new job all the same.
+         */
+        var id = cm.getData() == null ? null : cm.getData().get(CheckpointRecord.ID_KEY);
+        if (id != null && id.matches("[0-9]{1,20}")) {
+          maxJobId = maxJobId.max(new BigInteger(id));
+        }
+        continue;
+      }
+      var job = jobs.get(record.getName());
+      var state = job != null && isJobOf(job, record) ? State.RUNNING : State.RECORDED;
+      cleanups.putIfAbsent(record.getName(), new Cleanup(record, state, true));
+      maxJobId = maxJobId.max(record.getJobId());
     }
+    loaded = true;
+    LOGGER.info(
+        "{} checkpoint record(s), {} with a cleanup Job",
+        cleanups.size(),
+        cleanups.values().stream().filter(c -> c.state == State.RUNNING).count());
   }
 
   /*
@@ -245,7 +251,22 @@ public class CheckpointCleanup {
    * it when the job gets its ID, the recovery for the jobs found at start.
    */
   public void record(Job job) {
-    executor.execute(() -> ensureRecord(job));
+    execute(
+        "record the checkpoints of job " + job.getMetadata().getName(), () -> ensureRecord(job));
+  }
+
+  /*
+   * Run a task on the cleanup's thread, and log what it throws (the executor would drop it).
+   */
+  private void execute(String what, Runnable task) {
+    executor.execute(
+        () -> {
+          try {
+            task.run();
+          } catch (RuntimeException e) {
+            LOGGER.error("Cannot {}", what, e);
+          }
+        });
   }
 
   /*
@@ -253,7 +274,8 @@ public class CheckpointCleanup {
    * ID), and check at once.
    */
   public void jobDeleted(Job job) {
-    executor.execute(
+    execute(
+        "handle the deletion of job " + job.getMetadata().getName(),
         () -> {
           if (!ensureRecord(job) && job.getSpec().getId() != null) {
             describeStore(job)
@@ -333,20 +355,66 @@ public class CheckpointCleanup {
         reportError(cleanup, "Cannot record the checkpoints of job " + record.getJobName(), e);
         return;
       }
+      /*
+       * A config map of that name exists: the record of a previous controller, or another one.
+       */
+      var cm = client.configMaps().inNamespace(ns).withName(record.getName()).get();
+      if (cm != null && !isRecordOf(cm, record)) {
+        reportError(
+            cleanup,
+            "Cannot record the checkpoints of job "
+                + record.getJobName()
+                + ": the config map "
+                + record.getName()
+                + " exists and is not their record",
+            e);
+        return;
+      }
     }
     cleanup.persisted = true;
   }
 
   /*
-   * Check every cleanup: create the Jobs that are due, report those that finished.
+   * The record of the cleanup, and not another config map of that name.
    */
-  private synchronized void check() {
+  private static boolean isRecordOf(ConfigMap cm, CheckpointRecord record) {
+    var labels = cm.getMetadata().getLabels();
+    return labels != null
+        && STREAMS_SVC_CHECKPOINT_CLEANUP_LABEL_VALUE.equals(labels.get(STREAMS_SVC_LABEL_KEY))
+        && record.getJobUid().equals(labels.get(STREAMS_JOB_UID_LABEL_KEY))
+        && cm.getData() != null
+        && record.getJobUid().equals(cm.getData().get(CheckpointRecord.UID_KEY));
+  }
+
+  /*
+   * The cleanup Job of the record, and not another Job of that name.
+   */
+  private static boolean isJobOf(
+      io.fabric8.kubernetes.api.model.batch.v1.Job job, CheckpointRecord record) {
+    var labels = job.getMetadata().getLabels();
+    return labels != null
+        && STREAMS_SVC_CHECKPOINT_CLEANUP_LABEL_VALUE.equals(labels.get(STREAMS_SVC_LABEL_KEY))
+        && record.getJobUid().equals(labels.get(STREAMS_JOB_UID_LABEL_KEY));
+  }
+
+  /*
+   * Check every cleanup: create the Jobs that are due, report those that finished. Nothing it
+   * throws stops the checks.
+   */
+  private void check() {
     try {
-      load();
-      if (!loaded) {
-        return;
-      }
-      for (var cleanup : List.copyOf(cleanups.values())) {
+      checkAll();
+    } catch (RuntimeException e) {
+      reportError("Cannot check the checkpoint cleanups", e);
+    }
+  }
+
+  private synchronized void checkAll() {
+    if (!loaded) {
+      return;
+    }
+    for (var cleanup : List.copyOf(cleanups.values())) {
+      try {
         if (cleanup.state == State.FINISHED) {
           forget(cleanup);
           continue;
@@ -357,12 +425,15 @@ public class CheckpointCleanup {
         if (cleanup.state == State.RECORDED) {
           checkRecorded(cleanup);
         }
+      } catch (RuntimeException e) {
+        reportError(
+            cleanup,
+            "Cannot check the cleanup of the checkpoints of job " + cleanup.record.getJobName(),
+            e);
       }
-      if (cleanups.values().stream().anyMatch(c -> c.state == State.RUNNING)) {
-        checkRunning();
-      }
-    } catch (RuntimeException e) {
-      LOGGER.error("Cannot check the checkpoint cleanups", e);
+    }
+    if (cleanups.values().stream().anyMatch(c -> c.state == State.RUNNING)) {
+      checkRunning();
     }
   }
 
@@ -429,12 +500,12 @@ public class CheckpointCleanup {
 
   private void reportError(Cleanup cleanup, String what, Exception e) {
     var now = Instant.now();
-    if (cleanup.reported == null
-        || !what.equals(cleanup.reportedReason)
-        || Duration.between(cleanup.reported, now).compareTo(REPORT_INTERVAL) >= 0) {
+    if (cleanup.errorReported == null
+        || !what.equals(cleanup.errorReason)
+        || Duration.between(cleanup.errorReported, now).compareTo(REPORT_INTERVAL) >= 0) {
       LOGGER.error("{}: {}", what, e.getMessage());
-      cleanup.reported = now;
-      cleanup.reportedReason = what;
+      cleanup.errorReported = now;
+      cleanup.errorReason = what;
     }
   }
 
@@ -486,12 +557,20 @@ public class CheckpointCleanup {
     }
     try {
       /*
-       * The stores lag behind the API server: ask it before anything is deleted.
+       * The stores lag behind the API server: ask it before anything is deleted. Neither the job
+       * nor another job with its ID may exist.
        */
-      var job =
-          client.resources(Job.class, JobList.class).inNamespace(ns).withName(record.getJobName());
-      var live = job.get();
-      if (live != null && record.getJobUid().equals(uidOf(live))) {
+      var live =
+          client.resources(Job.class, JobList.class).inNamespace(ns).list().getItems().stream()
+              .filter(
+                  j ->
+                      record.getJobUid().equals(uidOf(j))
+                          || record.getJobId().equals(j.getSpec().getId()))
+              .map(j -> j.getMetadata().getName())
+              .findAny();
+      if (live.isPresent()) {
+        reportWait(
+            cleanup, "job " + live.get() + ", which has its UID or its ID, is gone (API server)");
         return;
       }
       var claim = client.persistentVolumeClaims().inNamespace(ns).withName(record.getClaim()).get();
@@ -513,6 +592,23 @@ public class CheckpointCleanup {
       } catch (KubernetesClientException e) {
         if (e.getCode() != HTTP_CONFLICT) {
           throw e;
+        }
+        /*
+         * A Job of that name exists: this cleanup's (a previous attempt), or another one.
+         */
+        if (listCleanupJobs().values().stream()
+            .noneMatch(
+                j -> j.getMetadata().getName().equals(record.getName()) && isJobOf(j, record))) {
+          var message =
+              "Cannot delete the checkpoints of the job, "
+                  + record.describe()
+                  + ": a Job named "
+                  + record.getName()
+                  + " exists and is not their cleanup; delete them by hand";
+          LOGGER.error("Job {} (ID {}): {}", record.getJobName(), record.getJobId(), message);
+          sendEvent(record, CHECKPOINT_CLEANUP_FAILURE, "Warning", message);
+          forget(cleanup);
+          return;
         }
       }
       cleanup.state = State.RUNNING;
@@ -540,17 +636,22 @@ public class CheckpointCleanup {
         .findFirst();
   }
 
+  /*
+   * The cleanup Jobs, by name.
+   */
+  private Map<String, io.fabric8.kubernetes.api.model.batch.v1.Job> listCleanupJobs() {
+    return client.batch().v1().jobs().inNamespace(ns)
+        .withLabel(STREAMS_APP_LABEL_KEY, STREAMS_APP_LABEL_VALUE)
+        .withLabel(STREAMS_SVC_LABEL_KEY, STREAMS_SVC_CHECKPOINT_CLEANUP_LABEL_VALUE).list()
+        .getItems().stream()
+        .collect(
+            Collectors.toMap(j -> j.getMetadata().getName(), Function.identity(), (a, b) -> a));
+  }
+
   private void checkRunning() {
     Map<String, io.fabric8.kubernetes.api.model.batch.v1.Job> jobs;
     try {
-      jobs =
-          client.batch().v1().jobs().inNamespace(ns)
-              .withLabel(STREAMS_APP_LABEL_KEY, STREAMS_APP_LABEL_VALUE)
-              .withLabel(STREAMS_SVC_LABEL_KEY, STREAMS_SVC_CHECKPOINT_CLEANUP_LABEL_VALUE).list()
-              .getItems().stream()
-              .collect(
-                  Collectors.toMap(
-                      j -> j.getMetadata().getName(), Function.identity(), (a, b) -> a));
+      jobs = listCleanupJobs();
     } catch (KubernetesClientException e) {
       reportError("Cannot read the checkpoint cleanup Jobs", e);
       return;
@@ -561,6 +662,9 @@ public class CheckpointCleanup {
       }
       var record = cleanup.record;
       var job = jobs.get(record.getName());
+      if (job != null && !isJobOf(job, record)) {
+        job = null;
+      }
       if (job == null) {
         LOGGER.warn(
             "The cleanup Job {} of the checkpoints of job {} is gone before it finished",
@@ -603,11 +707,25 @@ public class CheckpointCleanup {
    */
   private void forget(Cleanup cleanup) {
     cleanup.state = State.FINISHED;
+    var name = cleanup.record.getName();
     try {
-      client.configMaps().inNamespace(ns).withName(cleanup.record.getName()).delete();
-      cleanups.remove(cleanup.record.getName());
+      var cm = client.configMaps().inNamespace(ns).withName(name).get();
+      if (cm != null && isRecordOf(cm, cleanup.record)) {
+        /*
+         * Only that version of the record: never a config map of that name made since.
+         */
+        client
+            .configMaps()
+            .inNamespace(ns)
+            .withName(name)
+            .lockResourceVersion(cm.getMetadata().getResourceVersion())
+            .delete();
+      } else if (cm != null) {
+        LOGGER.warn("The config map {} is not the checkpoint record: it is not deleted", name);
+      }
+      cleanups.remove(name);
     } catch (KubernetesClientException e) {
-      reportError(cleanup, "Cannot delete the checkpoint record " + cleanup.record.getName(), e);
+      reportError(cleanup, "Cannot delete the checkpoint record " + name, e);
     }
   }
 
