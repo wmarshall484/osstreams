@@ -1149,12 +1149,23 @@ class TransportTlsTest : public DistilleryApplication
          * with the new files. Two receivers that answer 11 s after the files were read, ca.crt
          * changed meanwhile: the CA of the first one's certificate left it, the second one's
          * did not.
+         *
+         * The sockets are made before ca.crt changes, so that they have the context of the files
+         * read first whatever the clock says (the context looks at its files again RELOAD_SECONDS
+         * after it read them, counted in whole seconds: a socket made 9 s later could get the new
+         * one). The receivers answer 11 s after the files were read: by then the context reads
+         * them again, in whole seconds too.
          */
         {
+            static_assert(TlsContext::RELOAD_SECONDS <= 10,
+                          "the receivers answer 11 s after the files were read");
             TlsContext::reset();
             End late{ writeFiles("tx-late", job5b, { &ca, &other }) };
             TlsContext::configure(late.dir, INSTALLATION);
             auto read = std::chrono::steady_clock::now();
+            std::unique_ptr<SecureInetSocket> kept(new SecureInetSocket(false));
+            std::unique_ptr<SecureInetSocket> gone(new SecureInetSocket(false));
+            uint64_t firstGeneration = TlsContext::generation();
             writeCas(late.dir, { &ca });
             /* Joined before the next fork (ThreadSanitizer). */
             std::vector<std::thread> servers;
@@ -1205,11 +1216,8 @@ class TransportTlsTest : public DistilleryApplication
             int fdKept = -1;
             uint16_t gonePort = serve(rxOtherCa, 11.5, fdGone);
             uint16_t keptPort = serve(rx7, 11, fdKept);
-            /* Both sockets made with the files read first (RELOAD_SECONDS not passed yet). */
+            /* The handshakes start 2 s before the receivers answer. */
             std::this_thread::sleep_until(read + std::chrono::seconds(9));
-            std::unique_ptr<SecureInetSocket> kept(new SecureInetSocket(false));
-            std::unique_ptr<SecureInetSocket> gone(new SecureInetSocket(false));
-            uint64_t firstGeneration = TlsContext::generation();
             auto connect = [](SecureInetSocket& sock, uint16_t port, uint64_t job,
                               std::string& why) {
                 sock.expectPeerJob(job);
