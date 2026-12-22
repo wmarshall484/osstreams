@@ -42,7 +42,7 @@
 #   CHART_SET      extra values for the chart, blank-separated key=value
 #                  (helm --set each)
 #
-# Another application sets, with SAB:
+# Another application (tests/e2e/consistent.sh, for one) sets, with SAB:
 #   JOB            job name, as in the manifest (default e2e)
 #   JOB_MANIFEST   the Job resource (default tests/e2e/manifests/job.yaml)
 #   SAB_NAME       bundle name in the repository, as in the manifest

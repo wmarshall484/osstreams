@@ -1,0 +1,641 @@
+#!/usr/bin/env bash
+# SPDX-License-Identifier: Apache-2.0
+#
+# End-to-end test of consistent regions on Kubernetes. The application of
+# tests/e2e/consistent has two consistent regions, every operator in a
+# processing element of its own (legacy fusion):
+#
+#  - a periodic region (a consistent state every 2 seconds): a Beacon,
+#    replayable (it checkpoints its iteration count and replays from it), a
+#    stateful operator (Summed: the running sum of the sequence numbers) and
+#    a sink that counts the tuples it receives and prints each one
+#    ("CR received seq=<n> sum=<sum> count=<count>");
+#  - an operator-driven region: a Beacon that makes the region consistent
+#    every 100 tuples, and a sink that counts and prints the same way
+#    ("CRD received seq=<n> count=<count>").
+#
+# The job (tests/e2e/manifests/consistent-job.yaml) keeps the checkpoints on
+# a persistent volume claim that the test creates (cr-checkpoints, the
+# cluster's default StorageClass), and launches again a PE whose pod is
+# deleted (restartDeletedPod). The controller creates the job's
+# ConsistentRegion resources (one per region) and its consistent region
+# operator (a ConsistentRegionOperator resource, a deployment and the service
+# streams-cr-consistentregion-api, whose REST API the PEs call with the
+# token of the API's secret).
+#
+#  1. The job runs: 5 PE pods, the operator's deployment available, both
+#     regions PROCESSING, a completed checkpoint in each (spec.lastCompletedSeqID
+#     of the ConsistentRegion > 0), checkpoint files on the volume.
+#  2. The operator's REST API refuses requests without the token, or with a
+#     wrong one, whatever the path (401, Bearer challenge), the kill of the
+#     operator and a PE's checkpoint report included, which change nothing;
+#     with the token it answers the region's state and trigger.
+#  3. The pod of the periodic region's Beacon is deleted mid-stream: its PE
+#     is launched again, the region resets (spec.lastResetTime), the Beacon
+#     replays from its checkpoint, the region checkpoints again.
+#  4. The controller pod is deleted while the job runs: the new controller
+#     resumes the job; the regions keep checkpointing. Then the pod of the
+#     stateful operator (its state comes back from the volume) and the pod
+#     of the operator-driven region's Beacon are deleted, with the same
+#     checks.
+#  5. The consistent region operator is killed through its API (with the
+#     token): its container restarts, it forces a reset of every region, and
+#     the regions keep checkpointing.
+#  6. The job is deleted: its PEs, pods, consistent regions, operator,
+#     deployment and service go.
+#
+# After every reset the sinks must have printed every sequence number from 0
+# to the last with no gap, each tuple consistent with the state of the region
+# (count = seq + 1, and sum = seq * (seq + 1) / 2 in the periodic region): at
+# least once delivery, and exactly once state. A reset that replays tuples
+# makes the sink print them again; each replay must start after 0 (from a
+# checkpoint, not from the start) and at most one past the highest number
+# printed before (no gap). The summary of the steps is in
+# $ARTIFACTS/consistent-summary.txt, the sinks' output in
+# $ARTIFACTS/sink-*.txt, the logs of the consistent region operator and of
+# the controllers in $ARTIFACTS/*.log. The logs must not mention
+# NullPointerException or IllegalStateException, and neither API may have
+# refused a request of a PE.
+#
+# Usage: tests/e2e/consistent.sh
+#
+# Needs what kind.sh needs, and a default StorageClass in the cluster (kind
+# has one).
+#
+# Environment: as kind.sh (RUNTIME_IMAGE, SAB (the bundle of
+# tests/e2e/consistent), CLUSTER (default osstreams-e2e-consistent),
+# KIND_NODE_IMAGE, NAMESPACE, POD_SECURITY, ARTIFACTS (default
+# build/e2e/consistent), KEEP, TIMEOUT), and
+#   MIN_TUPLES  tuples each sink must print after each step (default 100)
+#
+
+set -euo pipefail
+
+ROOT=$(cd "$(dirname "$0")/../.." && pwd)
+
+export APP_DIR=$ROOT/tests/e2e/consistent
+export MAIN_COMPOSITE=e2e.consistent::Main
+export APP_OUT=$ROOT/build/e2e/consistent-app
+export JOB=cr
+export JOB_MANIFEST=$ROOT/tests/e2e/manifests/consistent-job.yaml
+export SAB_NAME=e2e.consistent.Main.sab
+export SINK_PATTERN='^CRD? received seq=[0-9]+ '
+export CLUSTER=${CLUSTER:-osstreams-e2e-consistent}
+export ARTIFACTS=${ARTIFACTS:-$ROOT/build/e2e/consistent}
+export MIN_TUPLES=${MIN_TUPLES:-100}
+
+# shellcheck source=tests/e2e/kind.sh
+source "$ROOT/tests/e2e/kind.sh"
+
+PVC=cr-checkpoints
+PES=5
+CRO=$JOB-consistent-region-operator
+CR_API=streams-$JOB-consistentregion-api
+JOB_SELECTOR="streams.ibm.com/job=$JOB"
+CRO_SELECTOR="app=streams,svc=consistent-region-operator,$JOB_SELECTOR"
+CONTROLLER_SELECTOR="app.kubernetes.io/instance=$RELEASE,app.kubernetes.io/component=controller"
+SUMMARY=$ARTIFACTS/consistent-summary.txt
+# A PE ID that the job does not have: the requests of the API checks use it.
+NO_PE=999999
+CONTROLLERS=0
+# The ConsistentRegion resources of the periodic and operator-driven regions.
+REGION_P=
+REGION_D=
+
+# The ID of the PE that runs operator $1.
+# shellcheck disable=SC2016
+pe_of() {
+  kn get streamspes -l "$JOB_SELECTOR" \
+    -o go-template='{{range .items}}{{$id := .spec.id}}{{range .spec.operators}}{{if eq . "'"$1"'"}}{{$id}}{{"\n"}}{{end}}{{end}}{{end}}' \
+    | head -n 1
+}
+
+# The running pod of PE $1 that is not being deleted.
+pe_pod() {
+  kn get pods -l "$PE_SELECTOR,streams.ibm.com/pe=$1" --field-selector=status.phase=Running \
+    -o go-template='{{range .items}}{{if not .metadata.deletionTimestamp}}{{.metadata.name}}{{"\n"}}{{end}}{{end}}' \
+    | head -n 1
+}
+
+launch_count() {
+  kn get streamspe "$JOB-$1" -o jsonpath='{.spec.launchCount}'
+}
+
+# PE $1 has launch count $2 and a running pod of that launch.
+pe_launched() {
+  local pod
+  [ "$(launch_count "$1")" = "$2" ] || return 1
+  pod=$(pe_pod "$1")
+  [ -n "$pod" ] && [ "$(kn get pod "$pod" -o jsonpath='{.metadata.labels.streams\.ibm\.com/launch-count}')" = "$2" ]
+}
+
+# The ConsistentRegion of the job whose trigger is $1 ("periodic" or
+# "operator driven").
+region_with_trigger() {
+  kn get streamscrs -l "$JOB_SELECTOR" \
+    -o go-template='{{range .items}}{{if eq .spec.trigger "'"$1"'"}}{{.metadata.name}}{{"\n"}}{{end}}{{end}}' \
+    | head -n 1
+}
+
+regions_exist() {
+  [ "$(kn get streamscrs -l "$JOB_SELECTOR" -o name | wc -l)" -eq 2 ]
+}
+
+# Field $2 of the spec of the ConsistentRegion $1.
+cr_field() {
+  kn get streamscr "$1" -o jsonpath="{.spec.$2}"
+}
+
+region_state() {
+  cr_field "$1" state
+}
+
+# Region $1 is PROCESSING, with a completed checkpoint whose sequence ID is
+# at least $2.
+region_checkpointed() {
+  [ "$(region_state "$1")" = PROCESSING ] && [ "$(cr_field "$1" lastCompletedSeqID)" -ge "$2" ]
+}
+
+# Region $1 completed a reset after the time $2 (spec.lastResetTime, ms) and
+# is PROCESSING.
+region_reset_after() {
+  [ "$(cr_field "$1" lastResetTime)" -gt "$2" ] && [ "$(region_state "$1")" = PROCESSING ]
+}
+
+# Both regions are PROCESSING and checkpointed past their current sequence IDs.
+wait_for_checkpoints() {
+  local region seq
+  for region in "$REGION_P" "$REGION_D"; do
+    seq=$(cr_field "$region" lastCompletedSeqID)
+    wait_for "region $region to complete a checkpoint after sequence ID $seq" "$TIMEOUT" \
+      region_checkpointed "$region" $((seq + 1))
+  done
+}
+
+regions_line() {
+  local region
+  for region in "$REGION_P" "$REGION_D"; do
+    printf '%s %s %s lastCompletedSeqID=%s lastResetTime=%s; ' "$region" "$(cr_field "$region" trigger)" \
+      "$(region_state "$region")" "$(cr_field "$region" lastCompletedSeqID)" "$(cr_field "$region" lastResetTime)"
+  done
+}
+
+# The output of sink $1 ("Sink" or "DrivenSink"): its PE pod is never deleted.
+sink_output() {
+  local pod
+  pod=$(pe_pod "$(pe_of "$1")")
+  [ -n "$pod" ] || return 1
+  kn logs "$pod" -c pe --tail=-1 2> /dev/null | grep -E "$SINK_PATTERN"
+}
+
+# Check the output of sink $1 and print "<lines> <highest seq> <replays>
+# <duplicates> <replay starts>": every line consistent with the region's
+# state (count = seq + 1; sum = seq * (seq + 1) / 2 where there is a sum),
+# the first number 0, no gap (every number at most one past the highest
+# before it), and every replay (a number that is not one past the previous)
+# after 0, from a checkpoint. Fails on the first violation.
+sink_check() {
+  local out result
+  out=$(sink_output "$1") || {
+    echo "no output from $1" >&2
+    return 1
+  }
+  result=$(awk '
+    {
+      split("", v)
+      for (i = 3; i <= NF; i++) { split($i, kv, "="); v[kv[1]] = kv[2] }
+      seq = v["seq"] + 0; count = v["count"] + 0
+      if (count != seq + 1) { printf "line %d: count %s for seq %s: %s\n", NR, count, seq, $0; bad = 1; exit }
+      if (("sum" in v) && v["sum"] + 0 != seq * (seq + 1) / 2) {
+        printf "line %d: sum %s for seq %s: %s\n", NR, v["sum"], seq, $0; bad = 1; exit
+      }
+      if (NR == 1) {
+        if (seq != 0) { printf "line 1: the first tuple is seq %s, not 0\n", seq; bad = 1; exit }
+        max = seq; prev = seq; next
+      }
+      if (seq > max + 1) { printf "line %d: gap: seq %s after %s\n", NR, seq, max; bad = 1; exit }
+      if (seq != prev + 1) {
+        if (seq == 0) { printf "line %d: replay from 0, not from a checkpoint\n", NR; bad = 1; exit }
+        replays++; starts = starts sep seq; sep = ","
+      }
+      if (seq <= max) dups++
+      if (seq > max) max = seq
+      prev = seq
+    }
+    END {
+      if (bad) exit 1
+      if (NR == 0) { print "no tuples"; exit 1 }
+      printf "%d %d %d %d %s\n", NR, max, replays + 0, dups + 0, (starts == "" ? "-" : starts)
+    }' <<< "$out") || {
+    echo "sink $1: $result" >&2
+    return 1
+  }
+  echo "$result"
+}
+
+# The highest sequence number sink $1 printed (-1: none).
+sink_max() {
+  local stats
+  stats=$(sink_check "$1" 2> /dev/null) || {
+    echo -1
+    return
+  }
+  awk '{ print $2 }' <<< "$stats"
+}
+
+# Sink $1 printed a sequence number above $2.
+sink_beyond() {
+  [ "$(sink_max "$1")" -gt "$2" ]
+}
+
+# Save the output of sink $1 and check it (sink_check): SINK_RESULT says
+# what it found.
+check_sink() {
+  local sink=$1 stats lines max replays dups starts
+  sink_output "$sink" > "$ARTIFACTS/sink-$sink.txt" 2>&1 || true
+  stats=$(sink_check "$sink") || fail "the output of $sink is not consistent (see $ARTIFACTS/sink-$sink.txt)"
+  read -r lines max replays dups starts <<< "$stats"
+  SINK_RESULT="$sink: $lines tuples, seq 0..$max without a gap, every tuple consistent, $replays replays (from seq $starts), $dups tuples printed again"
+}
+
+# Append a line to the summary, and print it.
+report() {
+  echo "$*" | tee -a "$SUMMARY"
+}
+
+job_submitted() {
+  [ "$(kn get streamsjob "$JOB" -o jsonpath='{.spec.status}')" = Submitted ]
+}
+
+cro_available() {
+  [ "$(kn get deployment "$CRO" -o jsonpath='{.status.availableReplicas}')" = 1 ]
+}
+
+cro_pod() {
+  kn get pods -l "$CRO_SELECTOR" \
+    -o go-template='{{range .items}}{{if not .metadata.deletionTimestamp}}{{.metadata.name}}{{"\n"}}{{end}}{{end}}' \
+    | head -n 1
+}
+
+cro_restarts() {
+  kn get pod "$(cro_pod)" -o jsonpath='{.status.containerStatuses[0].restartCount}'
+}
+
+cro_restarted() {
+  [ "$(cro_restarts)" -gt "$1" ] \
+    && [ "$(kn get pod "$(cro_pod)" -o jsonpath='{.status.containerStatuses[0].ready}')" = true ]
+}
+
+# Save the log of the consistent region operator (its previous container's
+# first, if it restarted) as cro.log.
+save_cro_log() {
+  local pod
+  pod=$(cro_pod)
+  [ -n "$pod" ] || return 0
+  {
+    kn logs "$pod" --previous 2> /dev/null || true
+    kn logs "$pod" 2>&1 || true
+  } > "$ARTIFACTS/cro.log"
+}
+
+controller_pod() {
+  kn get pods -l "$CONTROLLER_SELECTOR" \
+    -o go-template='{{range .items}}{{if not .metadata.deletionTimestamp}}{{.metadata.name}}{{"\n"}}{{end}}{{end}}' \
+    | head -n 1
+}
+
+controller_replaced() {
+  local pod
+  pod=$(controller_pod)
+  [ -n "$pod" ] && [ "$pod" != "$1" ] \
+    && [ "$(kn get pod "$pod" -o jsonpath='{.status.containerStatuses[?(@.name=="controller")].ready}')" = true ]
+}
+
+controller_logged() {
+  local logs
+  logs=$(kn logs "$(controller_pod)" -c controller 2> /dev/null) || true
+  grep -qE "$1" <<< "$logs"
+}
+
+save_controller_log() {
+  CONTROLLERS=$((CONTROLLERS + 1))
+  kn logs "$(controller_pod)" -c controller > "$ARTIFACTS/controller-$CONTROLLERS.log" 2>&1 || true
+}
+
+# Requests to the consistent region operator's REST API from a pod of the
+# namespace (bash on /dev/tcp: the runtime image has no HTTP client). The
+# script defines req LABEL METHOD PATH AUTH [BODY], which prints "LABEL:
+# <status> <challenge> | <body>"; $1 is the script of the requests. Prints
+# their results.
+operator_api() {
+  local pod=e2e-cr-api requests=$1 script out
+  # shellcheck disable=SC2016
+  script='
+req() {
+  local label=$1 method=$2 path=$3 auth=$4 body=${5:-} status="" challenge="" line content=""
+  if ! exec 3<> "/dev/tcp/$HOST/10000"; then
+    echo "$label: unreachable"
+    return
+  fi
+  {
+    printf "%s %s HTTP/1.0\r\nHost: %s\r\nConnection: close\r\n" "$method" "$path" "$HOST"
+    if [ -n "$auth" ]; then printf "Authorization: %s\r\n" "$auth"; fi
+    printf "Content-Type: application/json\r\nContent-Length: %s\r\n\r\n%s" "${#body}" "$body"
+  } >&3
+  IFS=" " read -r -t 30 _ status _ <&3
+  while IFS= read -r -t 30 line <&3; do
+    line=${line%$'"'"'\r'"'"'}
+    [ -z "$line" ] && break
+    case ${line,,} in
+      www-authenticate:*) challenge=${line#*: } ;;
+    esac
+  done
+  IFS= read -r -t 30 -d "" content <&3 || true
+  exec 3<&-
+  echo "$label: $status $challenge| ${content//$'"'"'\n'"'"'/ }"
+}
+'"$requests"
+  kn delete pod "$pod" --ignore-not-found --wait=true > /dev/null
+  kn apply -f - > /dev/null << YAML
+apiVersion: v1
+kind: Pod
+metadata:
+  name: $pod
+spec:
+  restartPolicy: Never
+  automountServiceAccountToken: false
+  securityContext:
+    runAsNonRoot: true
+    runAsUser: 2098
+    runAsGroup: 2015
+    seccompProfile:
+      type: RuntimeDefault
+  containers:
+    - name: client
+      image: $RUNTIME_IMAGE
+      imagePullPolicy: IfNotPresent
+      command:
+        - bash
+        - -c
+        - |
+$(sed 's/^/          /' <<< "$script")
+      env:
+        - name: HOST
+          value: $CR_API.$NAMESPACE
+        - name: TOKEN
+          valueFrom:
+            secretKeyRef:
+              name: $(api_secret)
+              key: token
+      securityContext:
+        allowPrivilegeEscalation: false
+        capabilities:
+          drop: ["ALL"]
+YAML
+  wait_for "pod $pod to complete" "$TIMEOUT" pod_completed "$pod"
+  out=$(kn logs "$pod")
+  kn delete pod "$pod" --wait=false > /dev/null
+  echo "$out"
+}
+
+# The requests of the PEs that an API refused: the paths with /pe/<id>, but
+# the API checks' own (PE $NO_PE).
+refused_pe_requests() {
+  grep -E "Refused [A-Z]+ /api/[^ ]*/pe/[0-9]+" | grep -v "/pe/$NO_PE" || true
+}
+
+# 1. Submit the job; wait for both regions to checkpoint.
+run_job() {
+  local files
+  log "Creating the persistent volume claim $PVC for the checkpoints"
+  kn apply -f - << YAML
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: $PVC
+spec:
+  accessModes: ["ReadWriteOnce"]
+  resources:
+    requests:
+      storage: 1Gi
+YAML
+
+  log "1. Submitting job $JOB"
+  kn apply -f "$JOB_MANIFEST"
+  wait_for "job $JOB to be submitted" "$TIMEOUT" job_submitted
+  wait_for "$PES running PE pods" "$TIMEOUT" pes_running "$PES"
+  wait_for "the consistent regions of job $JOB" "$TIMEOUT" regions_exist
+  wait_for "the consistent region operator $CRO to be available" "$TIMEOUT" cro_available
+  kn get streamsjobs,streamspes,streamscrs,streamscros,deployments,services,pvc -o wide
+  kn get streamspes -l "$JOB_SELECTOR" \
+    -o custom-columns=NAME:.metadata.name,OPERATORS:.spec.operators,REGIONS:.spec.regions
+  REGION_P=$(region_with_trigger periodic)
+  REGION_D=$(region_with_trigger "operator driven")
+  if [ -z "$REGION_P" ] || [ -z "$REGION_D" ]; then
+    kn get streamscrs -o yaml
+    fail "the regions of job $JOB are not one periodic and one operator-driven"
+  fi
+  echo "periodic region: $REGION_P, operator-driven region: $REGION_D"
+
+  log "Waiting for both regions to checkpoint"
+  wait_for "region $REGION_P to checkpoint" "$TIMEOUT" region_checkpointed "$REGION_P" 1
+  wait_for "region $REGION_D to checkpoint" "$TIMEOUT" region_checkpointed "$REGION_D" 1
+  wait_for "the sink of $REGION_P to print $MIN_TUPLES tuples" "$TIMEOUT" sink_beyond Sink "$MIN_TUPLES"
+  wait_for "the sink of $REGION_D to print $MIN_TUPLES tuples" "$TIMEOUT" sink_beyond DrivenSink "$MIN_TUPLES"
+  files=$(kn exec "$(pe_pod "$(pe_of Summed)")" -c pe -- find /checkpoint -type f | wc -l)
+  [ "$files" -gt 0 ] || fail "no checkpoint file on the volume $PVC"
+  wait_for "every PE to report full connectivity" "$TIMEOUT" pes_fully_connected
+  report "1. job $JOB runs: $PES PE pods, operator $CRO available, $files checkpoint files on $PVC; $(regions_line)"
+  check_sink Sink
+  report "1. $SINK_RESULT"
+  check_sink DrivenSink
+  report "1. $SINK_RESULT"
+}
+
+# 2. The operator's API wants the token.
+check_operator_api() {
+  local index pe out line
+  index=$(cr_field "$REGION_P" regionIndex)
+  pe=$(pe_of Summed)
+  log "2. The consistent region operator's REST API without and with the token"
+  out=$(operator_api "
+req none GET /api/consistentregion/region/$index/state ''
+req unknown-path GET /api/no/such/path ''
+req notifications GET /api/consistentregion/pe/$NO_PE ''
+req checkpoint PUT /api/consistentregion/region/$index/pe/$NO_PE/checkpoint '' 1
+req kill PUT /api/consistentregion/internal/kill ''
+req wrong GET /api/consistentregion/region/$index/state 'Bearer wrong-token'
+req basic GET /api/consistentregion/region/$index/state 'Basic dXNlcjpwYXNzd29yZA=='
+req state GET /api/consistentregion/region/$index/state \"Bearer \$TOKEN\"
+req trigger GET /api/consistentregion/region/$index/trigger \"Bearer \$TOKEN\"
+req pe GET /api/consistentregion/pe/$pe \"Bearer \$TOKEN\"
+")
+  echo "$out"
+  for line in none unknown-path notifications checkpoint kill basic; do
+    grep -qE "^$line: 401 Bearer realm=\"streams\" *\|" <<< "$out" \
+      || fail "the consistent region operator's API did not refuse a request without the token ($line)"
+  done
+  grep -qE '^wrong: 401 Bearer realm="streams", error="invalid_token"' <<< "$out" \
+    || fail "the consistent region operator's API did not refuse a wrong token"
+  grep -qE '^state: 200 .*"PROCESSING"' <<< "$out" \
+    || fail "the consistent region operator's API did not answer the state of region $index with the token"
+  grep -qE '^trigger: 200 .*periodic' <<< "$out" \
+    || fail "the consistent region operator's API did not answer the trigger of region $index"
+  grep -qE '^pe: (200|404) ' <<< "$out" || fail "the consistent region operator's API refused the notifications of PE $pe"
+  [ "$(cro_restarts)" = 0 ] || fail "the consistent region operator restarted"
+  wait_for_checkpoints
+  report "2. operator API: 401 without the token, with a wrong one and with Basic (a kill and a checkpoint report included: the operator kept running and checkpointing); with the token: state PROCESSING, trigger periodic"
+}
+
+# Delete the pod of the PE that runs operator $1, of region $2 whose sink is
+# $3, and check that the region resets, its source replays and it
+# checkpoints again: KILL_RESULT says what happened.
+kill_pe() {
+  local op=$1 region=$2 sink=$3 id pod launches reset_time max seq
+  id=$(pe_of "$op")
+  pod=$(pe_pod "$id")
+  launches=$(launch_count "$id")
+  reset_time=$(cr_field "$region" lastResetTime)
+  max=$(sink_max "$sink")
+  log "Deleting the pod $pod of PE $id ($op, region $region, launch $launches); $sink printed up to seq $max"
+  kn delete pod "$pod" --wait=false
+  wait_for "PE $id to be launched again" "$TIMEOUT" pe_launched "$id" $((launches + 1))
+  wait_for "region $region to reset" "$TIMEOUT" region_reset_after "$region" "$reset_time"
+  wait_for "the sink $sink to print $MIN_TUPLES tuples past seq $max" "$TIMEOUT" \
+    sink_beyond "$sink" $((max + MIN_TUPLES))
+  seq=$(cr_field "$region" lastCompletedSeqID)
+  wait_for "region $region to checkpoint after the reset" "$TIMEOUT" region_checkpointed "$region" $((seq + 1))
+  wait_for "every PE to report full connectivity" "$TIMEOUT" pes_fully_connected
+  check_sink "$sink"
+  KILL_RESULT="PE $id ($op) launched again (launch $((launches + 1))), region $region reset and checkpointed (lastCompletedSeqID $seq -> $(cr_field "$region" lastCompletedSeqID)); $SINK_RESULT"
+}
+
+# 3. A PE of the periodic region fails.
+kill_source() {
+  log "3. Deleting the pod of the periodic region's source"
+  kill_pe Numbers "$REGION_P" Sink
+  report "3. $KILL_RESULT"
+}
+
+pe_launch_counts() {
+  kn get streamspes -l "$JOB_SELECTOR" \
+    -o go-template='{{range .items}}{{.spec.id}} {{.spec.launchCount}}{{"\n"}}{{end}}' | sort -n
+}
+
+# 4. The controller restarts while the job runs; then PEs fail.
+restart_controller() {
+  local pod before after
+  pod=$(controller_pod)
+  before=$(pe_launch_counts)
+  save_controller_log
+  log "4. Deleting the controller pod $pod while job $JOB runs"
+  kn delete pod "$pod" --wait=false
+  wait_for "a new controller pod" "$TIMEOUT" controller_replaced "$pod"
+  wait_for "the new controller to resume job $JOB" "$TIMEOUT" controller_logged "Job $JOB runs, generation 0"
+  sleep 10
+  after=$(pe_launch_counts)
+  [ "$before" = "$after" ] || fail "the PEs were launched again across the restart: before
+$before
+after
+$after"
+  wait_for_checkpoints
+  report "4. controller restarted: job resumed, no PE launched again, both regions checkpoint; $(regions_line)"
+  log "4. Deleting the pod of the stateful operator of the periodic region"
+  kill_pe Summed "$REGION_P" Sink
+  report "4. $KILL_RESULT"
+  log "4. Deleting the pod of the operator-driven region's source"
+  kill_pe Driven "$REGION_D" DrivenSink
+  report "4. $KILL_RESULT"
+}
+
+# 5. The consistent region operator exits (PUT /internal/kill, with the
+# token): its container restarts and resets every region.
+kill_operator() {
+  local restarts reset_p reset_d max_p max_d
+  restarts=$(cro_restarts)
+  reset_p=$(cr_field "$REGION_P" lastResetTime)
+  reset_d=$(cr_field "$REGION_D" lastResetTime)
+  max_p=$(sink_max Sink)
+  max_d=$(sink_max DrivenSink)
+  log "5. Killing the consistent region operator through its API"
+  operator_api "req kill PUT /api/consistentregion/internal/kill \"Bearer \$TOKEN\""
+  wait_for "the consistent region operator to restart" "$TIMEOUT" cro_restarted "$restarts"
+  wait_for "region $REGION_P to reset" "$TIMEOUT" region_reset_after "$REGION_P" "$reset_p"
+  wait_for "region $REGION_D to reset" "$TIMEOUT" region_reset_after "$REGION_D" "$reset_d"
+  wait_for_checkpoints
+  wait_for "the sink Sink to print $MIN_TUPLES tuples past seq $max_p" "$TIMEOUT" \
+    sink_beyond Sink $((max_p + MIN_TUPLES))
+  wait_for "the sink DrivenSink to print $MIN_TUPLES tuples past seq $max_d" "$TIMEOUT" \
+    sink_beyond DrivenSink $((max_d + MIN_TUPLES))
+  report "5. consistent region operator killed through its API: restarted, both regions reset and checkpoint; $(regions_line)"
+  check_sink Sink
+  report "5. $SINK_RESULT"
+  check_sink DrivenSink
+  report "5. $SINK_RESULT"
+}
+
+none_left() {
+  local kind
+  for kind in streamspes streamscrs streamscros pods configmaps; do
+    [ -z "$(kn get "$kind" -l "$JOB_SELECTOR" -o name 2> /dev/null)" ] || return 1
+  done
+  ! kn get deployment "$CRO" > /dev/null 2>&1 && ! kn get service "$CR_API" > /dev/null 2>&1
+}
+
+# 6. Delete the job.
+delete_job() {
+  save_cro_log
+  save_controller_log
+  kn logs -l "$PE_SELECTOR" -c pe --tail=-1 --prefix > "$ARTIFACTS/pe-logs.txt" 2>&1 || true
+  kn get streamscrs,streamscros -o yaml > "$ARTIFACTS/consistent-regions.yaml" 2>&1 || true
+  log "6. Deleting job $JOB"
+  kn delete streamsjob "$JOB" --wait=true --timeout "${TIMEOUT}s"
+  wait_for "the resources of job $JOB to be deleted" "$TIMEOUT" none_left
+  report "6. job deleted: its PEs, pods, consistent regions, operator, deployment, service and config maps are gone"
+}
+
+check_logs() {
+  local logs n refused
+  log "Checking the logs of the controllers and of the consistent region operator"
+  logs=$(cat "$ARTIFACTS"/controller-*.log "$ARTIFACTS"/cro.log)
+  for n in NullPointerException IllegalStateException; do
+    if grep -q "$n" <<< "$logs"; then
+      grep -n "$n" "$ARTIFACTS"/controller-*.log "$ARTIFACTS"/cro.log | head -n 20
+      fail "the logs mention $n"
+    fi
+  done
+  refused=$(refused_pe_requests <<< "$logs")
+  [ -z "$refused" ] || fail "the REST APIs refused requests of the PEs:
+$(head -n 5 <<< "$refused")"
+  report "logs: $CONTROLLERS controllers and the consistent region operator, no NullPointerException, no IllegalStateException, no refused PE request"
+}
+
+main() {
+  mkdir -p "$ARTIFACTS"
+  rm -f "$SUMMARY" "$ARTIFACTS"/controller-*.log "$ARTIFACTS"/cro.log "$ARTIFACTS"/sink-*.txt
+  trap cleanup EXIT
+  for tool in docker "$KIND" "$KUBECTL" "$HELM"; do
+    command -v "$tool" > /dev/null || fail "$tool not found"
+  done
+  docker image inspect "$RUNTIME_IMAGE" > /dev/null 2>&1 \
+    || fail "image $RUNTIME_IMAGE not found; run make runtime-image-build"
+  build_sab
+  create_cluster
+  install_chart
+  upload_bundle
+  run_job
+  check_operator_api
+  kill_source
+  restart_controller
+  kill_operator
+  delete_job
+  check_logs
+  log "Summary"
+  cat "$SUMMARY"
+  if [ "$KEEP" != 1 ]; then
+    log "Uninstalling the chart"
+    "$HELM" --kube-context "kind-$CLUSTER" uninstall "$RELEASE" --namespace "$NAMESPACE" --wait
+  fi
+}
+
+main "$@"
