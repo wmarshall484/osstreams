@@ -317,7 +317,7 @@ is the `scenarios` job's matrix:
 |---|---|
 | 2 | `placement` |
 | 3 | `restart`, `importexport`, `consistent` |
-| 4 | `current`, `oldest`, `oci`, `parallel` |
+| 4 | `current`, `oldest`, `oci`, `parallel`, `oci-pin` |
 
 Each scenario step runs in the shard whose `scenarios` name it, and is
 skipped in the others; a scenario whose bundle another one compiled
