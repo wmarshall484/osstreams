@@ -138,6 +138,23 @@ public abstract class CommonEnvironment {
   }
 
   /*
+   * What the TLS of the pods the controller creates is, as their annotation TLS_STAMP_ANNOTATION
+   * records it: "off", or "on" for the PE pods (they trust the CA bundle), "on:<secret>" for the
+   * consistent region operators (they serve the certificate of the secret). The controller
+   * launches again the PEs, and replaces the operators, whose stamp is not the one of its
+   * settings (an upgrade that turned TLS on or off, or changed the operators' secret).
+   */
+  public static final String TLS_STAMP_ANNOTATION = "streams.ibm.com/tls";
+
+  public String getPeTlsStamp() {
+    return getTlsSecret().isPresent() ? "on" : "off";
+  }
+
+  public String getOperatorTlsStamp() {
+    return getTlsOperatorSecret().map(s -> "on:" + s).orElse("off");
+  }
+
+  /*
    * The service account of the consistent region operators (STREAMS_OPERATOR_SERVICE_ACCOUNT):
    * the chart's has only what they use (no secrets). Without it, the controller's, as before.
    */

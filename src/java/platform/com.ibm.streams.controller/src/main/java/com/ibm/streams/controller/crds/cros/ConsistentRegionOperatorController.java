@@ -92,6 +92,19 @@ public class ConsistentRegionOperatorController
         if (!depFactory.hasDeployment(cro)) {
           LOGGER.info("Creating the missing deployment of {}", cro.getMetadata().getName());
           depFactory.addDeployment(cro);
+        } else {
+          /*
+           * A deployment of an earlier controller with other settings (an upgrade turned TLS on
+           * or off, or gave the operators a secret or a service account of their own): the PEs
+           * of the job, launched again with this controller's settings (JobRecovery), could not
+           * reach the operator. Replace it first.
+           */
+          var mismatch = depFactory.mismatch(cro);
+          if (mismatch.isPresent()) {
+            LOGGER.info(
+                "Replacing the deployment of {}: {}", cro.getMetadata().getName(), mismatch.get());
+            depFactory.replaceDeployment(cro);
+          }
         }
         if (!svcFactory.hasService(cro)) {
           LOGGER.info("Creating the missing service of {}", cro.getMetadata().getName());

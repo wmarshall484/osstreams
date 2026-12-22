@@ -231,6 +231,7 @@ public class MockResource extends MockResourceBase {
     env = new MockEnvironment(APPS_PATH);
     env.setCheckpointPath(checkpointPath);
     env.setRelaunchBackoff(relaunchBackoff);
+    env.setTlsSecret(tlsSecret);
     if (bundleLoader != null) {
       env.setBundleLoader(bundleLoader.apply(controllerClient));
     }
@@ -319,12 +320,18 @@ public class MockResource extends MockResourceBase {
     }
   }
 
-  /* STREAMS_TLS_SECRET of the controller that runs: none (no TLS) unless set. */
+  /*
+   * STREAMS_TLS_SECRET of the controller that runs and of those that start later: none (no TLS)
+   * unless set.
+   */
   public void setTlsSecret(String secret) {
+    tlsSecret = secret;
     if (env != null) {
       env.setTlsSecret(secret);
     }
   }
+
+  private volatile String tlsSecret;
 
   /* STREAMS_INSECURE_REGISTRIES of the controller that runs. */
   public void setInsecureRegistries(String registries) {
