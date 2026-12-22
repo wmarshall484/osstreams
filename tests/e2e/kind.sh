@@ -49,6 +49,11 @@
 #                  (default e2e.Main.sab)
 #   SINK_PATTERN   extended regular expression of a line the sink prints
 #                  per tuple (default ^E2E received tuple)
+#   PE_BUNDLE_SOURCE  where the PEs get the bundle: repository (default:
+#                  redis-cli, with the repository's password) or registry
+#                  (a job whose bundle comes from an OCI registry: the init
+#                  container of the PE pod pulls it, and the PE container
+#                  has no password); tests/e2e/oci.sh sets it
 # or, for another SPL application that sc compiles (tests/e2e/parallel.sh):
 #   APP_DIR        its sources (default tests/e2e/app)
 #   MAIN_COMPOSITE its main composite (default e2e::Main)
@@ -75,6 +80,7 @@ KEEP=${KEEP:-0}
 TIMEOUT=${TIMEOUT:-300}
 MIN_TUPLES=${MIN_TUPLES:-20}
 CHART_SET=${CHART_SET:-}
+PE_BUNDLE_SOURCE=${PE_BUNDLE_SOURCE:-repository}
 
 RELEASE=osstreams
 JOB=${JOB:-e2e}
@@ -105,6 +111,11 @@ wait_for() {
   done
 }
 
+# The names of the containers of a pod, its init containers first.
+container_names() {
+  kn get "$1" -o jsonpath='{.spec.initContainers[*].name} {.spec.containers[*].name}' 2> /dev/null
+}
+
 diagnostics() {
   local dir=$ARTIFACTS/diagnostics
   mkdir -p "$dir"
@@ -123,7 +134,7 @@ diagnostics() {
   k get events -A --sort-by=.lastTimestamp > "$dir/events-all.txt" 2>&1 || true
   local pod c
   for pod in $(kn get pods -o name 2> /dev/null); do
-    for c in $(kn get "$pod" -o jsonpath='{.spec.containers[*].name}' 2> /dev/null); do
+    for c in $(container_names "$pod"); do
       kn logs "$pod" -c "$c" > "$dir/logs-${pod#pod/}-$c.txt" 2>&1 || true
       kn logs "$pod" -c "$c" --previous > "$dir/logs-${pod#pod/}-$c-previous.txt" 2> /dev/null \
         || rm -f "$dir/logs-${pod#pod/}-$c-previous.txt"
@@ -518,7 +529,12 @@ check_password_hidden() {
   refs=$(kn get pods -l "$PE_SELECTOR" \
     -o jsonpath='{range .items[*]}{.spec.containers[0].env[?(@.name=="REDISCLI_AUTH")].valueFrom.secretKeyRef.name}{"\n"}{end}' \
     | sort -u)
-  [ "$refs" = "$secret" ] || fail "the PE pods do not get REDISCLI_AUTH from secret $secret: $refs"
+  if [ "$PE_BUNDLE_SOURCE" = registry ]; then
+    # The init container pulled the bundle: the PE does not use the repository.
+    [ -z "$refs" ] || fail "the PE pods of a job whose bundle comes from a registry get REDISCLI_AUTH: $refs"
+  else
+    [ "$refs" = "$secret" ] || fail "the PE pods do not get REDISCLI_AUTH from secret $secret: $refs"
+  fi
   refs=$(kn get pods -l "$PE_SELECTOR" \
     -o jsonpath='{range .items[*]}{.spec.containers[0].env[?(@.name=="STREAMS_API_TOKEN")].valueFrom.secretKeyRef.name}{"\n"}{end}' \
     | sort -u)
@@ -526,14 +542,19 @@ check_password_hidden() {
   found=$({
     kn get deployments,replicasets,pods,services,configmaps,events,streamsjobs,streamspes,streamshostpools,streamsprs,streamsimports,streamsexports,streamscrs,streamscros -o yaml
     for pod in $(kn get pods -o name); do
-      for c in $(kn get "$pod" -o jsonpath='{.spec.containers[*].name}'); do
+      for c in $(container_names "$pod"); do
         kn logs "$pod" -c "$c" --tail=-1 2>&1 || true
       done
     done
   } | grep -cF -e "$password" -e "$encoded" -e "$token" -e "$token_encoded" || true)
   [ "$found" -eq 0 ] || fail "the bundle repository's password or the REST API's token appears in $found lines of resources or logs"
-  echo "PE pods get REDISCLI_AUTH from secret $secret and STREAMS_API_TOKEN from secret $token_secret;" \
-    "neither the password nor the token is in a resource or log"
+  if [ "$PE_BUNDLE_SOURCE" = registry ]; then
+    echo "PE pods get no REDISCLI_AUTH (their bundle comes from a registry) and STREAMS_API_TOKEN" \
+      "from secret $token_secret; neither the password nor the token is in a resource or log"
+  else
+    echo "PE pods get REDISCLI_AUTH from secret $secret and STREAMS_API_TOKEN from secret $token_secret;" \
+      "neither the password nor the token is in a resource or log"
+  fi
 }
 
 # Every PE of the job reported full connectivity: through the REST API, with
@@ -628,6 +649,10 @@ run_job() {
     -o custom-columns=NAME:.metadata.name,CONNECTIVITY:.spec.connectivity
   check_no_pe_refused
   check_password_hidden
+  # What the script that sourced this one checks of the running job.
+  if declare -F check_running_job > /dev/null; then
+    check_running_job
+  fi
   # Keep the evidence.
   mkdir -p "$ARTIFACTS"
   kn logs -l "$PE_SELECTOR" -c pe --tail=-1 --prefix > "$ARTIFACTS/pe-logs.txt" 2>&1 || true

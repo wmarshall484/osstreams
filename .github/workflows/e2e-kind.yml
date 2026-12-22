@@ -11,10 +11,15 @@
 #         elements must run and pass tuples to each other. Then the same
 #         on the current Kubernetes with the bundle in OCI registries
 #         (tests/e2e/oci.sh: two local registries on the kind network, one
-#         with credentials; the jobs name their bundle by an oci:// URL), and
+#         with credentials; the jobs name their bundle by an oci:// URL, are
+#         pinned to it, and their PE pods pull it by digest), and
 #         the width of a parallel region changed with kubectl scale, a patch
 #         of spec.width and a HorizontalPodAutoscaler (tests/e2e/parallel.sh:
-#         PE pods and the tuples of every channel follow the width), the
+#         PE pods and the tuples of every channel follow the width), a job
+#         pinned to a bundle whose tag moves (tests/e2e/oci-pin.sh: its PEs
+#         relaunched, after a new controller pod with an empty bundle
+#         repository too, and its width change run the bundle it was
+#         submitted with; no registry credentials in the PE containers), the
 #         controller pod deleted while a job is submitted, runs, changes width
 #         and is deleted (tests/e2e/restart.sh: the job is resumed, running PEs
 #         are not restarted, no NullPointerException in the controller logs),
@@ -265,7 +270,7 @@ jobs:
           - shard: 3
             scenarios: restart importexport consistent
           - shard: 4
-            scenarios: current oldest oci parallel
+            scenarios: current oldest oci parallel oci-pin
     env:
       BUILDER_IMAGE: docker.io/openstreams/streams-builder-modern:7.x86_64
       RUNTIME_IMAGE: docker.io/openstreams/streams-runtime:7.x86_64.release
@@ -365,6 +370,20 @@ jobs:
           CLUSTER: e2e-parallel
           ARTIFACTS: build/e2e/parallel
         run: tests/e2e/parallel.sh
+
+      - name: End-to-end test, bundles pinned in an OCI registry
+        id: e2e-oci-pin
+        if: ${{ !cancelled() && steps.tools.outcome == 'success' && contains(env.SCENARIOS, ' oci-pin ') }}
+        timeout-minutes: 30
+        env:
+          KIND_NODE_IMAGE: ${{ env.NODE_IMAGE_CURRENT }}
+          CLUSTER: e2e-oci-pin
+          ARTIFACTS: build/e2e/oci-pin
+          # The bundle the parallel region step compiled, in its shard.
+          SAB: build/e2e/parallel-app/output/e2e.parallel.Main.sab
+        run: |
+          [ -f "$SAB" ] || unset SAB
+          tests/e2e/oci-pin.sh
 
       - name: End-to-end test, controller restarts
         id: e2e-restart
