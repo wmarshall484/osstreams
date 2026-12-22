@@ -26,7 +26,6 @@ import io.fabric8.kubernetes.api.model.ConfigMap;
 import io.fabric8.kubernetes.client.KubernetesClient;
 import io.fabric8.kubernetes.client.KubernetesClientBuilder;
 import io.fabric8.kubernetes.client.KubernetesClientException;
-import io.fabric8.kubernetes.client.dsl.NonDeletingOperation;
 import java.io.IOException;
 import java.time.Instant;
 import java.util.Map;
@@ -66,17 +65,21 @@ public class Main {
           executor =
               Utils.instantiate(
                   "com.ibm.streams.controller.executor.PropertyExecutor", IExecutor.class);
-          data.put("Injected", "true");
           props.putAll(data);
           executor.setProperties(props);
-          ConfigMap newCM = new ConfigMap();
-          newCM.setMetadata(cm.getMetadata());
-          newCM.setData(data);
+          /*
+           * Mark the config map, so that the next controller runs normally. A patch: an API
+           * server refuses a create with the resource version of the config map read above.
+           */
           client
               .configMaps()
               .inNamespace(myNs)
-              .resource(newCM)
-              .createOr(NonDeletingOperation::update);
+              .withName(cm.getMetadata().getName())
+              .edit(
+                  c -> {
+                    c.getData().put("Injected", "true");
+                    return c;
+                  });
         }
       } else {
         executor =
