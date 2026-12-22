@@ -39,6 +39,7 @@ import java.util.function.Predicate;
 import javax.ws.rs.PUT;
 import javax.ws.rs.Path;
 import javax.ws.rs.PathParam;
+import javax.ws.rs.container.ContainerRequestContext;
 import org.glassfish.jersey.jdkhttp.JdkHttpServerFactory;
 import org.glassfish.jersey.server.ResourceConfig;
 import org.junit.After;
@@ -271,19 +272,29 @@ public class RestApiTelemetryTest {
     assertEquals(TRACE_ID, telemetry.awaitSpan("GET " + route, s -> true, 5000).getTraceId());
   }
 
-  /* A resource of a consistent region operator, as the PEs' completions reach it. */
+  /*
+   * A resource of a consistent region operator, as the PEs' completions reach it: the body is the
+   * sequence ID of the checkpoint, which the method gives as the request's subject.
+   */
   @Path("/api/consistentregion")
   public static class CompletionResource {
     @TracedOnlyWithContext
     @PUT
     @Path("/region/{regionId}/pe/{peId}/checkpoint")
     public void checkpoint(
-        @PathParam("regionId") String regionId, @PathParam("peId") String peId) {}
+        @javax.ws.rs.core.Context ContainerRequestContext context,
+        @PathParam("regionId") String regionId,
+        @PathParam("peId") String peId,
+        String sequenceId) {
+      context.setProperty(RestApiTelemetry.SUBJECT_PROPERTY, Long.parseLong(sequenceId));
+    }
   }
 
   /*
    * The requests of a TracedOnlyWithContext method without a trace context are children of the
-   * context the API gives them (a region's checkpoint under way), and get no span without one.
+   * context the API gives them for what the method says they are about (a region's checkpoint under
+   * way, of the completion's sequence ID), and get no span without one (another region, a late
+   * completion of an earlier checkpoint).
    */
   @Test
   public void theApiGivesAParent() throws Exception {
@@ -301,8 +312,8 @@ public class RestApiTelemetryTest {
         new RestApiTelemetry(
             ApiPrincipal.PROPERTY,
             p -> "job",
-            params ->
-                "1".equals(params.getFirst("regionId"))
+            (params, subject) ->
+                "1".equals(params.getFirst("regionId")) && Long.valueOf(7).equals(subject)
                     ? Optional.of(Context.root().with(checkpoint))
                     : Optional.empty()));
     var operator = JdkHttpServerFactory.createHttpServer(URI.create("http://127.0.0.1:0/"), config);
@@ -310,18 +321,20 @@ public class RestApiTelemetryTest {
       var route = "/api/consistentregion/region/{regionId}/pe/{peId}/checkpoint";
       assertEquals(
           204,
-          send(operator, "PUT", "/api/consistentregion/region/1/pe/3/checkpoint", "", true, false)
+          send(operator, "PUT", "/api/consistentregion/region/1/pe/3/checkpoint", "7", true, false)
               .statusCode());
       var child = telemetry.awaitSpan("PUT " + route, s -> true, 5000);
       assertEquals("4bf92f3577b34da6a3ce929d0e0e4736", child.getTraceId());
       assertEquals("00f067aa0ba902b7", child.getParentSpanId());
       assertEquals(Long.valueOf(1), longAttr(child, "streams.consistent_region.index"));
-      /* No checkpoint under way in region 2: no span. */
-      send(operator, "PUT", "/api/consistentregion/region/2/pe/3/checkpoint", "", true, false);
-      awaitMeasured(route(route), 2);
+      assertEquals(Long.valueOf(204), longAttr(child, "http.response.status_code"));
+      /* No checkpoint under way in region 2, a late completion (6) in region 1: no span. */
+      send(operator, "PUT", "/api/consistentregion/region/2/pe/3/checkpoint", "7", true, false);
+      send(operator, "PUT", "/api/consistentregion/region/1/pe/3/checkpoint", "6", true, false);
+      awaitMeasured(route(route), 3);
       assertEquals(1, telemetry.spans("PUT " + route).size());
       /* A trace context of the request's own comes first. */
-      send(operator, "PUT", "/api/consistentregion/region/1/pe/3/checkpoint", "", true, true);
+      send(operator, "PUT", "/api/consistentregion/region/1/pe/3/checkpoint", "6", true, true);
       assertEquals(
           TRACE_ID,
           telemetry
@@ -330,6 +343,38 @@ public class RestApiTelemetryTest {
     } finally {
       operator.stop(0);
     }
+  }
+
+  /*
+   * A job's token on another job's path is refused by the job's scope (403) before the resource
+   * method: no span, whose path would name a job that the caller may not see; measured all the
+   * same. On its own job's path: a span.
+   */
+  @Test
+  public void refusedByTheJobScopeGetsNoSpan() throws Exception {
+    var other = JobUtils.makeJob("otherjob");
+    other.getMetadata().setUid("uid-other");
+    instance.getJobStore().put(other);
+    var token = "Other-job-token_0123456789abcdefghijklmnopq";
+    instance.getJobTokenRegistry().register("otherjob", "uid-other", token, "job:secret-other");
+    var request =
+        HttpRequest.newBuilder(
+                URI.create(
+                    "http://127.0.0.1:"
+                        + server.getAddress().getPort()
+                        + "/api/state/job/srcjob/pe/0/connectivity"))
+            .header("Authorization", "Bearer " + token)
+            .header("traceparent", "00-" + TRACE_ID + "-" + PARENT_ID + "-01")
+            .GET()
+            .build();
+    assertEquals(403, HTTP.send(request, HttpResponse.BodyHandlers.ofString()).statusCode());
+    Predicate<Attributes> forbidden =
+        a -> Long.valueOf(403).equals(a.get(AttributeKey.longKey("http.response.status_code")));
+    awaitMeasured(forbidden, 1);
+    assertTrue(
+        telemetry.spans.getFinishedSpanItems().toString(),
+        telemetry.spans.getFinishedSpanItems().isEmpty());
+    assertFalse(telemetry.exported().contains("srcjob"));
   }
 
   @Test

@@ -249,21 +249,46 @@ public class TracesTest {
   @Test
   public void contextOfTheCycleUnderWay() {
     var regions = Telemetry.get().regions();
-    assertTrue(regions.context("crjob", 0).isEmpty());
+    var done1 = ConsistentRegionTraces.Completion.checkpoint(1);
+    assertTrue(regions.context("crjob", 0, done1).isEmpty());
     move(change("PROCESSING", "DRAINING", 1, 0, false));
-    var context = regions.context("crjob", 0).orElseThrow();
-    assertTrue(regions.context("crjob", 1).isEmpty());
-    assertTrue(regions.context("other", 0).isEmpty());
+    var context = regions.context("crjob", 0, done1).orElseThrow();
+    assertTrue(regions.context("crjob", 1, done1).isEmpty());
+    assertTrue(regions.context("other", 0, done1).isEmpty());
+    assertTrue(regions.context("crjob", 0, null).isEmpty());
+    /* A completion of another checkpoint (a late one), or of a reset: not this one's child. */
+    assertTrue(
+        regions.context("crjob", 0, ConsistentRegionTraces.Completion.checkpoint(0)).isEmpty());
+    assertTrue(
+        regions.context("crjob", 0, ConsistentRegionTraces.Completion.reset(1, 0)).isEmpty());
     move(change("DRAINING", "CHECKPOINT_PENDING", 1, 0, false));
+    assertTrue(regions.context("crjob", 0, done1).isPresent());
     move(change("CHECKPOINT_PENDING", "PROCESSING", 2, 0, false));
     var checkpoint = telemetry.spans(ConsistentRegionTraces.CHECKPOINT).get(0);
     assertEquals(
         checkpoint.getSpanId(),
         io.opentelemetry.api.trace.Span.fromContext(context).getSpanContext().getSpanId());
-    assertTrue(regions.context("crjob", 0).isEmpty());
-    move(change("PROCESSING", "RESETTING", 2, 1, true));
-    var reset = regions.context("crjob", 0).orElseThrow();
-    move(change("RESETTING", "PROCESSING", 2, 1, false));
+    assertTrue(regions.context("crjob", 0, done1).isEmpty());
+    /* The next checkpoint: the late completion of the first one is not its child. */
+    move(change("PROCESSING", "DRAINING", 2, 0, false));
+    assertTrue(regions.context("crjob", 0, done1).isEmpty());
+    assertTrue(
+        regions.context("crjob", 0, ConsistentRegionTraces.Completion.checkpoint(2)).isPresent());
+    /*
+     * A reset: the region counts its attempts from the next one (1 once the PEs are told to make
+     * attempt 0), and the PEs answer with theirs.
+     */
+    move(change("DRAINING", "RESETTING", 2, 1, true));
+    var reset =
+        regions.context("crjob", 0, ConsistentRegionTraces.Completion.reset(1, 0)).orElseThrow();
+    assertTrue(
+        regions.context("crjob", 0, ConsistentRegionTraces.Completion.checkpoint(2)).isEmpty());
+    move(change("RESETTING", "RESETTING", 2, 2, true));
+    assertTrue(
+        regions.context("crjob", 0, ConsistentRegionTraces.Completion.reset(1, 0)).isEmpty());
+    assertTrue(
+        regions.context("crjob", 0, ConsistentRegionTraces.Completion.reset(1, 1)).isPresent());
+    move(change("RESETTING", "PROCESSING", 2, 2, false));
     assertEquals(
         telemetry.spans(ConsistentRegionTraces.RESET).get(0).getSpanId(),
         io.opentelemetry.api.trace.Span.fromContext(reset).getSpanContext().getSpanId());

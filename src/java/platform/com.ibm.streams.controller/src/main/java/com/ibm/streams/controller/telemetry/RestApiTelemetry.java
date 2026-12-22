@@ -50,10 +50,17 @@ import org.glassfish.jersey.server.monitoring.RequestEventListener;
  *
  * A request without a valid token (refused before it is matched, 401) gets no span, and its trace
  * context is ignored: whoever reaches the API could otherwise make traces, or join others', at
- * will. Its duration is measured (status 401, no route), as the controller logs the refusals.
+ * will. Nor does one refused before its resource method runs (403: a job's token on another job's
+ * path), whose path names a job that the caller may not see. Their durations are measured (status
+ * 401 or 403), as the controller logs the refusals. The span starts as the resource method starts,
+ * with the request's start time.
+ *
  * Methods of TracedOnlyWithContext get a span only with a trace context: the request's, or the one
- * that the API gives them (parents: a consistent region's checkpoint or reset under way). The
- * baggage of a request is dropped: it reaches neither the spans nor the Kubernetes API calls.
+ * that the API gives them (parents: a consistent region's checkpoint or reset under way, found by
+ * what the resource method says the request is about, SUBJECT_PROPERTY). The span of a request
+ * that the API gives a parent starts once the request is done, so it is not current while its
+ * method runs. The baggage of a request is dropped: it reaches neither the spans nor the
+ * Kubernetes API calls.
  */
 public final class RestApiTelemetry implements ApplicationEventListener {
 
@@ -81,8 +88,24 @@ public final class RestApiTelemetry implements ApplicationEventListener {
   private final String principalProperty;
   /* What the caller is, from that property: "instance" or "job". */
   private final Function<Object, String> caller;
-  /* The context the API gives a request of a TracedOnlyWithContext method, from its path. */
-  private final Function<MultivaluedMap<String, String>, Optional<Context>> parents;
+  /* The context the API gives a request of a TracedOnlyWithContext method. */
+  private final Parents parents;
+
+  /*
+   * The request property that a resource method of TracedOnlyWithContext sets to what the request
+   * is about, for the API's parent of it (a consistent region's completion: its sequence ID).
+   */
+  public static final String SUBJECT_PROPERTY = RestApiTelemetry.class.getName() + ".subject";
+
+  /* The parent that an API gives a request of TracedOnlyWithContext, if it gives one. */
+  @FunctionalInterface
+  public interface Parents {
+    /**
+     * @param params the request's path parameters
+     * @param subject what the resource method said the request is about (SUBJECT_PROPERTY), or null
+     */
+    Optional<Context> of(MultivaluedMap<String, String> params, Object subject);
+  }
 
   /**
    * @param principalProperty the request property of the caller's principal, set once the request's
@@ -90,17 +113,15 @@ public final class RestApiTelemetry implements ApplicationEventListener {
    * @param caller what to record of the principal: never a token
    */
   public RestApiTelemetry(String principalProperty, Function<Object, String> caller) {
-    this(principalProperty, caller, params -> Optional.empty());
+    this(principalProperty, caller, (params, subject) -> Optional.empty());
   }
 
   /**
    * @param parents the parent of a request of a TracedOnlyWithContext method that carries no trace
-   *     context, from its path parameters, if it has one
+   *     context, if the API gives it one
    */
   public RestApiTelemetry(
-      String principalProperty,
-      Function<Object, String> caller,
-      Function<MultivaluedMap<String, String>, Optional<Context>> parents) {
+      String principalProperty, Function<Object, String> caller, Parents parents) {
     this.principalProperty = principalProperty;
     this.caller = caller;
     this.parents = parents;
@@ -180,6 +201,7 @@ public final class RestApiTelemetry implements ApplicationEventListener {
     private String route;
     private MultivaluedMap<String, String> params;
     private boolean contextOnly;
+    private boolean methodStarted;
     private Throwable failure;
 
     Listener(Telemetry telemetry, ContainerRequest request) {
@@ -194,6 +216,16 @@ public final class RestApiTelemetry implements ApplicationEventListener {
       return request.getProperty(principalProperty) != null;
     }
 
+    /* The parent that the request's headers give: invalid without a trace context. */
+    private Context carried() {
+      return parentOf(telemetry.propagator().extract(Context.root(), request, HEADERS));
+    }
+
+    /* Whether the API gives the request its parent: then known once the request is done. */
+    private boolean apiParented() {
+      return contextOnly && !Span.fromContext(carried()).getSpanContext().isValid();
+    }
+
     /*
      * The span of an authenticated request: the child of its trace context, or of the one the API
      * gives it; none for a request of a TracedOnlyWithContext method that has neither.
@@ -202,9 +234,12 @@ public final class RestApiTelemetry implements ApplicationEventListener {
       if (span != null || !authenticated()) {
         return;
       }
-      var parent = parentOf(telemetry.propagator().extract(Context.root(), request, HEADERS));
+      var parent = carried();
       if (contextOnly && !Span.fromContext(parent).getSpanContext().isValid()) {
-        var given = params == null ? Optional.<Context>empty() : parents.apply(params);
+        var given =
+            params == null
+                ? Optional.<Context>empty()
+                : parents.of(params, request.getProperty(SUBJECT_PROPERTY));
         if (given.isEmpty()) {
           return;
         }
@@ -258,7 +293,21 @@ public final class RestApiTelemetry implements ApplicationEventListener {
                   .getInvocable()
                   .getHandlingMethod()
                   .isAnnotationPresent(TracedOnlyWithContext.class);
+    }
+
+    /*
+     * The resource method starts: the request passed the filters (authorized). Its span starts,
+     * current while the method runs, unless the API gives it its parent.
+     */
+    private void methodStarts() {
+      methodStarted = true;
+      if (apiParented()) {
+        return;
+      }
       startSpan();
+      if (span != null && scope == null) {
+        scope = span.makeCurrent();
+      }
     }
 
     @Override
@@ -268,9 +317,7 @@ public final class RestApiTelemetry implements ApplicationEventListener {
           matched(event);
           break;
         case RESOURCE_METHOD_START:
-          if (span != null && scope == null) {
-            scope = span.makeCurrent();
-          }
+          methodStarts();
           break;
         case RESOURCE_METHOD_FINISHED:
           closeScope();
@@ -305,7 +352,13 @@ public final class RestApiTelemetry implements ApplicationEventListener {
                 ? failure.getClass().getName()
                 : Integer.toString(status);
       }
-      startSpan();
+      /*
+       * Not refused before the resource method (403: the job's scope): a span (if it has none yet:
+       * the request never reached its method, or the API gives its parent).
+       */
+      if (methodStarted || status != 403) {
+        startSpan();
+      }
       if (span != null) {
         span.setAttribute(HTTP_RESPONSE_STATUS_CODE, (long) status);
         var principal = request.getProperty(principalProperty);

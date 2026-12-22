@@ -28,6 +28,8 @@ import com.ibm.streams.controller.crds.crs.ConsistentRegionStore;
 import com.ibm.streams.controller.crds.crs.EConsistentRegionState;
 import com.ibm.streams.controller.crds.crs.consistent.ConsistentRegionController;
 import com.ibm.streams.controller.instance.rest.JobScope;
+import com.ibm.streams.controller.telemetry.ConsistentRegionTraces;
+import com.ibm.streams.controller.telemetry.RestApiTelemetry;
 import com.ibm.streams.controller.telemetry.TracedOnlyWithContext;
 import java.math.BigInteger;
 import java.util.Map;
@@ -39,6 +41,7 @@ import javax.ws.rs.PUT;
 import javax.ws.rs.Path;
 import javax.ws.rs.PathParam;
 import javax.ws.rs.Produces;
+import javax.ws.rs.container.ContainerRequestContext;
 import javax.ws.rs.core.Context;
 import javax.ws.rs.core.MediaType;
 import javax.ws.rs.core.Request;
@@ -180,8 +183,19 @@ public class ConsistentRegionService {
   }
 
   /*
+   * What a PE's completion is about, for its span (RestApiTelemetry.SUBJECT_PROPERTY): the child of
+   * that checkpoint or reset, if it is still under way.
+   */
+  private static void completion(
+      ContainerRequestContext context, ConsistentRegionTraces.Completion completion) {
+    if (context != null) {
+      context.setProperty(RestApiTelemetry.SUBJECT_PROPERTY, completion);
+    }
+  }
+
+  /*
    * PE checkpoint completion notifiction (checkpoint done). Every PE at every checkpoint: a child of
-   * the region's checkpoint (TracedOnlyWithContext, ConsistentRegionResourceConfig).
+   * its checkpoint, if under way (TracedOnlyWithContext, ConsistentRegionResourceConfig).
    */
   @TracedOnlyWithContext
   @JobScope(JobScope.Access.OWN_JOB)
@@ -189,6 +203,7 @@ public class ConsistentRegionService {
   @Path("/region/{regionId}/pe/{peId}/checkpoint")
   public void handlePECheckpointCompletion(
       @Context Request request,
+      @Context ContainerRequestContext context,
       @PathParam("peId") String peId,
       @PathParam("regionId") String regionId,
       String checkpoint) {
@@ -200,6 +215,7 @@ public class ConsistentRegionService {
     p.setPeId(new BigInteger(peId));
     p.setProgressType(EProgressType.CheckpointDone);
     p.setSequenceId(Long.parseLong(checkpoint));
+    completion(context, ConsistentRegionTraces.Completion.checkpoint(p.getSequenceId()));
     n.setProgress(p);
     n.setRegionIndex(Integer.parseInt(regionId));
     crController.addNotification(n);
@@ -207,7 +223,7 @@ public class ConsistentRegionService {
 
   /*
    * PE checkpoint completion notifiction (block checkpoint done). Every PE at every checkpoint: a
-   * child of the region's checkpoint (TracedOnlyWithContext, ConsistentRegionResourceConfig).
+   * child of its checkpoint, if under way (TracedOnlyWithContext, ConsistentRegionResourceConfig).
    */
   @TracedOnlyWithContext
   @JobScope(JobScope.Access.OWN_JOB)
@@ -215,6 +231,7 @@ public class ConsistentRegionService {
   @Path("/region/{regionId}/pe/{peId}/blockingcheckpoint")
   public void handlePEBlockingCheckpointCompletion(
       @Context Request request,
+      @Context ContainerRequestContext context,
       @PathParam("peId") String peId,
       @PathParam("regionId") String regionId,
       String seqId) {
@@ -225,14 +242,15 @@ public class ConsistentRegionService {
     p.setPeId(new BigInteger(peId));
     p.setProgressType(EProgressType.BlockingCheckpointDone);
     p.setSequenceId(Long.parseLong(seqId));
+    completion(context, ConsistentRegionTraces.Completion.checkpoint(p.getSequenceId()));
     n.setProgress(p);
     n.setRegionIndex(Integer.parseInt(regionId));
     crController.addNotification(n);
   }
 
   /*
-   * PE reset completion notifiction (reset done). Every PE at every reset: a child of the region's
-   * reset (TracedOnlyWithContext, ConsistentRegionResourceConfig).
+   * PE reset completion notifiction (reset done). Every PE at every reset: a child of its reset
+   * attempt, if under way (TracedOnlyWithContext, ConsistentRegionResourceConfig).
    */
   @TracedOnlyWithContext
   @JobScope(JobScope.Access.OWN_JOB)
@@ -240,6 +258,7 @@ public class ConsistentRegionService {
   @Path("/region/{regionId}/pe/{peId}/reset")
   public void handlePEResetCompletion(
       @Context Request request,
+      @Context ContainerRequestContext context,
       @PathParam("peId") String peId,
       @PathParam("regionId") String regionId,
       Map<String, Map<String, String>> progress) {
@@ -259,6 +278,8 @@ public class ConsistentRegionService {
     logger.debug("Reset done " + seqId + " " + resetAttempt);
     p.setSequenceId(Long.parseLong(seqId));
     p.setResetAttempt(Integer.parseInt(resetAttempt));
+    completion(
+        context, ConsistentRegionTraces.Completion.reset(p.getSequenceId(), p.getResetAttempt()));
     n.setProgress(p);
     n.setRegionIndex(Integer.parseInt(regionId));
     crController.addNotification(n);
