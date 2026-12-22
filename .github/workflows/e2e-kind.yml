@@ -40,8 +40,11 @@
 #         refuse clients without their password and token, plain HTTP and
 #         plain Redis, and clients that trust another CA or dial a name
 #         outside the certificate; the PEs, which use both, must not be
-#         refused; no private key may leak. Diagnostics are uploaded when it
-#         fails.
+#         refused; each job's PEs get a token of their own, which reaches
+#         that job only (importexport.sh: a PE's requests about the other
+#         job get 403; restart.sh: the upgrade to job tokens launches the
+#         running PEs again with their job's token); no private key and no
+#         token may leak. Diagnostics are uploaded when it fails.
 #
 # How the e2e part runs (docs/modernization/BUILDING.md, Continuous
 # integration):
