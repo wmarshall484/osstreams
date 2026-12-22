@@ -293,7 +293,8 @@ image is `make -C docker runtime`.
 
 ## Continuous integration
 
-Three workflows run on a push (`.github/workflows`).
+Three workflows run on a push (`.github/workflows`); a round is the time from
+the push to the last workflow's result.
 
 | Workflow | Runs on | Jobs (side by side unless marked) |
 |---|---|---|
@@ -348,7 +349,18 @@ new branch fills them; pull requests read their own and the base branch's.
 ccache decides itself what is a hit, with no sloppiness: the compiler (its
 size and time, within one builder image: the builder's key is part of the
 cache's), every option, and the preprocessed source with every header it
-reads. A hit gives the object the compiler would give.
+reads. A hit gives the object the compiler would give: builds of one commit
+without ccache, through an empty cache (every compilation a miss) and
+through a full one (every one a hit) gave byte-identical object files (561)
+and ELF files of the install tree (20), for release, ASan+UBSan and TSan.
+Other installed files differ between any two builds, with or without
+ccache, and ccache makes none of them: `.product`
+(`Build=` the time of the build), the jars of the platform build (the times
+in their zip entries), spldoc's `dita.list`, and four code generators that
+the build makes from `.cgt` templates with two includes (`TCPSource_cpp.pm`,
+`UDPSource_cpp.pm`, `FileSource_cpp.pm`, `Parse_cpp.pm`), whose `#
+SPL_CGT_INCLUDE:` comment lines come in Perl's hash order, which changes from
+run to run.
 The `Build and test` job reports the hit rate in its summary (`ccache
 (release): ... hits`). `make` uses ccache when `CCACHE_DIR` names a cache
 directory on the host (see Variables), as CI does.
@@ -361,6 +373,31 @@ To clear a cache: delete its entries in the repository's Actions tab
 cache list` shows them), or change its key: `KEY_VERSION` for the builder
 image (and with it every ccache), a `pom.xml` for Maven. A new builder key
 starts with an empty ccache.
+
+### Times
+
+Minutes, from GitHub's job records; the round's wall clock runs from the
+push to the last workflow's result.
+
+| | First round on a new branch (every cache empty) | Warm |
+|---|---|---|
+| Round (wall clock) | 46.6 | 18.8 |
+| `build`: platform tests | 25.1 | 18.7 |
+| `build`: runtime build and tests | 27.4 | 10.7 |
+| `sanitizers`: ASan+UBSan | 41.2 | 8.1 |
+| `sanitizers`: TSan | 29.8 | 8.6 |
+| `e2e-kind`: build | 23.6 | 3.5 |
+| `e2e-kind`: scenarios, each shard | 18.4-22.9 | 12.6-14.2 |
+
+Where the warm round's time goes: loading the builder image 0.6-1.1
+minutes (3.4 once), the release runtime 0.5 minutes with every compilation
+a ccache hit (10.8 without ccache), ASan+UBSan 0.8 (27.0), TSan 0.7 (14.5);
+the platform tests 14.6 minutes, in two JVMs at a time (the slowest classes
+are `DataPlaneTlsTest` and `ControllerRestartTest`, about five minutes
+each); the e2e shards 12.6-14.2 minutes each, `tls.sh` alone 11-13. The
+platform tests set the round. A new builder image (its key changed, or a
+new branch) costs each job that misses it 5-8 minutes to build it, and a
+build through an empty ccache takes 4-9% longer than one without.
 
 To reproduce a CI run locally:
 

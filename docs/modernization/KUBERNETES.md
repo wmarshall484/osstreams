@@ -3449,7 +3449,14 @@ step.
 consistent regions, that of `consistent.sh` (6 PEs, a periodic and an
 operator-driven region, checkpoints on a claim, the repository on a
 volume), which is never submitted again, with `tls.caSwitchDelaySeconds`
-`CA_SWITCH_DELAY` (default 300, the chart's):
+`CA_SWITCH_DELAY` (default 90; the chart's is 300). Its kind cluster's
+kubelet syncs every 10 s (`KUBELET_SYNC_FREQUENCY`; the kubelet's own is
+1m), so that changed secrets and config maps reach the pods' volumes within
+seconds, and the waits that the controller times are shorter than the
+chart's in about the same proportion: the switch delays (`CA_SWITCH_DELAY`
+90 s, `DATA_SWITCH_DELAY` 60 s, for `tls.dataPlane.caSwitchDelaySeconds`)
+and the data-plane certificates (valid 10 minutes, renewed 8 minutes
+before); the checks are the same:
 
 1. installs the chart with `tls.enabled=false`, stores the bundle and runs
    the job (`consistent.sh`'s step 1): the repository and the API answer in
@@ -3494,16 +3501,20 @@ volume), which is never submitted again, with `tls.caSwitchDelaySeconds`
 The logs must not mention `NullPointerException` or
 `IllegalStateException`. The results are in `tls-summary.txt`, the logs of
 the controllers, the operator and the PEs in `controller-*.log`,
-`cro*.log` and `pe-logs/`. It takes 20 to 30 minutes.
+`cro*.log` and `pe-logs/`. It takes 11 to 13 minutes on CI (20 to 22 with
+the chart's switch delays and the kubelet's own sync).
 
 `tests/e2e/oci.sh` (needs `oras` too) runs the same application with its
 bundle in OCI registries. It starts two registries (distribution 3.1.4,
 pinned by digest; the second wants the user name and password of
 `tests/e2e/registry/htpasswd`), pushes the bundle to both with `oras push
 ... e2e.Main.sab:application/vnd.osstreams.sab.v1+zip`, connects them to the
-kind network as `kind-registry:5000` and `kind-registry-auth:5000`, and a
-third one served with HTTPS, `kind-registry-tls:5000`, whose certificate a
-CA that the test generates (openssl) signs; installs the chart with the
+kind network as `<cluster>-registry:5000` and `<cluster>-registry-auth:5000`
+(named after the kind cluster, `CLUSTER`, on host ports that docker picks
+unless `REGISTRY_PORT` is set, so that runs on clusters of other names do not
+collide on one host), and a third one served with HTTPS,
+`<cluster>-registry-tls:5000`, whose certificate a CA that the test
+generates (openssl) signs; installs the chart with the
 first two in `controller.insecureRegistries` and the CA in a config map
 named by `controller.registryCA`, and checks that the bundle repository is
 empty. Then it runs three jobs: `tests/e2e/manifests/oci-job.yaml` (a tag,
