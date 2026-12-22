@@ -33,6 +33,7 @@ import java.util.concurrent.Executors;
 import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicLong;
 import lombok.Getter;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -87,6 +88,10 @@ public class ProcessingElementRelauncher {
    * PE name -> when an update of the PE last failed with a warning (one a minute at most).
    */
   private final Map<String, Long> warned;
+  /*
+   * When a pass last failed with a warning (one a minute at most).
+   */
+  private final AtomicLong passFailureWarned = new AtomicLong(Long.MIN_VALUE);
 
   public ProcessingElementRelauncher(
       KubernetesClient client,
@@ -125,7 +130,7 @@ public class ProcessingElementRelauncher {
     if (started.compareAndSet(false, true)) {
       LOGGER.info("Relaunch backoff: {}", backoff);
       var tick = backoff.getTick().toMillis();
-      executor.scheduleWithFixedDelay(this::reconcile, tick, tick, TimeUnit.MILLISECONDS);
+      executor.scheduleWithFixedDelay(this::reconcileGuarded, tick, tick, TimeUnit.MILLISECONDS);
     }
   }
 
@@ -143,7 +148,14 @@ public class ProcessingElementRelauncher {
   private static Integer launchOf(Pod pod) {
     var labels = pod.getMetadata().getLabels();
     var launch = labels == null ? null : labels.get(STREAMS_LAUNCH_COUNT_LABEL_KEY);
-    return launch == null ? null : Integer.valueOf(launch);
+    if (launch == null) {
+      return null;
+    }
+    try {
+      return Integer.valueOf(launch);
+    } catch (NumberFormatException e) {
+      return null;
+    }
   }
 
   private static String phaseOf(Pod pod) {
@@ -328,6 +340,26 @@ public class ProcessingElementRelauncher {
 
   private static String podKey(String peUid, Object launch) {
     return peUid + "/" + launch;
+  }
+
+  /*
+   * A pass that throws must not end the passes: the executor runs no task again after it throws,
+   * and the PEs that wait would wait forever.
+   */
+  private void reconcileGuarded() {
+    try {
+      reconcile();
+    } catch (RuntimeException e) {
+      if (executor.isShutdown()) {
+        return;
+      }
+      var now = clock.instant().toEpochMilli();
+      var last = passFailureWarned.get();
+      if ((last == Long.MIN_VALUE || now - last >= WARNING_INTERVAL_MILLIS)
+          && passFailureWarned.compareAndSet(last, now)) {
+        LOGGER.warn("Relaunch pass failed, trying again: {}", e.toString(), e);
+      }
+    }
   }
 
   /*
