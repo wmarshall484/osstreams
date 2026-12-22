@@ -99,7 +99,12 @@ controller_log() {
 
 # The controller's log has a line that matches $1 (extended regular expression).
 controller_logged() {
-  controller_log | grep -qE "$1"
+  # Not "controller_log | grep -q": grep exits at the first match, kubectl,
+  # still writing the rest of the log, dies of SIGPIPE, and pipefail makes
+  # the match a failure.
+  local log
+  log=$(controller_log) || true
+  grep -qE "$1" <<< "$log"
 }
 
 # Save the log of the current controller (and of its previous container, if
