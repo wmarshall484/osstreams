@@ -177,6 +177,21 @@
         "annotations": { "$ref": "#/definitions/stringMap" }
       }
     },
+    "consistentRegionOperators": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "serviceAccount": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "create": { "type": "boolean" },
+            "name": { "type": "string" },
+            "annotations": { "$ref": "#/definitions/stringMap" }
+          }
+        }
+      }
+    },
     "rbac": {
       "type": "object",
       "additionalProperties": false,

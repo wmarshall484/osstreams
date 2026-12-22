@@ -81,6 +81,15 @@ app.kubernetes.io/component: controller
 {{- default (printf "%s-api" (include "osstreams.fullname" .)) .Values.api.auth.existingSecret -}}
 {{- end -}}
 
+{{/* The consistent region operators' service account. */}}
+{{- define "osstreams.operatorServiceAccountName" -}}
+{{- if .Values.consistentRegionOperators.serviceAccount.create -}}
+{{- default (printf "%s-consistent-region-operator" (include "osstreams.fullname" .)) .Values.consistentRegionOperators.serviceAccount.name -}}
+{{- else -}}
+{{- required "consistentRegionOperators.serviceAccount.name is required when consistentRegionOperators.serviceAccount.create is false" .Values.consistentRegionOperators.serviceAccount.name -}}
+{{- end -}}
+{{- end -}}
+
 {{/*
 The TLS secret of the REST APIs and the bundle repository (keys tls.crt,
 tls.key and ca.crt): the user's, cert-manager's or the chart's.
