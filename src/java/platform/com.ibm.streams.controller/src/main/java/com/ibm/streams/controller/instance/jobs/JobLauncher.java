@@ -399,7 +399,7 @@ public class JobLauncher {
     ProcessingElementSpec spec = new ProcessingElementSpec(job.getSpec().getProcessingElement());
     spec.setId(peId);
     spec.setContentId(DigestUtils.sha256Hex(aadl));
-    spec.setBundleName(job.getSpec().getBundle().getName());
+    spec.setBundleName(job.getSpec().getBundle().effectiveName());
     spec.setRestartFailedPod(
         spec.restartFailedPod().orElse(context.getPesIsRestartable().get(peId)));
     spec.setOperators(context.getPesOperatorNames().get(peId));

@@ -16,25 +16,120 @@
 
 package com.ibm.streams.controller.bundle;
 
+import com.ibm.streams.controller.bundle.oci.OciBundleLoader;
+import com.ibm.streams.controller.bundle.oci.OciReference;
+import com.ibm.streams.controller.bundle.oci.RegistryCredentials;
 import com.ibm.streams.controller.crds.jobs.BundleSpec;
+import io.fabric8.kubernetes.api.model.Secret;
 import io.fabric8.kubernetes.client.KubernetesClient;
 import java.util.Base64;
 import java.util.Optional;
+import java.util.function.Function;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
 public class KubernetesBundleLoader implements IBundleLoader {
 
   private static final Logger LOGGER = LoggerFactory.getLogger(KubernetesBundleLoader.class);
+  /* The key of the Docker configuration in a secret of type kubernetes.io/dockerconfigjson. */
+  static final String DOCKER_CONFIG_JSON = ".dockerconfigjson";
+
   private final KubernetesClient client;
+  private final OciBundleLoader oci;
+  private final Function<String, IBundleRepository> repositories;
 
   public KubernetesBundleLoader(KubernetesClient client) {
+    this(client, OciBundleLoader.fromEnvironment(), RedisBundleRepository::new);
+  }
+
+  /**
+   * @param client to read secrets
+   * @param oci the loader of bundles from OCI registries
+   * @param repositories the bundle repository of a namespace
+   */
+  public KubernetesBundleLoader(
+      KubernetesClient client,
+      OciBundleLoader oci,
+      Function<String, IBundleRepository> repositories) {
     this.client = client;
+    this.oci = oci;
+    this.repositories = repositories;
+  }
+
+  /*
+   * The bundle of an oci:// URL, stored in the repository under the job's bundle name (or one
+   * derived from the reference).
+   */
+  private Bundle loadFromRegistry(BundleSpec spec, String namespace) {
+    OciReference ref;
+    try {
+      ref = OciReference.parse(spec.getUrl());
+    } catch (IllegalArgumentException e) {
+      throw new BundleLoadException("spec.bundle.url: " + e.getMessage());
+    }
+    var credentials =
+        spec.getSecret() == null || spec.getSecret().isEmpty()
+            ? Optional.<RegistryCredentials>empty()
+            : registryCredentials(spec.getSecret(), namespace, ref);
+    var name = spec.effectiveName();
+    var content =
+        oci.load(name, ref, spec.getPullPolicy(), credentials, repositories.apply(namespace));
+    return new Bundle(name, content);
+  }
+
+  /* The credentials for the reference's registry in a kubernetes.io/dockerconfigjson secret. */
+  private Optional<RegistryCredentials> registryCredentials(
+      String secretName, String namespace, OciReference ref) {
+    var secret = client.secrets().inNamespace(namespace).withName(secretName).get();
+    return registryCredentials(secret, secretName, ref);
+  }
+
+  /*
+   * The credentials for the reference's registry in the secret (null if it does not exist), which
+   * must hold a Docker configuration (.dockerconfigjson). None if the configuration has no entry
+   * for the registry.
+   */
+  static Optional<RegistryCredentials> registryCredentials(
+      Secret secret, String secretName, OciReference ref) {
+    if (secret == null) {
+      throw new BundleLoadException(
+          "cannot find the secret " + secretName + " (spec.bundle.secret)");
+    }
+    var data = secret.getData();
+    if (data == null || !data.containsKey(DOCKER_CONFIG_JSON)) {
+      throw new BundleLoadException(
+          "the secret "
+              + secretName
+              + " has no "
+              + DOCKER_CONFIG_JSON
+              + ": registry credentials need a secret of type kubernetes.io/dockerconfigjson");
+    }
+    Optional<RegistryCredentials> result;
+    try {
+      var json = Base64.getDecoder().decode(data.get(DOCKER_CONFIG_JSON));
+      result = RegistryCredentials.fromDockerConfig(json, ref);
+    } catch (IllegalArgumentException e) {
+      throw new BundleLoadException("the secret " + secretName + ": " + e.getMessage());
+    }
+    if (result.isEmpty()) {
+      LOGGER.warn(
+          "Secret {} has no credentials for {}; pulling {} anonymously",
+          secretName,
+          ref.registry(),
+          ref);
+    }
+    return result;
   }
 
   @Override
   public Optional<Bundle> load(BundleSpec spec, String namespace) {
     Optional<byte[]> content = Optional.empty();
+    /*
+     * An OCI registry.
+     */
+    if (OciReference.isOci(spec.getUrl())) {
+      return Optional.of(loadFromRegistry(spec, namespace));
+    }
     /*
      * Get the content direcly from Redis or from Github.
      */
