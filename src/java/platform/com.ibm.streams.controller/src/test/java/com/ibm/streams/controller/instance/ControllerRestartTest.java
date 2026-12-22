@@ -271,7 +271,9 @@ public class ControllerRestartTest {
 
   private void assertNoErrorLogged() {
     logs.assertNoNullPointerException();
-    logs.assertNoError(LogCapture.thrownBy(PausingExecutor.ControllerStopped.class));
+    logs.assertNoError(
+        LogCapture.thrownBy(PausingExecutor.ControllerStopped.class)
+            .or(LogCapture.watchReconnectRejected()));
   }
 
   /*
