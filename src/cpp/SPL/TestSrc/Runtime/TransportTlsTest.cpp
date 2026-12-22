@@ -18,13 +18,17 @@
 #include "../Utility/UtlTestCommon.h"
 
 #include <NAM/NAM_NameService.h>
+#include <TRANS/ConnectionHandshake.h>
 #include <TRANS/DataSender.h>
+#include <TRANS/TCPCommon.h>
 #include <TRANS/TCPInstance.h>
 #include <TRANS/TCPReceiver.h>
 #include <UTILS/DistilleryApplication.h>
 #include <UTILS/HostInfo.h>
+#include <UTILS/SBuffer.h>
 #include <UTILS/TlsContext.h>
 
+#include <openssl/err.h>
 #include <openssl/evp.h>
 #include <openssl/pem.h>
 #include <openssl/x509v3.h>
@@ -280,7 +284,11 @@ pid_t startReceiver(const End& end,
                (expect == 0 || counter.count < expect)) {
             usleep(20000);
         }
-        uint64_t result[4] = { counter.count, counter.bytes, counter.bad, counter.maxGapUs };
+        TCPReceiver::AcceptStats stats = receiver.acceptStats();
+        uint64_t result[11] = { counter.count,      counter.bytes,    counter.bad,
+                                counter.maxGapUs,   stats.accepted,   stats.handedOver,
+                                stats.evicted,      stats.expired,    stats.refused,
+                                stats.closedByPeer, stats.peakPending };
         FASSERT(write(fd, result, sizeof(result)) == sizeof(result));
         receiver.shutdown();
         runner.join();
@@ -350,7 +358,36 @@ struct Result
     uint64_t maxGapUs = 0;
     int intruders = 0;
     bool senderDone = false;
+    TCPReceiver::AcceptStats stats; // the receiver's acceptor
 };
+
+std::string describe(const TCPReceiver::AcceptStats& s)
+{
+    return "accepted " + std::to_string(s.accepted) + ", handed over " +
+           std::to_string(s.handedOver) + ", evicted " + std::to_string(s.evicted) + ", expired " +
+           std::to_string(s.expired) + ", refused " + std::to_string(s.refused) +
+           ", closed by the client " + std::to_string(s.closedByPeer) + ", at most " +
+           std::to_string(s.peakPending) + " at once";
+}
+
+Result readResult(int fd)
+{
+    Result result;
+    uint64_t counts[11] = { 0 };
+    FASSERT(read(fd, counts, sizeof(counts)) == sizeof(counts));
+    result.count = counts[0];
+    result.bytes = counts[1];
+    result.bad = counts[2];
+    result.maxGapUs = counts[3];
+    result.stats.accepted = counts[4];
+    result.stats.handedOver = counts[5];
+    result.stats.evicted = counts[6];
+    result.stats.expired = counts[7];
+    result.stats.refused = counts[8];
+    result.stats.closedByPeer = counts[9];
+    result.stats.peakPending = counts[10];
+    return result;
+}
 
 /*
  * Clients that connect to the receiver's port and send nothing (`silent`), or a byte now and
@@ -388,12 +425,21 @@ int intrude(uint16_t port, int silent, int trickling, double seconds)
             slow.push_back(fd);
         }
     }
+    /*
+     * The start of a ClientHello, valid as far as it goes (a record of 512 bytes, which never
+     * comes whole), a byte every 400 ms: in clear, a connection handshake's header that never
+     * comes whole either.
+     */
+    static const unsigned char hello[] = { 0x16, 0x03, 0x01, 0x02, 0x00, 0x01,
+                                           0x00, 0x01, 0xfc, 0x03, 0x03 };
+    size_t next = 0;
     auto start = std::chrono::steady_clock::now();
     while (std::chrono::duration<double>(std::chrono::steady_clock::now() - start).count() <
            seconds) {
+        unsigned char c = next < sizeof(hello) ? hello[next] : 0;
+        next++;
         for (int fd : slow) {
-            /* A TLS record's first byte, or a header's: never a whole one. */
-            send(fd, "\x16", 1, MSG_NOSIGNAL | MSG_DONTWAIT);
+            send(fd, &c, 1, MSG_NOSIGNAL | MSG_DONTWAIT);
         }
         usleep(400000);
     }
@@ -434,21 +480,189 @@ Result exchange(const End& rx,
     usleep(300000); // the receiver listens and registers its label
     pid_t s =
       startSender(tx, port, dialJob, count, size, linger, static_cast<int>(seconds) + 2, pace);
-    Result result;
+    int intruders = 0;
     if (silent > 0 || trickling > 0) {
         usleep(1000000); // the sender connects, and sends
-        result.intruders = intrude(port, silent, trickling, 8);
+        intruders = intrude(port, silent, trickling, 8);
     }
-    uint64_t counts[4] = { 0, 0, 0, 0 };
-    FASSERT(read(fds[0], counts, sizeof(counts)) == sizeof(counts));
-    result.count = counts[0];
-    result.bytes = counts[1];
-    result.bad = counts[2];
-    result.maxGapUs = counts[3];
+    Result result = readResult(fds[0]);
+    result.intruders = intruders;
     int status = 0;
     kill(s, SIGKILL);
     waitpid(s, &status, 0);
     result.senderDone = WIFEXITED(status) && WEXITSTATUS(status) == 0;
+    waitpid(r, &status, 0);
+    FASSERT(WIFEXITED(status) && WEXITSTATUS(status) == 0);
+    close(fds[0]);
+    return result;
+}
+
+/* The receiver's address, and a client socket connected to its port (-1 if it cannot). */
+int connectTo(uint16_t port)
+{
+    std::string hostinfo, networkaddress;
+    in_addr_t addr = HostInfo::getNetworkAddr(hostinfo, networkaddress, false);
+    int fd = socket(AF_INET, SOCK_STREAM, 0);
+    FASSERT(fd >= 0);
+    struct sockaddr_in a;
+    memset(&a, 0, sizeof(a));
+    a.sin_family = AF_INET;
+    a.sin_port = htons(static_cast<uint16_t>(TCPReceiver::PORT_BASE + port));
+    a.sin_addr.s_addr = addr;
+    if (connect(fd, reinterpret_cast<struct sockaddr*>(&a), sizeof(a)) != 0) {
+        close(fd);
+        return -1;
+    }
+    return fd;
+}
+
+/* The connection handshake of a dynamic sender of job `job` to the port, as a sender sends it. */
+std::string handshakeBytes(uint16_t port, uint64_t rxJob, uint64_t job)
+{
+    DataSender::Id id(job, 77, 0, 0);
+    ConnectionHandshake handshake(id, portLabel(port, rxJob), false);
+    SBuffer buffer;
+    handshake.serialize(buffer);
+    socket_header_t header(buffer.getSerializedDataSize());
+    std::string bytes(reinterpret_cast<const char*>(&header), sizeof(header));
+    bytes.append(reinterpret_cast<const char*>(buffer.getUCharPtr()),
+                 buffer.getSerializedDataSize());
+    return bytes;
+}
+
+/*
+ * A client, in a child, that makes its handshakes slowly but in time: the TLS handshake with the
+ * files of `dir` (none: plain) and then the connection handshake, one byte every `perByte` us;
+ * then it stays `hold` seconds. Exits 0 if the receiver kept the connection all along.
+ */
+pid_t startSlowClient(uint16_t port,
+                      const std::string& dir,
+                      const std::string& bytes,
+                      double hold,
+                      useconds_t perByte)
+{
+    pid_t pid = fork();
+    FASSERT(pid >= 0);
+    if (pid != 0) {
+        return pid;
+    }
+    alarm(40);
+    int fd = connectTo(port);
+    if (fd < 0) {
+        _exit(3);
+    }
+    if (dir.empty()) {
+        for (char c : bytes) {
+            if (send(fd, &c, 1, MSG_NOSIGNAL) != 1) {
+                _exit(4);
+            }
+            usleep(perByte);
+        }
+    } else {
+        /* OpenSSL over a BIO pair: the bytes it writes go out one at a time. */
+        SSL_CTX* ctx = SSL_CTX_new(TLS_client_method());
+        SSL_CTX_set_min_proto_version(ctx, TLS1_3_VERSION);
+        if (SSL_CTX_use_certificate_file(ctx, (dir + "/tls.crt").c_str(), SSL_FILETYPE_PEM) != 1 ||
+            SSL_CTX_use_PrivateKey_file(ctx, (dir + "/tls.key").c_str(), SSL_FILETYPE_PEM) != 1 ||
+            SSL_CTX_load_verify_locations(ctx, (dir + "/ca.crt").c_str(), nullptr) != 1) {
+            _exit(8);
+        }
+        SSL_CTX_set_verify(ctx, SSL_VERIFY_PEER, nullptr);
+        SSL* ssl = SSL_new(ctx);
+        BIO* inner = nullptr;
+        BIO* net = nullptr;
+        BIO_new_bio_pair(&inner, 0, &net, 0);
+        SSL_set_bio(ssl, inner, inner);
+        SSL_set_connect_state(ssl);
+        fcntl(fd, F_SETFL, fcntl(fd, F_GETFL) | O_NONBLOCK);
+        bool done = false;
+        size_t written = 0;
+        auto end = std::chrono::steady_clock::now() + std::chrono::seconds(20);
+        while (std::chrono::steady_clock::now() < end) {
+            if (!done) {
+                ERR_clear_error();
+                done = SSL_do_handshake(ssl) == 1;
+            }
+            if (done && written < bytes.size()) {
+                size_t n = 0;
+                if (SSL_write_ex(ssl, bytes.data() + written, bytes.size() - written, &n) == 1) {
+                    written += n;
+                }
+            }
+            bool idle = true;
+            char c;
+            if (BIO_ctrl_pending(net) > 0 && BIO_read(net, &c, 1) == 1) {
+                if (send(fd, &c, 1, MSG_NOSIGNAL) != 1) {
+                    _exit(4);
+                }
+                idle = false;
+                usleep(perByte);
+            }
+            char in[16384];
+            ssize_t n = recv(fd, in, sizeof(in), 0);
+            if (n > 0) {
+                BIO_write(net, in, static_cast<int>(n));
+                idle = false;
+            } else if (n == 0) {
+                _exit(5);
+            }
+            if (done && written == bytes.size() && BIO_ctrl_pending(net) == 0) {
+                break;
+            }
+            if (idle) {
+                usleep(1000);
+            }
+        }
+        if (!done || written != bytes.size()) {
+            _exit(6);
+        }
+        fcntl(fd, F_SETFL, fcntl(fd, F_GETFL) & ~O_NONBLOCK);
+    }
+    /* Kept: no end of the connection while it stays. */
+    auto end = std::chrono::steady_clock::now() + std::chrono::duration<double>(hold);
+    while (std::chrono::steady_clock::now() < end) {
+        char c;
+        ssize_t n = recv(fd, &c, 1, MSG_DONTWAIT);
+        if (n == 0 || (n < 0 && errno != EAGAIN && errno != EWOULDBLOCK)) {
+            _exit(7);
+        }
+        usleep(100000);
+    }
+    _exit(0);
+}
+
+/*
+ * A receiver whose slots for connections in their handshake are full: 20 silent clients take
+ * them first; a sender connects meanwhile (it gets in, the oldest silent client closed for it),
+ * and so does a client that makes its handshakes slowly, within the deadline; once the silent
+ * clients' deadlines passed, the same sender connects again to the same receiver.
+ */
+Result crowded(const End& rx, const End& tx, int& slowStatus, int& silentConnected)
+{
+    uint16_t port = g_port++;
+    int fds[2];
+    FASSERT(pipe(fds) == 0);
+    std::string senderLabel = "2.3@" + std::to_string(tx.job);
+    const uint64_t first = 1000;
+    const uint64_t second = 500;
+    pid_t r = startReceiver(rx, port, senderLabel, fds[1], 60, first + second);
+    close(fds[1]);
+    usleep(300000);
+    std::thread wave([&]() { silentConnected = intrude(port, 20, 0, 5); });
+    usleep(700000);
+    pid_t s1 = startSender(tx, port, rx.job, first, 64, 0.2, 40, 2000);
+    usleep(100000);
+    pid_t slow = startSlowClient(port, tx.dir, handshakeBytes(port, rx.job, tx.job), 2,
+                                 tx.dir.empty() ? 5000 : 500);
+    int status = 0;
+    waitpid(s1, &status, 0);
+    wave.join();
+    pid_t s2 = startSender(tx, port, rx.job, second, 64, 0.5, 40, 1000);
+    Result result = readResult(fds[0]);
+    waitpid(s2, &status, 0);
+    result.senderDone = WIFEXITED(status) && WEXITSTATUS(status) == 0;
+    waitpid(slow, &status, 0);
+    slowStatus = WIFEXITED(status) ? WEXITSTATUS(status) : 99;
     waitpid(r, &status, 0);
     FASSERT(WIFEXITED(status) && WEXITSTATUS(status) == 0);
     close(fds[0]);
@@ -590,21 +804,57 @@ class TransportTlsTest : public DistilleryApplication
         /*
          * Clients that reach the data port and send nothing, or a byte now and then: the tuples of
          * the connection there is never wait for them (the acceptor makes the handshakes, each
-         * within its time, a few at a time). 4000 tuples, one every 2 ms (8 s, longer under the
-         * sanitizers); 24 silent clients and 4 that trickle, for 8 s.
+         * within its time). 4000 tuples, one every 2 ms (8 s, longer under the sanitizers); 24
+         * silent clients and then 4 that trickle, for 8 s, all of one address: 8 at a time (the
+         * address's share), each newer one closing the oldest; those left expire at their
+         * deadline, the trickling ones too.
          */
-        r = exchange(plain, plain, 4000, 64, 60, 0, 0.5, 2000, 24, 4);
-        CHECK("plain: silent clients delay no tuple (" + std::to_string(r.count) +
-                " tuples, longest gap " + std::to_string(r.maxGapUs / 1000) + " ms, " +
-                std::to_string(r.intruders) + " clients)",
-              r.count == 4000 && r.bad == 0 && r.maxGapUs < 1500000 && r.intruders == 28);
-        r = exchange(rx, tx, 4000, 64, 60, 0, 0.5, 2000, 24, 4);
-        CHECK("TLS: silent clients delay no tuple (" + std::to_string(r.count) +
-                " tuples, longest gap " + std::to_string(r.maxGapUs / 1000) + " ms, " +
-                std::to_string(r.intruders) + " clients)",
-              r.count == 4000 && r.bad == 0 && r.maxGapUs < 1500000 && r.intruders == 28);
-        r = exchange(rx, tx, 100, 64, 6);
-        CHECK("TLS: a sender connects once the silent clients are gone", r.count == 100);
+        for (int secure = 0; secure < 2; secure++) {
+            r = secure ? exchange(rx, tx, 4000, 64, 60, 0, 0.5, 2000, 24, 4)
+                       : exchange(plain, plain, 4000, 64, 60, 0, 0.5, 2000, 24, 4);
+            CHECK(std::string(secure ? "TLS" : "plain") + ": silent clients delay no tuple (" +
+                    std::to_string(r.count) + " tuples, longest gap " +
+                    std::to_string(r.maxGapUs / 1000) + " ms, " + std::to_string(r.intruders) +
+                    " clients; " + describe(r.stats) + ")",
+                  r.count == 4000 && r.bad == 0 && r.maxGapUs < 1500000 && r.intruders == 28 &&
+                    r.stats.accepted >= 29 && r.stats.handedOver == 1 && r.stats.evicted >= 20 &&
+                    r.stats.expired >= 8 && r.stats.peakPending == 8);
+        }
+
+        /*
+         * The slots full: a sender gets in anyway (the oldest client in its handshake is closed
+         * for it), a client that makes its handshakes slowly but in time is kept, and the same
+         * sender connects again to the same receiver once the silent clients expired. Eight
+         * slots in all (one address: 64 of its own), then four of the address (64 in all).
+         */
+        struct Crowd
+        {
+            const char* what;
+            bool secure;
+            const char* total;
+            const char* perAddress;
+            uint64_t peak;
+        };
+        for (const Crowd& c : { Crowd{ "plain, 8 slots", false, "8", "64", 8 },
+                                Crowd{ "TLS, 8 slots", true, "8", "64", 8 },
+                                Crowd{ "plain, 4 slots of an address", false, "64", "4", 4 } }) {
+            setenv("STREAMS_TCP_ACCEPT_MAX_PENDING", c.total, 1);
+            setenv("STREAMS_TCP_ACCEPT_MAX_PENDING_PER_ADDRESS", c.perAddress, 1);
+            int slow = -1;
+            int silent = 0;
+            r = c.secure ? crowded(rx, tx, slow, silent) : crowded(plain, plain, slow, silent);
+            unsetenv("STREAMS_TCP_ACCEPT_MAX_PENDING");
+            unsetenv("STREAMS_TCP_ACCEPT_MAX_PENDING_PER_ADDRESS");
+            uint64_t evicted = 20 - c.peak + 1;
+            uint64_t expired = c.peak - 1;
+            CHECK(std::string(c.what) + ": a sender gets in, a slow client in time is kept, the " +
+                    "sender again after the silent clients (" + std::to_string(r.count) +
+                    " tuples, slow client " + std::to_string(slow) + ", " + std::to_string(silent) +
+                    " silent clients; " + describe(r.stats) + ")",
+                  r.count == 1500 && r.bad == 0 && slow == 0 && silent == 20 &&
+                    r.stats.handedOver == 3 && r.stats.evicted >= evicted &&
+                    r.stats.expired >= expired && r.stats.peakPending == c.peak);
+        }
 
         /* A PE's files must be of its job. */
         bool refused = false;
