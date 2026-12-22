@@ -137,13 +137,15 @@ build_sab() {
   install=$(find "$ROOT/build/install/Streams" -mindepth 1 -maxdepth 1 -type d 2> /dev/null | head -n 1)
   [ -n "$install" ] || fail "no install tree in build/install; run make platform runtime, or set SAB"
   log "Compiling the application with sc (install tree $install)"
-  # In the source tree: the builder container only sees that.
+  # Under the source tree: the builder container only sees that. sc writes
+  # toolkit.xml next to the application, so it compiles a copy.
   local out=$ROOT/build/e2e/app
   rm -rf "$out"
   mkdir -p "$out"
+  cp -R "$ROOT/tests/e2e/app" "$out/src"
   make -C "$ROOT" --no-print-directory shell CMD="set -e; \
     export STREAMS_INSTALL=$install PATH=$install/bin:\$PATH; \
-    cd $ROOT/tests/e2e/app; \
+    cd $out/src; \
     sc -M e2e::Main -a -j 2 --output-directory $out/output --data-directory $out/data \
       > $out/sc.log 2>&1 || { tail -n 50 $out/sc.log; exit 1; }"
   SAB=$out/output/$SAB_NAME
@@ -151,7 +153,7 @@ build_sab() {
 }
 
 create_cluster() {
-  if "$KIND" get clusters 2> /dev/null | grep -qx "$CLUSTER"; then
+  if grep -qx "$CLUSTER" < <("$KIND" get clusters 2> /dev/null); then
     log "Reusing kind cluster $CLUSTER"
     return
   fi
