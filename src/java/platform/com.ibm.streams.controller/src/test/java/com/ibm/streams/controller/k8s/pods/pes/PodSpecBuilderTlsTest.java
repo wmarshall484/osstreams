@@ -69,6 +69,11 @@ public class PodSpecBuilderTlsTest {
   }
 
   private static PodSpec build(Job job, MockEnvironment env) {
+    return build(job, env, spec -> {});
+  }
+
+  private static PodSpec build(
+      Job job, MockEnvironment env, java.util.function.Consumer<ProcessingElementSpec> edit) {
     var pe = new ProcessingElement();
     pe.setMetadata(
         new ObjectMetaBuilder()
@@ -80,6 +85,7 @@ public class PodSpecBuilderTlsTest {
     spec.setId(BigInteger.ZERO);
     spec.setLaunchCount(1);
     spec.setBundleName("app.sab");
+    edit.accept(spec);
     pe.setSpec(spec);
     var cm = new ConfigMapBuilder().withNewMetadata().withName("app-0").endMetadata().build();
     return new PodSpecBuilder(null, job, pe, cm, null, env).build();
@@ -159,5 +165,37 @@ public class PodSpecBuilderTlsTest {
           pod.getContainers().get(0).getVolumeMounts().stream()
               .anyMatch(m -> m.getName().startsWith("tls")));
     }
+  }
+
+  /*
+   * A secret of the installation (the repository's password, the API's token, a TLS secret) is
+   * never mounted into a PE, even for a job that an earlier controller accepted; another is.
+   */
+  @Test
+  public void noSecretOfTheInstallation() {
+    var env = env(TLS_SECRET);
+    for (var secret :
+        List.of(MockEnvironment.REPOSITORY_SECRET, MockEnvironment.API_SECRET, TLS_SECRET)) {
+      var pod =
+          build(
+              job(null),
+              env,
+              spec -> {
+                spec.setAppPropertiesSecret(secret);
+                spec.setRestrictedPropertiesSecret(secret);
+              });
+      assertTrue(
+          secret,
+          pod.getVolumes().stream()
+              .noneMatch(
+                  v -> v.getSecret() != null && secret.equals(v.getSecret().getSecretName())));
+    }
+    var pod = build(job(null), env, spec -> spec.setAppPropertiesSecret("app-properties"));
+    assertTrue(
+        pod.getVolumes().stream()
+            .anyMatch(
+                v ->
+                    v.getSecret() != null
+                        && "app-properties".equals(v.getSecret().getSecretName())));
   }
 }

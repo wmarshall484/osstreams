@@ -210,7 +210,8 @@ public class PodSpecBuilder {
     /*
      * App Restricted properties secret volume.
      */
-    if (peSpec.getAppPropertiesSecret() != null) {
+    if (peSpec.getAppPropertiesSecret() != null
+        && allowed("appPropertiesSecret", peSpec.getAppPropertiesSecret())) {
       var v =
           new SecretVolumeBinder("app-properties-secret-volume", peSpec.getAppPropertiesSecret());
       v.addMount("/etc/config/app");
@@ -221,7 +222,8 @@ public class PodSpecBuilder {
     /*
      * Restricted properties secret volume.
      */
-    if (peSpec.getRestrictedPropertiesSecret() != null) {
+    if (peSpec.getRestrictedPropertiesSecret() != null
+        && allowed("restrictedPropertiesSecret", peSpec.getRestrictedPropertiesSecret())) {
       var v =
           new SecretVolumeBinder(
                   "restricted-properties-secret-volume", peSpec.getRestrictedPropertiesSecret())
@@ -290,6 +292,24 @@ public class PodSpecBuilder {
     } else {
       nodeAffinities = Optional.empty();
     }
+  }
+
+  /*
+   * A secret of the installation (ProtectedSecrets) is never mounted into a PE: the submission
+   * refuses jobs that name one; a job of an earlier controller gets no such volume, and an error.
+   */
+  private boolean allowed(String field, String secret) {
+    var why = env.secretRefusal(peMeta.getNamespace(), secret);
+    if (why.isPresent()) {
+      logger.error(
+          "PE {}: {} names the secret {}, which is not mounted: {}",
+          peMeta.getName(),
+          field,
+          secret,
+          why.get());
+      return false;
+    }
+    return true;
   }
 
   private List<VolumeMount> buildVolumeMounts() {

@@ -148,6 +148,41 @@ public abstract class CommonEnvironment {
   public static final String OPERATOR_SERVICE_ACCOUNT_ENV = "STREAMS_OPERATOR_SERVICE_ACCOUNT";
 
   /*
+   * The secrets of the installation, which no job may name (its PEs would mount them, or the
+   * controller would send them to the job's URL): the repository's password, the API's token,
+   * the TLS secrets, and STREAMS_PROTECTED_SECRETS (comma-separated: the CA's secret, those of
+   * cert-manager).
+   */
+  public java.util.Set<String> getProtectedSecrets() {
+    var names = new java.util.TreeSet<String>();
+    getRepositorySecret().ifPresent(names::add);
+    getApiSecret().ifPresent(names::add);
+    getTlsSecret().ifPresent(names::add);
+    getTlsOperatorSecret().ifPresent(names::add);
+    getNonEmptyEnv(PROTECTED_SECRETS_ENV)
+        .ifPresent(
+            v -> {
+              for (var name : v.split(",")) {
+                if (!name.isBlank()) {
+                  names.add(name.trim());
+                }
+              }
+            });
+    return names;
+  }
+
+  public static final String PROTECTED_SECRETS_ENV = "STREAMS_PROTECTED_SECRETS";
+
+  /*
+   * Why a job may not name the secret, if it may not (ProtectedSecrets): here by its name; the
+   * Kubernetes environment also refuses the secrets with the chart's label.
+   */
+  public Optional<String> secretRefusal(String namespace, String secret) {
+    return com.ibm.streams.controller.k8s.utils.ProtectedSecrets.refusal(
+        null, namespace, getProtectedSecrets(), secret);
+  }
+
+  /*
    * The OCI registries reached with plain HTTP (host[:port], comma-separated):
    * STREAMS_INSECURE_REGISTRIES. The controller pulls bundles from them, and so do the init
    * containers of the PE pods, which get the same value.
