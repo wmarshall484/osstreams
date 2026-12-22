@@ -67,28 +67,43 @@ public final class CheckpointRecord {
   static final String VOLUME_NAME = "checkpoint-volume";
 
   /*
-   * The script of the cleanup Job: $1 is the directory. rm does not follow symbolic links, and the
-   * container sees only the claim and a read-only root file system.
+   * The script of the cleanup Job: $1 is the directory. Any part of the path below the mount could
+   * be a symbolic link (the PEs of every job of the namespace write there), so the script works in
+   * the parent directory, after it checked that the parent resolves to itself (cd -P, pwd -P): no
+   * part of it is a link, and from there on a link made elsewhere changes nothing. It refuses
+   * (exit 2) otherwise. rm does not follow links, the last part's included (a link is deleted, not
+   * what it points to), and the container sees only the claim and a read-only root.
    */
   static final String SCRIPT =
       String.join(
           "\n",
           "set -eu",
           "dir=$1",
-          "if [ ! -e \"$dir\" ] && [ ! -L \"$dir\" ]; then",
+          "parent=${dir%/*}",
+          "name=${dir##*/}",
+          "if ! cd -P -- \"$parent\" 2> /dev/null; then",
+          "  echo \"$parent does not exist: no checkpoint to delete\"",
+          "  exit 0",
+          "fi",
+          "real=$(pwd -P)",
+          "if [ \"$real\" != \"$parent\" ]; then",
+          "  echo \"refusing to delete $dir: $parent is $real (a symbolic link)\" >&2",
+          "  exit 2",
+          "fi",
+          "if [ ! -e \"$name\" ] && [ ! -L \"$name\" ]; then",
           "  echo \"$dir does not exist: no checkpoint to delete\"",
           "  exit 0",
           "fi",
-          "files=$(find \"$dir\" -type f | wc -l)",
-          "rm -rf -- \"$dir\"",
-          "if [ -e \"$dir\" ] || [ -L \"$dir\" ]; then",
+          "files=$(find \"./$name\" -type f | wc -l)",
+          "rm -rf -- \"./$name\"",
+          "if [ -e \"$name\" ] || [ -L \"$name\" ]; then",
           "  echo \"cannot delete $dir\" >&2",
           "  exit 1",
           "fi",
           "echo \"deleted $dir ($files files)\"",
           "");
 
-  /* Kubernetes names: a DNS-1123 label (namespaces) and subdomain (claims). */
+  /* Kubernetes names: a DNS-1123 label (namespaces) and subdomain (jobs, claims). */
   private static final Pattern DNS_LABEL = Pattern.compile("[a-z0-9]([-a-z0-9]*[a-z0-9])?");
   private static final Pattern DNS_SUBDOMAIN =
       Pattern.compile("[a-z0-9]([-a-z0-9]*[a-z0-9])?(\\.[a-z0-9]([-a-z0-9]*[a-z0-9])?)*");
@@ -118,10 +133,10 @@ public final class CheckpointRecord {
       String subPath,
       String imagePullSecret) {
     this.namespace = namespace;
-    this.jobName = require("job name", jobName);
+    this.jobName = checkName("job name", jobName);
     this.jobUid = check("job UID", jobUid, UID);
     this.jobId = jobId;
-    this.claim = checkClaim(claim);
+    this.claim = checkName("claim", claim);
     this.subPath = checkSubPath(subPath);
     this.imagePullSecret =
         imagePullSecret == null || imagePullSecret.isEmpty() ? null : imagePullSecret;
@@ -242,13 +257,6 @@ public final class CheckpointRecord {
     return prefix + suffix;
   }
 
-  private static String require(String what, String value) {
-    if (value == null || value.isEmpty()) {
-      throw new IllegalArgumentException("no " + what);
-    }
-    return value;
-  }
-
   private static String check(String what, String value, Pattern pattern) {
     if (value == null || !pattern.matcher(value).matches()) {
       throw new IllegalArgumentException("invalid " + what + ": " + value);
@@ -256,12 +264,15 @@ public final class CheckpointRecord {
     return value;
   }
 
-  private static String checkClaim(String claim) {
-    check("claim", claim, DNS_SUBDOMAIN);
-    if (claim.length() > 253) {
-      throw new IllegalArgumentException("invalid claim: " + claim);
+  /*
+   * A Kubernetes name (a DNS-1123 subdomain): those of jobs and claims.
+   */
+  private static String checkName(String what, String name) {
+    check(what, name, DNS_SUBDOMAIN);
+    if (name.length() > 253) {
+      throw new IllegalArgumentException("invalid " + what + ": " + name);
     }
-    return claim;
+    return name;
   }
 
   /*
