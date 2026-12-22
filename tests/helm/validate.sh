@@ -196,8 +196,8 @@ for path in sys.argv[1:]:
         for e in containers["repository"]["env"]
     ), path + ": the repository container has the token"
     # Job tokens: on unless turned off. The controller creates the secret of
-    # each job's token, and reads it back: get and create on secrets, no
-    # list, watch, update or delete.
+    # each job's token (only with job tokens), and reads it back: get, and
+    # create with job tokens, on secrets; no list, watch, update or delete.
     jobs = "false" if "nojobtokens" in path else "true"
     assert env["STREAMS_API_JOB_TOKENS"]["value"] == jobs, path + ": STREAMS_API_JOB_TOKENS"
     roles = {d["metadata"]["name"]: d for d in docs if d["kind"] == "Role"}
@@ -207,7 +207,8 @@ for path in sys.argv[1:]:
             for rule in roles["osstreams"]["rules"]
             if "secrets" in rule["resources"]
         ]
-        assert verbs == [["create", "get"]], path + ": secrets " + str(verbs)
+        wanted = [["get"]] if jobs == "false" else [["create", "get"]]
+        assert verbs == wanted, path + ": secrets " + str(verbs)
     print("  %s: secrets %s, %s; job tokens %s" % (path.rsplit("/", 1)[-1], password, token, jobs))
 PY
 
