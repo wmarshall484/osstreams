@@ -40,10 +40,16 @@ then
     exit 1
 fi
 
-# Unpack the SAB
+# Unpack the SAB, a zip archive: with unzip where the image has it (the
+# modern runtime image has a JRE, without jar), else with jar.
 #
 mkdir /tmp/assets && cd /tmp/assets
-${JAVA_HOME}/bin/jar -xf /tmp/${STREAMS_SAB_NAME}
+if command -v unzip > /dev/null
+then
+    unzip -q /tmp/${STREAMS_SAB_NAME}
+else
+    ${JAVA_HOME}/bin/jar -xf /tmp/${STREAMS_SAB_NAME}
+fi
 
 # Unpack the bundle
 #
