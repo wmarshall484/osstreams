@@ -62,7 +62,7 @@
 #   SCALE_DOWN_WITHIN  seconds it may take to come back to 1 (default 300)
 #   HOLD_HIGH          seconds it must then stay 3 (default 90)
 #   SLACK              tuples at the end of a run that may still be in
-#                      flight (default 400)
+#                      flight (default 200)
 #   PRELOAD_IMAGES=1   load the third-party images from this host
 #
 
@@ -95,7 +95,7 @@ HIGH_RATE=160
 SCALE_UP_WITHIN=${SCALE_UP_WITHIN:-240}
 SCALE_DOWN_WITHIN=${SCALE_DOWN_WITHIN:-300}
 HOLD_HIGH=${HOLD_HIGH:-90}
-SLACK=${SLACK:-400}
+SLACK=${SLACK:-200}
 PRELOAD_IMAGES=${PRELOAD_IMAGES:-0}
 
 # Pinned: the manifests by sha256, the images by digest.
@@ -432,8 +432,8 @@ stop_monitor() {
 
 # The sink's tuples of the job's current generation (its pod's log), by run
 # of the source: "run=<run> tuples=<n> max_seq=<m> duplicates=<d>
-# missing=<seqs from 0 to m - SLACK not printed>", and a last line
-# "other_width=<tuples tagged with another width than $1>".
+# missing=<seqs from 0 to m - SLACK not printed> checked=<m - SLACK + 1>",
+# and a last line "other_width=<tuples tagged with another width than $1>".
 tuple_report() {
   kn logs -l "$PE_SELECTOR" -c pe --tail=-1 2> /dev/null | grep -E "$SINK_PATTERN" \
     | awk -v slack="$SLACK" -v w="width=$1" '
@@ -448,8 +448,10 @@ tuple_report() {
       END {
         for (run in n) {
           missing = 0
-          for (i = 0; i <= top[run] - slack; i++) if (!((run, i) in seen)) missing++
-          printf "run=%s tuples=%d max_seq=%d duplicates=%d missing=%d\n", run, n[run], top[run], dup[run], missing
+          checked = top[run] - slack + 1
+          if (checked < 0) checked = 0
+          for (i = 0; i < checked; i++) if (!((run, i) in seen)) missing++
+          printf "run=%s tuples=%d max_seq=%d duplicates=%d missing=%d checked=%d\n", run, n[run], top[run], dup[run], missing, checked
         }
         printf "other_width=%d\n", other
       }'
@@ -465,7 +467,7 @@ check_tuples() {
   while read -r line; do
     case $line in
       run=*)
-        [[ $line == *" duplicates=0 missing=0" ]] || fail "the sink's tuples of a run: $line"
+        [[ $line =~ \ duplicates=0\ missing=0\ checked=[1-9] ]] || fail "the sink's tuples of a run: $line"
         ;;
       other_width=*)
         [ "$line" = other_width=0 ] || fail "the sink printed tuples of another width than $width: $line"
@@ -473,6 +475,11 @@ check_tuples() {
     esac
   done <<< "$out"
   TUPLES=$(grep '^run=' <<< "$out" | awk '{ printf "%s%s", sep, $0; sep = "; " }')
+}
+
+# The sink printed tuple $1 of the source's latest run, at least.
+run_printed() {
+  [ "$(tuple_report 0 | awk -F'[ =]' '$1 == "run" && $6 + 0 > m { m = $6 + 0 } END { print m + 0 }')" -ge "$1" ]
 }
 
 # The widths of the timeline (spec.width) in phase $1, one per line.
@@ -534,6 +541,8 @@ YAML
   wait_for "the autoscaler to read the metric" "$TIMEOUT" hpa_reads_metric
   sleep 20
   [ "$(spec_width)" = 1 ] || fail "the width is $(spec_width) at low load"
+  [ "$(kn get hpa "$KEDA_HPA" -o jsonpath='{.status.desiredReplicas}')" = 1 ] \
+    || fail "the autoscaler wants $(hpa_state) at low load"
   check_tuples 1
   report "1. load $LOW_RATE/s: query $(prom_query "$QUERY"), autoscaler $(hpa_state) (value per channel/desired width), width 1; tuples: $TUPLES"
 
@@ -545,8 +554,8 @@ YAML
   secs=$((SECONDS - start))
   generation=$(job_generation)
   check_width 3 "$generation"
-  check_tuples 3
   hold_width 3 "$HOLD_HIGH"
+  check_tuples 3
   report "2. load $HIGH_RATE/s: width 3 after ${secs}s (generation $generation), held ${HOLD_HIGH}s; query $(prom_query "$QUERY"), autoscaler $(hpa_state); tuples: $TUPLES"
 
   # 3. Low load again.
@@ -557,6 +566,7 @@ YAML
   secs=$((SECONDS - start))
   generation=$(job_generation)
   check_width 1 "$generation"
+  wait_for "the sink to print 800 tuples of the source's run" "$TIMEOUT" run_printed 800
   check_tuples 1
   report "3. load $LOW_RATE/s: width 1 after ${secs}s (generation $generation); query $(prom_query "$QUERY"), autoscaler $(hpa_state); tuples: $TUPLES"
   phase end
