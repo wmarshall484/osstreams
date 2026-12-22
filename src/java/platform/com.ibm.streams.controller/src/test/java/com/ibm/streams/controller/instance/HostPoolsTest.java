@@ -135,8 +135,7 @@ public class HostPoolsTest {
      */
     assertTrue(
         schedulable(
-            affinity,
-            Map.of("tags.streams.ibm.com/ib", "", "tags.streams.ibm.com/blue", "true")));
+            affinity, Map.of("tags.streams.ibm.com/ib", "", "tags.streams.ibm.com/blue", "true")));
     assertTrue(
         schedulable(
             affinity, Map.of("streams.ibm.com/hostpool", "ib", "tags.streams.ibm.com/blue", "")));

@@ -1,0 +1,14 @@
+# SPDX-License-Identifier: Apache-2.0
+#
+# The Streams job of the placement end-to-end test (tests/e2e/placement.sh):
+# the bundle of tests/e2e/placement with legacy fusion, so that the Beacon,
+# which runs in a tagged host pool, has its own processing element.
+apiVersion: streams.ibm.com/v1
+kind: Job
+metadata:
+  name: placement
+spec:
+  bundle:
+    name: e2e.placement.Main.sab
+  fusion:
+    legacy: true
