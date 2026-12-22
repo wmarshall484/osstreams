@@ -795,7 +795,7 @@ none_left() {
 # 7. Delete the job, and at once the controller: the job's checkpoints are
 # deleted.
 delete_job() {
-  local id dir files pod entries cleanup out
+  local id dir files pod entries cleanup out by
   id=$(kn get streamsjob "$JOB" -o jsonpath='{.spec.id}')
   JOB_UID=$(kn get streamsjob "$JOB" -o jsonpath='{.metadata.uid}')
   dir=/checkpoint/kubernetes/$NAMESPACE/$id
@@ -833,8 +833,13 @@ delete_job() {
   grep -qx end <<< "$entries" || fail "cannot list the claim $PVC: $entries"
   kn get events --field-selector "involvedObject.name=$JOB" \
     | grep -E 'LAST SEEN|Checkpoint' | tee -a "$ARTIFACTS/cleanup.txt" || true
+  if controller_logged "Job $JOB \(ID $id\): Job deleted: deleting its checkpoints"; then
+    by="the new controller, from the record"
+  else
+    by="the previous controller, before it stopped"
+  fi
   save_controller_log
-  report "7. checkpoints deleted: $cleanup completed ($out), $dir gone from the claim $PVC, record deleted, CheckpointsDeleted event"
+  report "7. checkpoints deleted (cleanup Job created by $by): $cleanup completed ($out), $dir gone from the claim $PVC, record deleted, CheckpointsDeleted event"
 }
 
 check_logs() {
