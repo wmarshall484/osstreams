@@ -108,19 +108,48 @@ public final class PeTraces {
     }
   }
 
+  /* A launch of a PE whose pod is being created: startLaunch(), then launched() or failed(). */
+  public static final class Launch {
+    private static final Launch NONE = new Launch(Span.getInvalid(), null, null, false);
+
+    private final Span span;
+    private final Pe pe;
+    private final String kind;
+    private final boolean relaunch;
+
+    private Launch(Span span, Pe pe, String kind, boolean relaunch) {
+      this.span = span;
+      this.pe = pe;
+      this.kind = kind;
+      this.relaunch = relaunch;
+    }
+
+    /* The launch's span: invalid with telemetry off. */
+    public Span span() {
+      return span;
+    }
+  }
+
   /*
    * The launch of a PE starts: its pod is created next. The parent: the relaunch that asked for it,
    * or else the job's submission, or else none. The span's context goes to the pod (env()); end it
-   * with launched() or failed().
+   * with launched() or failed(). The relaunch's context stays until the pod is created: a launch
+   * that fails (its spec cannot be built yet) and is tried again at a later event is still its
+   * child.
    */
-  public Span startLaunch(Pe pe) {
+  public Launch startLaunch(Pe pe) {
     if (!telemetry.enabled()) {
-      return Span.getInvalid();
+      return Launch.NONE;
     }
     Context parent = null;
     String kind;
-    var relaunch = parents.remove(key(pe.peUid, pe.launch));
-    if (relaunch != null && System.nanoTime() - relaunch.getValue() < PARENT_TTL_NANOS) {
+    var key = key(pe.peUid, pe.launch);
+    var relaunch = parents.get(key);
+    if (relaunch != null && System.nanoTime() - relaunch.getValue() >= PARENT_TTL_NANOS) {
+      parents.remove(key, relaunch);
+      relaunch = null;
+    }
+    if (relaunch != null) {
       parent = relaunch.getKey();
       kind = "relaunch";
     } else {
@@ -139,24 +168,43 @@ public final class PeTraces {
     } else {
       builder.setNoParent();
     }
-    var span = builder.startSpan();
-    telemetry.peLaunches.add(1, Attributes.of(JOB_NAME, pe.jobName, PE_LAUNCH_KIND, kind));
-    return span;
+    return new Launch(builder.startSpan(), pe, kind, relaunch != null);
   }
 
-  /* The pod of the launch is created. */
-  public void launched(Span span, String podName) {
-    if (podName != null) {
-      span.setAttribute(K8S_POD_NAME, podName);
+  /*
+   * The pod of the launch is created: the launch counts (streams.pe.launches), and the relaunch
+   * that asked for it has no other child.
+   */
+  public void launched(Launch launch, String podName) {
+    if (launch.pe == null) {
+      return;
     }
-    span.end();
+    if (launch.relaunch) {
+      parents.remove(key(launch.pe.peUid, launch.pe.launch));
+    }
+    telemetry.peLaunches.add(1, Attributes.of(PE_LAUNCH_KIND, launch.kind));
+    if (podName != null) {
+      launch.span.setAttribute(K8S_POD_NAME, podName);
+    }
+    launch.span.end();
   }
 
-  /* The pod of the launch could not be created: the class of the failure, never its message. */
-  public void failed(Span span, Throwable failure) {
-    span.setAttribute(TelemetryAttributes.ERROR_TYPE, failure.getClass().getName());
-    span.setStatus(StatusCode.ERROR);
-    span.end();
+  /*
+   * The pod of the launch could not be created: the class of the failure, never its message. Not
+   * counted as a launch.
+   */
+  public void failed(Launch launch, Throwable failure) {
+    if (launch.pe == null) {
+      return;
+    }
+    launch.span.setAttribute(TelemetryAttributes.ERROR_TYPE, failure.getClass().getName());
+    launch.span.setStatus(StatusCode.ERROR);
+    launch.span.end();
+  }
+
+  /* The environment variables of a launch's trace context: env(Span). */
+  public static Map<String, String> env(Launch launch) {
+    return env(launch.span);
   }
 
   /*

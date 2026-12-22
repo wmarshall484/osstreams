@@ -51,7 +51,8 @@ public class TelemetryTest {
      * Off, nothing is instrumented: the Kubernetes client gets fabric8's own HTTP client factory,
      * the REST APIs no listener for their requests, a PE no trace context.
      */
-    var span = Telemetry.get().pes().startLaunch(new PeTraces.Pe("j", "1", "ns", "0", "u", 1));
+    var span =
+        Telemetry.get().pes().startLaunch(new PeTraces.Pe("j", "1", "ns", "0", "u", 1)).span();
     assertFalse(span.getSpanContext().isValid());
     assertTrue(PeTraces.env(span).isEmpty());
   }
@@ -150,5 +151,63 @@ public class TelemetryTest {
                 "STREAMS_TELEMETRY", "true",
                 "PATH", "/bin"));
     assertEquals(Map.of("otel.exporter.otlp.endpoint", "https://collector:4318"), p);
+  }
+
+  /*
+   * The parent of a REST request: the span context of its headers alone, never their baggage (it
+   * would reach the spans' children and the Kubernetes API calls); none without a trace context.
+   * The method of a request: one of HTTP's, else _OTHER.
+   */
+  @Test
+  public void restRequests() {
+    var propagator =
+        io.opentelemetry.context.propagation.TextMapPropagator.composite(
+            io.opentelemetry.api.trace.propagation.W3CTraceContextPropagator.getInstance(),
+            io.opentelemetry.api.baggage.propagation.W3CBaggagePropagator.getInstance());
+    var getter =
+        new io.opentelemetry.context.propagation.TextMapGetter<Map<String, String>>() {
+          @Override
+          public Iterable<String> keys(Map<String, String> carrier) {
+            return carrier.keySet();
+          }
+
+          @Override
+          public String get(Map<String, String> carrier, String key) {
+            return carrier.get(key);
+          }
+        };
+    var extracted =
+        propagator.extract(
+            io.opentelemetry.context.Context.root(),
+            Map.of(
+                "traceparent", "00-0af7651916cd43dd8448eb211c80319c-b7ad6b7169203331-01",
+                "baggage", "tenant=t1,user=someone"),
+            getter);
+    assertFalse(io.opentelemetry.api.baggage.Baggage.fromContext(extracted).isEmpty());
+    var parent = RestApiTelemetry.parentOf(extracted);
+    assertTrue(io.opentelemetry.api.baggage.Baggage.fromContext(parent).isEmpty());
+    assertEquals(
+        "b7ad6b7169203331",
+        io.opentelemetry.api.trace.Span.fromContext(parent).getSpanContext().getSpanId());
+    var injected = new java.util.HashMap<String, String>();
+    propagator.inject(parent, injected, Map::put);
+    assertEquals(java.util.Set.of("traceparent"), injected.keySet());
+    assertFalse(
+        io.opentelemetry.api.trace.Span.fromContext(
+                RestApiTelemetry.parentOf(
+                    propagator.extract(
+                        io.opentelemetry.context.Context.root(),
+                        Map.of("baggage", "tenant=t1"),
+                        getter)))
+            .getSpanContext()
+            .isValid());
+    assertEquals("GET", RestApiTelemetry.method("GET"));
+    assertEquals("_OTHER", RestApiTelemetry.method("get"));
+    assertEquals("_OTHER", RestApiTelemetry.method("FROBNICATE"));
+    assertEquals("_OTHER", RestApiTelemetry.method(null));
+    assertEquals("HTTP /a/{b}", RestApiTelemetry.spanName("_OTHER", "/a/{b}"));
+    assertEquals("PUT", RestApiTelemetry.spanName("PUT", null));
+    assertEquals(256, RestApiTelemetry.capped("x".repeat(1000)).length());
+    assertEquals("short", RestApiTelemetry.capped("short"));
   }
 }

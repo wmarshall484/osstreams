@@ -704,7 +704,7 @@ public class PodStateMachine implements Runnable, IEventConsumerDelegate<HasMeta
           LOGGER.error("{} - Gets no pod yet: {}", header, e.getMessage());
           break;
         }
-        try (var scope = launch.makeCurrent()) {
+        try (var scope = launch.span().makeCurrent()) {
           executor.execute(
               EExecutionCommand.ADD_POD,
               () ->
