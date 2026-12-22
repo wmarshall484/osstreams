@@ -1,0 +1,147 @@
+# SPDX-License-Identifier: Apache-2.0
+#
+# Default values of the osstreams chart. See docs/modernization/KUBERNETES.md.
+#
+# One release per namespace: the controller manages the Streams jobs of its own
+# namespace, and the processing elements reach it through the fixed service
+# name `streams-api`.
+
+# Runtime image: the controller, the bundle repository (redis-server), the
+# processing elements and the consistent region operators all run it unless
+# overridden below. Build it with `make runtime-image-build` (see
+# docs/modernization/KUBERNETES.md); no public registry has it.
+image:
+  registry: docker.io
+  repository: openstreams/streams-runtime
+  tag: "7.x86_64.release"
+  # Pull policy of the controller and repository containers.
+  pullPolicy: IfNotPresent
+
+# Secrets to pull the images from a private registry (names of
+# kubernetes.io/dockerconfigjson secrets in the release namespace). Jobs set
+# their own with spec.imagePullSecret.
+imagePullSecrets: []
+
+nameOverride: ""
+fullnameOverride: ""
+
+controller:
+  # Overrides of `image` for the controller container (registry, repository,
+  # tag, pullPolicy).
+  image: {}
+  # log4j level of the controller (and of the consistent region operators):
+  # TRACE, DEBUG, INFO, WARN, ERROR.
+  logLevel: INFO
+  # Extra JVM options (JDK_JAVA_OPTIONS).
+  javaOptions: "-XX:MaxRAMPercentage=75"
+  # Host paths mounted into every processing element at /checkpoint and /data
+  # unless the job names its own volumes. Empty: none. hostPath volumes are
+  # not allowed by the baseline and restricted Pod Security Standards.
+  checkpointHostPath: ""
+  dataHostPath: ""
+  resources:
+    requests:
+      cpu: 250m
+      memory: 384Mi
+    limits:
+      memory: 1Gi
+  # Extra environment variables of the controller container.
+  extraEnv: []
+  podAnnotations: {}
+  podLabels: {}
+  podSecurityContext:
+    runAsNonRoot: true
+    runAsUser: 2098
+    runAsGroup: 2015
+    fsGroup: 2015
+    seccompProfile:
+      type: RuntimeDefault
+  securityContext:
+    allowPrivilegeEscalation: false
+    readOnlyRootFilesystem: true
+    capabilities:
+      drop: ["ALL"]
+  nodeSelector: {}
+  tolerations: []
+  affinity: {}
+  priorityClassName: ""
+
+# Bundle repository: a redis-server container next to the controller that
+# holds the application bundles (.sab) by name. The controller stores the
+# bundles it downloads from a job's spec.bundle.url there, and processing
+# elements fetch their bundle from it. Required: both reach it as
+# streams-api.<namespace>:6379.
+repository:
+  # Overrides of `image`; the image needs redis-server.
+  image: {}
+  resources:
+    requests:
+      cpu: 50m
+      memory: 64Mi
+    limits:
+      memory: 512Mi
+  securityContext:
+    allowPrivilegeEscalation: false
+    readOnlyRootFilesystem: true
+    capabilities:
+      drop: ["ALL"]
+  # Keep the bundles across restarts of the controller pod (redis
+  # append-only file on a persistent volume). Without it, bundles uploaded
+  # straight to the repository are lost when the pod restarts.
+  persistence:
+    enabled: false
+    # Use this PersistentVolumeClaim instead of creating one.
+    existingClaim: ""
+    storageClassName: ""
+    accessModes: ["ReadWriteOnce"]
+    size: 1Gi
+
+processingElements:
+  # Image of the processing element and consistent region operator pods
+  # (STREAMS_RUNTIME_IMAGE). Empty values default to `image`. A job can name
+  # its own with spec.processingElement.image.
+  image: {}
+  # Pull policy of those pods when the job sets none
+  # (spec.processingElement.imagePullPolicy, then spec.imagePullPolicy).
+  imagePullPolicy: IfNotPresent
+
+service:
+  # Annotations of the streams-api service.
+  annotations: {}
+
+serviceAccount:
+  # Create the controller's service account. The consistent region operators
+  # run as it too.
+  create: true
+  # Name of the service account; generated from the release name if empty.
+  name: ""
+  annotations: {}
+
+rbac:
+  # Create the Role (release namespace) and ClusterRole (read-only: nodes and
+  # the Streams custom resource definitions) of the controller.
+  create: true
+
+# Restrict ingress to the controller pod (REST API and bundle repository) to
+# pods of the release namespace. Needs a network plugin that enforces
+# NetworkPolicy.
+networkPolicy:
+  enabled: false
+
+metrics:
+  # Processing elements and consistent region operators serve Prometheus
+  # metrics on port 9696 (service port sys-metrics). A ServiceMonitor for
+  # the Prometheus Operator (monitoring.coreos.com/v1); needs its CRDs.
+  serviceMonitor:
+    enabled: false
+    interval: 30s
+    scrapeTimeout: ""
+    # Extra labels, e.g. the release label your Prometheus selects.
+    labels: {}
+  # ConfigMap with Grafana dashboards of the PE and operator metrics, for the
+  # Grafana dashboard sidecar (kube-prometheus-stack watches the label below).
+  grafanaDashboards:
+    enabled: false
+    labels:
+      grafana_dashboard: "1"
+    annotations: {}
