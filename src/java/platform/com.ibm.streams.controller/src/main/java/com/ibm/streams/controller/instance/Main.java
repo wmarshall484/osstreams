@@ -208,16 +208,25 @@ public class Main {
       var file = Path.of(System.getenv(ClusterTls.CERT_FILE_ENV).trim());
       var certificate = Pem.certificates(Files.readAllBytes(file)).get(0);
       LOGGER.info("TLS certificate: {}", ClusterTls.describe(certificate));
-      var missing =
-          ClusterTls.missingNames(
-              certificate,
-              List.of("streams-api." + ns, "streams-job-consistentregion-api." + ns + ".svc"));
+      var env = new java.util.HashMap<String, String>(System.getenv());
+      var shared =
+          !env.containsKey(CommonEnvironment.TLS_OPERATOR_SECRET_ENV)
+              || env.get(CommonEnvironment.TLS_OPERATOR_SECRET_ENV)
+                  .equals(env.get(ClusterTls.SECRET_ENV));
+      var names = new java.util.ArrayList<String>(List.of("streams-api." + ns));
+      if (shared) {
+        names.add("streams-job-consistentregion-api." + ns + ".svc");
+        LOGGER.warn(
+            "The consistent region operators serve the controller's TLS certificate (no secret"
+                + " of their own, tls.operators): an operator's pod could pose as the controller");
+      }
+      var missing = ClusterTls.missingNames(certificate, names);
       if (!missing.isEmpty()) {
         LOGGER.warn(
-            "The TLS certificate does not have the names {} (the second for the consistent region"
-                + " operators: *.{}.svc): clients that dial them will refuse it",
+            "The TLS certificate does not have the names {}{}: clients that dial them will refuse"
+                + " it",
             missing,
-            ns);
+            shared ? " (the second for the consistent region operators: *." + ns + ".svc)" : "");
       }
     } catch (Exception e) {
       LOGGER.warn("Cannot read the TLS certificate: {}", e.getMessage());

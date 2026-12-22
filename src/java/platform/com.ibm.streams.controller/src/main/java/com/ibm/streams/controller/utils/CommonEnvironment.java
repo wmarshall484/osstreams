@@ -118,6 +118,36 @@ public abstract class CommonEnvironment {
   }
 
   /*
+   * The TLS secret of the consistent region operators' APIs, which their pods mount (tls.crt and
+   * tls.key): STREAMS_TLS_OPERATOR_SECRET, a certificate for *.<namespace>.svc only, or else the
+   * controller's (which then has the operators' names too). Empty when TLS is off.
+   */
+  public Optional<String> getTlsOperatorSecret() {
+    return getTlsSecret().map(s -> getNonEmptyEnv(TLS_OPERATOR_SECRET_ENV).orElse(s));
+  }
+
+  public static final String TLS_OPERATOR_SECRET_ENV = "STREAMS_TLS_OPERATOR_SECRET";
+
+  /*
+   * How long the operators keep their certificate when their secret has one of another CA
+   * (STREAMS_TLS_CA_SWITCH_DELAY, seconds): passed on to their deployments as the controller has
+   * it.
+   */
+  public Optional<String> getTlsCaSwitchDelay() {
+    return getNonEmptyEnv(ClusterTls.CA_SWITCH_DELAY_ENV);
+  }
+
+  /*
+   * The service account of the consistent region operators (STREAMS_OPERATOR_SERVICE_ACCOUNT):
+   * the chart's has only what they use (no secrets). Without it, the controller's, as before.
+   */
+  public Optional<String> getOperatorServiceAccountName() {
+    return getNonEmptyEnv(OPERATOR_SERVICE_ACCOUNT_ENV).or(this::getServiceAccountName);
+  }
+
+  public static final String OPERATOR_SERVICE_ACCOUNT_ENV = "STREAMS_OPERATOR_SERVICE_ACCOUNT";
+
+  /*
    * The OCI registries reached with plain HTTP (host[:port], comma-separated):
    * STREAMS_INSECURE_REGISTRIES. The controller pulls bundles from them, and so do the init
    * containers of the PE pods, which get the same value.

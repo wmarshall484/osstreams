@@ -30,6 +30,7 @@ import com.ibm.streams.controller.crds.cros.ConsistentRegionOperator;
 import com.ibm.streams.controller.instance.rest.ApiToken;
 import com.ibm.streams.controller.k8s.utils.SecretEnvVars;
 import com.ibm.streams.controller.k8s.utils.SecurityContexts;
+import com.ibm.streams.controller.tls.ClusterTls;
 import com.ibm.streams.controller.tls.TlsVolumes;
 import com.ibm.streams.controller.utils.CommonEnvironment;
 import io.fabric8.kubernetes.api.model.Container;
@@ -78,6 +79,15 @@ public class DeploymentFactory {
   }
 
   public void addDeployment(ConsistentRegionOperator cro) {
+    client
+        .apps()
+        .deployments()
+        .inNamespace(cro.getMetadata().getNamespace())
+        .resource(build(cro))
+        .create();
+  }
+
+  private Deployment build(ConsistentRegionOperator cro) {
     /*
      * Grab the namespace;
      */
@@ -115,13 +125,16 @@ public class DeploymentFactory {
             secret ->
                 containerEnv.add(SecretEnvVars.of(ApiToken.ENV, secret, ApiToken.SECRET_KEY)));
     /*
-     * TLS: the operator serves its API with HTTPS, with the certificate and key of the TLS secret
-     * (the PEs dial streams-<job>-consistentregion-api.<namespace>.svc, which its wildcard name
-     * covers).
+     * TLS: the operator serves its API with HTTPS, with the certificate and key of the operators'
+     * TLS secret (the PEs dial streams-<job>-consistentregion-api.<namespace>.svc, which its
+     * wildcard name covers), and keeps it for the CA switch delay when the secret gets a
+     * certificate of another CA, as the controller does.
      */
-    var tlsSecret = env.getTlsSecret();
+    var tlsSecret = env.getTlsOperatorSecret();
     if (tlsSecret.isPresent()) {
       containerEnv.addAll(TlsVolumes.serverEnv());
+      env.getTlsCaSwitchDelay()
+          .ifPresent(d -> containerEnv.add(new EnvVar(ClusterTls.CA_SWITCH_DELAY_ENV, d, null)));
     }
     /*
      * Build the container definition.
@@ -154,9 +167,11 @@ public class DeploymentFactory {
       spec.getSecurityContext().setFsGroup(STREAMS_DOCKER_GID);
     }
     /*
-     * The operator watches the job's resources: run it as the controller's service account.
+     * The operator watches the job's resources and writes its consistent regions: it runs as the
+     * operators' service account, which may do that and no more (no secrets), or else as the
+     * controller's.
      */
-    env.getServiceAccountName().ifPresent(spec::setServiceAccountName);
+    env.getOperatorServiceAccountName().ifPresent(spec::setServiceAccountName);
     /*
      * Image pull secret.
      */
@@ -233,14 +248,6 @@ public class DeploymentFactory {
     var dep = new Deployment();
     dep.setMetadata(meta);
     dep.setSpec(depSpec);
-    /*
-     * Create the pod.
-     */
-    client
-        .apps()
-        .deployments()
-        .inNamespace(cro.getMetadata().getNamespace())
-        .resource(dep)
-        .create();
+    return dep;
   }
 }

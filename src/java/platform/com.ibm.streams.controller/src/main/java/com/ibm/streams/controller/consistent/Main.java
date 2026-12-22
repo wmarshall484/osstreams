@@ -54,6 +54,30 @@ public class Main {
 
   private static final int port = 10000;
 
+  /*
+   * Warns if the certificate does not have the name the PEs dial,
+   * streams-<job>-consistentregion-api.<namespace>.svc (*.<namespace>.svc).
+   */
+  private static void checkTlsName(String ns, String jobName) {
+    var logger = org.slf4j.LoggerFactory.getLogger(Main.class);
+    try {
+      var file = java.nio.file.Path.of(System.getenv(ClusterTls.CERT_FILE_ENV).trim());
+      var certificate =
+          com.ibm.streams.controller.tls.Pem.certificates(java.nio.file.Files.readAllBytes(file))
+              .get(0);
+      var name = "streams-" + jobName + "-consistentregion-api." + ns + ".svc";
+      logger.info("TLS certificate: {}", ClusterTls.describe(certificate));
+      if (!ClusterTls.missingNames(certificate, java.util.List.of(name)).isEmpty()) {
+        logger.warn(
+            "The TLS certificate does not have the name {} (*.{}.svc): the PEs will refuse it",
+            name,
+            ns);
+      }
+    } catch (Exception e) {
+      logger.warn("Cannot read the TLS certificate: {}", e.getMessage());
+    }
+  }
+
   public static void main(String[] args) {
     /*
      * Register a shutdown hook.
@@ -195,6 +219,7 @@ public class Main {
       if (tls.isPresent()) {
         var baseUri = UriBuilder.fromUri("https://0.0.0.0/").port(port).build();
         JdkHttpServerFactory.createHttpServer(baseUri, config, tls.get(), true);
+        checkTlsName(myNs, jobName);
       } else {
         var baseUri = UriBuilder.fromUri("http://0.0.0.0/").port(port).build();
         JdkHttpServerFactory.createHttpServer(baseUri, config);

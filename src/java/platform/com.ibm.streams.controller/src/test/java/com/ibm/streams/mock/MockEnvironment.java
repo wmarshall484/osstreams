@@ -151,6 +151,21 @@ public class MockEnvironment extends CommonEnvironment {
     return Optional.ofNullable(tlsSecret);
   }
 
+  /* The service account of the controller and of the operators, as the chart names them. */
+  public static final String SERVICE_ACCOUNT = "osstreams";
+
+  public static final String OPERATOR_SERVICE_ACCOUNT = "osstreams-consistent-region-operator";
+
+  @Override
+  public Optional<String> getServiceAccountName() {
+    return Optional.of(SERVICE_ACCOUNT);
+  }
+
+  @Override
+  public Optional<String> getOperatorServiceAccountName() {
+    return Optional.of(OPERATOR_SERVICE_ACCOUNT);
+  }
+
   @Override
   public Optional<String> getCheckpointPath() {
     return Optional.ofNullable(checkpointPath);
