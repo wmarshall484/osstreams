@@ -58,6 +58,18 @@ public class MockEnvironment extends CommonEnvironment {
     this.bundleLoader = bundleLoader;
   }
 
+  /* STREAMS_PE_ALLOCATOR: none unless set. */
+  private volatile String peAllocator;
+
+  public void setPeAllocator(String peAllocator) {
+    this.peAllocator = peAllocator;
+  }
+
+  @Override
+  public Optional<String> getPeAllocator() {
+    return Optional.ofNullable(peAllocator);
+  }
+
   public void setInsecureRegistries(String insecureRegistries) {
     this.insecureRegistries = insecureRegistries;
   }

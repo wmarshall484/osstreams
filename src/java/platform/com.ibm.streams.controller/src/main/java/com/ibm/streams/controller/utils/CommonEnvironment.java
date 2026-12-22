@@ -220,6 +220,18 @@ public abstract class CommonEnvironment {
   public static final String PE_PULL_BUNDLES_ENV = "STREAMS_PE_PULL_BUNDLES";
 
   /*
+   * The heap allocator of the PEs (the chart's processingElements.allocator): STREAMS_PE_ALLOCATOR,
+   * mimalloc or glibc. The PE containers get it as STREAMS_ALLOCATOR, which the bootstrap passes to
+   * system/impl/bin/streams-allocator; without, the runtime image's default (mimalloc where the
+   * image has it).
+   */
+  public Optional<String> getPeAllocator() {
+    return getNonEmptyEnv(PE_ALLOCATOR_ENV);
+  }
+
+  public static final String PE_ALLOCATOR_ENV = "STREAMS_PE_ALLOCATOR";
+
+  /*
    * The image the controller runs, which the init containers that pull bundles run too (its
    * streams-k8s-bundle-pull is the controller's version): STREAMS_CONTROLLER_IMAGE, or else the
    * default runtime image of the controller's build type. Never a job's own PE image, which may be
