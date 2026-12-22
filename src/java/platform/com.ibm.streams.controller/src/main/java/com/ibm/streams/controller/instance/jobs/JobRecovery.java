@@ -423,9 +423,11 @@ public class JobRecovery {
    * the controller's settings), whatever their restart policy, and without a failure (no relaunch
    * backoff). One launch for both. Their bundle must be at hand: a pinned one is pulled from its
    * registry; one of the repository must still be there (repository.persistence, or stored
-   * again). Until then, they keep working with the token they have.
+   * again). Until then, they keep working with the token they have. Also called when a job becomes
+   * Submitted (JobController): a job that was being submitted when the controller started keeps
+   * the PEs an earlier controller launched, which are launched again once its submission is done.
    */
-  private void relaunchPesOfOtherSettings(Job job) {
+  public void relaunchPesOfOtherSettings(Job job) {
     var jobName = job.getMetadata().getName();
     var wanted = env.getPeTlsStamp();
     var wantedToken = jobTokens.stamp(job);

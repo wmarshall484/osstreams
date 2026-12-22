@@ -760,4 +760,44 @@ public class ControllerRestartTest {
     assertTrue(registry.authenticate(tokenOf(after)).isPresent());
     assertNoErrorLogged();
   }
+
+  /*
+   * An upgrade to job tokens while a job is being submitted: the submission is resumed, and its
+   * PEs whose pods the previous controller created with the instance's token are launched again
+   * with the job's once the job is submitted.
+   */
+  @Test
+  public void upgradeToJobTokensDuringSubmission() {
+    final String jobName = "midway";
+    mock.setJobApiTokens(false);
+    PausingExecutor paused;
+    try {
+      paused = new PausingExecutor(EExecutionCommand.ADD_POD, 3);
+      mock.restartController(paused);
+      createLegacy(jobName, 2, 1, 1);
+      paused.awaitPause(TIMEOUT);
+      assertEquals(2, podsOf(jobName).size());
+      assertTrue(tokenStamps(jobName).values().stream().allMatch("instance"::equals));
+    } finally {
+      mock.setJobApiTokens(true);
+    }
+    mock.restartController();
+    assertSubmitted(jobName, 0);
+    var secret = tokenSecret(jobName);
+    assertNotNull(secret);
+    var stamp = "job:" + secret.getMetadata().getUid();
+    Probe.watchUntil(
+        "Every PE with the job's token",
+        TIMEOUT,
+        () ->
+            tokenStamps(jobName).size() == pes(2, 1, 1)
+                && tokenStamps(jobName).values().stream().allMatch(stamp::equals),
+        true);
+    assertJobRuns(jobName, pes(2, 1, 1));
+    /* The two PEs of the previous controller once more, the others once. */
+    var counts = launchCounts(jobName).values();
+    assertEquals(2, counts.stream().filter(c -> c == 2).count());
+    assertEquals(pes(2, 1, 1) - 2, counts.stream().filter(c -> c == 1).count());
+    assertNoErrorLogged();
+  }
 }

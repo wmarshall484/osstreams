@@ -40,11 +40,20 @@ public class PausingExecutor implements IExecutor {
   }
 
   private final EExecutionCommand pauseAt;
+  private final int occurrence;
+  private final java.util.concurrent.atomic.AtomicInteger seen;
   private final CountDownLatch paused;
   private final CountDownLatch stopped;
 
   public PausingExecutor(EExecutionCommand pauseAt) {
+    this(pauseAt, 1);
+  }
+
+  /* Stops at the occurrence-th time the controller reaches the step (1: the first). */
+  public PausingExecutor(EExecutionCommand pauseAt, int occurrence) {
     this.pauseAt = pauseAt;
+    this.occurrence = occurrence;
+    this.seen = new java.util.concurrent.atomic.AtomicInteger();
     this.paused = new CountDownLatch(1);
     this.stopped = new CountDownLatch(1);
   }
@@ -54,7 +63,7 @@ public class PausingExecutor implements IExecutor {
 
   @Override
   public void execute(EExecutionCommand command, Runnable fun) {
-    if (command == pauseAt) {
+    if (command == pauseAt && seen.incrementAndGet() >= occurrence) {
       paused.countDown();
     }
     if (paused.getCount() == 0) {
