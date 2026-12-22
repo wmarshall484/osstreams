@@ -2015,18 +2015,21 @@ aborted, as did `sc`. Two changes followed, each with its own evidence:
    `DataStoreAdapterFactory.cpp`). The flag guarded against no symbol of the
    runtime, its dependencies or the tools; the one binding it changed was the
    allocator's ([below](#loading-the-jvm-without-rtld_deepbind)).
-2. **Standalone processing elements run on mimalloc by default**
-   (`620cb1d`): `system/impl/bin/streams-allocator` names the library to
+2. **Processing elements run on mimalloc by default** (`620cb1d`,
+   `6e68611`): `system/impl/bin/streams-allocator` names the library to
    preload for `STREAMS_ALLOCATOR` (`mimalloc` or `glibc`; unset: mimalloc
-   where it is installed), the standalone launcher preloads it, and the
-   runtime image installs `libmimalloc2.0`. How to use it:
-   [BUILDING.md](BUILDING.md#heap-allocator).
+   where it is installed), the standalone launcher and the Kubernetes PE
+   bootstrap preload it, the runtime image installs `libmimalloc2.0`, and the
+   chart's `processingElements.allocator` turns it off. How to use it:
+   [BUILDING.md](BUILDING.md#heap-allocator),
+   [KUBERNETES.md](KUBERNETES.md#runtime-image).
 
 New tests: `make java-test` (CI) runs the JVM of `sc`, `spl-make-toolkit` and
 the PE (a Java primitive operator that uses AWT, Java functions, `JavaOp`,
 typed and facade tuples) with each allocator; the ctest
 `data-store-adapter-test` the file system and Redis checkpoint stores, also
-under mimalloc.
+under mimalloc; the kind end-to-end tests check that every PE pod preloads
+mimalloc.
 
 **Result:**
 
@@ -2070,7 +2073,8 @@ under mimalloc.
 - **Bindings**: `LD_DEBUG=bindings` of the PE of `tests/runtime/java`,
   started directly (not through the launcher), with each install and
   allocator; static: `nm -D` and `ldd` over the install, its dependencies and
-  the JDK of the builder image (OpenJDK 17.0.21.1).
+  the JDK of the builder image (OpenJDK 17.0.21.1, the same packages as the
+  runtime image's JRE plus the JDK's).
 
 ### Loading the JVM without RTLD_DEEPBIND
 
@@ -2223,16 +2227,17 @@ moves hot code may give the 6-10% back, or take more.
 
 ### mimalloc: preloaded by the launchers
 
-mimalloc 2.1.2 (Ubuntu 24.04's `libmimalloc2.0`, default options). The
-standalone launcher preloads it (`BundleLoaderImpl`, which starts the
-standalone process; not its own JVM), through
-`system/impl/bin/streams-allocator` and `STREAMS_ALLOCATOR`
-([BUILDING.md](BUILDING.md#heap-allocator)). Why preloading rather than
-linking it into `streams-k8s-pe` and every `standalone.exe`:
+mimalloc 2.1.2 (Ubuntu 24.04's `libmimalloc2.0`, default options). The PE's
+launchers preload it: the standalone launcher (`BundleLoaderImpl`, which
+starts the standalone process; not its own JVM) and the Kubernetes bootstrap
+(`streams-k8s-bootstrap`), both through `system/impl/bin/streams-allocator`
+and `STREAMS_ALLOCATOR` ([BUILDING.md](BUILDING.md#heap-allocator)). Why
+preloading rather than linking it into `streams-k8s-pe` and every
+`standalone.exe`:
 
-- one switch for every PE, at run time (`STREAMS_ALLOCATOR`), and the same
-  binaries on both allocators, so one install can be measured or debugged
-  on either;
+- one switch for every PE, at run time (`STREAMS_ALLOCATOR`, the chart's
+  `processingElements.allocator`), and the same binaries on both allocators,
+  so one install can be measured or debugged on either;
 - applications need nothing new to build (no `-lmimalloc`, no
   `libmimalloc-dev` for `sc`), and bundles compiled before run on it too;
 - sanitizer builds refuse it in one place (their run-time library replaces
@@ -2414,9 +2419,10 @@ aligned builds the same throughput; the unaligned layout moved the hot code
 by 48 bytes, which costs the fused benchmarks 6-10% until the next change
 moves it again.
 
-**mimalloc: the default** for standalone processing elements wherever it is
-installed (the runtime image, the builder image), off with
-`STREAMS_ALLOCATOR=glibc`:
+**mimalloc: the default** for processing elements wherever it is installed
+(the runtime and SDK images, the builder image), off with
+`STREAMS_ALLOCATOR=glibc` or the chart's `processingElements.allocator:
+glibc`:
 
 - it pays where tuples allocate: `fused_pipeline_strings` +32% (31% fewer
   instructions), `windowed_aggregate` 7.6% fewer instructions and 3-4%
@@ -2430,7 +2436,8 @@ installed (the runtime image, the builder image), off with
   and its resident set stopped growing where glibc's still grew;
 - every Java path works on it (`make java-test`: JVM in the PE, `sc` and
   `spl-make-toolkit`, Java primitive operators, Java functions, AWT; the
-  checkpoint store adapters), and sanitizer builds refuse it.
+  checkpoint store adapters; the kind tests, consistent regions
+  included, with every PE pod on mimalloc), and sanitizer builds refuse it.
 
 ## Result: scheduler false sharing
 

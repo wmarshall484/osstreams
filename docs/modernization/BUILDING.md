@@ -143,25 +143,28 @@ initial-exec in its header instead.
 
 ## Heap allocator
 
-Standalone processing elements run on mimalloc where it is installed: their
-launcher puts `libmimalloc.so.2` (Ubuntu's `libmimalloc2.0`) first in
-`LD_PRELOAD`.
+Processing elements run on mimalloc where it is installed: their launchers
+put `libmimalloc.so.2` (Ubuntu's `libmimalloc2.0`) first in `LD_PRELOAD`.
 `STREAMS_ALLOCATOR` chooses:
 
 | `STREAMS_ALLOCATOR` | Allocator |
 |---|---|
-| unset or empty | mimalloc where `libmimalloc.so.2` is installed, else glibc's `malloc`; glibc's under a debugger |
+| unset or empty | mimalloc where `libmimalloc.so.2` is installed, else glibc's `malloc`; glibc's under a debugger or valgrind |
 | `mimalloc` | mimalloc; an error where it is not installed |
 | `glibc` | the C library's `malloc` |
 
 `system/impl/bin/streams-allocator` decides, and prints the library to
 preload; it refuses an unknown name, `mimalloc` where it is not installed,
 and `mimalloc` in a sanitizer build (`SANITIZE=`), whose run-time library
-replaces `malloc` (CMake writes the sanitizers into the script). Its user is
-the standalone launcher (`output/bin/standalone`, `java -jar app.sab`:
-`BundleLoaderImpl` sets `LD_PRELOAD` for the standalone process, not for its
-own JVM), so a standalone application runs on mimalloc in the builder image
-and the `streams-runtime-modern` image, which install it.
+replaces `malloc` (CMake writes the sanitizers into the script). Its users:
+
+- the standalone launcher (`output/bin/standalone`, `java -jar app.sab`:
+  `BundleLoaderImpl` sets `LD_PRELOAD` for the standalone process, not for
+  its own JVM), so a standalone application runs on mimalloc in the builder
+  image and the `streams-runtime-modern` image, which install it;
+- the Kubernetes PE bootstrap (`streams-k8s-bootstrap`); the chart's
+  `processingElements.allocator` sets `STREAMS_ALLOCATOR` for every PE (see
+  [KUBERNETES.md](KUBERNETES.md#runtime-image)).
 
 An explicit choice that cannot be honoured stops the launcher with
 streams-allocator's message instead of falling back. `LD_PRELOAD` is
