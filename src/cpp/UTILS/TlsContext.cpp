@@ -12,6 +12,7 @@
 #include <sys/stat.h>
 #include <time.h>
 
+#include <algorithm>
 #include <cerrno>
 #include <cstring>
 #include <mutex>
@@ -67,6 +68,9 @@ FileStamp stampOf(const std::string& path)
     return s;
 }
 
+/* The files of a context: the certificate, its key, and the CAs. */
+const int FILES = 3;
+
 struct State
 {
     std::mutex mutex;
@@ -81,7 +85,9 @@ struct State
     uint64_t certJob = 0;
     std::string certUid;
     SSL_CTX* ctx = nullptr;
-    FileStamp stamps[3];
+    /* The context's generation: one more with each new context. */
+    uint64_t generation = 0;
+    FileStamp stamps[FILES];
     /* When the files were last checked (CLOCK_MONOTONIC, seconds). */
     int64_t lastCheck = 0;
     bool checked = false;
@@ -248,7 +254,7 @@ void describe(SSL_CTX* ctx, const std::string& directory)
 }
 
 /* Read the files again if they changed; the caller holds the mutex. */
-void refresh(State& s, bool force)
+void reload(State& s, bool force)
 {
     const int64_t now = monotonicSeconds();
     if (!force && s.ctx != nullptr && s.checked && now - s.lastCheck < TlsContext::RELOAD_SECONDS) {
@@ -256,11 +262,10 @@ void refresh(State& s, bool force)
     }
     s.lastCheck = now;
     s.checked = true;
-    FileStamp stamps[3] = { stampOf(path(s.directory, CERT_FILE)),
-                            stampOf(path(s.directory, KEY_FILE)),
-                            stampOf(path(s.directory, CA_FILE)) };
-    if (!force && s.ctx != nullptr && stamps[0] == s.stamps[0] && stamps[1] == s.stamps[1] &&
-        stamps[2] == s.stamps[2]) {
+    FileStamp stamps[FILES] = { stampOf(path(s.directory, CERT_FILE)),
+                                stampOf(path(s.directory, KEY_FILE)),
+                                stampOf(path(s.directory, CA_FILE)) };
+    if (!force && s.ctx != nullptr && std::equal(stamps, stamps + FILES, s.stamps)) {
         return;
     }
     std::string why;
@@ -289,10 +294,11 @@ void refresh(State& s, bool force)
         SSL_CTX_free(s.ctx);
     }
     s.ctx = ctx;
+    s.generation++;
     s.certHasJob = certHasJob;
     s.certJob = certJob;
     s.certUid = certUid;
-    for (int i = 0; i < 3; i++) {
+    for (int i = 0; i < FILES; i++) {
         s.stamps[i] = stamps[i];
     }
     describe(ctx, s.directory);
@@ -322,7 +328,7 @@ void configureState(const std::string& directory,
         SSL_CTX_free(s.ctx);
         s.ctx = nullptr;
     }
-    refresh(s, true);
+    reload(s, true);
     if (s.ctx == nullptr) {
         std::string why = s.lastFailure;
         s.configured = false;
@@ -345,6 +351,56 @@ void TlsContext::configure(const std::string& directory,
     configureState(directory, installation, true, ownJob);
 }
 
+uint64_t TlsContext::refresh()
+{
+    State& s = state();
+    std::lock_guard<std::mutex> lock(s.mutex);
+    if (!s.configured) {
+        return 0;
+    }
+    reload(s, false);
+    return s.generation;
+}
+
+uint64_t TlsContext::generation()
+{
+    State& s = state();
+    std::lock_guard<std::mutex> lock(s.mutex);
+    return s.configured ? s.generation : 0;
+}
+
+bool TlsContext::stillTrusted(X509* peer, bool peerIsServer, std::string& why)
+{
+    SSL_CTX* ctx = nullptr;
+    {
+        State& s = state();
+        std::lock_guard<std::mutex> lock(s.mutex);
+        if (s.ctx == nullptr) {
+            return true;
+        }
+        ctx = s.ctx;
+        SSL_CTX_up_ref(ctx);
+    }
+    bool ok = false;
+    X509_STORE_CTX* verify = X509_STORE_CTX_new();
+    if (verify != nullptr &&
+        X509_STORE_CTX_init(verify, SSL_CTX_get_cert_store(ctx), peer, nullptr) == 1) {
+        /* As the handshake verifies a peer (ssl_verify_cert_chain()). */
+        X509_STORE_CTX_set_default(verify, peerIsServer ? "ssl_server" : "ssl_client");
+        X509_VERIFY_PARAM_set1(X509_STORE_CTX_get0_param(verify), SSL_CTX_get0_param(ctx));
+        ok = X509_verify_cert(verify) == 1;
+        if (!ok) {
+            why = X509_verify_cert_error_string(X509_STORE_CTX_get_error(verify));
+        }
+    } else {
+        why = "cannot verify it: " + lastError();
+    }
+    X509_STORE_CTX_free(verify);
+    SSL_CTX_free(ctx);
+    ERR_clear_error();
+    return ok;
+}
+
 bool TlsContext::isConfigured()
 {
     State& s = state();
@@ -359,14 +415,17 @@ std::string TlsContext::getInstallation()
     return s.installation;
 }
 
-SSL* TlsContext::newConnection()
+SSL* TlsContext::newConnection(uint64_t* generation)
 {
     State& s = state();
     std::lock_guard<std::mutex> lock(s.mutex);
     if (!s.configured) {
         THROW(SecureResourceError, "Data-plane TLS is not configured");
     }
-    refresh(s, false);
+    reload(s, false);
+    if (generation != nullptr) {
+        *generation = s.generation;
+    }
     if (s.ctx == nullptr) {
         THROW(SecureResourceError, "Data-plane TLS has no certificate: " << s.lastFailure);
     }
@@ -485,6 +544,7 @@ void TlsContext::reset()
     s.configured = false;
     s.directory.clear();
     s.installation.clear();
+    s.generation = 0;
     s.hasOwnJob = false;
     s.ownJob = 0;
     s.certHasJob = false;

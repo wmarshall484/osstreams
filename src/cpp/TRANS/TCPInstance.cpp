@@ -58,6 +58,7 @@ TCPInstance::TCPInstance()
   , securityType_(Security::None)
   , securityDirectorySet_(false)
   , securityDirectory_()
+  , checkedGeneration_(0)
   , heartBeatOn_(TransportUtils::configureHeartbeatOn())
   , monitor_(this)
 {
@@ -88,7 +89,7 @@ void TCPInstance::setSecureMethod(const std::string& method)
         } else {
             TlsContext::configure(dir, Distillery::getInstanceId());
         }
-        if (!secure_) {
+        if (!isSecure()) {
             SPCDBG(L_INFO,
                    "The connections between PEs use TLS 1.3 (" << method << "), with the files of "
                                                                << dir,
@@ -96,7 +97,7 @@ void TCPInstance::setSecureMethod(const std::string& method)
         }
     }
     securityType_ = type;
-    secure_ = type != Security::None;
+    secure_.store(type != Security::None, std::memory_order_release);
 }
 
 void TCPInstance::start()
@@ -170,7 +171,7 @@ DataSender* TCPInstance::newSender(const std::string& address, uint16_t port, co
 
 InetSocket* TCPInstance::newSocket(const bool server)
 {
-    return newSocket(server, secure_);
+    return newSocket(server, isSecure());
 }
 
 InetSocket* TCPInstance::newSocket(const bool server, const bool secure)
@@ -208,10 +209,35 @@ void TCPInstance::remove(TCPSender* const sender)
     }
 }
 
+void TCPInstance::recheckPeers()
+{
+    const uint64_t generation = TlsContext::refresh();
+    if (generation == checkedGeneration_) {
+        return;
+    }
+    // Each connection knows the generation it was verified with: those of this one are skipped
+    if (checkedGeneration_ != 0) {
+        SPCDBG(L_INFO,
+               "The TLS files changed: the receivers of the senders' connections are checked again",
+               CORE_TRANS_TCP);
+    }
+    checkedGeneration_ = generation;
+    AutoMutex am(sendersMutex_);
+    for (TCPSenderList::list_iterator it(senders_.begin()); !it.end(); it++) {
+        TCPSender* sender = *it;
+        if (!sender->completedShutdown()) {
+            sender->recheckPeers();
+        }
+    }
+}
+
 void TCPInstance::doHeartbeat(volatile bool* interruptFlag,
                               streams_time_t beforeTime,
                               streams_time_t curTime)
 {
+    if (isSecure()) {
+        recheckPeers();
+    }
     AutoMutex am(sendersMutex_);
     if (senders_.size() > 0) {
         SPCDBG(L_TRACE,

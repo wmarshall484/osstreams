@@ -17,6 +17,7 @@
 
 #include <UTILS/UTILSTypes.h>
 #include <openssl/ssl.h>
+#include <openssl/x509.h>
 
 #include <cstdint>
 #include <string>
@@ -45,13 +46,20 @@ UTILS_NAMESPACE_BEGIN
  * ID must also have its job's UID: a certificate of an earlier job that had the same ID (a
  * job deleted, its ID given again) is refused.
  *
+ * There is no revocation: a certificate is good until it expires or its CA leaves ca.crt. To cut
+ * a job off, delete it (its secret goes with it) or rotate the CA: the controller takes the
+ * previous CA out of ca.crt once its switch delay and its overlap have passed (at once with both
+ * at 0).
+ *
  * The files are read again, for new connections, when they change (a renewal of the
- * certificate, a rotation of the CA): the context checks them at most every RELOAD_SECONDS
- * (CLOCK_MONOTONIC). Connections already established keep their session: they are not
- * verified again when a CA leaves ca.crt or a certificate expires, and last until a PE ends
- * them (it ends, is launched again, or its peer goes away). Files that cannot be read, a key
- * that is not the certificate's, or a certificate of another job than the PE's own keep the
- * previous context (and are reported); without any, no connection is made (fail closed).
+ * certificate, a rotation of the CA): the context checks them at most every
+ * RELOAD_SECONDS (CLOCK_MONOTONIC), when a connection is made and when refresh() is called (the
+ * receivers' acceptors and the senders' heartbeat thread call it). Each new context has a new
+ * generation: the connections established with an earlier one check their peer again
+ * (stillTrusted()), and are closed if it no longer verifies (expired, or of a CA that left
+ * ca.crt); their sender connects again. Files that cannot be read, a key that is not the
+ * certificate's, or a certificate of another job than the PE's own keep the previous context
+ * (and are reported); without any, no connection is made (fail closed).
  */
 class TlsContext
 {
@@ -86,9 +94,28 @@ class TlsContext
     /**
      * A new TLS connection, of the current context (read again if the files changed): the
      * caller frees it.
+     * @param generation if not null: the generation of the context
      * @throws SecureResourceError if there is no context
      */
-    static SSL* newConnection();
+    static SSL* newConnection(uint64_t* generation = nullptr);
+
+    /**
+     * Read the files again if they changed, and the last check is RELOAD_SECONDS old.
+     * @return the generation of the current context: it grows with each new one (0: none)
+     */
+    static uint64_t refresh();
+
+    /** The generation of the current context, without reading the files (0: none). */
+    static uint64_t generation();
+
+    /**
+     * Whether a peer's certificate, verified at its handshake with an earlier context, verifies
+     * with the current one: it chains to a CA of ca.crt and is valid now.
+     * @param peer the peer's certificate
+     * @param peerIsServer whether the peer is the server of the connection (the receiver)
+     * @param why why not, otherwise
+     */
+    static bool stillTrusted(X509* peer, bool peerIsServer, std::string& why);
 
     /**
      * The job that the verified certificate of the peer of a connection names.

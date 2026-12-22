@@ -36,6 +36,12 @@ class TCPSenderDynamic : public TCPSender
 {
   public:
     /**
+     * Unregister from the TCPInstance first: its heartbeat thread may be in doHeartbeat() or
+     * recheckPeers(), which take connsMutex_, destroyed before ~TCPSender() unregisters.
+     */
+    virtual ~TCPSenderDynamic();
+
+    /**
      * Connect to the Input Port Receivers.
      */
     inline void connect()
@@ -142,6 +148,12 @@ class TCPSenderDynamic : public TCPSender
     {
         AutoMutex am(connsMutex_);
         TCPSender::doHeartbeat(interruptFlag, beforeTime, curTime);
+    }
+
+    inline void recheckPeers()
+    {
+        AutoMutex am(connsMutex_);
+        TCPSender::recheckPeers();
     }
 
     /**
