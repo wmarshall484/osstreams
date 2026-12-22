@@ -4,6 +4,8 @@
 #  chart  lints the Helm chart (deploy/helm/osstreams) and validates what it
 #         renders against the Kubernetes 1.29 and 1.37 schemas
 #         (tests/helm/validate.sh).
+#         It also checks, without a cluster, how consistent.sh and tls.sh read
+#         the sinks of their job (tests/e2e/sink-check-test.sh).
 #  e2e    builds OSStreams (Release) in the modern builder image, the runtime
 #         image (make runtime-image-build) and runs tests/e2e/kind.sh on kind
 #         clusters of the oldest supported and of a current Kubernetes: the
@@ -149,6 +151,9 @@ jobs:
         run: |
           python3 -c 'import yaml'
           tests/helm/validate.sh
+
+      - name: Check how the end-to-end tests read the sinks
+        run: tests/e2e/sink-check-test.sh
 
   build:
     name: Build for the end-to-end tests
