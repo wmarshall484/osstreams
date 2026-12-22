@@ -240,6 +240,7 @@ public class PodStateMachine implements Runnable, IEventConsumerDelegate<HasMeta
       state = new JobDependencies(jobName, jobGenerationId);
       states.put(jobName, state);
       LOGGER.debug("Job {} has generation ID {}", jobName, jobGenerationId);
+      addStoredResources(state);
     }
     /*
      * Set the HostPool count for the job. We compare this count against the number of
@@ -247,6 +248,26 @@ public class PodStateMachine implements Runnable, IEventConsumerDelegate<HasMeta
      */
     state.setHostPoolCount(job.getSpec().getStatistics().getHostPoolCount());
     return state;
+  }
+
+  /*
+   * The host pools and PE config maps of the job's generation that the stores hold. Their events
+   * may have come before the state machine knew the job, and were ignored then: after a restart,
+   * the controllers process their first lists in any order.
+   */
+  private void addStoredResources(JobDependencies state) {
+    var jobName = state.name;
+    var jobGenerationId = state.getGenerationId();
+    hpStore.values().stream()
+        .filter(hp -> jobName.equals(hp.getMetadata().getLabels().get(STREAMS_JOB_LABEL_KEY)))
+        .filter(hp -> Objects.equals(jobGenerationId, getGenerationId(hp)))
+        .forEach(hp -> state.addHostPool(hp.getMetadata().getName()));
+    cmStore.values().stream()
+        .filter(cm -> jobName.equals(cm.getMetadata().getLabels().get(STREAMS_JOB_LABEL_KEY)))
+        .filter(cm -> Objects.equals(jobGenerationId, getGenerationId(cm)))
+        .map(cm -> cm.getMetadata().getLabels().get(STREAMS_PE_LABEL_KEY))
+        .filter(Objects::nonNull)
+        .forEach(peId -> state.getPodDependenciesForPeWithId(peId).setConfigMapReady(true));
   }
 
   private void handle(Job job) throws OperationInProgressException {
@@ -346,16 +367,10 @@ public class PodStateMachine implements Runnable, IEventConsumerDelegate<HasMeta
     }
     var state = register(job.get());
     var jobGenerationId = getGenerationId(job.get());
-    hpStore.values().stream()
-        .filter(hp -> jobName.equals(hp.getMetadata().getLabels().get(STREAMS_JOB_LABEL_KEY)))
-        .filter(hp -> Objects.equals(jobGenerationId, getGenerationId(hp)))
-        .forEach(hp -> state.addHostPool(hp.getMetadata().getName()));
+    addStoredResources(state);
     for (var pe : peStore.getPesWithJob(job.get()).values()) {
       var peId = pe.getSpec().getId().toString();
       var podState = state.getPodDependenciesForPeWithId(peId);
-      if (cmStore.getConfigMapForProcessingElement(pe).isPresent()) {
-        podState.setConfigMapReady(true);
-      }
       if (pe.getSpec().getLaunchCount() == 0 || launchOf(pe).equals(state.launched.get(peId))) {
         continue;
       }
