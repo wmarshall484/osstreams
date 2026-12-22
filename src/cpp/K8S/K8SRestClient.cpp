@@ -28,7 +28,7 @@ K8SRestClient::K8SRestClient(std::string const& ns,
                              std::string const& jobName,
                              const uint64_t peId)
   : m_svc()
-  , m_traced(true)
+  , m_request(cls == "state" ? RestRequest::Connectivity : RestRequest::ImportExport)
 {
     std::ostringstream svc;
     svc << restScheme() << "streams-api." << ns << ":" << 10000;
@@ -40,7 +40,7 @@ K8SRestClient::K8SRestClient(std::string const& service,
                              std::string const& ns,
                              std::string const& cls)
   : m_svc()
-  , m_traced(false)
+  , m_request(RestRequest::ConsistentRegion)
 {
     /*
      * <service><namespace>.svc: the name that the wildcard of the API's certificate,
@@ -324,11 +324,7 @@ long K8SRestClient::put(std::string const& path,
 
 struct curl_slist* K8SRestClient::headers(struct curl_slist* hs) const
 {
-    hs = appendRestAuthorization(hs);
-    if (m_traced) {
-        hs = appendRestTraceContext(hs);
-    }
-    return hs;
+    return appendRestTraceContext(appendRestAuthorization(hs), m_request);
 }
 
 size_t K8SRestClient::onWrite(void* content, size_t size, size_t nmemb, void* userp)

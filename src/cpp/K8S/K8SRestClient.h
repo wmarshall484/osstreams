@@ -16,6 +16,7 @@
 
 #pragma once
 
+#include <K8S/K8SRestTrace.h>
 #include <K8S/K8STypes.h>
 
 K8S_NAMESPACE_BEGIN
@@ -32,8 +33,9 @@ class K8SRestClient
     };
 
     /*
-     * A client of the controller's REST API (streams-api.<ns>): its requests carry the trace
-     * context of the PE's launch (K8SRestTrace.h).
+     * A client of the controller's REST API (streams-api.<ns>): the requests of the class "state"
+     * (connectivity) carry the trace context of the PE's launch, those of "subscriptions" (import
+     * and export, as often as the application calls) none (K8SRestTrace.h).
      */
     K8SRestClient(std::string const& ns,
                   std::string const& cls,
@@ -41,7 +43,8 @@ class K8SRestClient
                   const uint64_t peId);
 
     /*
-     * A client of another service's REST API (a consistent region operator's): no trace context.
+     * A client of another service's REST API (a consistent region operator's): no trace context
+     * (its completions are repeated at every checkpoint).
      */
     K8SRestClient(std::string const& service, std::string const& ns, std::string const& cls);
 
@@ -58,11 +61,11 @@ class K8SRestClient
   private:
     static size_t onWrite(void* content, size_t size, size_t nmemb, void* userp);
 
-    /* The headers of every request: the token, and the trace context if m_traced. */
+    /* The headers of every request: the token, and the trace context of a traced request. */
     struct curl_slist* headers(struct curl_slist* hs) const;
 
     std::string m_svc;
-    bool m_traced;
+    RestRequest m_request;
 };
 
 K8S_NAMESPACE_END
