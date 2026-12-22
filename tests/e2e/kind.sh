@@ -955,10 +955,16 @@ check_data_plane_tls() {
 host=$SVC.$NS
 plain=$({ exec 3<> "/dev/tcp/$host/$PORT" && printf "\xde\xad\xde\xad\x00\x00\x00\x10INJECTED-TUPLE!!" >&3 && timeout 10 head -c 64 <&3 | od -An -tx1 | tr -d " \n"; } 2>&1)
 echo "plain: [${plain}]"
-echo "no certificate: $(echo INJECTED | timeout 20 openssl s_client -connect "$host:$PORT" -tls1_3 -quiet 2>&1 | grep -iE "alert|error" | head -n 1)"
-echo "TLS 1.2: $(echo INJECTED | timeout 20 openssl s_client -connect "$host:$PORT" -tls1_2 -quiet 2>&1 | grep -iE "alert|error" | head -n 1)"
+# The alert of the server, else the last error: s_client reports its own chain check too.
+refusal() {
+  local out
+  out=$(echo INJECTED | timeout 20 openssl s_client -connect "$host:$PORT" "$@" -quiet 2>&1)
+  grep -m 1 -i "alert" <<< "$out" || grep -i "error" <<< "$out" | tail -n 1
+}
+echo "no certificate: $(refusal -tls1_3)"
+echo "TLS 1.2: $(refusal -tls1_2)"
 openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:P-256 -nodes -keyout /tmp/k.pem -out /tmp/c.pem -subj /CN=intruder -days 1   -addext "subjectAltName=URI:$URI" > /dev/null 2>&1
-echo "another CA: $(echo INJECTED | timeout 20 openssl s_client -connect "$host:$PORT" -tls1_3 -quiet -cert /tmp/c.pem -key /tmp/k.pem 2>&1 | grep -iE "alert|error" | head -n 1)"
+echo "another CA: $(refusal -tls1_3 -cert /tmp/c.pem -key /tmp/k.pem)"
 rm -f /tmp/k.pem /tmp/c.pem
 ' "SVC=$svc" "PORT=$port" "NS=$NAMESPACE" "URI=urn:osstreams:$NAMESPACE:job:$job_id:$JOB:$job_uid")
   echo "$out"

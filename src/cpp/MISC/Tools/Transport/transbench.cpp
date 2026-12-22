@@ -255,20 +255,34 @@ void configureTls(const Options& o)
     }
 }
 
-void runReceiver(const Options& o, int fd)
+void runReceiver(Options o, int fd)
 {
     pin(o.rxCpu);
     configureTls(o);
     Receiver counter(o);
-    DataReceiver::port_data_t pd;
-    string label = portLabel(o);
-    pd.ns_label = label.c_str();
-    pd.callback = &counter;
-    pd.user_data.u64 = 0;
-    pd.recipients.insert("2.3@" + to_string(JOB));
-    vector<DataReceiver::port_data_t> ports(1, pd);
-    TCPReceiver receiver(ports);
-    if (write(fd, "r", 1) != 1) {
+    /* A port of its own: those of runs before may be in TIME_WAIT. */
+    unique_ptr<TCPReceiver> listening;
+    string label;
+    for (int attempt = 0; !listening; attempt++) {
+        DataReceiver::port_data_t pd;
+        label = portLabel(o);
+        pd.ns_label = label.c_str();
+        pd.callback = &counter;
+        pd.user_data.u64 = 0;
+        pd.recipients.insert("2.3@" + to_string(JOB));
+        vector<DataReceiver::port_data_t> ports(1, pd);
+        try {
+            listening.reset(new TCPReceiver(ports));
+        } catch (DistilleryException const& e) {
+            if (attempt >= 20) {
+                cerr << "transbench: " << e << endl;
+                die("the receiver cannot listen");
+            }
+            o.port = static_cast<uint16_t>(o.port + 7);
+        }
+    }
+    TCPReceiver& receiver = *listening;
+    if (write(fd, &o.port, sizeof(o.port)) != sizeof(o.port)) {
         die("cannot tell the sender");
     }
     thread runner([&receiver]() {
@@ -414,8 +428,7 @@ class transbench : public DistilleryApplication
             _exit(0);
         }
         close(fds[1]);
-        char ready;
-        if (read(fds[0], &ready, 1) != 1) {
+        if (read(fds[0], &o.port, sizeof(o.port)) != sizeof(o.port)) {
             die("the receiver did not start");
         }
         int64_t senderCpu = runSender(o);
