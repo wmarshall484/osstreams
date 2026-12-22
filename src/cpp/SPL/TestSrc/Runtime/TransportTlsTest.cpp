@@ -366,7 +366,8 @@ int intrude(uint16_t port, int silent, int trickling, double seconds)
         struct sockaddr_in a;
         memset(&a, 0, sizeof(a));
         a.sin_family = AF_INET;
-        a.sin_port = htons(port);
+        /* The receiver listens on PORT_BASE + the port of its label. */
+        a.sin_port = htons(static_cast<uint16_t>(TCPReceiver::PORT_BASE + port));
         a.sin_addr.s_addr = addr;
         if (connect(fd, reinterpret_cast<struct sockaddr*>(&a), sizeof(a)) != 0) {
             close(fd);
@@ -436,7 +437,7 @@ Result exchange(const End& rx,
     Result result;
     if (silent > 0 || trickling > 0) {
         usleep(1000000); // the sender connects, and sends
-        result.intruders = intrude(port, silent, trickling, seconds / 2);
+        result.intruders = intrude(port, silent, trickling, 8);
     }
     uint64_t counts[4] = { 0, 0, 0, 0 };
     FASSERT(read(fds[0], counts, sizeof(counts)) == sizeof(counts));
@@ -589,16 +590,18 @@ class TransportTlsTest : public DistilleryApplication
         /*
          * Clients that reach the data port and send nothing, or a byte now and then: the tuples of
          * the connection there is never wait for them (the acceptor makes the handshakes, each
-         * within its time, a few at a time). 4000 tuples, one every 2 ms; 24 silent clients and
-         * 4 that trickle, for 6 s.
+         * within its time, a few at a time). 4000 tuples, one every 2 ms (8 s, longer under the
+         * sanitizers); 24 silent clients and 4 that trickle, for 8 s.
          */
-        r = exchange(plain, plain, 4000, 64, 16, 0, 0.5, 2000, 24, 4);
-        CHECK("plain: silent clients delay no tuple (longest gap " +
-                std::to_string(r.maxGapUs / 1000) + " ms)",
+        r = exchange(plain, plain, 4000, 64, 60, 0, 0.5, 2000, 24, 4);
+        CHECK("plain: silent clients delay no tuple (" + std::to_string(r.count) +
+                " tuples, longest gap " + std::to_string(r.maxGapUs / 1000) + " ms, " +
+                std::to_string(r.intruders) + " clients)",
               r.count == 4000 && r.bad == 0 && r.maxGapUs < 1500000 && r.intruders == 28);
-        r = exchange(rx, tx, 4000, 64, 16, 0, 0.5, 2000, 24, 4);
-        CHECK("TLS: silent clients delay no tuple (longest gap " +
-                std::to_string(r.maxGapUs / 1000) + " ms)",
+        r = exchange(rx, tx, 4000, 64, 60, 0, 0.5, 2000, 24, 4);
+        CHECK("TLS: silent clients delay no tuple (" + std::to_string(r.count) +
+                " tuples, longest gap " + std::to_string(r.maxGapUs / 1000) + " ms, " +
+                std::to_string(r.intruders) + " clients)",
               r.count == 4000 && r.bad == 0 && r.maxGapUs < 1500000 && r.intruders == 28);
         r = exchange(rx, tx, 100, 64, 6);
         CHECK("TLS: a sender connects once the silent clients are gone", r.count == 100);
