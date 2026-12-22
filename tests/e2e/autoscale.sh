@@ -86,7 +86,7 @@ export APP_OUT=$ROOT/build/e2e/autoscale-app
 export JOB=autoscale
 export JOB_MANIFEST=$ROOT/tests/e2e/manifests/autoscale-job.yaml
 export SAB_NAME=e2e.autoscale.Main.sab
-export SINK_PATTERN='^ASC received seq=[0-9]+ channel=[0-9]+ width=[0-9]+ run=[0-9]+$'
+export SINK_RECORD='ASC received seq=[0-9]+ channel=[0-9]+ width=[0-9]+ run=[0-9]+'
 export CLUSTER=${CLUSTER:-osstreams-e2e-autoscale}
 export ARTIFACTS=${ARTIFACTS:-$ROOT/build/e2e/autoscale}
 # The chart's ServiceMonitor, with the label that the test's Prometheus
@@ -541,7 +541,7 @@ stop_monitor() {
 # missing=<seqs from 0 to m - SLACK not printed> checked=<m - SLACK + 1>",
 # and a last line "other_width=<tuples tagged with another width than $1>".
 tuple_report() {
-  { kn logs -l "$PE_SELECTOR" -c pe --tail=-1 2> /dev/null || true; } | { grep -E "$SINK_PATTERN" || true; } \
+  pe_sink_records \
     | awk -v slack="$SLACK" -v w="width=$1" '
       {
         split($3, s, "="); split($6, r, "=")

@@ -55,7 +55,7 @@ export MAIN_COMPOSITE=e2e.parallel::Main
 export APP_OUT=$ROOT/build/e2e/parallel-app
 export JOB=pinned
 export SAB_NAME=e2e.parallel.Main.sab
-export SINK_PATTERN='^PRS received seq=[0-9]+ channel=[0-9]+ width=[0-9]+$'
+export SINK_RECORD='PRS received seq=[0-9]+ channel=[0-9]+ width=[0-9]+'
 export CLUSTER=${CLUSTER:-osstreams-e2e-oci-pin}
 export ARTIFACTS=${ARTIFACTS:-$ROOT/build/e2e/oci-pin}
 MIN_PER_CHANNEL=${MIN_PER_CHANNEL:-20}
@@ -138,7 +138,7 @@ status_width_is() {
 
 # "<channel> <tuples>" for the sink's tuples tagged with width $1.
 channel_counts() {
-  kn logs -l "$PE_SELECTOR" -c pe --tail=-1 --max-log-requests 20 2> /dev/null | grep -E "$SINK_PATTERN" \
+  pe_sink_records --max-log-requests 20 \
     | awk -v w="width=$1" '$5 == w { split($4, c, "="); n[c[2]]++ }
         END { for (k in n) print k, n[k] }' | sort -n
 }
@@ -155,7 +155,7 @@ channels_deliver() {
 
 # The tuples the sink printed, over the current PE pods.
 sink_lines() {
-  kn logs -l "$PE_SELECTOR" -c pe --tail=-1 --max-log-requests 20 2> /dev/null | grep -cE "$SINK_PATTERN" || true
+  pe_sink_records --max-log-requests 20 | wc -l
 }
 
 sink_printed_more_than() {

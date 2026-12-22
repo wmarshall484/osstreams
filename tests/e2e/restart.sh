@@ -77,7 +77,7 @@ export APP_OUT=$ROOT/build/e2e/parallel-app
 export JOB=parallel
 export JOB_MANIFEST=$ROOT/tests/e2e/manifests/parallel-job.yaml
 export SAB_NAME=e2e.parallel.Main.sab
-export SINK_PATTERN='^PRS received seq=[0-9]+ channel=[0-9]+ width=[0-9]+$'
+export SINK_RECORD='PRS received seq=[0-9]+ channel=[0-9]+ width=[0-9]+'
 export CLUSTER=${CLUSTER:-osstreams-e2e-restart}
 export ARTIFACTS=${ARTIFACTS:-$ROOT/build/e2e/restart}
 export CHART_SET="${CHART_SET:+$CHART_SET }repository.persistence.enabled=true api.auth.jobTokens=false"
@@ -235,7 +235,7 @@ tuples_processed_above() {
 
 # "<channel> <tuples>" for the sink's tuples tagged with width $1.
 channel_counts() {
-  kn logs -l "$PE_SELECTOR" -c pe --tail=-1 2> /dev/null | grep -E "$SINK_PATTERN" \
+  pe_sink_records \
     | awk -v w="width=$1" '$5 == w { split($4, c, "="); n[c[2]]++ }
         END { for (k in n) print k, n[k] }' | sort -n
 }
