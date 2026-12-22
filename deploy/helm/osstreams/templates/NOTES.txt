@@ -27,8 +27,15 @@ namespace. Their processing elements run {{ include "osstreams.image" (dict "roo
    kubectl -n {{ .Release.Namespace }} get streamsjobs,streamspes,pods
 
 The REST API (service streams-api, port 10000), which the processing elements
-use, wants the token of the secret {{ include "osstreams.apiSecretName" . }} with every request
-(Authorization: Bearer <token>).
+use, wants a token with every request (Authorization: Bearer <token>): the
+instance's, in the secret {{ include "osstreams.apiSecretName" . }}, which may do anything,
+{{- if .Values.api.auth.jobTokens }}
+or a job's, which its processing elements get (secret <job>-api-token-<UID
+prefix>) and which reaches that job only.
+{{- else }}
+which the processing elements get too (api.auth.jobTokens=false): the code of
+any application can act on every job of the namespace.
+{{- end }}
 {{- if .Values.tls.enabled }}
 The API and the repository use TLS only: their certificate is in the secret
 {{ include "osstreams.tlsSecretName" . }}, the consistent region operators' in
