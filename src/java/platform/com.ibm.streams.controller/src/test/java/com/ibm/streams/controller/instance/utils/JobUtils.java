@@ -22,6 +22,9 @@ import static org.junit.Assert.assertTrue;
 
 import com.ibm.streams.controller.crds.jobs.Job;
 import com.ibm.streams.controller.crds.jobs.JobSpec;
+import com.ibm.streams.controller.crds.pes.CheckpointDataStoreSpec;
+import com.ibm.streams.controller.crds.pes.DataVolumeClaimSpec;
+import com.ibm.streams.controller.crds.pes.FilesystemDataStoreSpec;
 import com.ibm.streams.controller.crds.prs.ParallelRegionSpec;
 import com.ibm.streams.controller.k8s.utils.TimeUtils;
 import com.ibm.streams.mock.instance.MockResource;
@@ -82,6 +85,21 @@ public class JobUtils {
       Map<String, BigInteger> parWidths) {
     assertTrue(requestedPes > 0);
     return makeJobInternal(jobName, sabName, requestedPes, subValues, parWidths);
+  }
+
+  /*
+   * The job's PEs checkpoint to the persistent volume claim claimName: a job with consistent
+   * regions needs a checkpoint store.
+   */
+  public static Job withCheckpointVolumeClaim(Job job, String claimName) {
+    var claim = new DataVolumeClaimSpec();
+    claim.setName(claimName);
+    var fileSystem = new FilesystemDataStoreSpec();
+    fileSystem.setVolumeClaim(claim);
+    var store = new CheckpointDataStoreSpec();
+    store.setFileSystem(fileSystem);
+    job.getSpec().getProcessingElement().setCheckpointDataStore(store);
+    return job;
   }
 
   public static Job makeJobLegacy(String jobName, String sabName) {

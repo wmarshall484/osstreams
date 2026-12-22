@@ -16,15 +16,22 @@
 
 package com.ibm.streams.controller.instance;
 
+import static com.ibm.streams.controller.crds.ICustomResourceCommons.STREAMS_JOB_LABEL_KEY;
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertNotNull;
 import static org.junit.Assert.assertNull;
+import static org.junit.Assert.assertTrue;
 
 import com.ibm.streams.controller.crds.jobs.Job;
 import com.ibm.streams.controller.instance.utils.JobUtils;
 import com.ibm.streams.mock.MockEnvironment;
 import com.ibm.streams.mock.instance.MockResource;
+import com.ibm.streams.utils.Probe;
+import io.fabric8.kubernetes.api.model.EnvVar;
+import io.fabric8.kubernetes.api.model.Pod;
 import io.fabric8.kubernetes.client.dsl.NonDeletingOperation;
+import java.util.List;
+import java.util.Optional;
 import java.util.stream.Collectors;
 import org.junit.Rule;
 import org.junit.Test;
@@ -33,9 +40,106 @@ public class ConsistentRegionsTest {
 
   @Rule public MockResource mock = new MockResource();
 
+  private static final String CLAIM = "cr-checkpoints";
+
+  /*
+   * A job of the application with a consistent region, whose PEs checkpoint to a claim.
+   */
+  private static Job consistentJob(String name) {
+    return JobUtils.withCheckpointVolumeClaim(
+        JobUtils.makeJob(name, "apps.consistent.ConsistentRegion.sab", 1), CLAIM);
+  }
+
+  private List<Pod> pods(String jobName) {
+    return mock.getPodClient().list().getItems().stream()
+        .filter(p -> jobName.equals(p.getMetadata().getLabels().get(STREAMS_JOB_LABEL_KEY)))
+        .collect(Collectors.toList());
+  }
+
+  private static Optional<String> env(Pod pod, String name) {
+    return pod.getSpec().getContainers().get(0).getEnv().stream()
+        .filter(e -> e.getName().equals(name))
+        .map(EnvVar::getValue)
+        .findFirst();
+  }
+
+  /*
+   * The PEs of a job with a checkpoint claim mount it at /checkpoint and checkpoint to that
+   * directory.
+   */
+  @Test
+  public void pesCheckpointToTheClaim() {
+    mock.getJobClient().resource(consistentJob("claim")).createOr(NonDeletingOperation::update);
+    mock.assertJobSubmitted("claim", 600);
+    Probe.watchUntil("Pods", 60, () -> pods("claim").size() > 0, true);
+    for (var pod : pods("claim")) {
+      var volume =
+          pod.getSpec().getVolumes().stream()
+              .filter(v -> v.getName().equals("checkpoint-volume"))
+              .findFirst()
+              .orElseThrow();
+      assertEquals(CLAIM, volume.getPersistentVolumeClaim().getClaimName());
+      assertTrue(
+          pod.getSpec().getContainers().get(0).getVolumeMounts().stream()
+              .anyMatch(
+                  m ->
+                      m.getName().equals("checkpoint-volume")
+                          && m.getMountPath().equals("/checkpoint")));
+      assertEquals(Optional.of("fileSystem"), env(pod, "STREAMS_CHECKPOINT_REPOSITORY"));
+      assertEquals(
+          Optional.of("{ \"Dir\" : \"/checkpoint\" }"),
+          env(pod, "STREAMS_CHECKPOINT_REPOSITORY_CONFIGURATION"));
+    }
+  }
+
+  /*
+   * Without a checkpoint store, the PEs of a consistent region would fail as they start: the job
+   * is refused, with an event that says why.
+   */
+  @Test
+  public void jobWithoutCheckpointStoreIsRefused() {
+    Job job = JobUtils.makeJob("nostore", "apps.consistent.ConsistentRegion.sab", 1);
+    mock.getJobClient().resource(job).createOr(NonDeletingOperation::update);
+    Probe.watchUntil(
+        "SubmissionFailed",
+        60,
+        () ->
+            mock.getEventClient().list().getItems().stream()
+                .anyMatch(
+                    e ->
+                        "nostore".equals(e.getInvolvedObject().getName())
+                            && "SubmissionFailed".equals(e.getReason())
+                            && e.getMessage().contains("no checkpoint store")),
+        true);
+    assertNull(mock.getJobClient().withName("nostore").get().getSpec().getId());
+    assertTrue(pods("nostore").isEmpty());
+  }
+
+  /*
+   * A job that names no checkpoint store checkpoints to the controller's host path
+   * (STREAMS_CHECKPOINT_PATH), if it has one.
+   */
+  @Test
+  public void pesCheckpointToTheControllerPath() {
+    mock.setCheckpointPath("/var/streams/checkpoints");
+    Job job = JobUtils.makeJob("hostpath", "apps.consistent.ConsistentRegion.sab", 1);
+    mock.getJobClient().resource(job).createOr(NonDeletingOperation::update);
+    mock.assertJobSubmitted("hostpath", 600);
+    Probe.watchUntil("Pods", 60, () -> pods("hostpath").size() > 0, true);
+    for (var pod : pods("hostpath")) {
+      var volume =
+          pod.getSpec().getVolumes().stream()
+              .filter(v -> v.getName().equals("checkpoint-volume"))
+              .findFirst()
+              .orElseThrow();
+      assertEquals("/var/streams/checkpoints", volume.getHostPath().getPath());
+      assertEquals(Optional.of("fileSystem"), env(pod, "STREAMS_CHECKPOINT_REPOSITORY"));
+    }
+  }
+
   @Test
   public void parseConsistentRegionApplication() {
-    Job job = JobUtils.makeJob("test", "apps.consistent.ConsistentRegion.sab", 1);
+    Job job = consistentJob("test");
     mock.getJobClient().resource(job).createOr(NonDeletingOperation::update);
     mock.assertJobSubmitted("test", 600);
     assertEquals(1, mock.getCRClient().list().getItems().size());
@@ -49,7 +153,7 @@ public class ConsistentRegionsTest {
    */
   @Test
   public void operatorApiToken() {
-    Job job = JobUtils.makeJob("crtoken", "apps.consistent.ConsistentRegion.sab", 1);
+    Job job = consistentJob("crtoken");
     mock.getJobClient().resource(job).createOr(NonDeletingOperation::update);
     mock.assertJobSubmitted("crtoken", 600);
     var deployment = mock.getDeployment("crtoken-consistent-region-operator");

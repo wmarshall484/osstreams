@@ -147,6 +147,8 @@ public class MockResource extends MockResourceBase {
   private StreamsInstance instance;
   private KubernetesClient controllerClient;
   private IExecutor executor;
+  private MockEnvironment env;
+  private volatile String checkpointPath;
 
   private void loadAndCreateCustomResourceDefinition(String fn) {
     client.apiextensions().v1().customResourceDefinitions().load(CRDS_PATH + fn).create();
@@ -203,7 +205,8 @@ public class MockResource extends MockResourceBase {
      * Create the mock environment.
      */
     var cTime = Instant.now();
-    var env = new MockEnvironment(APPS_PATH);
+    env = new MockEnvironment(APPS_PATH);
+    env.setCheckpointPath(checkpointPath);
     /*
      * Create the instance.
      */
@@ -266,6 +269,26 @@ public class MockResource extends MockResourceBase {
 
   public void restartController() {
     restartController(new DefaultExecutor());
+  }
+
+  /*
+   * The controller's host path for the checkpoints of the jobs that name no checkpoint store
+   * (STREAMS_CHECKPOINT_PATH): none unless set, here or before the controller starts.
+   */
+  public void setCheckpointPath(String path) {
+    checkpointPath = path;
+    if (env != null) {
+      env.setCheckpointPath(path);
+    }
+  }
+
+  public NonNamespaceOperation<
+          io.fabric8.kubernetes.api.model.Event,
+          io.fabric8.kubernetes.api.model.EventList,
+          Resource<io.fabric8.kubernetes.api.model.Event>>
+      getEventClient() {
+    assertNotNull(client);
+    return client.v1().events().inNamespace(KUBE_NAMESPACE);
   }
 
   public NonNamespaceOperation<Export, ExportList, Resource<Export>> getExportClient() {
