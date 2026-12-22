@@ -1,0 +1,46 @@
+# SPDX-License-Identifier: Apache-2.0
+#
+# The KEDA ScaledObject of the autoscaling end-to-end test
+# (tests/e2e/autoscale.sh), as docs/modernization/KUBERNETES.md
+# (Autoscaling) describes it: the width of the parallel region Work of the
+# job autoscale (the ParallelRegion autoscale-0) follows the rate of the
+# tuples into the region, one channel per 60 tuples per second (a channel of
+# the test handles up to 100). The rate is that of the stream that feeds the
+# region: op_output_n_tuples_submitted of its operator, Load, which Prometheus
+# scrapes from the PEs through the chart's ServiceMonitor. With the default
+# metricType AverageValue the width is the query's value divided by the
+# threshold, rounded up, from 1 to 4.
+#
+# The windows are short for the test. Every width change restarts the
+# region's channels and their neighbours, here the source: the rate dips for
+# as long as the query's range (1m) and the restart; the scale-down
+# stabilization window must be longer, or the dip after a scale-up scales
+# the region down again.
+apiVersion: keda.sh/v1alpha1
+kind: ScaledObject
+metadata:
+  name: autoscale-0
+spec:
+  scaleTargetRef:
+    apiVersion: streams.ibm.com/v1
+    kind: ParallelRegion
+    name: autoscale-0
+  # At least 1: the ParallelRegion CRD refuses width 0, so no scaling to zero
+  # (and cooldownPeriod, which only applies to it, is not set).
+  minReplicaCount: 1
+  maxReplicaCount: 4
+  advanced:
+    horizontalPodAutoscalerConfig:
+      behavior:
+        scaleUp:
+          stabilizationWindowSeconds: 0
+        scaleDown:
+          stabilizationWindowSeconds: 120
+  triggers:
+    - type: prometheus
+      metadata:
+        serverAddress: http://prometheus-operated.monitoring.svc:9090
+        query: >-
+          sum(rate(op_output_n_tuples_submitted{namespace="streams",
+          job="autoscale", logical_name="Load", op_port="0"}[1m]))
+        threshold: "60"
