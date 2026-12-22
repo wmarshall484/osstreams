@@ -20,6 +20,7 @@ import static com.ibm.streams.controller.crds.ICustomResourceCommons.STREAMS_APP
 import static com.ibm.streams.controller.crds.ICustomResourceCommons.STREAMS_APP_LABEL_VALUE;
 import static com.ibm.streams.controller.crds.ICustomResourceCommons.STREAMS_CRD_GROUP;
 import static com.ibm.streams.controller.crds.ICustomResourceCommons.STREAMS_CRD_VERSION;
+import static com.ibm.streams.controller.crds.ICustomResourceCommons.STREAMS_DOCKER_GID;
 import static com.ibm.streams.controller.crds.ICustomResourceCommons.STREAMS_GENERATION_LABEL_KEY;
 import static com.ibm.streams.controller.crds.ICustomResourceCommons.STREAMS_JOB_LABEL_KEY;
 import static com.ibm.streams.controller.crds.ICustomResourceCommons.STREAMS_SVC_CR_LABEL_VALUE;
@@ -29,6 +30,7 @@ import com.ibm.streams.controller.crds.cros.ConsistentRegionOperator;
 import com.ibm.streams.controller.instance.rest.ApiToken;
 import com.ibm.streams.controller.k8s.utils.SecretEnvVars;
 import com.ibm.streams.controller.k8s.utils.SecurityContexts;
+import com.ibm.streams.controller.tls.TlsVolumes;
 import com.ibm.streams.controller.utils.CommonEnvironment;
 import io.fabric8.kubernetes.api.model.Container;
 import io.fabric8.kubernetes.api.model.EnvVar;
@@ -113,6 +115,15 @@ public class DeploymentFactory {
             secret ->
                 containerEnv.add(SecretEnvVars.of(ApiToken.ENV, secret, ApiToken.SECRET_KEY)));
     /*
+     * TLS: the operator serves its API with HTTPS, with the certificate and key of the TLS secret
+     * (the PEs dial streams-<job>-consistentregion-api.<namespace>.svc, which its wildcard name
+     * covers).
+     */
+    var tlsSecret = env.getTlsSecret();
+    if (tlsSecret.isPresent()) {
+      containerEnv.addAll(TlsVolumes.serverEnv());
+    }
+    /*
      * Build the container definition.
      */
     var c0 = new Container();
@@ -122,6 +133,9 @@ public class DeploymentFactory {
         Optional.ofNullable(cro.getSpec().getImagePullPolicy()).orElseGet(env::getImagePullPolicy));
     c0.setEnv(containerEnv);
     c0.setSecurityContext(SecurityContexts.container());
+    if (tlsSecret.isPresent()) {
+      c0.setVolumeMounts(Collections.singletonList(TlsVolumes.serverMount()));
+    }
     c0.setArgs(
         Arrays.asList(
             "java",
@@ -134,6 +148,11 @@ public class DeploymentFactory {
     var spec = new PodSpec();
     spec.setContainers(Collections.singletonList(c0));
     spec.setSecurityContext(SecurityContexts.pod(false));
+    if (tlsSecret.isPresent()) {
+      spec.setVolumes(Collections.singletonList(TlsVolumes.serverVolume(tlsSecret.get())));
+      /* The key is readable by the pod's group only: the operator's. */
+      spec.getSecurityContext().setFsGroup(STREAMS_DOCKER_GID);
+    }
     /*
      * The operator watches the job's resources: run it as the controller's service account.
      */

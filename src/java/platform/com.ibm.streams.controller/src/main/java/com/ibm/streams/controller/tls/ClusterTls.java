@@ -1,0 +1,484 @@
+/*
+ * SPDX-License-Identifier: Apache-2.0
+ */
+
+package com.ibm.streams.controller.tls;
+
+import java.io.IOException;
+import java.net.InetAddress;
+import java.net.Socket;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Path;
+import java.security.GeneralSecurityException;
+import java.security.KeyStore;
+import java.security.Principal;
+import java.security.PrivateKey;
+import java.security.PublicKey;
+import java.security.Signature;
+import java.security.cert.CertificateException;
+import java.security.cert.CertificateParsingException;
+import java.security.cert.X509Certificate;
+import java.time.Duration;
+import java.time.Instant;
+import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.Collection;
+import java.util.List;
+import java.util.Map;
+import java.util.Optional;
+import java.util.stream.Collectors;
+import javax.net.ssl.KeyManager;
+import javax.net.ssl.KeyManagerFactory;
+import javax.net.ssl.SSLContext;
+import javax.net.ssl.SSLEngine;
+import javax.net.ssl.SSLException;
+import javax.net.ssl.SSLParameters;
+import javax.net.ssl.SSLSocket;
+import javax.net.ssl.SSLSocketFactory;
+import javax.net.ssl.TrustManager;
+import javax.net.ssl.TrustManagerFactory;
+import javax.net.ssl.X509ExtendedKeyManager;
+import javax.net.ssl.X509ExtendedTrustManager;
+
+/**
+ * TLS of the services inside the cluster: the REST APIs of the controller ({@code
+ * streams-api.<namespace>:10000}) and of the consistent region operators, and the bundle repository
+ * ({@code streams-api.<namespace>:6379}). Their server certificate and its key are the {@code
+ * tls.crt} and {@code tls.key} of a Kubernetes TLS secret, and the certificates of its CA the
+ * {@code ca.crt}; each process gets the files it needs mounted, and their paths in:
+ *
+ * <ul>
+ *   <li>{@link #CERT_FILE_ENV}, {@link #KEY_FILE_ENV}: the servers (the controller's and the
+ *       operators' APIs);
+ *   <li>{@link #CA_FILE_ENV}: the clients (the controller of the bundle repository, the processing
+ *       elements' fetch of their bundle); they trust these certificates only, not the JVM's trust
+ *       store, and check that the server's certificate names the host they dial.
+ * </ul>
+ *
+ * <p>Without these variables (TLS turned off in the chart, or a chart without TLS) the servers
+ * serve plain HTTP and the clients connect without TLS. The files are read again when they change
+ * (a renewed certificate, a new CA), at most every {@link #RELOAD_INTERVAL}: neither the servers
+ * nor the clients need to restart. No message has the content of a key.
+ */
+public final class ClusterTls {
+
+  /** The secret of the certificate, in the controller: the pods it creates mount it. */
+  public static final String SECRET_ENV = "STREAMS_TLS_SECRET";
+
+  /** The server's certificate (PEM; the chain to the CA may follow it). */
+  public static final String CERT_FILE_ENV = "STREAMS_TLS_CERT_FILE";
+
+  /** The server certificate's private key (PEM). */
+  public static final String KEY_FILE_ENV = "STREAMS_TLS_KEY_FILE";
+
+  /** The certificates of the CA that clients trust (PEM). */
+  public static final String CA_FILE_ENV = "STREAMS_TLS_CA_FILE";
+
+  /** The keys of a Kubernetes TLS secret, and the CA's that cert-manager adds. */
+  public static final String CERT_KEY = "tls.crt";
+
+  public static final String KEY_KEY = "tls.key";
+  public static final String CA_KEY = "ca.crt";
+
+  /** How often the files are read again, at most. */
+  public static final Duration RELOAD_INTERVAL = Duration.ofSeconds(10);
+
+  private ClusterTls() {}
+
+  private static Optional<Path> file(Map<String, String> env, String name) {
+    return Optional.ofNullable(env.get(name))
+        .map(String::trim)
+        .filter(v -> !v.isEmpty())
+        .map(Path::of);
+  }
+
+  /** True if the variables ask for TLS: one of the files is set. */
+  public static boolean enabled(Map<String, String> env) {
+    return file(env, CERT_FILE_ENV).isPresent()
+        || file(env, KEY_FILE_ENV).isPresent()
+        || file(env, CA_FILE_ENV).isPresent();
+  }
+
+  /**
+   * The TLS context of a server, if the variables give its certificate and key.
+   *
+   * @throws IllegalArgumentException if only one of the two is set, or they cannot be read or do
+   *     not match
+   */
+  public static Optional<SSLContext> server(Map<String, String> env) {
+    var cert = file(env, CERT_FILE_ENV);
+    var key = file(env, KEY_FILE_ENV);
+    if (cert.isEmpty() && key.isEmpty()) {
+      return Optional.empty();
+    }
+    if (cert.isEmpty() || key.isEmpty()) {
+      throw new IllegalArgumentException(
+          CERT_FILE_ENV + " and " + KEY_FILE_ENV + " go together: set both, or neither");
+    }
+    return Optional.of(server(cert.get(), key.get(), RELOAD_INTERVAL));
+  }
+
+  /**
+   * The TLS context of a client, if the variables give the CA's certificates.
+   *
+   * @throws IllegalArgumentException if they cannot be read
+   */
+  public static Optional<SSLContext> client(Map<String, String> env) {
+    return file(env, CA_FILE_ENV).map(ca -> client(ca, RELOAD_INTERVAL));
+  }
+
+  /** A server's TLS context: the certificate (and chain) and key of the files. */
+  public static SSLContext server(Path certificate, Path key, Duration reload) {
+    var files =
+        new TlsFiles<>(
+            List.of(certificate, key),
+            contents -> keyManager(contents.get(0), contents.get(1)),
+            reload.toNanos(),
+            m -> describe(m.getCertificateChain(ALIAS)[0]));
+    try {
+      var context = SSLContext.getInstance("TLS");
+      context.init(new KeyManager[] {new ReloadingKeyManager(files)}, null, null);
+      return context;
+    } catch (GeneralSecurityException e) {
+      throw new IllegalStateException("TLS is not available: " + e.getMessage(), e);
+    }
+  }
+
+  /** A client's TLS context: it trusts the certificates of the file, and those only. */
+  public static SSLContext client(Path ca, Duration reload) {
+    var files =
+        new TlsFiles<>(
+            List.of(ca),
+            contents -> trustManager(contents.get(0)),
+            reload.toNanos(),
+            m ->
+                Arrays.stream(m.getAcceptedIssuers())
+                    .map(ClusterTls::describe)
+                    .collect(Collectors.joining("; ")));
+    try {
+      var context = SSLContext.getInstance("TLS");
+      context.init(null, new TrustManager[] {new ReloadingTrustManager(files)}, null);
+      return context;
+    } catch (GeneralSecurityException e) {
+      throw new IllegalStateException("TLS is not available: " + e.getMessage(), e);
+    }
+  }
+
+  /**
+   * The parameters of a client's connections: the server's certificate must name the host dialed
+   * (HTTPS rules, RFC 2818 and 6125: a DNS name of the subject alternative names, a wildcard for
+   * the leftmost label only).
+   */
+  public static SSLParameters clientParameters(SSLContext context) {
+    var parameters = context.getDefaultSSLParameters();
+    parameters.setEndpointIdentificationAlgorithm("HTTPS");
+    return parameters;
+  }
+
+  /**
+   * A factory of client sockets that check the server's name ({@link #clientParameters}) and
+   * complete the handshake when they are created: a server that is not trusted, or does not speak
+   * TLS, fails the connection at once, with an {@link SSLException}.
+   */
+  public static SSLSocketFactory socketFactory(SSLContext context) {
+    return new VerifyingSocketFactory(context.getSocketFactory(), clientParameters(context));
+  }
+
+  /*
+   * A TLS failure that trying again does not mend: the server's certificate is not trusted (it does
+   * not chain to the CA, has expired, or does not name the host), or the server does not speak TLS
+   * (it answered in clear). A connection reset or a timeout during the handshake is not one.
+   */
+  private static Throwable verification(Throwable failure) {
+    for (var t = failure; t != null; t = t.getCause()) {
+      if (t instanceof CertificateException) {
+        return t;
+      }
+      if (t instanceof SSLException
+          && t.getMessage() != null
+          && t.getMessage().contains("Unsupported or unrecognized SSL message")) {
+        return t;
+      }
+    }
+    return null;
+  }
+
+  /**
+   * True if the failure, or one of its causes, is a TLS verification failure: the server's
+   * certificate is not trusted (not of the CA, expired, or not of the host dialed), or the server
+   * does not speak TLS. Trying again does not help.
+   */
+  public static boolean isVerificationFailure(Throwable failure) {
+    return verification(failure) != null;
+  }
+
+  /** The message of the verification failure among the failure's causes, else the failure's. */
+  public static String verificationFailure(Throwable failure) {
+    var t = verification(failure);
+    if (t == null) {
+      t = failure;
+    }
+    if (t instanceof SSLException
+        && t.getMessage() != null
+        && t.getMessage().contains("unrecognized SSL message")) {
+      return "the server does not speak TLS (" + t.getMessage() + ")";
+    }
+    return t.getMessage() != null ? t.getMessage() : t.getClass().getSimpleName();
+  }
+
+  /** The subject, names and end of validity of a certificate, for logs. */
+  public static String describe(X509Certificate certificate) {
+    var names = new ArrayList<String>();
+    try {
+      Collection<List<?>> sans = certificate.getSubjectAlternativeNames();
+      if (sans != null) {
+        for (var san : sans) {
+          if (san.size() == 2 && (Integer) san.get(0) == 2) {
+            names.add(String.valueOf(san.get(1)));
+          }
+        }
+      }
+    } catch (CertificateParsingException e) {
+      names.add("?");
+    }
+    return certificate.getSubjectX500Principal().getName()
+        + (names.isEmpty() ? "" : " " + names)
+        + ", valid until "
+        + certificate.getNotAfter().toInstant();
+  }
+
+  /** The time the certificate expires. */
+  public static Instant notAfter(X509Certificate certificate) {
+    return certificate.getNotAfter().toInstant();
+  }
+
+  /* The alias of the key and chain in the key managers. */
+  private static final String ALIAS = "server";
+  private static final char[] NO_PASSWORD = new char[0];
+
+  private static X509ExtendedKeyManager keyManager(byte[] certificatePem, byte[] keyPem)
+      throws GeneralSecurityException, IOException {
+    var chain = Pem.certificates(certificatePem);
+    var key = Pem.privateKey(keyPem);
+    if (!matches(key, chain.get(0).getPublicKey())) {
+      throw new GeneralSecurityException("the private key is not the certificate's");
+    }
+    var store = KeyStore.getInstance("PKCS12");
+    store.load(null, null);
+    store.setKeyEntry(ALIAS, key, NO_PASSWORD, chain.toArray(new X509Certificate[0]));
+    var factory = KeyManagerFactory.getInstance(KeyManagerFactory.getDefaultAlgorithm());
+    factory.init(store, NO_PASSWORD);
+    for (var manager : factory.getKeyManagers()) {
+      if (manager instanceof X509ExtendedKeyManager) {
+        return (X509ExtendedKeyManager) manager;
+      }
+    }
+    throw new GeneralSecurityException("no X.509 key manager");
+  }
+
+  /* The key signs what the public key verifies. */
+  private static boolean matches(PrivateKey key, PublicKey publicKey)
+      throws GeneralSecurityException {
+    if (!key.getAlgorithm().equals(publicKey.getAlgorithm())) {
+      return false;
+    }
+    String algorithm;
+    switch (key.getAlgorithm()) {
+      case "RSA":
+        algorithm = "SHA256withRSA";
+        break;
+      case "EC":
+        algorithm = "SHA256withECDSA";
+        break;
+      default:
+        algorithm = key.getAlgorithm(); // Ed25519, Ed448
+    }
+    var data = "osstreams".getBytes(StandardCharsets.US_ASCII);
+    var signer = Signature.getInstance(algorithm);
+    signer.initSign(key);
+    signer.update(data);
+    var signature = signer.sign();
+    var verifier = Signature.getInstance(algorithm);
+    verifier.initVerify(publicKey);
+    verifier.update(data);
+    return verifier.verify(signature);
+  }
+
+  private static X509ExtendedTrustManager trustManager(byte[] caPem)
+      throws GeneralSecurityException, IOException {
+    var store = KeyStore.getInstance(KeyStore.getDefaultType());
+    store.load(null, null);
+    int i = 0;
+    for (var certificate : Pem.certificates(caPem)) {
+      store.setCertificateEntry("ca-" + i++, certificate);
+    }
+    var factory = TrustManagerFactory.getInstance(TrustManagerFactory.getDefaultAlgorithm());
+    factory.init(store);
+    for (var manager : factory.getTrustManagers()) {
+      if (manager instanceof X509ExtendedTrustManager) {
+        return (X509ExtendedTrustManager) manager;
+      }
+    }
+    throw new GeneralSecurityException("no X.509 trust manager");
+  }
+
+  /* The key manager of the files as they are now. */
+  private static final class ReloadingKeyManager extends X509ExtendedKeyManager {
+    private final TlsFiles<X509ExtendedKeyManager> files;
+
+    ReloadingKeyManager(TlsFiles<X509ExtendedKeyManager> files) {
+      this.files = files;
+    }
+
+    @Override
+    public String[] getClientAliases(String keyType, Principal[] issuers) {
+      return null;
+    }
+
+    @Override
+    public String chooseClientAlias(String[] keyType, Principal[] issuers, Socket socket) {
+      return null;
+    }
+
+    @Override
+    public String chooseEngineClientAlias(String[] keyType, Principal[] issuers, SSLEngine engine) {
+      return null;
+    }
+
+    @Override
+    public String[] getServerAliases(String keyType, Principal[] issuers) {
+      return files.get().getServerAliases(keyType, issuers);
+    }
+
+    @Override
+    public String chooseServerAlias(String keyType, Principal[] issuers, Socket socket) {
+      return files.get().chooseServerAlias(keyType, issuers, socket);
+    }
+
+    @Override
+    public String chooseEngineServerAlias(String keyType, Principal[] issuers, SSLEngine engine) {
+      return files.get().chooseEngineServerAlias(keyType, issuers, engine);
+    }
+
+    @Override
+    public X509Certificate[] getCertificateChain(String alias) {
+      return files.get().getCertificateChain(alias);
+    }
+
+    @Override
+    public PrivateKey getPrivateKey(String alias) {
+      return files.get().getPrivateKey(alias);
+    }
+  }
+
+  /* The trust manager of the file as it is now. */
+  private static final class ReloadingTrustManager extends X509ExtendedTrustManager {
+    private final TlsFiles<X509ExtendedTrustManager> files;
+
+    ReloadingTrustManager(TlsFiles<X509ExtendedTrustManager> files) {
+      this.files = files;
+    }
+
+    @Override
+    public void checkClientTrusted(X509Certificate[] chain, String authType)
+        throws CertificateException {
+      files.get().checkClientTrusted(chain, authType);
+    }
+
+    @Override
+    public void checkServerTrusted(X509Certificate[] chain, String authType)
+        throws CertificateException {
+      files.get().checkServerTrusted(chain, authType);
+    }
+
+    @Override
+    public void checkClientTrusted(X509Certificate[] chain, String authType, Socket socket)
+        throws CertificateException {
+      files.get().checkClientTrusted(chain, authType, socket);
+    }
+
+    @Override
+    public void checkServerTrusted(X509Certificate[] chain, String authType, Socket socket)
+        throws CertificateException {
+      files.get().checkServerTrusted(chain, authType, socket);
+    }
+
+    @Override
+    public void checkClientTrusted(X509Certificate[] chain, String authType, SSLEngine engine)
+        throws CertificateException {
+      files.get().checkClientTrusted(chain, authType, engine);
+    }
+
+    @Override
+    public void checkServerTrusted(X509Certificate[] chain, String authType, SSLEngine engine)
+        throws CertificateException {
+      files.get().checkServerTrusted(chain, authType, engine);
+    }
+
+    @Override
+    public X509Certificate[] getAcceptedIssuers() {
+      return files.get().getAcceptedIssuers();
+    }
+  }
+
+  /* Client sockets that check the server's name and shake hands at once. */
+  private static final class VerifyingSocketFactory extends SSLSocketFactory {
+    private final SSLSocketFactory delegate;
+    private final SSLParameters parameters;
+
+    VerifyingSocketFactory(SSLSocketFactory delegate, SSLParameters parameters) {
+      this.delegate = delegate;
+      this.parameters = parameters;
+    }
+
+    private Socket verified(Socket socket) throws IOException {
+      var ssl = (SSLSocket) socket;
+      ssl.setSSLParameters(parameters);
+      try {
+        ssl.startHandshake();
+      } catch (IOException e) {
+        ssl.close();
+        throw e;
+      }
+      return ssl;
+    }
+
+    @Override
+    public String[] getDefaultCipherSuites() {
+      return delegate.getDefaultCipherSuites();
+    }
+
+    @Override
+    public String[] getSupportedCipherSuites() {
+      return delegate.getSupportedCipherSuites();
+    }
+
+    @Override
+    public Socket createSocket(Socket s, String host, int port, boolean autoClose)
+        throws IOException {
+      return verified(delegate.createSocket(s, host, port, autoClose));
+    }
+
+    @Override
+    public Socket createSocket(String host, int port) throws IOException {
+      return verified(delegate.createSocket(host, port));
+    }
+
+    @Override
+    public Socket createSocket(String host, int port, InetAddress localHost, int localPort)
+        throws IOException {
+      return verified(delegate.createSocket(host, port, localHost, localPort));
+    }
+
+    @Override
+    public Socket createSocket(InetAddress host, int port) throws IOException {
+      return verified(delegate.createSocket(host, port));
+    }
+
+    @Override
+    public Socket createSocket(
+        InetAddress address, int port, InetAddress localAddress, int localPort) throws IOException {
+      return verified(delegate.createSocket(address, port, localAddress, localPort));
+    }
+  }
+}

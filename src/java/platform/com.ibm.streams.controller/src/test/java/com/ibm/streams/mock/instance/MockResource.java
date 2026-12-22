@@ -319,6 +319,13 @@ public class MockResource extends MockResourceBase {
     }
   }
 
+  /* STREAMS_TLS_SECRET of the controller that runs: none (no TLS) unless set. */
+  public void setTlsSecret(String secret) {
+    if (env != null) {
+      env.setTlsSecret(secret);
+    }
+  }
+
   /* STREAMS_INSECURE_REGISTRIES of the controller that runs. */
   public void setInsecureRegistries(String registries) {
     if (env != null) {

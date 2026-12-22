@@ -22,6 +22,7 @@ import com.ibm.streams.controller.bundle.oci.OciBundleLoader;
 import com.ibm.streams.controller.bundle.oci.RegistryHttp;
 import com.ibm.streams.controller.instance.rest.ApiToken;
 import com.ibm.streams.controller.k8s.pods.pes.RelaunchBackoff;
+import com.ibm.streams.controller.tls.ClusterTls;
 import java.util.Optional;
 
 public abstract class CommonEnvironment {
@@ -104,6 +105,16 @@ public abstract class CommonEnvironment {
    */
   public Optional<String> getApiSecret() {
     return getNonEmptyEnv(ApiToken.SECRET_ENV);
+  }
+
+  /*
+   * The TLS secret in the controller's namespace of the REST APIs and the bundle repository
+   * (STREAMS_TLS_SECRET): the server certificate and key, which the consistent region operators
+   * mount for their API, and the CA's certificate, which the PE pods mount (that key only). Unset:
+   * TLS is off, and the pods mount nothing.
+   */
+  public Optional<String> getTlsSecret() {
+    return getNonEmptyEnv(ClusterTls.SECRET_ENV);
   }
 
   /*
