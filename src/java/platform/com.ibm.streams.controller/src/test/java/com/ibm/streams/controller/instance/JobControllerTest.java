@@ -17,19 +17,24 @@
 package com.ibm.streams.controller.instance;
 
 import static org.junit.Assert.assertEquals;
+import static org.junit.Assert.assertFalse;
 
 import com.ibm.streams.controller.crds.jobs.Job;
 import com.ibm.streams.controller.instance.utils.JobUtils;
+import com.ibm.streams.mock.MockEnvironment;
 import com.ibm.streams.mock.instance.MockResource;
+import io.fabric8.kubernetes.api.model.Container;
 import io.fabric8.kubernetes.api.model.Quantity;
 import io.fabric8.kubernetes.api.model.ResourceRequirements;
 import io.fabric8.kubernetes.client.dsl.NonDeletingOperation;
 import java.util.ArrayList;
+import java.util.Collection;
 import java.util.HashMap;
 import java.util.Map;
 import java.util.Properties;
 import java.util.concurrent.ExecutionException;
 import java.util.concurrent.ForkJoinPool;
+import java.util.stream.Collectors;
 import java.util.stream.IntStream;
 import org.junit.Rule;
 import org.junit.Test;
@@ -168,5 +173,56 @@ public class JobControllerTest {
               assertEquals(perPeLimits, podResources.getLimits());
               assertEquals(requests, podResources.getRequests());
             });
+  }
+
+  private Collection<Container> submitAndGetPeContainers(Job job, int pes) {
+    var name = job.getMetadata().getName();
+    mock.getJobClient().resource(job).createOr(NonDeletingOperation::update);
+    mock.assertJobSubmitted(name, DELAY_IN_SEC);
+    mock.assertPodSize(pes);
+    var submitted = mock.getJobStore().getJobWithName(name).get();
+    return mock.getProcessingElementStore().getPesWithJob(submitted).values().stream()
+        .map(pe -> mock.getPodStore().getPodForProcessingElement(pe).get())
+        .peek(pod -> assertFalse(pod.getSpec().getAutomountServiceAccountToken()))
+        .map(pod -> pod.getSpec().getContainers().get(0))
+        .collect(Collectors.toList());
+  }
+
+  /*
+   * PE pods run the instance's runtime image with its pull policy unless the job names its own,
+   * and they do not mount a service account token.
+   */
+  @Test
+  public void peImageDefaults() {
+    var env = new MockEnvironment("");
+    var job = JobUtils.makeJob("peImage", JobUtils.parallelSab, 2);
+    var containers = submitAndGetPeContainers(job, 2);
+    containers.forEach(
+        c -> {
+          assertEquals(env.getRuntimeImage(env.getBuildType()), c.getImage());
+          assertEquals(env.getImagePullPolicy(), c.getImagePullPolicy());
+        });
+  }
+
+  @Test
+  public void peImageFromJob() {
+    var job = JobUtils.makeJob("peImageJob", JobUtils.parallelSab, 1);
+    job.getSpec().setImagePullPolicy("Never");
+    job.getSpec().getProcessingElement().setImage("registry.example/streams-runtime:test");
+    var containers = submitAndGetPeContainers(job, 1);
+    containers.forEach(
+        c -> {
+          assertEquals("registry.example/streams-runtime:test", c.getImage());
+          assertEquals("Never", c.getImagePullPolicy());
+        });
+  }
+
+  @Test
+  public void pePullPolicyFromProcessingElementSpec() {
+    var job = JobUtils.makeJob("pePullPolicy", JobUtils.parallelSab, 1);
+    job.getSpec().setImagePullPolicy("Never");
+    job.getSpec().getProcessingElement().setImagePullPolicy("Always");
+    var containers = submitAndGetPeContainers(job, 1);
+    containers.forEach(c -> assertEquals("Always", c.getImagePullPolicy()));
   }
 }

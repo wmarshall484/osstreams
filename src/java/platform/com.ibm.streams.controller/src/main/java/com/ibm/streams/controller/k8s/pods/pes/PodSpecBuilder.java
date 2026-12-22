@@ -344,18 +344,20 @@ public class PodSpecBuilder {
   }
 
   private String getContainerImage() {
-    var type = getBuildType();
-    return peSpec.getImage() != null
-        ? peSpec.getImage()
-        : String.format(
-            "%s/%s/streams-runtime:6.%s", env.getRegistry(), env.getRegistryNameSpace(), type);
+    return peSpec.getImage() != null ? peSpec.getImage() : env.getRuntimeImage(getBuildType());
+  }
+
+  private String getImagePullPolicy() {
+    return peSpec.getImagePullPolicy() != null
+        ? peSpec.getImagePullPolicy()
+        : env.getImagePullPolicy();
   }
 
   private List<Container> buildContainers() {
     Container c = new Container();
     c.setName("pe");
     c.setImage(getContainerImage());
-    c.setImagePullPolicy(peSpec.getImagePullPolicy());
+    c.setImagePullPolicy(getImagePullPolicy());
     c.setEnv(buildContainerEnvironment());
     c.setArgs(
         Collections.singletonList(
@@ -429,6 +431,10 @@ public class PodSpecBuilder {
     ps.setDnsConfig(buildPodDnsConfig());
     ps.setRestartPolicy("Never");
     ps.setVolumes(buildVolumes());
+    /*
+     * The PE talks to the instance's REST API, never to the Kubernetes API.
+     */
+    ps.setAutomountServiceAccountToken(false);
     /*
      * Set the image pull secret if it has been defined.
      */
