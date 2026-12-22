@@ -19,13 +19,19 @@ import java.util.Optional;
  * REST API's token, a TLS secret or the CA's would hand them to its code or to any server.
  *
  * <p>They are those the controller's settings name ({@link CommonEnvironment#getProtectedSecrets}),
- * and any secret with the chart's label {@link #PART_OF_LABEL}={@link #PART_OF_VALUE} (the chart's
- * own, cert-manager's secrets of the chart's certificates).
+ * any secret with the chart's label {@link #PART_OF_LABEL}={@link #PART_OF_VALUE} (the chart's own,
+ * cert-manager's secrets of the chart's certificates), and the secrets of the {@link
+ * #PROTECTED_TYPES}: Helm's release secrets hold the rendered chart, the keys it generated
+ * included, and service account tokens are credentials to the cluster.
  */
 public final class ProtectedSecrets {
 
   public static final String PART_OF_LABEL = "app.kubernetes.io/part-of";
   public static final String PART_OF_VALUE = "osstreams";
+
+  /** The types of secrets no job may name, whatever their name and labels. */
+  public static final java.util.Set<String> PROTECTED_TYPES =
+      java.util.Set.of("helm.sh/release.v1", "kubernetes.io/service-account-token");
 
   private ProtectedSecrets() {}
 
@@ -58,7 +64,7 @@ public final class ProtectedSecrets {
 
   /**
    * Why the secret may not be named by a job, if it may not: it is one of the names, or it has the
-   * chart's label (read with the client, if there is one).
+   * chart's label or one of the {@link #PROTECTED_TYPES} (read with the client, if there is one).
    */
   public static Optional<String> refusal(
       KubernetesClient client, String namespace, java.util.Set<String> names, String secret) {
@@ -67,9 +73,15 @@ public final class ProtectedSecrets {
     }
     if (client != null) {
       var found = client.secrets().inNamespace(namespace).withName(secret).get();
-      var labels = found == null ? null : found.getMetadata().getLabels();
+      if (found == null) {
+        return Optional.empty();
+      }
+      var labels = found.getMetadata().getLabels();
       if (labels != null && PART_OF_VALUE.equals(labels.get(PART_OF_LABEL))) {
         return Optional.of("it has the label " + PART_OF_LABEL + "=" + PART_OF_VALUE);
+      }
+      if (found.getType() != null && PROTECTED_TYPES.contains(found.getType())) {
+        return Optional.of("it is of the type " + found.getType());
       }
     }
     return Optional.empty();
