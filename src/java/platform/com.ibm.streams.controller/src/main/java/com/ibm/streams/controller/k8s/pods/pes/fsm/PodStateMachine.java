@@ -601,6 +601,19 @@ public class PodStateMachine implements Runnable, IEventConsumerDelegate<HasMeta
          * the instance's token instead: fail closed); JobTokens reports it, tries again, and has
          * the pods created once it can (retryPods).
          */
+        /*
+         * A job that asks for the transport's security (transportSecurityType) while the
+         * connections between PEs do not use TLS here: its PE gets no pod rather than run in
+         * clear, and the job says why (a Warning event, once).
+         */
+        if (dataPlaneTls.heldForTransportSecurity(job.get())) {
+          LOGGER.error(
+              "{} - Gets no pod: its job asks for the transport's security, and data-plane TLS is"
+                  + " off",
+              header);
+          dataPlaneTls.reportHeld(job.get());
+          break;
+        }
         Optional<String> tokenSecret = Optional.empty();
         var stamp = JobTokens.INSTANCE_STAMP;
         if (jobTokens.enabled()) {

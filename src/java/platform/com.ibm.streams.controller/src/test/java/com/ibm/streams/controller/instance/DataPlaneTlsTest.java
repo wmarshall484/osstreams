@@ -170,6 +170,7 @@ public class DataPlaneTlsTest {
     var caSecret = secret(CA_SECRET);
     assertNotNull("the CA's secret", caSecret);
     assertEquals(DataPlaneTls.CA_SECRET_TYPE, caSecret.getType());
+    assertEquals(Set.of("ca.crt", "ca.key"), caSecret.getData().keySet());
     var ca = caOf(caSecret);
     var cert = certificate(secret);
     var jobId = job.getSpec().getId();
@@ -222,8 +223,11 @@ public class DataPlaneTlsTest {
       assertEquals("TLSv1.3", env.get("STREAMS_TRANSPORT_SECURITY_TYPE"));
       assertEquals(DataPlaneTls.DIRECTORY, env.get("STREAMS_DATA_TLS_DIR"));
       assertEquals(
-          "on:" + secret.getMetadata().getUid(),
-          pod.getMetadata().getAnnotations().get(DataPlaneTls.STAMP_ANNOTATION));
+          "on:" + name, pod.getMetadata().getAnnotations().get(DataPlaneTls.STAMP_ANNOTATION));
+      /* The stamp is the spec's, whatever the annotation says. */
+      assertEquals("on:" + name, DataPlaneTls.stampOf(pod));
+      pod.getMetadata().getAnnotations().put(DataPlaneTls.STAMP_ANNOTATION, "off");
+      assertEquals("on:" + name, DataPlaneTls.stampOf(pod));
       /* No pod mounts the CA's secret. */
       assertTrue(
           pod.getSpec().getVolumes().stream()
@@ -356,9 +360,7 @@ public class DataPlaneTlsTest {
             .map(pe -> pe.getSpec().getLaunchCount())
             .collect(Collectors.toList()));
     for (var pod : pods("renew")) {
-      assertEquals(
-          "on:" + after.getMetadata().getUid(),
-          pod.getMetadata().getAnnotations().get(DataPlaneTls.STAMP_ANNOTATION));
+      assertEquals("on:" + name, DataPlaneTls.stampOf(pod));
     }
   }
 
@@ -409,12 +411,47 @@ public class DataPlaneTlsTest {
   }
 
   /*
-   * A certificate issued during the switch delay (a renewal, a new job) is of the previous CA,
-   * which every PE trusts already; the previous CA's key leaves its secret once the delay has
-   * passed.
+   * The emergency rotation, the way to cut off a key that is out (there is no revocation): with
+   * the switch delay and the overlap at 0, the round that makes the new CA gives every job its
+   * certificate of the new CA and a ca.crt with the new CA alone. The PEs that have read these
+   * files refuse the previous CA's certificates and close the connections made with them. In
+   * place: the job's secret stays.
    */
   @Test
-  public void renewalDuringTheSwitchIsOfThePreviousCa() throws Exception {
+  public void emergencyRotationCutsOffThePreviousCa() throws Exception {
+    mock.setDataTlsDurations(
+        Duration.ofHours(10),
+        Duration.ofHours(4),
+        Duration.ofDays(3650),
+        Duration.ZERO,
+        Duration.ZERO);
+    var tls = start();
+    submit("leaked", 1);
+    var name = secretNameOf(job("leaked"));
+    var uid = secret(name).getMetadata().getUid();
+    var oldCa = caOf(secret(CA_SECRET));
+    var oldCert = certificate(secret(name));
+    assertTrue(DataPlaneCertificates.issuedBy(oldCert, oldCa));
+    mock.setDataTlsCaRotation("a-key-is-out");
+    tls.maintain();
+    var newCa = caOf(secret(CA_SECRET));
+    assertNotEquals(fp(oldCa), fp(newCa));
+    assertEquals(List.of(fp(newCa)), trusted(secret(name)));
+    var cert = certificate(secret(name));
+    assertNotEquals(oldCert, cert);
+    assertTrue(DataPlaneCertificates.issuedBy(cert, newCa));
+    assertFalse(DataPlaneCertificates.issuedBy(cert, oldCa));
+    assertEquals(uid, secret(name).getMetadata().getUid());
+  }
+
+  /*
+   * During the switch delay, a certificate of the previous CA, which every PE trusts already,
+   * stays even if it is due; it is issued again by the new CA once the delay has passed. The
+   * previous CA's key is never kept: nothing is issued by it again. A new job gets a certificate
+   * of the new CA.
+   */
+  @Test
+  public void renewalWaitsForTheSwitch() throws Exception {
     mock.setDataTlsDurations(
         Duration.ofHours(10),
         Duration.ofHours(4),
@@ -435,19 +472,108 @@ public class DataPlaneTlsTest {
     var caSecret = secret(CA_SECRET);
     var newCa = caOf(caSecret);
     assertNotEquals(oldCa, newCa);
-    assertTrue(caSecret.getData().containsKey(DataPlaneTls.PREVIOUS_PRIVATE_KEY));
-    var renewed = certificate(secret(name));
-    assertNotEquals(first, renewed);
-    assertTrue(DataPlaneCertificates.issuedBy(renewed, oldCa));
+    assertEquals(Set.of("ca.crt", "ca.key", "previous.crt"), caSecret.getData().keySet());
+    assertEquals(first, certificate(secret(name)));
     assertEquals(
         List.of(CaBundle.fingerprint(newCa), CaBundle.fingerprint(oldCa)), trusted(secret(name)));
-    /* After the switch delay: of the new CA, and the previous CA's key is gone. */
+    /* A new job: of the new CA. */
+    submit("newjob", 1);
+    assertTrue(
+        DataPlaneCertificates.issuedBy(certificate(secret(secretNameOf(job("newjob")))), newCa));
+    /* After the switch delay: of the new CA. */
     var switched = later.plus(Duration.ofSeconds(301));
     tls.setClock(() -> switched);
     tls.maintain();
-    assertTrue(DataPlaneCertificates.issuedBy(certificate(secret(name)), newCa));
-    assertFalse(secret(CA_SECRET).getData().containsKey(DataPlaneTls.PREVIOUS_PRIVATE_KEY));
-    assertTrue(secret(CA_SECRET).getData().containsKey(DataPlaneTls.PREVIOUS_KEY));
+    var renewed = certificate(secret(name));
+    assertNotEquals(first, renewed);
+    assertTrue(DataPlaneCertificates.issuedBy(renewed, newCa));
+    assertEquals(Set.of("ca.crt", "ca.key", "previous.crt"), secret(CA_SECRET).getData().keySet());
+  }
+
+  /*
+   * A rotation (the CA's secret deleted) keeps as previous CAs only those trusted still: the current
+   * one, and the previous ones within their overlap. A secret of an earlier version that has the
+   * previous CA's key loses it when the controller starts.
+   */
+  @Test
+  public void rotationKeepsOnlyCasTrustedStill() throws Exception {
+    var tls = start();
+    submit("rot", 1);
+    var name = secretNameOf(job("rot"));
+    var ca1 = caOf(secret(CA_SECRET));
+    var t0 = Instant.now();
+    var ca2 = rotate(tls, t0);
+    assertEquals(List.of(fp(ca2), fp(ca1)), trusted(secret(name)));
+    /* Again within the overlap: both previous ones stay trusted. */
+    var t1 = t0.plus(Duration.ofHours(1));
+    var ca3 = rotate(tls, t1);
+    assertEquals(List.of(fp(ca3), fp(ca2), fp(ca1)), trusted(secret(name)));
+    var switched = t1.plus(Duration.ofSeconds(301));
+    tls.setClock(() -> switched);
+    tls.maintain();
+    assertTrue(DataPlaneCertificates.issuedBy(certificate(secret(name)), ca3));
+    /* Again after the overlap: the current one alone. */
+    var t2 = t1.plus(Duration.ofHours(25));
+    var ca4 = rotate(tls, t2);
+    assertEquals(List.of(fp(ca4), fp(ca3)), trusted(secret(name)));
+    assertTrue(DataPlaneCertificates.issuedBy(certificate(secret(name)), ca3));
+    assertEquals(
+        List.of(fp(ca3)),
+        Pem.certificates(data(secret(CA_SECRET), DataPlaneTls.PREVIOUS_KEY)).stream()
+            .map(CaBundle::fingerprint)
+            .collect(Collectors.toList()));
+    /* An earlier version's previous.key: removed at start. */
+    mock.stopController();
+    var caSecret = secret(CA_SECRET);
+    caSecret.getData().put(DataPlaneTls.PREVIOUS_PRIVATE_KEY, caSecret.getData().get("ca.key"));
+    mock.getClient().secrets().inNamespace(NS).resource(caSecret).update();
+    mock.restartController();
+    Probe.watchUntil(
+        "previous.key removed",
+        TIMEOUT,
+        () -> secret(CA_SECRET).getData().containsKey(DataPlaneTls.PREVIOUS_PRIVATE_KEY),
+        false);
+    assertEquals(ca4, caOf(secret(CA_SECRET)));
+  }
+
+  private static String fp(X509Certificate c) {
+    return CaBundle.fingerprint(c);
+  }
+
+  /* Delete the CA's secret at `when`: the new CA. */
+  private X509Certificate rotate(DataPlaneTls tls, Instant when) throws Exception {
+    mock.getClient().secrets().inNamespace(NS).withName(CA_SECRET).delete();
+    Probe.watchUntil("CA deleted", TIMEOUT, () -> secret(CA_SECRET) == null, true);
+    tls.setClock(() -> when);
+    tls.maintain();
+    var caSecret = secret(CA_SECRET);
+    assertNotNull(caSecret);
+    assertFalse(caSecret.getData().containsKey(DataPlaneTls.PREVIOUS_PRIVATE_KEY));
+    return caOf(caSecret);
+  }
+
+  /*
+   * A caDuration too short for a certificate's validity, renewBefore and the switch delay (every
+   * round would make a new CA): twice their sum is used.
+   */
+  @Test
+  public void shortCaDurationIsClamped() throws Exception {
+    mock.setDataTlsDurations(
+        Duration.ofHours(10),
+        Duration.ofHours(4),
+        Duration.ofHours(12),
+        Duration.ofSeconds(300),
+        Duration.ofHours(24));
+    var tls = start();
+    submit("clamp", 1);
+    var ca = caOf(secret(CA_SECRET));
+    var validity = Duration.between(Instant.now(), ca.getNotAfter().toInstant());
+    assertTrue(validity.toString(), validity.compareTo(Duration.ofHours(28)) > 0);
+    var later = Instant.now().plus(Duration.ofHours(1));
+    tls.setClock(() -> later);
+    tls.maintain();
+    tls.maintain();
+    assertEquals(ca, caOf(secret(CA_SECRET)));
   }
 
   /* A CA that would expire before a certificate it issues now is replaced the same way. */
@@ -548,6 +674,281 @@ public class DataPlaneTlsTest {
     assertEquals(
         java.util.Optional.of(job("second").getSpec().getId()),
         DataPlaneCertificates.jobIdOf(cert, NS));
+  }
+
+  private static String b64(String pem) {
+    return Base64.getEncoder().encodeToString(pem.getBytes(StandardCharsets.US_ASCII));
+  }
+
+  private Secret caSecretOf(DataPlaneCertificates.Issued ca) {
+    return new SecretBuilder()
+        .withNewMetadata()
+        .withName(CA_SECRET)
+        .withNamespace(NS)
+        .endMetadata()
+        .withType(DataPlaneTls.CA_SECRET_TYPE)
+        .addToData("ca.crt", b64(DataPlaneCertificates.pem(List.of(ca.getCertificate()))))
+        .addToData("ca.key", b64(DataPlaneCertificates.pem(ca.getKey())))
+        .build();
+  }
+
+  /* Write a CA into the CA's secret (someone who may write the namespace's secrets). */
+  private void plant(DataPlaneCertificates.Issued ca) {
+    var secret = secret(CA_SECRET);
+    if (secret == null) {
+      mock.getClient().secrets().inNamespace(NS).resource(caSecretOf(ca)).create();
+      return;
+    }
+    secret.setData(caSecretOf(ca).getData());
+    mock.getClient().secrets().inNamespace(NS).resource(secret).update();
+  }
+
+  /*
+   * The controller keeps a CA only if it can tell it is its own: a CA's secret there before it,
+   * which no job trusts, is replaced (DataTlsCaReplaced); one that the jobs trust is kept; a CA
+   * written into it while the controller runs is refused (DataTlsCaRefused), never given to the
+   * jobs, and the controller's written back; at a start with jobs, a CA that none of them trusts
+   * is replaced, and the jobs' CA stays trusted for the overlap.
+   */
+  @Test
+  public void caOfAnotherIsNeverUsed() throws Exception {
+    var planted = DataPlaneCertificates.newCa(NS, Duration.ofDays(10), Instant.now());
+    plant(planted);
+    start();
+    var ca = caOf(secret(CA_SECRET));
+    assertNotEquals(fp(planted.getCertificate()), fp(ca));
+    Probe.watchUntil(
+        "DataTlsCaReplaced", TIMEOUT, () -> events("DataTlsCaReplaced", CA_SECRET) > 0, true);
+    submit("trusting", 1);
+    var name = secretNameOf(job("trusting"));
+    assertTrue(DataPlaneCertificates.issuedBy(certificate(secret(name)), ca));
+    assertEquals(List.of(fp(ca)), trusted(secret(name)));
+    /* A controller that starts again keeps it: the job trusts it. */
+    mock.restartController();
+    assertEquals(ca, caOf(secret(CA_SECRET)));
+    /* While the controller runs: refused, written back. */
+    plant(planted);
+    var tls = mock.getInstance().getDataPlaneTls();
+    tls.maintain();
+    assertEquals(ca, caOf(secret(CA_SECRET)));
+    Probe.watchUntil(
+        "DataTlsCaRefused", TIMEOUT, () -> events("DataTlsCaRefused", CA_SECRET) > 0, true);
+    tls.maintain();
+    assertEquals(List.of(fp(ca)), trusted(secret(name)));
+    assertTrue(DataPlaneCertificates.issuedBy(certificate(secret(name)), ca));
+    /* At a start, a CA that no job trusts: replaced; the jobs' CA trusted for the overlap. */
+    mock.stopController();
+    plant(planted);
+    mock.restartController();
+    var replaced = caOf(secret(CA_SECRET));
+    assertNotEquals(fp(planted.getCertificate()), fp(replaced));
+    assertNotEquals(fp(ca), fp(replaced));
+    var wanted = List.of(fp(replaced), fp(ca));
+    Probe.watchUntil(
+        "Trusted",
+        TIMEOUT,
+        () -> {
+          try {
+            return wanted.equals(trusted(secret(name)));
+          } catch (Exception e) {
+            return false;
+          }
+        },
+        true);
+    assertTrue(
+        events("DataTlsCaReplaced", CA_SECRET) >= 2
+            || mock.getEventClient().list().getItems().stream()
+                .anyMatch(
+                    e ->
+                        "DataTlsCaReplaced".equals(e.getReason())
+                            && "Warning".equals(e.getType())));
+    logs.assertNotLogged("a private key", "PRIVATE KEY");
+  }
+
+  /*
+   * A job's secret deleted while the controller runs: the job gets another at the next round, and
+   * its PEs are launched again with it.
+   */
+  @Test
+  public void deletedSecretIsReplacedAtOnce() throws Exception {
+    var tls = start();
+    submit("gone", 2);
+    var name = secretNameOf(job("gone"));
+    mock.getClient().secrets().inNamespace(NS).withName(name).delete();
+    Probe.watchUntil("Deleted", TIMEOUT, () -> secret(name) == null, true);
+    tls.maintain();
+    var other = secretNameOf(job("gone"));
+    assertNotNull(other);
+    assertNotEquals(name, other);
+    assertTrue(DataPlaneCertificates.issuedBy(certificate(secret(other)), caOf(secret(CA_SECRET))));
+    Probe.watchUntil(
+        "Relaunched with the other secret",
+        TIMEOUT,
+        () -> {
+          var pods = pods("gone");
+          return pods.size() == 2
+              && pods.stream().allMatch(p -> ("on:" + other).equals(DataPlaneTls.stampOf(p)));
+        },
+        true);
+  }
+
+  /*
+   * A job deleted in the foreground: the garbage collector deletes its secret while the job is
+   * still there, being deleted (a finalizer holds it). The controller sees the secret go, and
+   * gives a job that is being deleted no other one.
+   */
+  @Test
+  public void jobBeingDeletedGetsNoOtherSecret() throws Exception {
+    var tls = start();
+    submit("foreground", 1);
+    var name = secretNameOf(job("foreground"));
+    var job = job("foreground");
+    var uid = job.getMetadata().getUid();
+    job.getMetadata().setFinalizers(List.of("foregroundDeletion"));
+    job.getMetadata().setDeletionTimestamp(Instant.now().toString());
+    mock.getJobClient().resource(job).update();
+    mock.getClient().secrets().inNamespace(NS).withName(name).delete();
+    Probe.watchUntil("Deleted", TIMEOUT, () -> secret(name) == null, true);
+    /* The check of the job's secret (by the watch, or by this round) finds it gone: once. */
+    tls.maintain();
+    Probe.watchUntil(
+        "The controller saw the secret go",
+        TIMEOUT,
+        () ->
+            logs.countLogged("Job foreground: its data-plane TLS secret " + name + " was deleted"),
+        1L);
+    tls.maintain();
+    assertEquals(name, secretNameOf(job("foreground")));
+    assertEquals(
+        List.of(),
+        mock.getClient().secrets().inNamespace(NS).list().getItems().stream()
+            .filter(s -> DataPlaneTls.SECRET_TYPE.equals(s.getType()))
+            .filter(
+                s ->
+                    s.getMetadata().getOwnerReferences().stream()
+                        .anyMatch(o -> uid.equals(o.getUid())))
+            .map(s -> s.getMetadata().getName())
+            .collect(Collectors.toList()));
+    assertEquals(0, warnings("DataTlsFailed", "foreground"));
+  }
+
+  /*
+   * Contents of a job's secret that the controller did not write (a certificate of another CA and
+   * that CA to trust, a key that is not the certificate's), or a secret of its name made again by
+   * someone else: repaired in place (DataTlsRepaired), never given to the PEs as they were.
+   */
+  @Test
+  public void forgedSecretIsRepaired() throws Exception {
+    var tls = start();
+    submit("forged", 1);
+    var job = job("forged");
+    var name = secretNameOf(job);
+    var ca = caOf(secret(CA_SECRET));
+    var other = DataPlaneCertificates.newCa(NS, Duration.ofDays(1), Instant.now());
+    var forged =
+        DataPlaneCertificates.newJobCertificate(
+            other,
+            NS,
+            job.getSpec().getId(),
+            "forged",
+            job.getMetadata().getUid(),
+            Duration.ofHours(10),
+            Instant.now());
+    var secret = secret(name);
+    secret
+        .getData()
+        .put("tls.crt", b64(DataPlaneCertificates.pem(List.of(forged.getCertificate()))));
+    secret.getData().put("tls.key", b64(DataPlaneCertificates.pem(forged.getKey())));
+    secret
+        .getData()
+        .put("ca.crt", b64(DataPlaneCertificates.pem(List.of(ca, other.getCertificate()))));
+    mock.getClient().secrets().inNamespace(NS).resource(secret).update();
+    tls.maintain();
+    var repaired = secret(name);
+    assertEquals(secret.getMetadata().getUid(), repaired.getMetadata().getUid());
+    assertTrue(DataPlaneCertificates.issuedBy(certificate(repaired), ca));
+    assertEquals(List.of(fp(ca)), trusted(repaired));
+    Probe.watchUntil("DataTlsRepaired", TIMEOUT, () -> events("DataTlsRepaired", "forged"), 1L);
+    /* A key that is not the certificate's. */
+    repaired.getData().put("tls.key", b64(DataPlaneCertificates.pem(other.getKey())));
+    mock.getClient().secrets().inNamespace(NS).resource(repaired).update();
+    tls.maintain();
+    assertTrue(
+        DataPlaneCertificates.matches(
+            certificate(secret(name)), Pem.privateKey(data(secret(name), "tls.key"))));
+    /* Made again by someone else, of the same name: another UID. */
+    mock.getClient().secrets().inNamespace(NS).withName(name).delete();
+    Probe.watchUntil("Deleted", TIMEOUT, () -> secret(name) == null, true);
+    var again = new SecretBuilder(secret).editMetadata().withUid(null).withResourceVersion(null);
+    mock.getClient().secrets().inNamespace(NS).resource(again.endMetadata().build()).create();
+    tls.maintain();
+    /* (Another secret if a round ran while the secret was gone.) */
+    var now = secretNameOf(job("forged"));
+    assertTrue(DataPlaneCertificates.issuedBy(certificate(secret(now)), ca));
+    assertEquals(List.of(fp(ca)), trusted(secret(now)));
+    if (now.equals(name)) {
+      Probe.watchUntil("DataTlsRepaired", TIMEOUT, () -> events("DataTlsRepaired", "forged"), 3L);
+    }
+  }
+
+  /*
+   * A job that asks for the transport's security, after an upgrade that turns data-plane TLS off:
+   * its PEs are not launched again in clear (their pods keep running), a PE without a pod gets
+   * none, and the job says why (DataTlsRequired). Once data-plane TLS is on again, they get their
+   * pods.
+   */
+  @Test
+  public void transportSecurityHeldWhenTurnedOff() throws Exception {
+    start();
+    var job = JobUtils.makeJob("held", JobUtils.parallelSab, 2);
+    job.getSpec().getProcessingElement().setTransportSecurityType("TLSv1.2");
+    submit(job, 2);
+    var uids = pods("held").stream().map(p -> p.getMetadata().getUid()).collect(Collectors.toSet());
+    mock.setDataPlaneTls(false);
+    mock.restartController();
+    Probe.watchUntil("DataTlsRequired", TIMEOUT, () -> events("DataTlsRequired", "held") > 0, true);
+    assertEquals(
+        uids, pods("held").stream().map(p -> p.getMetadata().getUid()).collect(Collectors.toSet()));
+    for (var pod : pods("held")) {
+      assertTrue(DataPlaneTls.stampOf(pod).startsWith("on:"));
+    }
+    /* Pods gone while no controller ran: none in clear. */
+    mock.stopController();
+    for (var pod : pods("held")) {
+      mock.getPodClient().withName(pod.getMetadata().getName()).delete();
+    }
+    Probe.watchUntil("Pods deleted", TIMEOUT, () -> pods("held").size(), 0);
+    mock.restartController();
+    Probe.watchUntil(
+        "DataTlsRequired", TIMEOUT, () -> events("DataTlsRequired", "held") >= 2, true);
+    Thread.sleep(3000);
+    assertTrue(pods("held").isEmpty());
+    /* On again. */
+    start();
+    Probe.watchUntil("Pods", TIMEOUT, () -> pods("held").size(), 2);
+    for (var pod : pods("held")) {
+      assertTrue(DataPlaneTls.stampOf(pod).startsWith("on:"));
+    }
+  }
+
+  /* The transport key of Streams that an earlier controller put in a job's config map: removed. */
+  @Test
+  public void legacyTransportKeyRemoved() {
+    submit("legacykey", 1);
+    mock.stopController();
+    var cm = mock.getConfigMapClient().withName("legacykey").get();
+    cm.getData().put("transport.key", "x");
+    cm.getData().put("transport.cert", "y");
+    mock.getConfigMapClient().resource(cm).update();
+    mock.restartController();
+    Probe.watchUntil(
+        "Removed",
+        TIMEOUT,
+        () -> {
+          var data = mock.getConfigMapClient().withName("legacykey").get().getData();
+          return data.containsKey("transport.key") || data.containsKey("transport.cert");
+        },
+        false);
   }
 
   /* The certificates themselves. */
