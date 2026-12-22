@@ -29,7 +29,12 @@
 #include <netinet/in.h>
 
 #include <atomic>
+#include <deque>
+#include <map>
+#include <mutex>
+#include <set>
 #include <string>
+#include <thread>
 #include <vector>
 
 // forward declarations
@@ -42,10 +47,22 @@ UTILS_NAMESPACE_BEGIN
 /// \internal
 /// This class implements a TCP receiver to receive data from several
 /// TCPSender.
+///
+/// The connections are accepted by a thread of their own (the acceptor): it accepts them, makes
+/// their TLS handshake (with TLS) and reads their connection handshake without blocking, each
+/// within a deadline, at most MAX_PENDING at a time (MAX_PENDING_PER_PEER of one address), and
+/// hands those it accepts to the thread that receives the tuples (wait(), run()). A client that
+/// connects and sends nothing, or sends slowly, delays no tuple of the connections there are.
 class TCPReceiver : public DataReceiver
 {
   public:
     static uint16_t PORT_BASE;
+
+    /// Connections being accepted at a time, of all addresses and of one.
+    static const size_t MAX_PENDING = 64;
+    static const size_t MAX_PENDING_PER_PEER = 8;
+    /// The most bytes a connection handshake may have.
+    static const uint32_t MAX_HANDSHAKE_SIZE = 64 * 1024;
 
   protected:
     typedef struct _internal_port_data_t
@@ -66,18 +83,61 @@ class TCPReceiver : public DataReceiver
         DataSender::Id senderId;          // Id of sender connected to this port
         bool epollRegistered; // true if port registered with the epoll instance, otherwise false
         bool otherJobs;       // whether PEs of other jobs may connect (imports)
+        struct _internal_port_data_t* listener; // a connection's accept port
     } internal_port_data_t;
 
+    /// A connection that the acceptor accepted and has not handed over yet (in the .cpp).
+    struct pending_connection_t;
+
     bool _wait_called;
-    // Whether the connections use TLS (TCPInstance::isSecure() at construction)
+    // Whether the connections use TLS (TCPInstance::isSecure() at construction): the sockets the
+    // receiver makes are of that kind, whatever TCPInstance says later
     const bool _secure;
     int _epoll_fd;
     int _shutdown_fd;
     int _shutdown_other_fd;
-    // Written by shutdown(), from another thread; read by the receive loop
+    // Written by shutdown(), from another thread; read by the receive loop and the acceptor
     std::atomic<bool> _shutdown_requested;
     typedef std::list<internal_port_data_t*> PortList;
     PortList _port_data;
+
+    // The acceptor: its epoll instance (the accept ports and the connections it accepts), its
+    // thread, what it hands over (connections accepted, an eventfd that the receive loop's epoll
+    // instance watches), and when it must stop
+    int _accept_epoll_fd;
+    int _handoff_fd;
+    std::thread _acceptor;
+    std::mutex _handoff_mutex;
+    std::deque<internal_port_data_t*> _handoff;
+    std::atomic<bool> _acceptor_stop;
+    // The acceptor's connections, by their address (only its thread uses them)
+    std::set<pending_connection_t*> _pending;
+    std::map<in_addr_t, size_t> _pending_per_peer;
+    uint64_t _refused_busy;
+
+    /// Start the acceptor, if it is not running.
+    void startAcceptor();
+
+    /// Stop the acceptor and wait for it; close what it did not hand over.
+    void stopAcceptor();
+
+    /// The acceptor's loop.
+    void acceptLoop();
+
+    /// Accept the connections that an accept port has.
+    void acceptAll(internal_port_data_t* accept_port);
+
+    /// Go on with a connection being accepted; it is handed over, or closed, once done.
+    void advance(pending_connection_t* pc);
+
+    /// Hand a connection accepted over to the receive loop.
+    void handOver(pending_connection_t* pc, bool required, const DataSender::Id& senderId);
+
+    /// Forget a connection being accepted: close it unless it was handed over.
+    void dropPending(pending_connection_t* pc, bool close);
+
+    /// The connections that the acceptor handed over.
+    void takeHandedOver(std::deque<internal_port_data_t*>& into);
 
     /// Create a socket to listen for new connections
     /// @param tcp_port port to listen on
@@ -92,29 +152,42 @@ class TCPReceiver : public DataReceiver
     /// @param recipients The required number of senders that will connect
     void acceptConnections(uint32_t recipients);
 
-    /// Accept a new connection
+    /// A port of an accepted connection.
     /// @param accept_port The listener port that received the new connection
+    /// @param socket the connection, which the port owns
+    /// @param required Flag indicating if this is a required connection
+    /// @param senderId The sender Id read from the handshake buffer
     /// @return A TCPReceiver port
-    internal_port_data_t* acceptNewConnection(internal_port_data_t* accept_port);
+    internal_port_data_t* newDataPort(internal_port_data_t* accept_port,
+                                      InetSocket* socket,
+                                      bool required,
+                                      const DataSender::Id& senderId);
 
-    /// Do the connection handshake.
-    /// @param fd Socket fd to do connection handshake on
+    /// Check the connection handshake.
+    /// @param data the handshake, as the sender sent it
+    /// @param size its size
     /// @param ns_label Label of the input port
     /// @param required (Out) Flag indicating if this is a required connection
     /// @param senderId (Out) The sender Id read from the handshake buffer
-    void doConnectionHandshake(InetSocket* socket,
-                               const std::string& ns_label,
-                               bool& required,
-                               DataSender::Id& senderId);
+    /// @throws HandshakeError if it is not a handshake for the port
+    void checkConnectionHandshake(unsigned char* data,
+                                  uint32_t size,
+                                  const std::string& ns_label,
+                                  bool& required,
+                                  DataSender::Id& senderId);
 
-    /// With TLS: refuse a sender whose certificate is not of the job it claims in its
+    /// With TLS: why a sender is refused: its certificate is not of the job it claims in its
     /// handshake, or of another job than the port's if the port imports no stream.
-    /// @param socket the connection, closed and deleted if refused
+    /// @param socket the connection
     /// @param accept_port the listener port
-    /// @param senderId the sender Id read from the handshake
-    void checkPeerJob(InetSocket* socket,
-                      const internal_port_data_t* accept_port,
-                      const DataSender::Id& senderId);
+    /// @param senderId the sender Id read from the handshake, null before it is read
+    /// @return why, empty if the sender is not refused
+    std::string refusal(InetSocket* socket,
+                        const internal_port_data_t* accept_port,
+                        const DataSender::Id* senderId);
+
+    /// Register the connections handed over: with the epoll instance, and in the ports.
+    void registerConnection(internal_port_data_t* new_pd);
 
     /// The receive loop: the same for plain connections and TLS, but TLS also reads the data
     /// that a TLS socket buffered (records decrypted but not read yet), which epoll cannot see.

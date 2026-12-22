@@ -637,9 +637,14 @@ void TCPConnection::doConnect()
     try {
         // Switch socket to be non-blocking
         socket_->setflag(O_NONBLOCK);
-        // With TLS, the server must present the certificate of the job of the port it serves
-        if (!ns_label_.isErrorJobId()) {
+        // With TLS, the server must present the certificate of the job of the port it serves:
+        // a port whose label names no job is not connected (fail closed). A connection without
+        // a label (the transport's tools and tests) takes any job of the installation.
+        if (!ns_label_.empty() && !ns_label_.isErrorJobId()) {
             socket_->expectPeerJob(ns_label_.getJobId());
+        } else if (!ns_label_.empty() && socket_->isSecure()) {
+            THROW(CertificateValidationFailed,
+                  "TLS: the port label " << QT(label()) << " names no job to expect");
         }
         socket_->connect(addr_, port_);
 

@@ -22,14 +22,18 @@
 #include <TRANS/TCPInstance.h>
 #include <TRANS/TCPReceiver.h>
 #include <UTILS/DistilleryApplication.h>
+#include <UTILS/HostInfo.h>
 #include <UTILS/TlsContext.h>
 
 #include <openssl/evp.h>
 #include <openssl/pem.h>
 #include <openssl/x509v3.h>
 
+#include <arpa/inet.h>
 #include <fcntl.h>
+#include <netinet/in.h>
 #include <signal.h>
+#include <sys/socket.h>
 #include <sys/stat.h>
 #include <sys/wait.h>
 #include <unistd.h>
@@ -118,11 +122,13 @@ Pki makeCert(const Pki* issuer,
     return p;
 }
 
-std::string jobUri(uint64_t job, const std::string& installation = INSTALLATION)
+std::string jobUri(uint64_t job,
+                   const std::string& installation = INSTALLATION,
+                   const std::string& uid = "")
 {
     return std::string(TlsContext::URI_PREFIX) + installation + ":job:" + std::to_string(job) +
-           ":job" + std::to_string(job) + ":0b6c6d3e-0000-4000-8000-00000000000" +
-           std::to_string(job % 10);
+           ":job" + std::to_string(job) + ":" +
+           (uid.empty() ? "0b6c6d3e-0000-4000-8000-00000000000" + std::to_string(job % 10) : uid);
 }
 
 /* The files of an end: its certificate and key, and the CAs it trusts. */
@@ -193,6 +199,9 @@ class Counter : public DataReceiver::Callback
     std::atomic<uint64_t> count{ 0 };
     std::atomic<uint64_t> bytes{ 0 };
     std::atomic<uint64_t> bad{ 0 };
+    /* The longest time between two tuples (microseconds), and when the last came. */
+    std::atomic<uint64_t> maxGapUs{ 0 };
+    std::chrono::steady_clock::time_point last;
 
     void onConnected(const unsigned long long, PortLabel const&, const bool) {}
     void onDisconnected(const unsigned long long, PortLabel const&, const bool) {}
@@ -218,6 +227,15 @@ class Counter : public DataReceiver::Callback
             }
         }
         bytes += size;
+        auto now = std::chrono::steady_clock::now();
+        if (count > 0) {
+            uint64_t gap = static_cast<uint64_t>(
+              std::chrono::duration_cast<std::chrono::microseconds>(now - last).count());
+            if (gap > maxGapUs) {
+                maxGapUs = gap;
+            }
+        }
+        last = now;
         count++;
     }
 };
@@ -262,7 +280,7 @@ pid_t startReceiver(const End& end,
                (expect == 0 || counter.count < expect)) {
             usleep(20000);
         }
-        uint64_t result[3] = { counter.count, counter.bytes, counter.bad };
+        uint64_t result[4] = { counter.count, counter.bytes, counter.bad, counter.maxGapUs };
         FASSERT(write(fd, result, sizeof(result)) == sizeof(result));
         receiver.shutdown();
         runner.join();
@@ -283,7 +301,8 @@ pid_t startSender(const End& end,
                   uint64_t count,
                   uint32_t size,
                   double linger,
-                  int timeout)
+                  int timeout,
+                  useconds_t pace = 0)
 {
     pid_t pid = fork();
     FASSERT(pid >= 0);
@@ -310,6 +329,9 @@ pid_t startSender(const End& end,
                 buf[i] = static_cast<unsigned char>((index + i) & 0xff);
             }
             sender->write(buf.data(), size);
+            if (pace > 0) {
+                usleep(pace);
+            }
         }
         usleep(static_cast<useconds_t>(linger * 1e6));
         sender->shutdown();
@@ -325,8 +347,64 @@ struct Result
     uint64_t count = 0;
     uint64_t bytes = 0;
     uint64_t bad = 0;
+    uint64_t maxGapUs = 0;
+    int intruders = 0;
     bool senderDone = false;
 };
+
+/*
+ * Clients that connect to the receiver's port and send nothing (`silent`), or a byte now and
+ * then (`trickling`), for `seconds`: what a process that reaches a data port can do.
+ */
+int intrude(uint16_t port, int silent, int trickling, double seconds)
+{
+    std::string hostinfo, networkaddress;
+    in_addr_t addr = HostInfo::getNetworkAddr(hostinfo, networkaddress, false);
+    auto open1 = [&]() {
+        int fd = socket(AF_INET, SOCK_STREAM, 0);
+        FASSERT(fd >= 0);
+        struct sockaddr_in a;
+        memset(&a, 0, sizeof(a));
+        a.sin_family = AF_INET;
+        a.sin_port = htons(port);
+        a.sin_addr.s_addr = addr;
+        if (connect(fd, reinterpret_cast<struct sockaddr*>(&a), sizeof(a)) != 0) {
+            close(fd);
+            return -1;
+        }
+        return fd;
+    };
+    std::vector<int> quiet, slow;
+    for (int i = 0; i < silent; i++) {
+        int fd = open1();
+        if (fd >= 0) {
+            quiet.push_back(fd);
+        }
+    }
+    for (int i = 0; i < trickling; i++) {
+        int fd = open1();
+        if (fd >= 0) {
+            slow.push_back(fd);
+        }
+    }
+    auto start = std::chrono::steady_clock::now();
+    while (std::chrono::duration<double>(std::chrono::steady_clock::now() - start).count() <
+           seconds) {
+        for (int fd : slow) {
+            /* A TLS record's first byte, or a header's: never a whole one. */
+            send(fd, "\x16", 1, MSG_NOSIGNAL | MSG_DONTWAIT);
+        }
+        usleep(400000);
+    }
+    int connected = static_cast<int>(quiet.size() + slow.size());
+    for (int fd : quiet) {
+        close(fd);
+    }
+    for (int fd : slow) {
+        close(fd);
+    }
+    return connected;
+}
 
 uint16_t g_port = 3100;
 
@@ -337,7 +415,10 @@ Result exchange(const End& rx,
                 uint32_t size,
                 double seconds,
                 uint64_t dialJob = 0,
-                double linger = 0.5)
+                double linger = 0.5,
+                useconds_t pace = 0,
+                int silent = 0,
+                int trickling = 0)
 {
     uint16_t port = g_port++;
     if (dialJob == 0) {
@@ -350,13 +431,19 @@ Result exchange(const End& rx,
     /* The receiver alone writes: if it dies, the read below ends. */
     close(fds[1]);
     usleep(300000); // the receiver listens and registers its label
-    pid_t s = startSender(tx, port, dialJob, count, size, linger, static_cast<int>(seconds) + 2);
+    pid_t s =
+      startSender(tx, port, dialJob, count, size, linger, static_cast<int>(seconds) + 2, pace);
     Result result;
-    uint64_t counts[3] = { 0, 0, 0 };
+    if (silent > 0 || trickling > 0) {
+        usleep(1000000); // the sender connects, and sends
+        result.intruders = intrude(port, silent, trickling, seconds / 2);
+    }
+    uint64_t counts[4] = { 0, 0, 0, 0 };
     FASSERT(read(fds[0], counts, sizeof(counts)) == sizeof(counts));
     result.count = counts[0];
     result.bytes = counts[1];
     result.bad = counts[2];
+    result.maxGapUs = counts[3];
     int status = 0;
     kill(s, SIGKILL);
     waitpid(s, &status, 0);
@@ -407,6 +494,8 @@ class TransportTlsTest : public DistilleryApplication
         Pki job5expired = makeCert(&ca, "job5", false, jobUri(5), -7200, -3600);
         Pki job5elsewhere = makeCert(&ca, "job5", false, jobUri(5, "another-namespace"));
         Pki job5nouri = makeCert(&ca, "job5", false, "");
+        Pki job5earlier = makeCert(&ca, "job5", false,
+                                   jobUri(5, INSTALLATION, "0b6c6d3e-0000-4000-8000-0000000000ff"));
 
         End rx{ writeFiles("rx", job5, { &ca }) };
         End tx{ writeFiles("tx", job5b, { &ca }) };
@@ -421,6 +510,7 @@ class TransportTlsTest : public DistilleryApplication
         End txNoUri{ writeFiles("tx-no-uri", job5nouri, { &ca }) };
         End tx7{ writeFiles("tx-job7", job7, { &ca }), 7 };
         End rx7{ writeFiles("rx-job7", job7, { &ca }), 5 };
+        End txEarlier{ writeFiles("tx-earlier", job5earlier, { &ca }) };
 
         /* The URIs. */
         uint64_t id = 0;
@@ -492,6 +582,43 @@ class TransportTlsTest : public DistilleryApplication
         r = exchange(rx7, tx, 100, 64, 3);
         CHECK("a receiver of another job than the port the sender dials is refused",
               r.count == 0 && !r.senderDone);
+        r = exchange(rx, txEarlier, 100, 64, 3);
+        CHECK("a PE with a certificate of an earlier job of the same ID (another UID) is refused",
+              r.count == 0);
+
+        /*
+         * Clients that reach the data port and send nothing, or a byte now and then: the tuples of
+         * the connection there is never wait for them (the acceptor makes the handshakes, each
+         * within its time, a few at a time). 4000 tuples, one every 2 ms; 24 silent clients and
+         * 4 that trickle, for 6 s.
+         */
+        r = exchange(plain, plain, 4000, 64, 16, 0, 0.5, 2000, 24, 4);
+        CHECK("plain: silent clients delay no tuple (longest gap " +
+                std::to_string(r.maxGapUs / 1000) + " ms)",
+              r.count == 4000 && r.bad == 0 && r.maxGapUs < 1500000 && r.intruders == 28);
+        r = exchange(rx, tx, 4000, 64, 16, 0, 0.5, 2000, 24, 4);
+        CHECK("TLS: silent clients delay no tuple (longest gap " +
+                std::to_string(r.maxGapUs / 1000) + " ms)",
+              r.count == 4000 && r.bad == 0 && r.maxGapUs < 1500000 && r.intruders == 28);
+        r = exchange(rx, tx, 100, 64, 6);
+        CHECK("TLS: a sender connects once the silent clients are gone", r.count == 100);
+
+        /* A PE's files must be of its job. */
+        bool refused = false;
+        try {
+            TlsContext::configure(rx.dir, INSTALLATION, 7);
+        } catch (SecureLocationErrorException const& e) {
+            refused = true;
+        }
+        CHECK("a PE of job 7 does not take the certificate of job 5", refused);
+        TlsContext::reset();
+        bool taken = true;
+        try {
+            TlsContext::configure(rx.dir, INSTALLATION, 5);
+        } catch (SecureLocationErrorException const& e) {
+            taken = false;
+        }
+        CHECK("a PE of job 5 takes the certificate of job 5", taken);
 
         TlsContext::reset();
         std::string cleanup = "rm -rf '" + g_root + "'";

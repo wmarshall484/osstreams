@@ -82,7 +82,12 @@ void TCPInstance::setSecureMethod(const std::string& method)
     if (type == Security::TLS) {
         std::string dir = securityDirectorySet_ ? securityDirectory_
                                                 : TransportUtils::getTransportSecurityDirectory();
-        TlsContext::configure(dir, Distillery::getInstanceId());
+        /* In a PE (its ID is set), the certificate must be of its job. */
+        if (id_.peId != std::numeric_limits<uint64_t>::max()) {
+            TlsContext::configure(dir, Distillery::getInstanceId(), id_.jobId);
+        } else {
+            TlsContext::configure(dir, Distillery::getInstanceId());
+        }
         if (!secure_) {
             SPCDBG(L_INFO,
                    "The connections between PEs use TLS 1.3 (" << method << "), with the files of "
@@ -165,7 +170,12 @@ DataSender* TCPInstance::newSender(const std::string& address, uint16_t port, co
 
 InetSocket* TCPInstance::newSocket(const bool server)
 {
-    if (secure_) {
+    return newSocket(server, secure_);
+}
+
+InetSocket* TCPInstance::newSocket(const bool server, const bool secure)
+{
+    if (secure) {
         return new SecureInetSocket(server);
     }
     return new InetSocket;

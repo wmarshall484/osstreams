@@ -187,6 +187,15 @@ class TCPInstance : private boost::noncopyable
     InetSocket* newSocket(const bool server);
 
     /**
+     * Return a new InetSocket: a SecureInetSocket if secure.
+     *
+     * @param server the socket is the server end of a connection (attach())
+     * @param secure whether it uses TLS
+     * @return a new socket
+     */
+    InetSocket* newSocket(const bool server, const bool secure);
+
+    /**
      * Registers the specified sender to this instance.
      *
      * The instance will send heartbeat to the connections of all the
