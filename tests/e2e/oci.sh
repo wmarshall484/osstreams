@@ -15,9 +15,13 @@
 #     a tag, anonymous, no bundle name (the controller derives one);
 #  2. oci://kind-registry-auth:5000/e2e/app@sha256:<digest>: a digest, the
 #     credentials in a kubernetes.io/dockerconfigjson secret, pull policy
-#     Always, a bundle name.
+#     Always, a bundle name;
+#  3. oci://kind-registry-tls:5000/e2e/app:1.0: a third registry served
+#     with HTTPS, its certificate signed by a CA that the test generates
+#     (openssl): the chart's controller.registryCA names a config map with
+#     it, and the controller and the PEs' init containers trust it.
 #
-# Both registries speak plain HTTP, which the chart's
+# The first two registries speak plain HTTP, which the chart's
 # controller.insecureRegistries allows. The PE containers of these jobs have
 # neither the bundle repository's password nor the registry's credentials:
 # the secret is mounted into the init container only, and the password is in
@@ -46,9 +50,12 @@ ORAS=${ORAS:-oras}
 REGISTRY_IMAGE=${REGISTRY_IMAGE:-registry:3.1.4@sha256:478f5cb50b0be69cec368703677c25cfc92f69b47dc35ad0d79f797f461f00d2}
 REGISTRY_PORT=${REGISTRY_PORT:-5001}
 AUTH_REGISTRY_PORT=$((REGISTRY_PORT + 1))
+TLS_REGISTRY_PORT=$((REGISTRY_PORT + 2))
 # Names on the kind network, as in the URLs of the jobs.
 REGISTRY=kind-registry
 AUTH_REGISTRY=kind-registry-auth
+TLS_REGISTRY=kind-registry-tls
+REGISTRY_CA_CONFIG_MAP=e2e-registry-ca
 REGISTRY_USER=e2e
 REGISTRY_PASSWORD=e2e-password
 MEDIA_TYPE=application/vnd.osstreams.sab.v1+zip
@@ -69,7 +76,8 @@ oci_cleanup() {
   local rc=$?
   set +e
   local name
-  for name in "$REGISTRY" "$AUTH_REGISTRY"; do
+  for name in "$REGISTRY" "$AUTH_REGISTRY" "$TLS_REGISTRY"; do
+    docker container inspect "$name" > /dev/null 2>&1 || continue
     if [ "$rc" -ne 0 ]; then
       mkdir -p "$ARTIFACTS/diagnostics"
       docker logs "$name" > "$ARTIFACTS/diagnostics/logs-$name.txt" 2>&1
@@ -113,10 +121,44 @@ start_registries() {
   wait_for "registry $AUTH_REGISTRY" 60 registry_up "$AUTH_REGISTRY_PORT"
 }
 
+# A CA and the certificate of the TLS registry it signs (its name on the kind
+# network, and localhost for oras on this host).
+make_registry_certificates() {
+  local dir=$ARTIFACTS/registry-tls
+  rm -rf "$dir"
+  mkdir -p "$dir"
+  openssl req -x509 -newkey rsa:2048 -nodes -days 2 -subj "/CN=osstreams e2e registry CA" \
+    -addext "basicConstraints=critical,CA:TRUE" -addext "keyUsage=critical,keyCertSign,cRLSign" \
+    -keyout "$dir/ca.key" -out "$dir/ca.crt" 2> /dev/null
+  openssl req -newkey rsa:2048 -nodes -subj "/CN=$TLS_REGISTRY" \
+    -keyout "$dir/server.key" -out "$dir/server.csr" 2> /dev/null
+  printf 'subjectAltName=DNS:%s,DNS:localhost,IP:127.0.0.1\nbasicConstraints=CA:FALSE\nextendedKeyUsage=serverAuth\n' \
+    "$TLS_REGISTRY" > "$dir/server.ext"
+  openssl x509 -req -in "$dir/server.csr" -CA "$dir/ca.crt" -CAkey "$dir/ca.key" -CAcreateserial \
+    -days 2 -extfile "$dir/server.ext" -out "$dir/server.crt" 2> /dev/null
+  chmod 644 "$dir/server.key"
+  REGISTRY_CA=$dir/ca.crt
+}
+
+# The registry served with HTTPS (the certificates of make_registry_certificates).
+start_tls_registry() {
+  start_registry "$TLS_REGISTRY" "$TLS_REGISTRY_PORT" \
+    -v "$(dirname "$REGISTRY_CA"):/certs:ro" \
+    -e REGISTRY_HTTP_TLS_CERTIFICATE=/certs/server.crt \
+    -e REGISTRY_HTTP_TLS_KEY=/certs/server.key
+  wait_for "registry $TLS_REGISTRY" 60 \
+    curl -fs -o /dev/null --noproxy '*' --cacert "$REGISTRY_CA" "https://localhost:$TLS_REGISTRY_PORT/v2/"
+  # Without the CA, the registry's certificate is not trusted.
+  if curl -fs -o /dev/null --noproxy '*' "https://localhost:$TLS_REGISTRY_PORT/v2/" 2> /dev/null; then
+    fail "the TLS registry's certificate is trusted without its CA"
+  fi
+}
+
 # The cluster reaches the registries by name on the kind network.
 connect_registries() {
   local name
-  for name in "$REGISTRY" "$AUTH_REGISTRY"; do
+  for name in "$REGISTRY" "$AUTH_REGISTRY" "$TLS_REGISTRY"; do
+    docker container inspect "$name" > /dev/null 2>&1 || continue
     if [ "$(docker inspect -f '{{json .NetworkSettings.Networks.kind}}' "$name")" = null ]; then
       docker network connect kind "$name"
     fi
@@ -268,12 +310,22 @@ check_running_job() {
   if [ -n "${EXPECTED_SECRET:-}" ]; then
     check_registry_credentials_hidden "$EXPECTED_SECRET" "$JOB"
   fi
+  if [ -n "${EXPECTED_CA:-}" ]; then
+    # The CA's config map is mounted into the init containers, not the PE's.
+    for pod in $(pe_pods_of "$JOB"); do
+      [ "$(kn get "$pod" -o jsonpath='{.spec.initContainers[0].env[?(@.name=="STREAMS_REGISTRY_CA_FILE")].value}')" \
+        = /etc/streams/registry-ca/ca.crt ] || fail "the init container of $pod has no registry CA"
+      [ -z "$(kn get "$pod" -o jsonpath='{.spec.containers[0].env[?(@.name=="STREAMS_REGISTRY_CA_FILE")].value}')" ] \
+        || fail "the PE container of $pod has the registry CA"
+    done
+    echo "The init containers trust the registry's CA (config map $REGISTRY_CA_CONFIG_MAP); the PE containers do not mount it"
+  fi
 }
 
 main_oci() {
   mkdir -p "$ARTIFACTS"
   trap oci_cleanup EXIT
-  for tool in docker curl "$KIND" "$KUBECTL" "$HELM" "$ORAS"; do
+  for tool in docker curl openssl "$KIND" "$KUBECTL" "$HELM" "$ORAS"; do
     command -v "$tool" > /dev/null || fail "$tool not found"
   done
   docker image inspect "$RUNTIME_IMAGE" > /dev/null 2>&1 \
@@ -282,8 +334,19 @@ main_oci() {
   build_sab
   start_registries
   push_bundles
+  make_registry_certificates
+  start_tls_registry
+  log "Pushing $(basename "$SAB") to $TLS_REGISTRY"
+  oras_in_sab_dir push --ca-file "$REGISTRY_CA" "127.0.0.1:$TLS_REGISTRY_PORT/e2e/app:1.0" \
+    "$(basename "$SAB"):$MEDIA_TYPE"
+  TLS_DIGEST=$("$ORAS" resolve --ca-file "$REGISTRY_CA" "127.0.0.1:$TLS_REGISTRY_PORT/e2e/app:1.0")
   create_cluster
   connect_registries
+  # The CA of the TLS registry, for the controller and the PEs' init containers.
+  k create namespace "$NAMESPACE" --dry-run=client -o yaml | k apply -f -
+  kn create configmap "$REGISTRY_CA_CONFIG_MAP" --from-file=ca.crt="$REGISTRY_CA" \
+    --dry-run=client -o yaml | kn apply -f -
+  CHART_SET="$CHART_SET controller.registryCA.configMap=$REGISTRY_CA_CONFIG_MAP"
   install_chart
   [ -z "$(repository HKEYS apps)" ] || fail "the bundle repository is not empty"
 
@@ -334,6 +397,28 @@ EOF
   EXPECTED_SECRET=e2e-registry
   run_job
   check_repository e2e.Main.sab "$AUTH_DIGEST"
+
+  # 3. HTTPS with a private CA: the controller and the init containers trust
+  #    the CA of the chart's controller.registryCA.
+  log "A job from $TLS_REGISTRY, whose certificate a private CA signed"
+  JOB_MANIFEST=$ARTIFACTS/oci-job-tls.yaml
+  cat > "$JOB_MANIFEST" << EOF
+apiVersion: streams.ibm.com/v1
+kind: Job
+metadata:
+  name: $JOB
+spec:
+  bundle:
+    url: oci://$TLS_REGISTRY:5000/e2e/app:1.0
+  fusion:
+    manual: 2
+EOF
+  cat "$JOB_MANIFEST"
+  EXPECTED_MANIFEST=$TLS_DIGEST
+  EXPECTED_SECRET=
+  EXPECTED_CA=1
+  run_job
+  check_repository "app-1.0-$(printf %s "$TLS_REGISTRY:5000/e2e/app" | sha256sum | cut -c1-8).sab" "$TLS_DIGEST"
 
   log "Controller log of the pulls"
   kn logs "deployment/$RELEASE" -c controller --tail=-1 \
