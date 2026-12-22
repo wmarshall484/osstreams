@@ -90,12 +90,40 @@ app.kubernetes.io/component: controller
 {{- end -}}
 {{- end -}}
 
+{{/* True (non-empty) if the certificates come from cert-manager. */}}
+{{- define "osstreams.tlsCertManager" -}}
+{{- if and (not .Values.tls.existingSecret) .Values.tls.certManager.issuerRef.name -}}true{{- end -}}
+{{- end -}}
+
 {{/*
-The TLS secret of the REST APIs and the bundle repository (keys tls.crt,
-tls.key and ca.crt): the user's, cert-manager's or the chart's.
+The TLS secret of the controller's REST API and the bundle repository (keys
+tls.crt, tls.key and ca.crt): the user's, cert-manager's or the chart's.
+cert-manager's has a name of its own, so that switching between the chart's
+and cert-manager's never has two owners of one secret.
 */}}
 {{- define "osstreams.tlsSecretName" -}}
-{{- default (printf "%s-tls" (include "osstreams.fullname" .)) .Values.tls.existingSecret -}}
+{{- if .Values.tls.existingSecret -}}
+{{- .Values.tls.existingSecret -}}
+{{- else if include "osstreams.tlsCertManager" . -}}
+{{- printf "%s-tls-cm" (include "osstreams.fullname" .) -}}
+{{- else -}}
+{{- printf "%s-tls" (include "osstreams.fullname" .) -}}
+{{- end -}}
+{{- end -}}
+
+{{/*
+The TLS secret of the consistent region operators: the user's, cert-manager's
+or the chart's; with tls.existingSecret and no tls.operators.existingSecret,
+the controller's (shared).
+*/}}
+{{- define "osstreams.tlsOperatorSecretName" -}}
+{{- if .Values.tls.existingSecret -}}
+{{- default .Values.tls.existingSecret .Values.tls.operators.existingSecret -}}
+{{- else if include "osstreams.tlsCertManager" . -}}
+{{- printf "%s-tls-operators-cm" (include "osstreams.fullname" .) -}}
+{{- else -}}
+{{- printf "%s-tls-operators" (include "osstreams.fullname" .) -}}
+{{- end -}}
 {{- end -}}
 
 {{/* The secret of the chart's own CA: its certificate and key, which no pod mounts. */}}
@@ -104,12 +132,9 @@ tls.key and ca.crt): the user's, cert-manager's or the chart's.
 {{- end -}}
 
 {{/*
-The DNS names of the server certificate, one per line: what the clients
-dial. The processing elements and the controller reach the controller's API
-and the bundle repository as streams-api.<namespace>; the processing
-elements reach the API of a job's consistent region operator as
-streams-<job>-consistentregion-api.<namespace>.svc, which the wildcard
-covers (a wildcard is one label: it covers no other name of the list).
+The DNS names of the controller's certificate (the chart's or
+cert-manager's), one per line: what the PEs and the controller dial
+(streams-api.<namespace>), and the other names of the service.
 */}}
 {{- define "osstreams.tlsDnsNames" -}}
 {{- $ns := .Release.Namespace -}}
@@ -118,6 +143,17 @@ streams-api
 streams-api.{{ $ns }}
 streams-api.{{ $ns }}.svc
 streams-api.{{ $ns }}.svc.{{ $domain }}
+{{- end -}}
+
+{{/*
+The DNS names of the operators' certificate: the PEs reach the API of a
+job's consistent region operator as
+streams-<job>-consistentregion-api.<namespace>.svc, which the wildcard
+covers (a wildcard is one label).
+*/}}
+{{- define "osstreams.tlsOperatorDnsNames" -}}
+{{- $ns := .Release.Namespace -}}
+{{- $domain := .Values.tls.clusterDomain -}}
 *.{{ $ns }}.svc
 *.{{ $ns }}.svc.{{ $domain }}
 {{- end -}}

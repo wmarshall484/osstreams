@@ -120,21 +120,38 @@ api:
 # The servers read a renewed certificate without restarting.
 tls:
   # false: plain HTTP and plain Redis, as before TLS: tokens, passwords and
-  # bundles cross the pod network in clear.
+  # bundles cross the pod network in clear. Turning TLS on or off at an
+  # upgrade needs no other step: the controller launches the running PEs
+  # again, and replaces the consistent region operators, with the new
+  # setting (the bundles of the repository must still be there:
+  # repository.persistence).
   enabled: true
+  #
+  # Where the certificates come from: the chart's own (below, the default),
+  # an existing secret, or cert-manager.
+  #
+  # GitOps (Argo CD, Flux, `helm template`): the chart cannot read its CA
+  # back without the cluster and would make a new CA and certificates at
+  # every rendering, a rotation each time. Use existingSecret or cert-manager
+  # there.
+  #
   # Name of an existing kubernetes.io/tls Secret in the release namespace
-  # with tls.crt, tls.key and ca.crt, instead. The certificate must have the
-  # DNS names streams-api, streams-api.<namespace>,
-  # streams-api.<namespace>.svc, streams-api.<namespace>.svc.<clusterDomain>,
-  # *.<namespace>.svc and *.<namespace>.svc.<clusterDomain> (the consistent
-  # region operators' services). Use one (or cert-manager) where the
-  # chart is rendered without access to the cluster (helm template, GitOps
-  # tools): there the chart cannot read its CA back and would make a new one
-  # each time.
+  # with tls.crt, tls.key and ca.crt, for the controller's REST API and the
+  # bundle repository: DNS names streams-api, streams-api.<namespace>,
+  # streams-api.<namespace>.svc and streams-api.<namespace>.svc.<clusterDomain>.
   existingSecret: ""
-  # A cert-manager Certificate instead (needs cert-manager): set the issuer's
-  # name. cert-manager renews it; the issuer must put the CA's certificate
-  # in ca.crt (CA, self-signed and Vault issuers do).
+  # The consistent region operators' certificate, which needs only
+  # *.<namespace>.svc and *.<namespace>.svc.<clusterDomain>: with
+  # existingSecret, the Secret of operators.existingSecret (tls.crt, tls.key,
+  # ca.crt), or else existingSecret's, which must then have these names too
+  # (and an operator's pod could then pose as the controller); with the
+  # chart's own or cert-manager's, a second certificate.
+  operators:
+    existingSecret: ""
+  # cert-manager Certificates instead (needs cert-manager): set the issuer's
+  # name. cert-manager renews them, into <fullname>-tls-cm and
+  # <fullname>-tls-operators-cm; the issuer must put the CA's certificate in
+  # ca.crt (CA, self-signed and Vault issuers do).
   certManager:
     issuerRef:
       name: ""
@@ -143,16 +160,26 @@ tls:
       group: cert-manager.io
     duration: 2160h
     renewBefore: 720h
-  # The chart's own CA and certificate, when neither of the above is set.
-  # The CA (10 years by default) is kept in the Secret <fullname>-tls-ca,
-  # which no pod mounts; the certificate, in <fullname>-tls, is renewed by a
-  # `helm upgrade` once it expires within renewBeforeDays: run one at least
-  # every certDays - renewBeforeDays days.
+  # The chart's own CA and certificates, when neither of the above is set.
+  # The CA (caDays) is kept in the Secret <fullname>-tls-ca, which no pod
+  # mounts (but Helm's release secrets have it too: prefer cert-manager or
+  # an existing secret in production). The certificates, in <fullname>-tls
+  # and <fullname>-tls-operators, are renewed by a `helm upgrade` once they
+  # expire within renewBeforeDays: run one at least every certDays -
+  # renewBeforeDays days. A CA that would expire before a new certificate is
+  # replaced at that upgrade; the previous CA stays trusted (in ca.crt) for
+  # caOverlapDays.
   generated:
     caDays: 3650
     certDays: 730
     renewBeforeDays: 365
-  # The cluster's DNS domain, for the names of the certificate.
+    caOverlapDays: 30
+  # How long the servers keep their certificate when the secret gets one of
+  # another CA (a rotation), so that every client trusts the new CA first
+  # (the controller publishes it to the PEs within seconds; the kubelet
+  # updates their files within a minute or two).
+  caSwitchDelaySeconds: 300
+  # The cluster's DNS domain, for the names of the certificates.
   clusterDomain: cluster.local
 
 # Bundle repository: a redis-server container next to the controller that

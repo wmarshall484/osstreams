@@ -7,9 +7,10 @@
 # checked against schemas generated from the chart's CRDs, the
 # ServiceMonitor against the Prometheus Operator's and the Certificate
 # against cert-manager's. Then checks where the secrets go: the repository's
-# password, the API's token, and the TLS keys (the server's in its secret
-# and the containers that serve TLS only, the CA's in its own secret, which
-# no pod mounts), and the names of the certificate the chart generates.
+# password, the API's token, and the TLS keys (the servers' in their
+# secrets and the containers that serve TLS only, the CA's in its own
+# secret, which no pod mounts), the names of the certificates the chart
+# generates, and the consistent region operators' service account and role.
 #
 # Usage: tests/helm/validate.sh
 #
@@ -37,7 +38,8 @@ rm -rf "$OUT/rendered" "$OUT/schemas"
 mkdir -p "$OUT/rendered" "$OUT/schemas" "$CACHE_DIR"
 
 # Value sets: the defaults, every optional part turned on, existing secrets
-# and service account, TLS from cert-manager, and TLS turned off.
+# and service accounts, an existing TLS secret shared with the consistent
+# region operators, TLS from cert-manager, and TLS turned off.
 declare -A VALUE_SETS=(
   [default]=""
   [all]="--set metrics.serviceMonitor.enabled=true
@@ -62,7 +64,11 @@ declare -A VALUE_SETS=(
               --set repository.persistence.existingClaim=bundles
               --set repository.auth.existingSecret=bundles-auth
               --set api.auth.existingSecret=api-auth
-              --set tls.existingSecret=streams-tls"
+              --set tls.existingSecret=streams-tls
+              --set tls.operators.existingSecret=streams-tls-operators
+              --set consistentRegionOperators.serviceAccount.create=false
+              --set consistentRegionOperators.serviceAccount.name=streams-operators"
+  [sharedtls]="--set tls.existingSecret=streams-tls"
   [certmanager]="--set tls.certManager.issuerRef.name=streams-ca
                  --set tls.certManager.issuerRef.kind=ClusterIssuer
                  --set tls.clusterDomain=k8s.example.com"
@@ -189,10 +195,11 @@ for path in sys.argv[1:]:
     print("  %s: secrets %s, %s" % (path.rsplit("/", 1)[-1], password, token))
 PY
 
-# TLS: the secrets of the certificate (the chart's: the server's certificate,
-# key and CA certificate in one, the CA's certificate and key in another), or
-# cert-manager's Certificate, or the user's secret; which pods mount what;
-# Redis on its TLS port only; the names of the certificate.
+# TLS: the secrets of the certificates (the chart's: the controller's and
+# the consistent region operators' certificates, keys and CA certificate,
+# the CA's certificate and key in another), or cert-manager's Certificates,
+# or the user's secrets; which pods mount what; Redis on its TLS port only;
+# the names of the certificates. And the operators' service account and role.
 echo "== TLS"
 "$PYTHON" - "$OPENSSL" "$OUT"/rendered/*.yaml <<'PY'
 import base64, subprocess, sys, tempfile, yaml
@@ -207,9 +214,11 @@ def names(domain):
         "streams-api." + ns,
         "streams-api.%s.svc" % ns,
         "streams-api.%s.svc.%s" % (ns, domain),
-        "*.%s.svc" % ns,
-        "*.%s.svc.%s" % (ns, domain),
     ]
+
+
+def operator_names(domain):
+    return ["*.streams.svc", "*.streams.svc." + domain]
 
 
 def x509(pem, *args):
@@ -234,20 +243,44 @@ for path in paths:
     redis = containers["repository"]["args"]
     probe = containers["repository"]["readinessProbe"]["exec"]["command"]
     env = {e["name"]: e.get("value") for e in containers["controller"]["env"]}
+    # The operators' service account: the chart's own, or the user's; its
+    # role reads the job's resources and writes its consistent regions,
+    # never secrets, nor what the controller alone creates.
+    operators = "streams-operators" if "external" in name else "osstreams-consistent-region-operator"
+    assert env["STREAMS_OPERATOR_SERVICE_ACCOUNT"] == operators, path
+    accounts = [d["metadata"]["name"] for d in docs if d["kind"] == "ServiceAccount"]
+    assert (operators in accounts) == ("external" not in name), path
+    roles = {d["metadata"]["name"]: d for d in docs if d["kind"] == "Role"}
+    if "osstreams-consistent-region-operator" in roles:
+        rules = roles["osstreams-consistent-region-operator"]["rules"]
+        resources = {r for rule in rules for r in rule["resources"]}
+        assert not resources & {"secrets", "configmaps", "deployments", "services"}, resources
+        [binding] = [
+            d for d in docs
+            if d["kind"] == "RoleBinding" and d["roleRef"]["name"] == "osstreams-consistent-region-operator"
+        ]
+        assert binding["subjects"] == [
+            {"kind": "ServiceAccount", "name": operators, "namespace": "streams"}
+        ], path
     # No job may name the CA's secret (nor the others, which the controller
     # knows from their variables).
     assert "osstreams-tls-ca" in env["STREAMS_PROTECTED_SECRETS"].split(","), path
     if "notls" in name:
         assert not any("tls" in s for s in secrets) and not certificates, path
-        assert "tls" not in volumes, path + ": a TLS volume without TLS"
+        assert not any(v.startswith("tls") for v in volumes), path + ": a TLS volume without TLS"
         assert redis[:2] == ["--port", "6379"] and "--tls-port" not in redis, path
         assert "--tls" not in probe, path
         assert not any(k.startswith("STREAMS_TLS_") for k in env), path
         print("  %s: no TLS" % name)
         continue
-    tls = "streams-tls" if "external" in name else "osstreams-tls"
+    existing = "external" in name or "sharedtls" in name
+    tls = "streams-tls" if existing else "osstreams-tls"
+    ops = "streams-tls-operators" if "external" in name else "streams-tls" if existing else "osstreams-tls-operators"
+    if "certmanager" in name:
+        tls, ops = tls + "-cm", ops + "-cm"
     # The pod: the controller and the repository mount the server's secret,
-    # three keys of it and no other, readable by the pod's group.
+    # three keys of it and no other, readable by the pod's group; the
+    # controller the CA of the operators' secret, if another.
     volume = volumes["tls"]["secret"]
     assert volume["secretName"] == tls, path
     assert [i["key"] for i in volume["items"]] == ["tls.crt", "tls.key", "ca.crt"], path
@@ -257,6 +290,19 @@ for path in paths:
         assert mounts["tls"]["mountPath"] == "/etc/streams/tls" and mounts["tls"]["readOnly"], c
     assert env["STREAMS_TLS_SECRET"] == tls, path
     assert env["STREAMS_TLS_CA_FILE"] == "/etc/streams/tls/ca.crt", path
+    assert env["STREAMS_TLS_OPERATOR_SECRET"] == ops, path
+    assert env["STREAMS_TLS_CA_SWITCH_DELAY"] == "300", path
+    if ops == tls:
+        assert "tls-operators-ca" not in volumes and "STREAMS_TLS_OPERATOR_CA_FILE" not in env, path
+    else:
+        volume = volumes["tls-operators-ca"]["secret"]
+        assert volume["secretName"] == ops, path
+        assert volume["items"] == [{"key": "ca.crt", "path": "ca.crt"}], path
+        mounts = {m["name"]: m for m in containers["controller"]["volumeMounts"]}
+        assert mounts["tls-operators-ca"]["mountPath"] == "/etc/streams/tls-operators", path
+        assert env["STREAMS_TLS_OPERATOR_CA_FILE"] == "/etc/streams/tls-operators/ca.crt", path
+        mounts = {m["name"] for m in containers["repository"]["volumeMounts"]}
+        assert "tls-operators-ca" not in mounts, path
     i = redis.index("--port")
     assert redis[i + 1] == "0", path + ": Redis has a plain port"
     assert redis[redis.index("--tls-port") + 1] == "6379", path
@@ -266,45 +312,56 @@ for path in paths:
     assert all(
         v.get("secret", {}).get("secretName") != "osstreams-tls-ca" for v in volumes.values()
     ), path
-    if "external" in name:
+    if existing:
         assert not any("tls" in s for s in secrets) and not certificates, path
-        print("  %s: the existing secret %s" % (name, tls))
+        print("  %s: the existing secrets %s, %s" % (name, tls, ops))
         continue
     if "certmanager" in name:
         assert not any("tls" in s for s in secrets), path
-        [certificate] = certificates
-        spec = certificate["spec"]
-        assert spec["secretName"] == tls, path
-        assert spec["dnsNames"] == names("k8s.example.com"), spec["dnsNames"]
-        assert spec["issuerRef"] == {
-            "name": "streams-ca", "kind": "ClusterIssuer", "group": "cert-manager.io"
-        }, path
-        print("  %s: a cert-manager Certificate for %s" % (name, ", ".join(spec["dnsNames"])))
+        found = {c["spec"]["secretName"]: c["spec"] for c in certificates}
+        assert sorted(found) == sorted([tls, ops]), path
+        assert found[tls]["dnsNames"] == names("k8s.example.com"), found[tls]["dnsNames"]
+        assert found[ops]["dnsNames"] == operator_names("k8s.example.com"), found[ops]["dnsNames"]
+        for spec in found.values():
+            assert spec["issuerRef"] == {
+                "name": "streams-ca", "kind": "ClusterIssuer", "group": "cert-manager.io"
+            }, path
+            labels = spec["secretTemplate"]["labels"]
+            assert labels["app.kubernetes.io/part-of"] == "osstreams", path
+        print("  %s: cert-manager Certificates for %s; %s" % (
+            name, ", ".join(found[tls]["dnsNames"]), ", ".join(found[ops]["dnsNames"])))
         continue
-    # The chart's own CA and certificate.
+    # The chart's own CA and certificates.
     assert not certificates, path
-    ca, server = secrets["osstreams-tls-ca"], secrets[tls]
-    assert ca["type"] == server["type"] == "kubernetes.io/tls", path
+    ca = secrets["osstreams-tls-ca"]
+    assert ca["type"] == "kubernetes.io/tls", path
     assert list(ca["data"]) == ["tls.crt", "tls.key"], path
-    assert list(server["data"]) == ["tls.crt", "tls.key", "ca.crt"], path
-    assert server["data"]["ca.crt"] == ca["data"]["tls.crt"], path
-    for key in (ca["data"]["tls.key"], server["data"]["tls.key"]):
+    assert int(ca["metadata"]["annotations"]["streams.ibm.com/tls-ca-not-after"]) > 0, path
+    assert "CA:TRUE" in x509(base64.b64decode(ca["data"]["tls.crt"]), "-ext", "basicConstraints")
+    printed = []
+    for secret, expected in ((tls, names("cluster.local")), (ops, operator_names("cluster.local"))):
+        server = secrets[secret]
+        assert server["type"] == "kubernetes.io/tls", path
+        assert list(server["data"]) == ["tls.crt", "tls.key", "ca.crt"], path
+        assert server["data"]["ca.crt"] == ca["data"]["tls.crt"], path
+        crt = base64.b64decode(server["data"]["tls.crt"])
+        sans = x509(crt, "-ext", "subjectAltName").split("\n", 1)[1]
+        assert [n.strip()[4:] for n in sans.split(",")] == expected, sans
+        with tempfile.NamedTemporaryFile(suffix=".pem") as c, tempfile.NamedTemporaryFile(suffix=".pem") as s:
+            c.write(base64.b64decode(ca["data"]["tls.crt"]))
+            s.write(crt)
+            c.flush()
+            s.flush()
+            subprocess.run([openssl, "verify", "-CAfile", c.name, s.name], check=True, capture_output=True)
+        annotations = server["metadata"]["annotations"]
+        assert int(annotations["streams.ibm.com/tls-renew-after"]) > 0, path
+        assert len(annotations["streams.ibm.com/tls-names"]) == 16, path
+        assert len(annotations["streams.ibm.com/tls-ca"]) == 16, path
+        printed.append(sans.strip())
+    for key in [ca["data"]["tls.key"]] + [secrets[s]["data"]["tls.key"] for s in (tls, ops)]:
         assert text.count(key) == 1, path + ": a private key leaks"
         assert base64.b64decode(key).decode() not in text, path + ": a private key leaks"
-    crt = base64.b64decode(server["data"]["tls.crt"])
-    sans = x509(crt, "-ext", "subjectAltName").split("\n", 1)[1]
-    assert [n.strip()[4:] for n in sans.split(",")] == names("cluster.local"), sans
-    assert "CA:TRUE" in x509(base64.b64decode(ca["data"]["tls.crt"]), "-ext", "basicConstraints")
-    with tempfile.NamedTemporaryFile(suffix=".pem") as c, tempfile.NamedTemporaryFile(suffix=".pem") as s:
-        c.write(base64.b64decode(ca["data"]["tls.crt"]))
-        s.write(crt)
-        c.flush()
-        s.flush()
-        subprocess.run([openssl, "verify", "-CAfile", c.name, s.name], check=True, capture_output=True)
-    annotations = server["metadata"]["annotations"]
-    assert int(annotations["streams.ibm.com/tls-renew-after"]) > 0, path
-    assert len(annotations["streams.ibm.com/tls-names"]) == 16, path
-    print("  %s: the chart's CA and certificate for %s" % (name, sans.strip()))
+    print("  %s: the chart's CA and certificates for %s; %s" % (name, printed[0], printed[1]))
 PY
 
 # The chart must not render anything that a supported Kubernetes no longer

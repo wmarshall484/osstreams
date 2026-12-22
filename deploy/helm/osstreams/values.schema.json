@@ -93,6 +93,13 @@
       "properties": {
         "enabled": { "type": "boolean" },
         "existingSecret": { "type": "string" },
+        "operators": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "existingSecret": { "type": "string" }
+          }
+        },
         "certManager": {
           "type": "object",
           "additionalProperties": false,
@@ -116,9 +123,11 @@
           "properties": {
             "caDays": { "type": "integer", "minimum": 2 },
             "certDays": { "type": "integer", "minimum": 2 },
-            "renewBeforeDays": { "type": "integer", "minimum": 1 }
+            "renewBeforeDays": { "type": "integer", "minimum": 1 },
+            "caOverlapDays": { "type": "integer", "minimum": 1 }
           }
         },
+        "caSwitchDelaySeconds": { "type": "integer", "minimum": 0 },
         "clusterDomain": {
           "type": "string",
           "pattern": "^[a-z0-9]([-a-z0-9]*[a-z0-9])?(\\.[a-z0-9]([-a-z0-9]*[a-z0-9])?)*$"
