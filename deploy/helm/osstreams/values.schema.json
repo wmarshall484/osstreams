@@ -41,6 +41,10 @@
         "javaOptions": { "type": "string" },
         "checkpointHostPath": { "type": "string" },
         "dataHostPath": { "type": "string" },
+        "insecureRegistries": {
+          "type": "array",
+          "items": { "type": "string", "pattern": "^[A-Za-z0-9.:\\[\\]-]+$" }
+        },
         "resources": { "type": "object" },
         "extraEnv": { "type": "array" },
         "podAnnotations": { "$ref": "#/definitions/stringMap" },

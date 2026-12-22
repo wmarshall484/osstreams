@@ -8,8 +8,11 @@
 #         image (make runtime-image-build) and runs tests/e2e/kind.sh on kind
 #         clusters of the oldest supported and of a current Kubernetes: the
 #         chart is installed, an SPL job is submitted, and its processing
-#         elements must run and pass tuples to each other. Diagnostics are
-#         uploaded when it fails.
+#         elements must run and pass tuples to each other. Then the same
+#         on the current Kubernetes with the bundle in OCI registries
+#         (tests/e2e/oci.sh: two local registries on the kind network, one
+#         with credentials; the jobs name their bundle by an oci:// URL).
+#         Diagnostics are uploaded when it fails.
 #
 # How the e2e part runs (docs/modernization/BUILDING.md, Continuous
 # integration):
@@ -62,6 +65,8 @@ env:
   HELM_SHA256: 6cdf79e68da335e67f615c89c9ff090ff4733dbfef5ee8fd5f93ffbdd7460656
   KUBECONFORM_VERSION: v0.8.0
   KUBECONFORM_SHA256: 9bc2bffbf71f261128533edaf912153948b7ff238f9a531ae6d34466ec287883
+  ORAS_VERSION: 1.4.0
+  ORAS_SHA256: d8e1dce2fd8ce996f1d901845b688eb0cf505a6082897606f053825bb47935d1
   # kind node images: the oldest Kubernetes the chart supports, and kind's
   # default for KIND_VERSION.
   NODE_IMAGE_OLDEST: kindest/node:v1.29.14@sha256:8703bd94ee24e51b778d5556ae310c6c0fa67d761fae6379c8e0bb480e6fea29
@@ -229,7 +234,8 @@ jobs:
           path: build/ci-logs/
 
   # The scenarios in shards. Each step below runs in the shard whose scenarios
-  # name it.
+  # name it. A scenario that reads a bundle another one compiled (SAB)
+  # compiles it itself when that one ran in another shard.
   scenarios:
     name: kind end-to-end tests ${{ matrix.shard }} (${{ matrix.scenarios }})
     needs: build
@@ -240,7 +246,7 @@ jobs:
       matrix:
         include:
           - shard: 4
-            scenarios: current oldest
+            scenarios: current oldest oci
     env:
       BUILDER_IMAGE: docker.io/openstreams/streams-builder-modern:7.x86_64
       RUNTIME_IMAGE: docker.io/openstreams/streams-runtime:7.x86_64.release
@@ -272,7 +278,7 @@ jobs:
           docker image inspect "$RUNTIME_IMAGE" > /dev/null
 
       # Pinned and checked downloads, tried again after a transient HTTP error.
-      - name: Install kind, kubectl and helm
+      - name: Install kind, kubectl, helm and oras
         id: tools
         run: |
           mkdir -p "$RUNNER_TEMP/bin" "$RUNNER_TEMP/dl"
@@ -286,7 +292,11 @@ jobs:
           curl -fsSLo helm.tar.gz "https://get.helm.sh/helm-${HELM_VERSION}-linux-amd64.tar.gz"
           echo "${HELM_SHA256}  helm.tar.gz" | sha256sum -c -
           tar -xzf helm.tar.gz linux-amd64/helm
-          install -m 0755 kind kubectl linux-amd64/helm "$RUNNER_TEMP/bin/"
+          curl -fsSLo oras.tar.gz \
+            "https://github.com/oras-project/oras/releases/download/v${ORAS_VERSION}/oras_${ORAS_VERSION}_linux_amd64.tar.gz"
+          echo "${ORAS_SHA256}  oras.tar.gz" | sha256sum -c -
+          tar -xzf oras.tar.gz oras
+          install -m 0755 kind kubectl linux-amd64/helm oras "$RUNNER_TEMP/bin/"
           echo "$RUNNER_TEMP/bin" >> "$GITHUB_PATH"
 
       - name: End-to-end test, current Kubernetes
@@ -312,6 +322,20 @@ jobs:
         run: |
           [ -f "$SAB" ] || unset SAB
           tests/e2e/kind.sh
+
+      - name: End-to-end test, bundles in OCI registries
+        id: e2e-oci
+        if: ${{ !cancelled() && steps.tools.outcome == 'success' && contains(env.SCENARIOS, ' oci ') }}
+        timeout-minutes: 30
+        env:
+          KIND_NODE_IMAGE: ${{ env.NODE_IMAGE_CURRENT }}
+          CLUSTER: e2e-oci
+          ARTIFACTS: build/e2e/oci
+          # The bundle the current Kubernetes compiled, in its shard.
+          SAB: build/e2e/app/output/e2e.Main.sab
+        run: |
+          [ -f "$SAB" ] || unset SAB
+          tests/e2e/oci.sh
 
       # The outcome of every scenario step (skipped where another shard runs
       # it), for the summary job.

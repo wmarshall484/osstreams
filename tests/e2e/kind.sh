@@ -29,6 +29,8 @@
 #   KEEP=1         keep the cluster (and the release) at the end
 #   TIMEOUT        seconds to wait for each step (default 300)
 #   MIN_TUPLES     tuples the sink must print (default 20)
+#   CHART_SET      extra values for the chart, blank-separated key=value
+#                  (helm --set each)
 #
 # Another application sets, with SAB:
 #   JOB            job name, as in the manifest (default e2e)
@@ -37,6 +39,9 @@
 #                  (default e2e.Main.sab)
 #   SINK_PATTERN   extended regular expression of a line the sink prints
 #                  per tuple (default ^E2E received tuple)
+#
+# Sourced, it only defines its functions and settings: tests/e2e/oci.sh runs
+# the steps itself, with the bundle in an OCI registry.
 #
 
 set -euo pipefail
@@ -55,6 +60,7 @@ ARTIFACTS=$(realpath -m "${ARTIFACTS:-$ROOT/build/e2e}")
 KEEP=${KEEP:-0}
 TIMEOUT=${TIMEOUT:-300}
 MIN_TUPLES=${MIN_TUPLES:-20}
+CHART_SET=${CHART_SET:-}
 
 RELEASE=osstreams
 JOB=${JOB:-e2e}
@@ -212,6 +218,12 @@ install_chart() {
   registry=${ref%%/*}
   repository=${ref#*/}
 
+  local extra=() sets=() kv
+  read -r -a sets <<< "$CHART_SET"
+  for kv in "${sets[@]}"; do
+    extra+=(--set "$kv")
+  done
+
   log "Installing the chart in namespace $NAMESPACE"
   k create namespace "$NAMESPACE" --dry-run=client -o yaml | k apply -f -
   if [ -n "$POD_SECURITY" ]; then
@@ -225,6 +237,7 @@ install_chart() {
     --set image.repository="$repository" \
     --set image.tag="$tag" \
     --set controller.logLevel=DEBUG \
+    "${extra[@]}" \
     --wait --timeout "${TIMEOUT}s"
   kn get all
 }
@@ -321,4 +334,6 @@ main() {
   fi
 }
 
-main "$@"
+if [ "${BASH_SOURCE[0]}" = "$0" ]; then
+  main "$@"
+fi
