@@ -228,13 +228,18 @@ regions_line() {
 
 # The records that a sink printed, from the log of its PE on the standard
 # input: "CR received seq=<n> sum=<sum> count=<count>" or "CRD received
-# seq=<n> count=<count>", one per line. A record is written at once, with its
-# newline; a line of the PE's trace is not (its text and its newline are
-# written apart), so a record may come between them, after the text of a trace
-# line: a record is taken wherever it starts on its line, up to the line's
-# end. Fails if there is none.
+# seq=<n> count=<count>". The sink and the PE's trace share the PE's output,
+# each line written in two parts (its text, then its newline), so the text of
+# a record may come after the text of a trace line, or before one, ahead of
+# either newline (two runs on kind saw "...pendCkpt=0CR received seq=1719 ..."
+# and "...count=272216 Dec 2026 07:00:31.076+0000 [51] INFO ..."): the log is
+# cut before every record and every trace line ("<day> <Mon> <year>
+# <time>+0000 ["), and a record taken at the start of a piece. Fails if there
+# is none.
 sink_records() {
-  grep -oE 'CRD? received seq=[0-9]+( sum=[0-9]+)? count=[0-9]+$'
+  sed -E -e 's/CRD? received seq=/\n&/g' \
+    -e 's/[0-9]{2} [A-Z][a-z]{2} [0-9]{4} [0-9]{2}:[0-9]{2}:[0-9]{2}\.[0-9]+\+[0-9]{4} \[/\n&/g' \
+    | grep -oE '^CRD? received seq=[0-9]+( sum=[0-9]+)? count=[0-9]+'
 }
 
 # The output of sink $1 ("Sink" or "DrivenSink"): its PE pod is never deleted.

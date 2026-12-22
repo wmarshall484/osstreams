@@ -3,9 +3,9 @@
 #
 # Checks of how consistent.sh (and tls.sh) read the sinks of their job,
 # without a cluster: the records taken from the log of a PE (sink_records),
-# also when one comes in the middle of a line of the PE's trace, as a run on
-# kind saw (a trace line's text and its newline are written apart, and the
-# sink's record came between them), and what sink_check accepts (every tuple
+# also when a record and a line of the PE's trace share a line of the log, as
+# two runs on kind saw (each is written in two parts, its text then its
+# newline, and the texts came one after the other), and what sink_check accepts (every tuple
 # in order, a replay from a checkpoint, a replay from 0 for a sink whose region
 # had a failure before its first checkpoint, before any replay from a
 # checkpoint) and refuses (a gap, a replay from 0 otherwise, a tuple
@@ -87,6 +87,22 @@ $(periodic 1720 1800)"
 check "a record after the text of a trace line is read" accepts Sink "1801 1800 0 0 -"
 check "the anchored pattern of before missed it" anchored_misses 1719
 check "no record: nothing read, a failure" no_records
+
+# A trace line's text after a record's text, the two newlines after them; and
+# a record whose count ends where the day of a trace line begins.
+LOG="$(periodic 0 2720)
+CR received seq=2721 sum=3703281 count=2722${TRACE_TEXT}
+
+$(periodic 2722 2800)
+CR received seq=2801 sum=3924201 count=280216 Dec 2026 07:00:31.076+0000 [51] INFO :::K8S - x
+
+$(periodic 2802 2810)"
+check "a record before the text of a trace line is read" accepts Sink "2811 2810 0 0 -"
+LOG="$(driven 0 25)
+CRD received seq=26 count=2706 Dec 2026 07:00:31.076+0000 [51] INFO :::K8S - x
+
+$(driven 27 40)"
+check "... also when the record's count and the trace's day are both digits" accepts DrivenSink "41 40 0 0 -"
 
 LOG="$(driven 0 150)
 $(driven 100 220)"
