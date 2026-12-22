@@ -22,6 +22,7 @@ import static com.ibm.streams.controller.crds.ICustomResourceEvents.JOB_SUBMISSI
 import com.ibm.streams.controller.crds.prs.ParallelRegionReconciler;
 import com.ibm.streams.controller.events.GenericEventQueueConsumer;
 import com.ibm.streams.controller.instance.jobs.CheckpointCleanup;
+import com.ibm.streams.controller.instance.jobs.JobIds;
 import com.ibm.streams.controller.instance.jobs.JobLauncher;
 import com.ibm.streams.controller.instance.jobs.JobRecovery;
 import com.ibm.streams.controller.k8s.utils.EventUtils;
@@ -47,6 +48,7 @@ public class JobController extends GenericEventQueueConsumer<Job> {
   private final JobLauncher jobLauncher;
   private final JobRecovery jobRecovery;
   private final CheckpointCleanup checkpointCleanup;
+  private final JobIds jobIds;
   private final ParallelRegionReconciler prReconciler;
   private final String ns;
   private final CommonEnvironment env;
@@ -62,6 +64,7 @@ public class JobController extends GenericEventQueueConsumer<Job> {
       JobLauncher jobLauncher,
       JobRecovery jobRecovery,
       CheckpointCleanup checkpointCleanup,
+      JobIds jobIds,
       ParallelRegionReconciler prReconciler,
       String ns,
       CommonEnvironment env) {
@@ -78,6 +81,7 @@ public class JobController extends GenericEventQueueConsumer<Job> {
     this.jobLauncher = jobLauncher;
     this.jobRecovery = jobRecovery;
     this.checkpointCleanup = checkpointCleanup;
+    this.jobIds = jobIds;
     this.prReconciler = prReconciler;
     this.ns = ns;
     this.env = env;
@@ -105,13 +109,14 @@ public class JobController extends GenericEventQueueConsumer<Job> {
       return;
     }
     /*
-     * Process the new job. Its ID is not one of a deleted job whose checkpoints may still be in a
-     * store (the records of their cleanup): the two would share their checkpoints.
+     * Process the new job. Its ID is past those of the jobs and of the checkpoint records, and past
+     * every ID given in the namespace (JobIds, written before the job gets it): a job never gets
+     * the checkpoint directory of another.
      */
     try {
-      currentJobId = currentJobId.max(checkpointCleanup.nextJobId());
-      jobLauncher.launch(job, currentJobId);
-      currentJobId = currentJobId.add(BigInteger.ONE);
+      var jobId = jobIds.reserve(currentJobId.max(checkpointCleanup.nextJobId()));
+      currentJobId = jobId.add(BigInteger.ONE);
+      jobLauncher.launch(job, jobId);
     } catch (Exception e) {
       /*
        * Print the stack trace.

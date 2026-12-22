@@ -52,6 +52,10 @@ public interface ICustomResourceCommons {
    * once the job is deleted (CheckpointCleanup).
    */
   String STREAMS_SVC_CHECKPOINT_CLEANUP_LABEL_VALUE = "checkpoint-cleanup";
+  /*
+   * The config map of the lowest ID a new job may get (JobIds).
+   */
+  String STREAMS_SVC_JOB_IDS_LABEL_VALUE = "job-ids";
 
   String STREAMS_PE_LABEL_KEY = GROUP("pe");
   String STREAMS_JOB_LABEL_KEY = GROUP("job");
