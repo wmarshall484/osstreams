@@ -825,7 +825,9 @@ class TransportTlsTest : public DistilleryApplication
          * The slots full: a sender gets in anyway (the oldest client in its handshake is closed
          * for it), a client that makes its handshakes slowly but in time is kept, and the same
          * sender connects again to the same receiver once the silent clients expired. Eight
-         * slots in all (one address: 64 of its own), then four of the address (64 in all).
+         * slots in all (one address: 64 of its own), then four of the address (64 in all). The
+         * sender dials the host's name, which may be another address than the clients': then it
+         * takes a slot of its own address, one more at once.
          */
         struct Crowd
         {
@@ -853,7 +855,8 @@ class TransportTlsTest : public DistilleryApplication
                     " silent clients; " + describe(r.stats) + ")",
                   r.count == 1500 && r.bad == 0 && slow == 0 && silent == 20 &&
                     r.stats.handedOver == 3 && r.stats.evicted >= evicted &&
-                    r.stats.expired >= expired && r.stats.peakPending == c.peak);
+                    r.stats.expired >= expired && r.stats.peakPending >= c.peak &&
+                    r.stats.peakPending <= c.peak + 1);
         }
 
         /* A PE's files must be of its job. */
