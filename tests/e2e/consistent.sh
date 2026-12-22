@@ -353,79 +353,13 @@ save_controller_log() {
 }
 
 # Requests to the consistent region operator's REST API from a pod of the
-# namespace (bash on /dev/tcp: the runtime image has no HTTP client). The
-# script defines req LABEL METHOD PATH AUTH [BODY], which prints "LABEL:
-# <status> <challenge> | <body>"; $1 is the script of the requests. Prints
+# namespace (kind.sh's client_pod, with TLS as the PEs make them: the CA of
+# the release, the name $CR_API.<namespace>.svc that the certificate's
+# wildcard covers). $1 is the script of the requests (req LABEL METHOD PATH
+# AUTH [BODY], which prints "LABEL: <status> <challenge>| <body>"). Prints
 # their results.
 operator_api() {
-  local pod=e2e-cr-api requests=$1 script out
-  # shellcheck disable=SC2016
-  script='
-req() {
-  local label=$1 method=$2 path=$3 auth=$4 body=${5:-} status="" challenge="" line content=""
-  if ! exec 3<> "/dev/tcp/$HOST/10000"; then
-    echo "$label: unreachable"
-    return
-  fi
-  {
-    printf "%s %s HTTP/1.0\r\nHost: %s\r\nConnection: close\r\n" "$method" "$path" "$HOST"
-    if [ -n "$auth" ]; then printf "Authorization: %s\r\n" "$auth"; fi
-    printf "Content-Type: application/json\r\nContent-Length: %s\r\n\r\n%s" "${#body}" "$body"
-  } >&3
-  IFS=" " read -r -t 30 _ status _ <&3
-  while IFS= read -r -t 30 line <&3; do
-    line=${line%$'"'"'\r'"'"'}
-    [ -z "$line" ] && break
-    case ${line,,} in
-      www-authenticate:*) challenge=${line#*: } ;;
-    esac
-  done
-  IFS= read -r -t 30 -d "" content <&3 || true
-  exec 3<&-
-  echo "$label: $status $challenge| ${content//$'"'"'\n'"'"'/ }"
-}
-'"$requests"
-  kn delete pod "$pod" --ignore-not-found --wait=true > /dev/null
-  kn apply -f - > /dev/null << YAML
-apiVersion: v1
-kind: Pod
-metadata:
-  name: $pod
-spec:
-  restartPolicy: Never
-  automountServiceAccountToken: false
-  securityContext:
-    runAsNonRoot: true
-    runAsUser: 2098
-    runAsGroup: 2015
-    seccompProfile:
-      type: RuntimeDefault
-  containers:
-    - name: client
-      image: $RUNTIME_IMAGE
-      imagePullPolicy: IfNotPresent
-      command:
-        - bash
-        - -c
-        - |
-$(sed 's/^/          /' <<< "$script")
-      env:
-        - name: HOST
-          value: $CR_API.$NAMESPACE
-        - name: TOKEN
-          valueFrom:
-            secretKeyRef:
-              name: $(api_secret)
-              key: token
-      securityContext:
-        allowPrivilegeEscalation: false
-        capabilities:
-          drop: ["ALL"]
-YAML
-  wait_for "pod $pod to complete" "$TIMEOUT" pod_completed "$pod"
-  out=$(kn logs "$pod")
-  kn delete pod "$pod" --wait=false > /dev/null
-  echo "$out"
+  client_pod e2e-cr-api "$1" "HOST=$CR_API.$NAMESPACE.svc" "NS=$NAMESPACE" "CR_API=$CR_API"
 }
 
 # Follow the log of every PE pod that starts, into $ARTIFACTS/pe-logs: the
@@ -458,9 +392,10 @@ stop_log_collector() {
 }
 
 # The requests of the PEs that an API refused: the paths with /pe/<id>, but
-# the API checks' own (PE $NO_PE).
+# the API checks' own (PE $NO_PE, and kind.sh's for the job e2e-intruder,
+# which tls.sh runs).
 refused_pe_requests() {
-  grep -E "Refused [A-Z]+ /api/[^ ]*/pe/[0-9]+" | grep -v "/pe/$NO_PE" || true
+  grep -E "Refused [A-Z]+ /api/[^ ]*/pe/[0-9]+" | grep -v -e "/pe/$NO_PE" -e "/job/e2e-intruder/" || true
 }
 
 # 1. Submit the job; wait for both regions to checkpoint.
@@ -528,8 +463,20 @@ req basic GET /api/consistentregion/region/$index/state 'Basic dXNlcjpwYXNzd29yZ
 req state GET /api/consistentregion/region/$index/state \"Bearer \$TOKEN\"
 req trigger GET /api/consistentregion/region/$index/trigger \"Bearer \$TOKEN\"
 req pe GET /api/consistentregion/pe/$pe \"Bearer \$TOKEN\"
+if [ -n \"\${CA:-}\" ]; then
+  PLAIN=1 req plain GET /api/consistentregion/region/$index/state 'Bearer wrong-token'
+  CA=/tmp/other-ca.crt req wrong-ca GET /api/consistentregion/region/$index/state 'Bearer wrong-token'
+  NAME=\$CR_API.\$NS req no-svc GET /api/consistentregion/region/$index/state 'Bearer wrong-token'
+fi
 ")
   echo "$out"
+  if [ -n "$(tls_secret)" ]; then
+    grep -qE '^plain:  \| *$' <<< "$out" || fail "the consistent region operator's API answered plain HTTP"
+    for line in wrong-ca no-svc; do
+      grep -qE "^$line: tls-refused .*(verify|error)" <<< "$out" \
+        || fail "a client accepted the consistent region operator's certificate ($line)"
+    done
+  fi
   for line in none unknown-path notifications checkpoint kill basic; do
     grep -qE "^$line: 401 Bearer realm=\"streams\" *\|" <<< "$out" \
       || fail "the consistent region operator's API did not refuse a request without the token ($line)"
@@ -542,9 +489,12 @@ req pe GET /api/consistentregion/pe/$pe \"Bearer \$TOKEN\"
   grep -qE '^trigger: 200 .*periodic' <<< "$out" \
     || fail "the consistent region operator's API did not answer the trigger of region $index"
   grep -qE '^pe: (200|404) ' <<< "$out" || fail "the consistent region operator's API refused the notifications of PE $pe"
+  if [ -n "$(tls_secret)" ]; then
+    CA_NOTE="; HTTPS only: plain HTTP got no answer, another CA and the name $CR_API.$NAMESPACE (not .svc) were refused"
+  fi
   [ "$(cro_restarts)" = 0 ] || fail "the consistent region operator restarted"
   wait_for_checkpoints
-  report "2. operator API: 401 without the token, with a wrong one and with Basic (a kill and a checkpoint report included: the operator kept running and checkpointing); with the token: state PROCESSING, trigger periodic"
+  report "2. operator API: 401 without the token, with a wrong one and with Basic (a kill and a checkpoint report included: the operator kept running and checkpointing); with the token: state PROCESSING, trigger periodic${CA_NOTE:-}"
 }
 
 # Delete the pod of the PE that runs operator $1, of region $2 whose sink is
@@ -657,7 +607,7 @@ backoff_pe() {
   reset_time=$(cr_field "$region" lastResetTime)
   max=$(sink_max "$sink")
   log "6. Removing $SAB_NAME from the bundle repository, then deleting the pod $pod of PE $id ($op, region $region, launch $launches)"
-  [ "$(kn exec "deployment/$RELEASE" -c repository -- redis-cli HDEL apps "$SAB_NAME")" = 1 ] \
+  [ "$(repository_cli HDEL apps "$SAB_NAME")" = 1 ] \
     || fail "the repository did not hold $SAB_NAME"
   start=$SECONDS
   kn delete pod "$pod" --wait=false
@@ -865,8 +815,9 @@ main() {
   mkdir -p "$ARTIFACTS"
   rm -rf "$SUMMARY" "$ARTIFACTS"/controller-*.log "$ARTIFACTS"/cro.log "$ARTIFACTS"/sink-*.txt \
     "$ARTIFACTS/pe-logs"
-  # cleanup reads the exit status first.
-  trap 'rc=$?; stop_log_collector; (exit $rc); cleanup' EXIT
+  # cleanup reads the exit status first (set +e: under errexit, (exit $rc) would
+  # end the trap before it).
+  trap 'rc=$?; set +e; stop_log_collector; (exit $rc); cleanup' EXIT
   for tool in docker "$KIND" "$KUBECTL" "$HELM"; do
     command -v "$tool" > /dev/null || fail "$tool not found"
   done
@@ -893,4 +844,7 @@ main() {
   fi
 }
 
-main "$@"
+# tests/e2e/tls.sh sources this file for its functions.
+if [ "${BASH_SOURCE[0]}" = "$0" ]; then
+  main "$@"
+fi

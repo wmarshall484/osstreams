@@ -15,6 +15,7 @@
  */
 
 #include <K8S/K8SRestAuth.h>
+#include <K8S/K8SRestTls.h>
 #include <NAM/K8S_NameService.h>
 #include <NAM/NAM_Exceptions.h>
 #include <arpa/inet.h>
@@ -80,7 +81,7 @@ PePortCache::PePortCache(std::string const& instanceId)
   , m_svc()
 {
     std::ostringstream svc;
-    svc << "streams-api." << instanceId << ":" << 10000 << "/api/state";
+    svc << K8S::restScheme() << "streams-api." << instanceId << ":" << 10000 << "/api/state";
     m_svc = svc.str();
 }
 
@@ -175,6 +176,7 @@ bool PePortCache::getJobName(std::string const& jobId, std::string& jobName)
      */
     curl_easy_setopt(curl, CURLOPT_TIMEOUT, 1L);
     curl_easy_setopt(curl, CURLOPT_URL, url.c_str());
+    K8S::setRestTls(curl);
     curl_easy_setopt(curl, CURLOPT_USERAGENT, "libcurl-agent/1.0");
     curl_easy_setopt(curl, CURLOPT_WRITEDATA, (void*)&response);
     curl_easy_setopt(curl, CURLOPT_WRITEFUNCTION, PePortCache::onWrite);
@@ -208,7 +210,7 @@ EndpointCache::EndpointCache(std::string const& instanceId, std::string const& j
   , m_svc()
 {
     std::ostringstream svc;
-    svc << "streams-api." << instanceId << ":" << 10000;
+    svc << K8S::restScheme() << "streams-api." << instanceId << ":" << 10000;
     svc << "/api/endpoints/job/" << jobName << "/endpoint/";
     m_svc = svc.str();
 }
@@ -244,6 +246,7 @@ bool EndpointCache::update(std::string const& key, std::string& value)
      */
     curl_easy_setopt(curl, CURLOPT_TIMEOUT, 1L);
     curl_easy_setopt(curl, CURLOPT_URL, url.c_str());
+    K8S::setRestTls(curl);
     curl_easy_setopt(curl, CURLOPT_USERAGENT, "libcurl-agent/1.0");
     curl_easy_setopt(curl, CURLOPT_WRITEDATA, (void*)&response);
     curl_easy_setopt(curl, CURLOPT_WRITEFUNCTION, EndpointCache::onWrite);
@@ -299,7 +302,7 @@ K8S_NameService::K8S_NameService(std::string const& ns, std::string const& domai
   , m_epPortCache(m_instanceId, m_jobName)
 {
     std::ostringstream svc;
-    svc << "streams-api." << m_instanceId << ":" << 10000 << "/api/endpoints";
+    svc << K8S::restScheme() << "streams-api." << m_instanceId << ":" << 10000 << "/api/endpoints";
     m_svc = svc.str();
 }
 
@@ -317,7 +320,7 @@ K8S_NameService::K8S_NameService(std::string const& ns,
   , m_epPortCache(m_instanceId, m_jobName)
 {
     std::ostringstream svc;
-    svc << "streams-api." << m_instanceId << ":" << 10000 << "/api/endpoints";
+    svc << K8S::restScheme() << "streams-api." << m_instanceId << ":" << 10000 << "/api/endpoints";
     m_svc = svc.str();
 }
 
@@ -361,6 +364,7 @@ void K8S_NameService::registerObject(const std::string& name, const NameRecord& 
     curl_easy_setopt(curl, CURLOPT_POSTFIELDSIZE, content.length());
     curl_easy_setopt(curl, CURLOPT_TIMEOUT, 1L);
     curl_easy_setopt(curl, CURLOPT_URL, url.c_str());
+    K8S::setRestTls(curl);
     curl_easy_setopt(curl, CURLOPT_USERAGENT, "libcurl-agent/1.0");
     /*
      * Perform PUT.

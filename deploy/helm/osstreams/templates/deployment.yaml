@@ -95,6 +95,39 @@ spec:
                 secretKeyRef:
                   name: {{ include "osstreams.apiSecretName" . }}
                   key: token
+            {{- if .Values.tls.enabled }}
+            # TLS: the certificate and key of the REST API, the CA that the
+            # bundle repository's certificate (the same) chains to (the
+            # controller publishes it, and the operators' CA, to the PEs in
+            # the config map streams-tls-ca-bundle), the secret of the
+            # consistent region operators (they mount its tls.crt and
+            # tls.key), and how long a server keeps its certificate when the
+            # secret has one of a new CA.
+            - name: STREAMS_TLS_SECRET
+              value: {{ include "osstreams.tlsSecretName" . | quote }}
+            - name: STREAMS_TLS_CERT_FILE
+              value: /etc/streams/tls/tls.crt
+            - name: STREAMS_TLS_KEY_FILE
+              value: /etc/streams/tls/tls.key
+            - name: STREAMS_TLS_CA_FILE
+              value: /etc/streams/tls/ca.crt
+            - name: STREAMS_TLS_OPERATOR_SECRET
+              value: {{ include "osstreams.tlsOperatorSecretName" . | quote }}
+            {{- if ne (include "osstreams.tlsOperatorSecretName" .) (include "osstreams.tlsSecretName" .) }}
+            - name: STREAMS_TLS_OPERATOR_CA_FILE
+              value: /etc/streams/tls-operators/ca.crt
+            {{- end }}
+            - name: STREAMS_TLS_CA_SWITCH_DELAY
+              value: {{ .Values.tls.caSwitchDelaySeconds | quote }}
+            {{- end }}
+            # The consistent region operators' service account, and the
+            # secrets that no job may name (its PEs would mount them, or the
+            # controller would send them to the job's URL), besides those
+            # above and the chart's labeled ones.
+            - name: STREAMS_OPERATOR_SERVICE_ACCOUNT
+              value: {{ include "osstreams.operatorServiceAccountName" . | quote }}
+            - name: STREAMS_PROTECTED_SECRETS
+              value: {{ include "osstreams.tlsCASecretName" . | quote }}
             {{- with .Values.controller.checkpointHostPath }}
             - name: STREAMS_CHECKPOINT_PATH
               value: {{ . | quote }}
@@ -147,7 +180,7 @@ spec:
             - name: api
               containerPort: 10000
               protocol: TCP
-          # TCP probes: they need no token.
+          # TCP probes: they need no token, and no TLS.
           startupProbe:
             tcpSocket:
               port: api
@@ -176,6 +209,16 @@ spec:
               mountPath: /etc/streams/registry-ca
               readOnly: true
             {{- end }}
+            {{- if .Values.tls.enabled }}
+            - name: tls
+              mountPath: /etc/streams/tls
+              readOnly: true
+            {{- if ne (include "osstreams.tlsOperatorSecretName" .) (include "osstreams.tlsSecretName" .) }}
+            - name: tls-operators-ca
+              mountPath: /etc/streams/tls-operators
+              readOnly: true
+            {{- end }}
+            {{- end }}
         # The bundle repository; see `repository` in values.yaml.
         - name: repository
           image: {{ include "osstreams.image" (dict "root" . "override" .Values.repository.image) | quote }}
@@ -198,8 +241,23 @@ spec:
               EOF
             - redis-server
           args:
+            {{- if .Values.tls.enabled }}
+            # TLS only: no plain port. The controller has redis-server read
+            # a renewed certificate (CONFIG SET of the same files).
+            - --port
+            - "0"
+            - --tls-port
+            - "6379"
+            - --tls-cert-file
+            - /etc/streams/tls/tls.crt
+            - --tls-key-file
+            - /etc/streams/tls/tls.key
+            - --tls-auth-clients
+            - "no"
+            {{- else }}
             - --port
             - "6379"
+            {{- end }}
             - --protected-mode
             - "no"
             - --dir
@@ -210,7 +268,8 @@ spec:
             - {{ ternary "yes" "no" .Values.repository.persistence.enabled | quote }}
           env:
             # The password, for redis-server and for every redis-cli in this
-            # container: the probe's, and those of `kubectl exec`.
+            # container: the probe's, and those of `kubectl exec` (with TLS:
+            # redis-cli --tls --cacert /etc/streams/tls/ca.crt ...).
             - name: REDISCLI_AUTH
               valueFrom:
                 secretKeyRef:
@@ -222,7 +281,14 @@ spec:
               protocol: TCP
           readinessProbe:
             exec:
+              {{- if .Values.tls.enabled }}
+              # It checks that Redis answers, not its certificate: over the
+              # loopback interface, whatever CA its certificate has (during a
+              # CA's rotation too).
+              command: ["redis-cli", "--tls", "--insecure", "-h", "127.0.0.1", "ping"]
+              {{- else }}
               command: ["redis-cli", "ping"]
+              {{- end }}
             periodSeconds: 10
           livenessProbe:
             tcpSocket:
@@ -235,6 +301,12 @@ spec:
           volumeMounts:
             - name: repository
               mountPath: /data
+            {{- if .Values.tls.enabled }}
+            # The same volume as the controller's, at the same path.
+            - name: tls
+              mountPath: /etc/streams/tls
+              readOnly: true
+            {{- end }}
       volumes:
         - name: tmp
           emptyDir: {}
@@ -254,6 +326,31 @@ spec:
               - key: {{ .key }}
                 path: ca.crt
         {{- end }}
+        {{- end }}
+        {{- if .Values.tls.enabled }}
+        {{- if ne (include "osstreams.tlsOperatorSecretName" .) (include "osstreams.tlsSecretName" .) }}
+        # The CA of the operators' certificate (its ca.crt alone): the
+        # controller publishes it to the PEs with its own.
+        - name: tls-operators-ca
+          secret:
+            secretName: {{ include "osstreams.tlsOperatorSecretName" . }}
+            items:
+              - key: ca.crt
+                path: ca.crt
+        {{- end }}
+        # The server certificate, its key and the CA's certificate, readable
+        # by the pod's group only. Never the CA's key: these items only.
+        - name: tls
+          secret:
+            secretName: {{ include "osstreams.tlsSecretName" . }}
+            defaultMode: 0440
+            items:
+              - key: tls.crt
+                path: tls.crt
+              - key: tls.key
+                path: tls.key
+              - key: ca.crt
+                path: ca.crt
         {{- end }}
         - name: repository
           {{- if .Values.repository.persistence.enabled }}

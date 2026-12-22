@@ -22,6 +22,8 @@ import com.ibm.streams.controller.executor.Utils;
 import com.ibm.streams.controller.instance.rest.ApiToken;
 import com.ibm.streams.controller.instance.rest.StreamsResourceConfig;
 import com.ibm.streams.controller.k8s.utils.TimeUtils;
+import com.ibm.streams.controller.tls.ClusterTls;
+import com.ibm.streams.controller.tls.Pem;
 import com.ibm.streams.controller.utils.CommonEnvironment;
 import com.ibm.streams.controller.utils.KubernetesEnvironment;
 import io.fabric8.kubernetes.api.model.ConfigMap;
@@ -29,13 +31,19 @@ import io.fabric8.kubernetes.client.KubernetesClient;
 import io.fabric8.kubernetes.client.KubernetesClientBuilder;
 import io.fabric8.kubernetes.client.KubernetesClientException;
 import java.io.IOException;
+import java.nio.file.Files;
+import java.nio.file.Path;
 import java.time.Instant;
+import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import java.util.Properties;
+import java.util.concurrent.Executors;
+import java.util.concurrent.TimeUnit;
 import java.util.concurrent.locks.Condition;
 import java.util.concurrent.locks.Lock;
 import java.util.concurrent.locks.ReentrantLock;
+import javax.net.ssl.SSLContext;
 import javax.ws.rs.core.UriBuilder;
 import org.apache.log4j.Level;
 import org.apache.log4j.LogManager;
@@ -48,8 +56,9 @@ public class Main {
   private static final Lock lock = new ReentrantLock();
   private static final Condition terminated = lock.newCondition();
 
+  private static final org.slf4j.Logger LOGGER = org.slf4j.LoggerFactory.getLogger(Main.class);
+
   private static final int port = 10000;
-  private static final String host = "http://0.0.0.0/";
 
   private static IExecutor loadExecutor(KubernetesClient client, String myNs) {
     IExecutor executor;
@@ -158,6 +167,72 @@ public class Main {
     }
   }
 
+  /*
+   * The TLS context of the REST API, if TLS is on: the server certificate and key, the CA that the
+   * bundle repository's certificate chains to, and the secret that the pods the controller creates
+   * mount, all or none. Exits otherwise.
+   */
+  private static Optional<SSLContext> getServerTls(CommonEnvironment env) {
+    try {
+      var server = ClusterTls.server(System.getenv());
+      var ca = System.getenv(ClusterTls.CA_FILE_ENV);
+      var some =
+          server.isPresent() || env.getTlsSecret().isPresent() || (ca != null && !ca.isBlank());
+      if (some
+          && (server.isEmpty() || env.getTlsSecret().isEmpty() || ca == null || ca.isBlank())) {
+        throw new IllegalStateException(
+            "TLS needs "
+                + String.join(
+                    ", ",
+                    ClusterTls.CERT_FILE_ENV,
+                    ClusterTls.KEY_FILE_ENV,
+                    ClusterTls.CA_FILE_ENV,
+                    ClusterTls.SECRET_ENV)
+                + ", all of them (or none: no TLS)");
+      }
+      return server;
+    } catch (IllegalArgumentException | IllegalStateException e) {
+      System.err.println("The controller cannot start: " + e.getMessage());
+      System.exit(1);
+      return Optional.empty();
+    }
+  }
+
+  /*
+   * Warns if the certificate lacks a name that clients dial: streams-api.<namespace> (the PEs and
+   * the controller), and the operators' services under the wildcard *.<namespace>.svc (the PEs).
+   * Such a certificate comes from tls.existingSecret or a cert-manager issuer that dropped names.
+   */
+  private static void checkTlsNames(String ns) {
+    try {
+      var file = Path.of(System.getenv(ClusterTls.CERT_FILE_ENV).trim());
+      var certificate = Pem.certificates(Files.readAllBytes(file)).get(0);
+      LOGGER.info("TLS certificate: {}", ClusterTls.describe(certificate));
+      var env = new java.util.HashMap<String, String>(System.getenv());
+      var shared =
+          !env.containsKey(CommonEnvironment.TLS_OPERATOR_SECRET_ENV)
+              || env.get(CommonEnvironment.TLS_OPERATOR_SECRET_ENV)
+                  .equals(env.get(ClusterTls.SECRET_ENV));
+      var names = new java.util.ArrayList<String>(List.of("streams-api." + ns));
+      if (shared) {
+        names.add("streams-job-consistentregion-api." + ns + ".svc");
+        LOGGER.warn(
+            "The consistent region operators serve the controller's TLS certificate (no secret"
+                + " of their own, tls.operators): an operator's pod could pose as the controller");
+      }
+      var missing = ClusterTls.missingNames(certificate, names);
+      if (!missing.isEmpty()) {
+        LOGGER.warn(
+            "The TLS certificate does not have the names {}{}: clients that dial them will refuse"
+                + " it",
+            missing,
+            shared ? " (the second for the consistent region operators: *." + ns + ".svc)" : "");
+      }
+    } catch (Exception e) {
+      LOGGER.warn("Cannot read the TLS certificate: {}", e.getMessage());
+    }
+  }
+
   public static void main(String[] args) {
     /*
      * Register a shutdown hook.
@@ -201,8 +276,16 @@ public class Main {
       /*
        * Create the environment.
        */
-      var env = new KubernetesEnvironment(client);
+      KubernetesEnvironment env;
+      try {
+        env = new KubernetesEnvironment(client);
+      } catch (IllegalArgumentException e) {
+        System.err.println("The controller cannot start: " + e.getMessage());
+        System.exit(1);
+        return;
+      }
       var token = getApiToken(env);
+      var tls = getServerTls(env);
       /*
        * Update the loggers.
        */
@@ -218,15 +301,45 @@ public class Main {
        */
       var cTime = getStartInstant(client, myNs, myName);
       /*
+       * The CA bundle that the PE pods mount, before any PE is launched (without TLS, the config
+       * map of an earlier controller with TLS goes).
+       */
+      env.publishCaBundle();
+      /*
        * Create the Streams instance.
        */
       var instance = new StreamsInstance(client, loadExecutor(client, myNs), myNs, env, cTime);
       /*
        * Create the REST HTTP server.
        */
-      var baseUri = UriBuilder.fromUri(host).port(port).build();
       var config = new StreamsResourceConfig(instance, myNs, token);
-      JdkHttpServerFactory.createHttpServer(baseUri, config);
+      if (tls.isPresent()) {
+        var baseUri = UriBuilder.fromUri("https://0.0.0.0/").port(port).build();
+        JdkHttpServerFactory.createHttpServer(baseUri, config, tls.get(), true);
+        LOGGER.info("The REST API serves HTTPS on port {}", port);
+        checkTlsNames(myNs);
+        /*
+         * Every 10 s: publish the CA bundle again if it changed (a new CA), and have the bundle
+         * repository, which reads its certificate when it starts, read it again when the files
+         * changed (a renewal, a new CA after the switch delay).
+         */
+        var watch =
+            Executors.newSingleThreadScheduledExecutor(
+                r -> {
+                  var t = new Thread(r, "tls-watch");
+                  t.setDaemon(true);
+                  return t;
+                });
+        watch.scheduleWithFixedDelay(env::publishCaBundle, 10, 10, TimeUnit.SECONDS);
+        watch.scheduleWithFixedDelay(env::reloadRepositoryTls, 30, 10, TimeUnit.SECONDS);
+      } else {
+        var baseUri = UriBuilder.fromUri("http://0.0.0.0/").port(port).build();
+        JdkHttpServerFactory.createHttpServer(baseUri, config);
+        LOGGER.warn(
+            "TLS is off: the REST API serves plain HTTP on port {}, and the bundle repository is"
+                + " reached without TLS",
+            port);
+      }
       /*
        * Start the Job FSM and the controllers
        */

@@ -315,6 +315,7 @@ is the `scenarios` job's matrix:
 
 | Shard | Scenarios |
 |---|---|
+| 1 | `tls` |
 | 2 | `placement` |
 | 3 | `restart`, `importexport`, `consistent` |
 | 4 | `current`, `oldest`, `oci`, `parallel`, `oci-pin` |

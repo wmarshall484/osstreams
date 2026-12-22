@@ -20,6 +20,7 @@ import static com.ibm.streams.controller.crds.ICustomResourceCommons.STREAMS_LAU
 import static com.ibm.streams.controller.crds.ICustomResourceEvents.BUNDLE_NOT_PINNED;
 import static com.ibm.streams.controller.crds.ICustomResourceEvents.BUNDLE_PIN_FAILURE;
 import static com.ibm.streams.controller.crds.ICustomResourceEvents.JOB_SUBMISSION_FAILURE;
+import static com.ibm.streams.controller.crds.ICustomResourceEvents.PE_TLS_RELAUNCH;
 import static com.ibm.streams.controller.crds.jobs.EJobSubmissionStatus.Submitting;
 
 import com.ibm.streams.controller.bundle.oci.PinResolution;
@@ -32,10 +33,12 @@ import com.ibm.streams.controller.crds.prs.ParallelRegionReconciler;
 import com.ibm.streams.controller.crds.prs.ParallelRegionStore;
 import com.ibm.streams.controller.events.GenericEventQueueConsumer;
 import com.ibm.streams.controller.k8s.pods.EPodPhase;
+import com.ibm.streams.controller.k8s.pods.PodFactory;
 import com.ibm.streams.controller.k8s.pods.PodStore;
 import com.ibm.streams.controller.k8s.pods.pes.ProcessingElementRelauncher;
 import com.ibm.streams.controller.k8s.pods.pes.fsm.PodStateMachine;
 import com.ibm.streams.controller.k8s.utils.EventUtils;
+import com.ibm.streams.controller.utils.CommonEnvironment;
 import io.fabric8.kubernetes.client.KubernetesClient;
 import java.math.BigInteger;
 import java.util.ArrayList;
@@ -72,7 +75,11 @@ import org.slf4j.LoggerFactory;
  *  - a PE whose pod ended while no controller ran is launched again, as the pod controller would
  *    have done (at once, or after its backoff: ProcessingElementRelauncher); a PE that waited to be
  *    launched again is launched at the time the previous controller set;
- *  - widths asked for while no controller ran are applied once the job is submitted.
+ *  - widths asked for while no controller ran are applied once the job is submitted;
+ *  - a PE of a running job whose pod's TLS is not the controller's (an upgrade turned TLS on or
+ *    off) is launched again, whatever its restart policy and without counting a failure: its calls
+ *    to the REST APIs and the repository would get no answer. (The consistent region operators of
+ *    such jobs were replaced before: ConsistentRegionOperatorController.)
  */
 public class JobRecovery {
 
@@ -108,6 +115,7 @@ public class JobRecovery {
   private final PodStore podStore;
   private final ProcessingElementRelauncher relauncher;
   private final CheckpointCleanup checkpointCleanup;
+  private final CommonEnvironment env;
   private final CountDownLatch ready;
   private final ScheduledExecutorService executor;
 
@@ -124,7 +132,8 @@ public class JobRecovery {
       IProcessingElementCoordinator peCoordinator,
       PodStore podStore,
       ProcessingElementRelauncher relauncher,
-      CheckpointCleanup checkpointCleanup) {
+      CheckpointCleanup checkpointCleanup,
+      CommonEnvironment env) {
     this.client = client;
     this.ns = ns;
     this.jobStore = jobStore;
@@ -138,6 +147,7 @@ public class JobRecovery {
     this.podStore = podStore;
     this.relauncher = relauncher;
     this.checkpointCleanup = checkpointCleanup;
+    this.env = env;
     this.ready = new CountDownLatch(1);
     this.executor =
         Executors.newSingleThreadScheduledExecutor(
@@ -270,6 +280,7 @@ public class JobRecovery {
     LOGGER.info("Job {} runs, generation {}", jobName, generationId);
     podStateMachine.recover(jobName);
     relaunchEndedPes(job);
+    relaunchPesOfOtherTls(job);
     jobLauncher.restoreAppliedWidths(job);
     /*
      * The status of the parallel regions: the previous controller may have stopped before it
@@ -397,6 +408,48 @@ public class JobRecovery {
               LOGGER.info("Launching PE {}", pe.getMetadata().getName());
               peCoordinator.relaunchPe(pe, 0);
             });
+  }
+
+  /*
+   * The PEs of the job whose running pod's TLS is not the controller's (PodFactory.tlsStamp):
+   * launch them again, as a change of their spec (a new launch: the pod state machine deletes the
+   * pod and creates one with the controller's settings), whatever their restart policy, and
+   * without a failure (no relaunch backoff). Their bundle must be at hand: a pinned one is pulled
+   * from its registry; one of the repository must still be there (repository.persistence, or
+   * stored again).
+   */
+  private void relaunchPesOfOtherTls(Job job) {
+    var jobName = job.getMetadata().getName();
+    var wanted = env.getPeTlsStamp();
+    for (var pe : peStore.getPesWithJob(job).values()) {
+      var launchCount = pe.getSpec().getLaunchCount();
+      if (launchCount == 0 || ProcessingElementRelauncher.isWaiting(pe)) {
+        continue;
+      }
+      for (var pod : podStore.getPodsWithJobNameAndPeId(jobName, pe.getSpec().getId().toString())) {
+        var refs = pod.getMetadata().getOwnerReferences();
+        if (refs == null
+            || refs.isEmpty()
+            || !pe.getMetadata().getUid().equals(refs.get(0).getUid())
+            || !Integer.toString(launchCount)
+                .equals(pod.getMetadata().getLabels().get(STREAMS_LAUNCH_COUNT_LABEL_KEY))
+            || pod.getMetadata().getDeletionTimestamp() != null) {
+          continue;
+        }
+        var stamp = PodFactory.tlsStamp(pod);
+        if (stamp.equals(wanted)) {
+          continue;
+        }
+        var message =
+            String.format(
+                "The TLS of pod %s is %s, the controller's %s (an upgrade): launching the PE"
+                    + " again with the controller's settings",
+                pod.getMetadata().getName(), stamp, wanted);
+        LOGGER.info("PE {}: {}", pe.getMetadata().getName(), message);
+        EventUtils.sendEvent(client, COMPONENT_NAME, ns, pe, PE_TLS_RELAUNCH, "Normal", message);
+        peCoordinator.relaunchPe(pe, launchCount);
+      }
+    }
   }
 
   /*

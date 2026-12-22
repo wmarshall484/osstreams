@@ -15,6 +15,7 @@
  */
 
 #include <K8S/K8SRestAuth.h>
+#include <K8S/K8SRestTls.h>
 #include <K8S/K8SSubscriptionsThread.h>
 #include <SPL/Runtime/ProcessingElement/BasePEImpl.h>
 #include <UTILS/SupportFunctions.h>
@@ -48,7 +49,8 @@ K8SSubscriptionsThread::K8SSubscriptionsThread(PE const& pe,
     const std::string svc_base = "streams-api." + ns;
     const std::string svc_port = std::to_string(10000);
     const std::string peid_str = std::to_string(peId);
-    m_service = svc_base + ":" + svc_port + "/api/subscriptions/job/" + jobName + "/pe/" + peid_str;
+    m_service = restScheme() + svc_base + ":" + svc_port + "/api/subscriptions/job/" + jobName +
+                "/pe/" + peid_str;
     /*
      * Initialize CURL.
      */
@@ -58,6 +60,7 @@ K8SSubscriptionsThread::K8SSubscriptionsThread(PE const& pe,
     curl_easy_setopt(m_curl, CURLOPT_WRITEDATA, (void*)this);
     curl_easy_setopt(m_curl, CURLOPT_USERAGENT, "libcurl-agent/1.0");
     curl_easy_setopt(m_curl, CURLOPT_HTTPHEADER, m_headers);
+    setRestTls(m_curl);
     /*
      * Create the shutdown pipe.
      */

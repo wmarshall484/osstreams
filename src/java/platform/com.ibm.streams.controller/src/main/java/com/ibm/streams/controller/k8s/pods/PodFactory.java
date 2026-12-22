@@ -25,6 +25,8 @@ import static com.ibm.streams.controller.crds.ICustomResourceCommons.STREAMS_SVC
 import static com.ibm.streams.controller.crds.ICustomResourceCommons.STREAMS_SVC_ZOMBIE_LABEL_VALUE;
 
 import com.ibm.streams.controller.crds.pes.ProcessingElement;
+import com.ibm.streams.controller.tls.ClusterTls;
+import com.ibm.streams.controller.utils.CommonEnvironment;
 import io.fabric8.kubernetes.api.model.ObjectMeta;
 import io.fabric8.kubernetes.api.model.OwnerReference;
 import io.fabric8.kubernetes.api.model.Pod;
@@ -83,6 +85,29 @@ public class PodFactory {
     this.names.remove(name);
   }
 
+  /*
+   * The TLS of a PE pod's spec: "on" if its PE container trusts a CA (STREAMS_TLS_CA_FILE), "off"
+   * otherwise.
+   */
+  public static String tlsStamp(PodSpec spec) {
+    var containers = spec == null ? null : spec.getContainers();
+    var on =
+        containers != null
+            && containers.stream()
+                .filter(c -> c.getEnv() != null)
+                .flatMap(c -> c.getEnv().stream())
+                .anyMatch(e -> ClusterTls.CA_FILE_ENV.equals(e.getName()));
+    return on ? "on" : "off";
+  }
+
+  /* The TLS of a PE pod: its annotation, or else (a pod of an earlier controller) its spec's. */
+  public static String tlsStamp(Pod pod) {
+    var annotations = pod.getMetadata().getAnnotations();
+    var stamp =
+        annotations == null ? null : annotations.get(CommonEnvironment.TLS_STAMP_ANNOTATION);
+    return stamp != null ? stamp : tlsStamp(pod.getSpec());
+  }
+
   public void addPod(ProcessingElement pe, PodSpec spec) {
     /*
      * Allocate a unique pod name.
@@ -103,6 +128,12 @@ public class PodFactory {
      */
     var annotations = new HashMap<String, String>();
     annotations.put(STREAMS_CONTENT_ID_ANNOTATION_KEY, pe.getSpec().getContentId());
+    /*
+     * Whether the PE calls the REST APIs and the repository with TLS (it trusts the CA bundle):
+     * after an upgrade that turned TLS on or off, the controller launches again the PEs whose pod
+     * says otherwise (JobRecovery).
+     */
+    annotations.put(CommonEnvironment.TLS_STAMP_ANNOTATION, tlsStamp(spec));
     /*
      * Build the labels.
      */

@@ -29,10 +29,19 @@
 #         (tests/e2e/consistent.sh: checkpoints on a persistent volume claim,
 #         PE pods deleted mid-stream, a controller restart and an operator
 #         restart; the regions reset and the sinks miss no tuple; a PE that
-#         cannot start is launched again with a backoff). The bundle
-#         repository and the REST APIs must refuse clients without their
-#         password and token, and the PEs, which use both, must not be
-#         refused. Diagnostics are uploaded when it fails.
+#         cannot start is launched again with a backoff), and TLS
+#         (tests/e2e/tls.sh: a job with consistent regions runs on through
+#         the upgrade of a release without TLS to TLS, the renewal of the
+#         certificates, a rotation of the CA and TLS turned off again: its
+#         PEs and operator launched again by the controller when TLS
+#         changes, never submitted again; served without a restart and
+#         trusted throughout when the certificates or the CA change). The
+#         bundle repository and the REST APIs must
+#         refuse clients without their password and token, plain HTTP and
+#         plain Redis, and clients that trust another CA or dial a name
+#         outside the certificate; the PEs, which use both, must not be
+#         refused; no private key may leak. Diagnostics are uploaded when it
+#         fails.
 #
 # How the e2e part runs (docs/modernization/BUILDING.md, Continuous
 # integration):
@@ -265,6 +274,8 @@ jobs:
       fail-fast: false
       matrix:
         include:
+          - shard: 1
+            scenarios: tls
           - shard: 2
             scenarios: placement
           - shard: 3
@@ -428,6 +439,20 @@ jobs:
           CLUSTER: e2e-consistent
           ARTIFACTS: build/e2e/consistent
         run: tests/e2e/consistent.sh
+
+      - name: End-to-end test, TLS upgrades, renewal and CA rotation
+        id: e2e-tls
+        if: ${{ !cancelled() && steps.tools.outcome == 'success' && contains(env.SCENARIOS, ' tls ') }}
+        timeout-minutes: 60
+        env:
+          KIND_NODE_IMAGE: ${{ env.NODE_IMAGE_CURRENT }}
+          CLUSTER: e2e-tls
+          ARTIFACTS: build/e2e/tls
+          # The bundle that the consistent region test compiled, in its shard.
+          SAB: build/e2e/consistent-app/output/e2e.consistent.Main.sab
+        run: |
+          [ -f "$SAB" ] || unset SAB
+          tests/e2e/tls.sh
 
       # The outcome of every scenario step (skipped where another shard runs
       # it), for the summary job.
