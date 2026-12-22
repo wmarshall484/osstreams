@@ -52,8 +52,15 @@
 #     its failures in spec.consecutiveFailures; its region must not give up.
 #     Once the bundle is back, its next launch runs, and the region resets
 #     and checkpoints.
-#  7. The job is deleted: its PEs, pods, consistent regions, operator,
-#     deployment and service go.
+#  7. The checkpoints stayed while the job ran (the pod deletions, launches
+#     and the restart of the controller deleted none): they are recorded (a
+#     config map) and no cleanup Job exists. The job is deleted, and at once
+#     the controller pod: its PEs, pods, consistent regions, operator,
+#     deployment and service go, and a controller (the new one, unless the
+#     previous one did before it stopped) deletes the job's checkpoints: its
+#     cleanup Job completes, its directory (<domain>/<instance>/<job ID>) is
+#     gone from the claim, its record is deleted, and a CheckpointsDeleted
+#     event says so.
 #
 # After every reset the sinks must have printed every sequence number from 0
 # to the last with no gap, each tuple consistent with the state of the region
@@ -114,6 +121,9 @@ CR_API=streams-$JOB-consistentregion-api
 JOB_SELECTOR="streams.ibm.com/job=$JOB"
 CRO_SELECTOR="app=streams,svc=consistent-region-operator,$JOB_SELECTOR"
 CONTROLLER_SELECTOR="app.kubernetes.io/instance=$RELEASE,app.kubernetes.io/component=controller"
+# The record of the job's checkpoints and the Job that deletes them.
+CLEANUP_SELECTOR="app=streams,svc=checkpoint-cleanup"
+JOB_UID=
 SUMMARY=$ARTIFACTS/consistent-summary.txt
 # A PE ID that the job does not have: the requests of the API checks use it.
 NO_PE=999999
@@ -708,6 +718,72 @@ backoff_pe() {
   report "6. bundle back: PE $id runs again (launch $(launch_count "$id"), $(($(launch_count "$id") - launches)) launches since its pod was deleted), region $region reset and checkpointed; $SINK_RESULT"
 }
 
+# The record (config map) or the cleanup Job ($1: configmaps, jobs) of the
+# checkpoints of the job.
+cleanup_of() {
+  kn get "$1" -l "$CLEANUP_SELECTOR,streams.ibm.com/job-uid=$JOB_UID" -o name
+}
+
+cleanup_completed() {
+  [ "$(kn get jobs -l "$CLEANUP_SELECTOR,streams.ibm.com/job-uid=$JOB_UID" \
+    -o jsonpath='{.items[0].status.conditions[?(@.type=="Complete")].status}')" = True ]
+}
+
+no_record() {
+  [ -z "$(cleanup_of configmaps)" ]
+}
+
+checkpoints_deleted_event() {
+  [ -n "$(kn get events --field-selector "involvedObject.name=$JOB,reason=CheckpointsDeleted" -o name)" ]
+}
+
+job_gone() {
+  ! kn get streamsjob "$JOB" > /dev/null 2>&1
+}
+
+# The entries of /checkpoint/<domain>/<instance> on the claim, from a pod that
+# mounts it as the PEs do.
+claim_entries() {
+  local pod=e2e-claim-ls
+  kn delete pod "$pod" --ignore-not-found --wait=true > /dev/null
+  kn apply -f - > /dev/null << YAML
+apiVersion: v1
+kind: Pod
+metadata:
+  name: $pod
+spec:
+  restartPolicy: Never
+  automountServiceAccountToken: false
+  securityContext:
+    runAsNonRoot: true
+    runAsUser: 2098
+    runAsGroup: 2015
+    seccompProfile:
+      type: RuntimeDefault
+  containers:
+    - name: ls
+      image: $RUNTIME_IMAGE
+      imagePullPolicy: IfNotPresent
+      command: ["sh", "-c", "ls -A /checkpoint/kubernetes/$NAMESPACE; echo end"]
+      securityContext:
+        allowPrivilegeEscalation: false
+        readOnlyRootFilesystem: true
+        capabilities:
+          drop: ["ALL"]
+      volumeMounts:
+        - name: checkpoints
+          mountPath: /checkpoint
+          readOnly: true
+  volumes:
+    - name: checkpoints
+      persistentVolumeClaim:
+        claimName: $PVC
+YAML
+  wait_for "pod $pod to complete" "$TIMEOUT" pod_completed "$pod"
+  kn logs "$pod"
+  kn delete pod "$pod" --wait=false > /dev/null
+}
+
 none_left() {
   local kind
   for kind in streamspes streamscrs streamscros pods configmaps; do
@@ -716,16 +792,49 @@ none_left() {
   ! kn get deployment "$CRO" > /dev/null 2>&1 && ! kn get service "$CR_API" > /dev/null 2>&1
 }
 
-# 7. Delete the job.
+# 7. Delete the job, and at once the controller: the job's checkpoints are
+# deleted.
 delete_job() {
+  local id dir files pod entries cleanup out
+  id=$(kn get streamsjob "$JOB" -o jsonpath='{.spec.id}')
+  JOB_UID=$(kn get streamsjob "$JOB" -o jsonpath='{.metadata.uid}')
+  dir=/checkpoint/kubernetes/$NAMESPACE/$id
+  [ -n "$(cleanup_of configmaps)" ] || fail "the checkpoints of job $JOB are not recorded"
+  [ -z "$(cleanup_of jobs)" ] || fail "job $JOB runs, and its checkpoints have a cleanup Job: $(cleanup_of jobs)"
+  files=$(kn exec "$(pe_pod "$(pe_of Summed)")" -c pe -- find "$dir" -type f | wc -l)
+  [ "$files" -gt 0 ] || fail "no checkpoint file in $dir"
+  kn get configmaps -l "$CLEANUP_SELECTOR" | tee "$ARTIFACTS/cleanup.txt"
+  report "7. job $JOB (ID $id) ran with its checkpoints: $files files in $dir, recorded ($(cleanup_of configmaps)), no cleanup Job"
   save_cro_log
   save_controller_log
   kn logs -l "$PE_SELECTOR" -c pe --tail=-1 --prefix > "$ARTIFACTS/pe-logs.txt" 2>&1 || true
   kn get streamscrs,streamscros -o yaml > "$ARTIFACTS/consistent-regions.yaml" 2>&1 || true
-  log "7. Deleting job $JOB"
-  kn delete streamsjob "$JOB" --wait=true --timeout "${TIMEOUT}s"
+  pod=$(controller_pod)
+  log "7. Deleting job $JOB, and at once the controller pod $pod"
+  kn delete streamsjob "$JOB" --wait=false
+  kn delete pod "$pod" --wait=false
+  wait_for "job $JOB to be deleted" "$TIMEOUT" job_gone
   wait_for "the resources of job $JOB to be deleted" "$TIMEOUT" none_left
   report "7. job deleted: its PEs, pods, consistent regions, operator, deployment, service and config maps are gone"
+  wait_for "a new controller pod" "$TIMEOUT" controller_replaced "$pod"
+  wait_for "the cleanup Job of the checkpoints of job $JOB to complete" "$TIMEOUT" cleanup_completed
+  cleanup=$(cleanup_of jobs)
+  kn get jobs -l "$CLEANUP_SELECTOR" | tee -a "$ARTIFACTS/cleanup.txt"
+  out=$(kn logs "$cleanup" 2>&1) || true
+  echo "$out" | tee -a "$ARTIFACTS/cleanup.txt"
+  grep -qE "^deleted $dir \([1-9][0-9]* files\)$" <<< "$out" \
+    || fail "the cleanup Job did not delete $dir: $out"
+  wait_for "the record of the checkpoints of job $JOB to be deleted" "$TIMEOUT" no_record
+  wait_for "a CheckpointsDeleted event of job $JOB" "$TIMEOUT" checkpoints_deleted_event
+  entries=$(claim_entries)
+  if grep -qx "$id" <<< "$entries"; then
+    fail "$dir is still on the claim $PVC: $entries"
+  fi
+  grep -qx end <<< "$entries" || fail "cannot list the claim $PVC: $entries"
+  kn get events --field-selector "involvedObject.name=$JOB" \
+    | grep -E 'LAST SEEN|Checkpoint' | tee -a "$ARTIFACTS/cleanup.txt" || true
+  save_controller_log
+  report "7. checkpoints deleted: $cleanup completed ($out), $dir gone from the claim $PVC, record deleted, CheckpointsDeleted event"
 }
 
 check_logs() {
