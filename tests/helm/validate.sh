@@ -40,7 +40,8 @@ mkdir -p "$OUT/rendered" "$OUT/schemas" "$CACHE_DIR"
 # Value sets: the defaults, every optional part turned on, existing secrets
 # and service accounts, an existing TLS secret shared with the consistent
 # region operators, TLS from cert-manager, TLS turned off, job tokens
-# turned off, and data-plane TLS turned on.
+# turned off, and data-plane TLS turned on (and with a rotation of its CA
+# asked for).
 declare -A VALUE_SETS=(
   [default]=""
   [all]="--set metrics.serviceMonitor.enabled=true
@@ -79,6 +80,10 @@ declare -A VALUE_SETS=(
   [dataplane]="--set tls.dataPlane.enabled=true
                --set tls.dataPlane.certDuration=48h
                --set tls.dataPlane.renewBefore=16h"
+  [dataplanerotation]="--set tls.dataPlane.enabled=true
+                       --set tls.dataPlane.certDuration=48h
+                       --set tls.dataPlane.renewBefore=16h
+                       --set tls.dataPlane.caRotation=2026-12-16"
 )
 
 echo "== helm lint"
@@ -161,6 +166,14 @@ for path in sys.argv[1:]:
     secrets = {d["metadata"]["name"]: d for d in docs if d["kind"] == "Secret"}
     deployment = next(d for d in docs if d["kind"] == "Deployment")
     containers = {c["name"]: c for c in deployment["spec"]["template"]["spec"]["containers"]}
+    # The service account's token: the controller's container alone mounts it.
+    podspec = deployment["spec"]["template"]["spec"]
+    assert podspec["automountServiceAccountToken"] is False, path
+    [token] = [v for v in podspec["volumes"] if v["name"] == "serviceaccount-token"]
+    assert [s for s in token["projected"]["sources"] if "serviceAccountToken" in s], path
+    for cname, c in containers.items():
+        mounts = [m["name"] for m in c.get("volumeMounts", [])]
+        assert ("serviceaccount-token" in mounts) == (cname == "controller"), path + ": " + cname
     text = open(path).read()
     names = {}
     for what, generated, existing, key in (
@@ -222,11 +235,19 @@ for path in sys.argv[1:]:
     assert env["STREAMS_DATA_TLS"]["value"] == dataplane, path + ": STREAMS_DATA_TLS"
     assert env["STREAMS_DATA_TLS_CA_SECRET"]["value"] == "osstreams-data-plane-ca", path
     assert "osstreams-data-plane-ca" not in secrets, path + ": the chart renders the data-plane CA"
+    rotation = "dataplanerotation" in path
     if dataplane == "true":
         assert env["STREAMS_DATA_TLS_CERT_DURATION"]["value"] == "48h", path
         assert env["STREAMS_DATA_TLS_RENEW_BEFORE"]["value"] == "16h", path
+        # A rotation of the CA: only where asked for.
+        if rotation:
+            assert env["STREAMS_DATA_TLS_CA_ROTATION"]["value"] == "2026-12-16", path
+        else:
+            assert "STREAMS_DATA_TLS_CA_ROTATION" not in env, path
     else:
         assert "STREAMS_DATA_TLS_CERT_DURATION" not in env, path
+        assert "STREAMS_DATA_TLS_CA_ROTATION" not in env, path
+
     print(
         "  %s: secrets %s, %s; job tokens %s; data-plane TLS %s"
         % (path.rsplit("/", 1)[-1], password, token, jobs, dataplane)

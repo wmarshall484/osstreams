@@ -225,9 +225,22 @@ tls:
   # more (0s and caSwitchDelaySeconds 0 for an emergency rotation, see
   # docs/modernization/KUBERNETES.md). The Secret stays when this is turned
   # off and at helm uninstall: delete it then. Whoever may write the
-  # namespace's Secrets controls the data plane. Durations: a number and h, m
-  # or s; caDuration must be at least twice certDuration + renewBefore +
-  # caSwitchDelaySeconds, renewBefore less than certDuration.
+  # namespace's Secrets controls the data plane: keep that right to the
+  # controller.
+  #
+  # There is no revocation of a certificate. To cut a job off, delete it
+  # (its Secret goes with it). To cut off a key that is out, rotate the CA
+  # with caSwitchDelaySeconds 0 and caOverlap 0s: the previous CA stays
+  # trusted until the switch delay and the overlap have passed (300 s and
+  # 24h by default), and when it leaves a PE's files, the PE closes its open
+  # connections to the peers that no longer verify.
+  #
+  # caRotation: any value; each new value rotates the CA once at the next
+  # upgrade, as deleting its Secret does.
+  #
+  # Durations: a number and h, m or s; caDuration must be at least twice
+  # certDuration + renewBefore + caSwitchDelaySeconds, renewBefore less than
+  # certDuration.
   dataPlane:
     enabled: false
     certDuration: 720h
@@ -235,6 +248,7 @@ tls:
     caDuration: 87600h
     caOverlap: 24h
     caSwitchDelaySeconds: 300
+    caRotation: ""
 
 # Bundle repository: a redis-server container next to the controller that
 # holds the application bundles (.sab) by name. The controller stores the

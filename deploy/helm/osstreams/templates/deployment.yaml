@@ -28,6 +28,11 @@ spec:
       {{- end }}
     spec:
       serviceAccountName: {{ include "osstreams.serviceAccountName" . }}
+      # The service account's token goes to the controller's container only
+      # (the volume serviceaccount-token): the bundle repository's container
+      # gets none, so a Redis compromised does not act as the controller (its
+      # RBAC).
+      automountServiceAccountToken: false
       {{- with .Values.imagePullSecrets }}
       imagePullSecrets:
         {{- range . }}
@@ -148,6 +153,10 @@ spec:
               value: {{ .Values.tls.dataPlane.caOverlap | quote }}
             - name: STREAMS_DATA_TLS_SWITCH_DELAY
               value: {{ .Values.tls.dataPlane.caSwitchDelaySeconds | quote }}
+            {{- with .Values.tls.dataPlane.caRotation }}
+            - name: STREAMS_DATA_TLS_CA_ROTATION
+              value: {{ . | quote }}
+            {{- end }}
             {{- end }}
             # The consistent region operators' service account, and the
             # secrets that no job may name (its PEs would mount them, or the
@@ -233,6 +242,11 @@ spec:
             # performance data files here too.
             - name: tmp
               mountPath: /tmp
+            # Where the Kubernetes client finds the token, as with an
+            # automounted one.
+            - name: serviceaccount-token
+              mountPath: /var/run/secrets/kubernetes.io/serviceaccount
+              readOnly: true
             {{- if or .Values.controller.registryCA.configMap .Values.controller.registryCA.secret }}
             - name: registry-ca
               mountPath: /etc/streams/registry-ca
@@ -339,6 +353,27 @@ spec:
       volumes:
         - name: tmp
           emptyDir: {}
+        # What Kubernetes would mount in every container (a bound token,
+        # renewed by the kubelet, the cluster's CA and the namespace), for
+        # the controller's container alone.
+        - name: serviceaccount-token
+          projected:
+            defaultMode: 0444
+            sources:
+              - serviceAccountToken:
+                  path: token
+                  expirationSeconds: 3607
+              - configMap:
+                  name: kube-root-ca.crt
+                  items:
+                    - key: ca.crt
+                      path: ca.crt
+              - downwardAPI:
+                  items:
+                    - path: namespace
+                      fieldRef:
+                        apiVersion: v1
+                        fieldPath: metadata.namespace
         {{- with .Values.controller.registryCA }}
         {{- if .configMap }}
         - name: registry-ca
