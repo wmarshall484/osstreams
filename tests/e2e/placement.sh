@@ -12,8 +12,11 @@
 #  2. with the label tags.streams.ibm.com/ib on the node, it still is: one tag
 #     of two is not enough;
 #  3. with the label streams.ibm.com/hostpool=blue (the form earlier
-#     controllers understood) added, it runs on that node, the job becomes
-#     Submitted and the sink prints the Beacon's tuples.
+#     controllers understood) added, it runs on that node and the sink prints
+#     the Beacon's tuples.
+#
+# The job is Submitted as soon as its pods exist, whether they can be
+# scheduled or not.
 #
 # Usage: tests/e2e/placement.sh
 #
@@ -95,7 +98,10 @@ run_placement_job() {
   for key in tags.streams.ibm.com/ib tags.streams.ibm.com/blue; do
     grep -q "\"$key\"" <<< "$affinity" || fail "the node affinity of $pod does not name $key"
   done
-  job_submitted && fail "job $JOB is Submitted while its Beacon cannot run"
+  # The job is Submitted once its pods exist, scheduled or not; the sink runs
+  # and has nothing to print.
+  [ "$(kn get pod "$pod" -o jsonpath='{.status.phase}')" = Pending ] || fail "$pod is not Pending"
+  tuples_printed && fail "the sink printed tuples while the Beacon cannot run"
 
   log "Tag ib on the node: one of two tags, the pod must stay unschedulable"
   k label node "$NODE" --overwrite tags.streams.ibm.com/ib=
