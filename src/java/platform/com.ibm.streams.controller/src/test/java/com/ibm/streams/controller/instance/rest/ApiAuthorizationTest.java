@@ -651,6 +651,22 @@ public class ApiAuthorizationTest {
             .statusCode());
   }
 
+  /*
+   * The registry keeps the tokens of jobs of one name and two UIDs apart (a job deleted and
+   * submitted again): registering or forgetting one never touches the other.
+   */
+  @Test
+  public void registryKeepsJobsOfOneNameApart() {
+    var registry = new JobTokenRegistry();
+    registry.register("x", "uid2", TOKEN_B, "job:2", "x-api-token-bbbbbbbbbb");
+    registry.register("x", "uid1", TOKEN_A, "job:1", "x-api-token-aaaaaaaaaa");
+    assertEquals(Optional.of(ApiPrincipal.job("x", "uid2")), registry.authenticate(TOKEN_B));
+    assertEquals(Optional.of(ApiPrincipal.job("x", "uid1")), registry.authenticate(TOKEN_A));
+    registry.forget("x", "uid1");
+    assertTrue(registry.authenticate(TOKEN_A).isEmpty());
+    assertEquals("x-api-token-bbbbbbbbbb", registry.get("x", "uid2").orElseThrow().getSecretName());
+  }
+
   /* A job's token is forgotten with its job: refused (401) from then on. */
   @Test
   public void forgottenToken() throws Exception {

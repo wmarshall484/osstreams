@@ -445,6 +445,8 @@ public class StreamsInstance implements IStreamsInstance {
           deploymentFactory.replaceDeployment(cro);
         }
       }
+      /* The pods that waited for the token. */
+      podStateMachine.retryPods(name);
       var job = jobStore.getJobWithName(name).filter(j -> uid.equals(j.getMetadata().getUid()));
       /* A job being submitted: once it is (JobController). */
       if (job.isPresent()

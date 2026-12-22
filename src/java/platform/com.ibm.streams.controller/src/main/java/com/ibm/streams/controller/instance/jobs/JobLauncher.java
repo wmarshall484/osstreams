@@ -652,9 +652,12 @@ public class JobLauncher {
     transitionalContexts.put(jobName, context);
     appliedWidths.put(jobName, Map.copyOf(context.getParallelRegionWidths()));
     /*
-     * Initialize the job's statistics.
+     * Initialize the job's statistics. The annotation of the job's token secret goes with the
+     * others: the update replaces the job's annotations, which may not have it yet.
      */
     var jobStat = getStatistics(context);
+    var allAnnotations = new HashMap<String, String>(annotations);
+    allAnnotations.putAll(jobTokens.annotations(job));
     /*
      * Update the job. If that fails, the job keeps running the generation it had.
      */
@@ -670,7 +673,7 @@ public class JobLauncher {
                   jobStat,
                   context.getApplicationName(),
                   context.getApplicationScope(),
-                  annotations));
+                  allAnnotations));
     } catch (RuntimeException e) {
       transitionalContexts.remove(jobName);
       if (previousWidths != null) {
@@ -1263,6 +1266,19 @@ public class JobLauncher {
       LOGGER.info("Job {}: bundle {}", jobName, context.getBundlePin().get());
       annotations.put(STREAMS_BUNDLE_ANNOTATION_KEY, context.getBundlePin().get().toJson());
     }
+    /*
+     * The annotation of the job's token secret, if the job does not have it (a token issued when
+     * the controller started): the update below replaces the annotations.
+     */
+    var current = job.getMetadata().getAnnotations();
+    jobTokens
+        .annotations(job)
+        .forEach(
+            (key, value) -> {
+              if (current == null || !value.equals(current.get(key))) {
+                annotations.put(key, value);
+              }
+            });
     var statsChanged = !toJson(stats).equals(toJson(job.getSpec().getStatistics()));
     if (statsChanged) {
       /*

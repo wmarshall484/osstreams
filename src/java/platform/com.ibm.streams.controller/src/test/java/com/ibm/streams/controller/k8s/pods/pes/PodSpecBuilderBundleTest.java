@@ -94,7 +94,9 @@ public class PodSpecBuilderBundleTest {
             List.of(), Map.of("memory", new Quantity("1Gi")), Map.of("cpu", new Quantity("1"))));
     pe.setSpec(spec);
     var cm = new ConfigMapBuilder().withNewMetadata().withName("app-0").endMetadata().build();
-    return new PodSpecBuilder(null, job, pe, cm, null, env).build();
+    return new PodSpecBuilder(null, job, pe, cm, null, env)
+        .withApiTokenSecret(java.util.Optional.of("app-api-token-0123456789"))
+        .build();
   }
 
   private static MockEnvironment env() {
@@ -188,7 +190,7 @@ public class PodSpecBuilderBundleTest {
     assertFalse(env.containsKey("REDISCLI_AUTH"));
     /* Its job's token of the REST API, as every PE. */
     assertEquals(
-        "app-api-token-6c0f9a8e",
+        "app-api-token-0123456789",
         env.get("STREAMS_API_TOKEN").getValueFrom().getSecretKeyRef().getName());
     /* The bundle, read-only; not the credentials. */
     var mounts = mounts(pe);

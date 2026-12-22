@@ -181,7 +181,13 @@ public class ConsistentRegionsTest {
     Job job = consistentJob("crtoken");
     mock.getJobClient().resource(job).createOr(NonDeletingOperation::update);
     mock.assertJobSubmitted("crtoken", 600);
-    var uid = mock.getJobClient().withName("crtoken").get().getMetadata().getUid();
+    var secretName =
+        mock.getJobClient()
+            .withName("crtoken")
+            .get()
+            .getMetadata()
+            .getAnnotations()
+            .get("streams.ibm.com/api-token-secret");
     var deployment = mock.getDeployment("crtoken-consistent-region-operator");
     assertNotNull(deployment);
     var containers = deployment.getSpec().getTemplate().getSpec().getContainers();
@@ -191,7 +197,7 @@ public class ConsistentRegionsTest {
                 "STREAMS_API_TOKEN",
                 MockEnvironment.API_SECRET,
                 "STREAMS_JOB_API_TOKEN",
-                "crtoken-api-token-" + uid.substring(0, 8))
+                secretName)
             .entrySet()) {
       var token =
           containers.get(0).getEnv().stream()
@@ -207,10 +213,15 @@ public class ConsistentRegionsTest {
         mock.getClient()
             .secrets()
             .inNamespace(com.ibm.streams.mock.MockResourceBase.KUBE_NAMESPACE)
-            .withName("crtoken-api-token-" + uid.substring(0, 8))
+            .withName(secretName)
             .get();
+    var token =
+        new String(
+            java.util.Base64.getDecoder().decode(secret.getData().get("token")),
+            java.nio.charset.StandardCharsets.UTF_8);
     assertEquals(
-        "job:" + secret.getMetadata().getUid() + "/" + secret.getMetadata().getResourceVersion(),
+        com.ibm.streams.controller.instance.jobs.JobTokens.stampFor(
+            secret.getMetadata().getUid(), token),
         deployment.getMetadata().getAnnotations().get("streams.ibm.com/api-token"));
   }
 
@@ -360,10 +371,15 @@ public class ConsistentRegionsTest {
       mock.setJobApiTokens(true);
     }
     mock.restartController();
-    var uid = mock.getJobClient().withName("crtokens").get().getMetadata().getUid();
-    var secret = "crtokens-api-token-" + uid.substring(0, 8);
     Probe.watchUntil(
         "Replaced", 60, () -> apiTokenStamp(mock.getDeployment(name)).startsWith("job:"), true);
+    var secret =
+        mock.getJobClient()
+            .withName("crtokens")
+            .get()
+            .getMetadata()
+            .getAnnotations()
+            .get("streams.ibm.com/api-token-secret");
     var after = mock.getDeployment(name);
     assertEquals(Optional.of(secret), secretRef(after, "STREAMS_JOB_API_TOKEN"));
     assertEquals(Optional.of(MockEnvironment.API_SECRET), secretRef(after, "STREAMS_API_TOKEN"));

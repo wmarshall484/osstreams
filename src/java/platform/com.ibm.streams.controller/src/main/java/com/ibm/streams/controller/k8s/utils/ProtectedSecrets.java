@@ -81,7 +81,7 @@ public final class ProtectedSecrets {
      * token of another job once the controller creates it.
      */
     if (com.ibm.streams.controller.instance.jobs.JobTokens.isTokenSecretName(secret)) {
-      return Optional.of("it is named as the token of a job (<job>-api-token-<8 hex digits>)");
+      return Optional.of("it is named as the token of a job (*-api-token-*)");
     }
     if (client != null) {
       var found = client.secrets().inNamespace(namespace).withName(secret).get();

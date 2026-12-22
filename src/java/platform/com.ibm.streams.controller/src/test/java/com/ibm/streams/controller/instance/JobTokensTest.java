@@ -71,7 +71,16 @@ public class JobTokensTest {
     return job;
   }
 
+  /* The secret of the job's token, as its annotation names it. */
+  private static String secretNameOf(Job job) {
+    var annotations = job.getMetadata().getAnnotations();
+    return annotations == null ? null : annotations.get(JobTokens.TOKEN_SECRET_ANNOTATION);
+  }
+
   private Secret secret(String name) {
+    if (name == null) {
+      return null;
+    }
     return mock.getClient()
         .secrets()
         .inNamespace(MockResourceBase.KUBE_NAMESPACE)
@@ -118,8 +127,8 @@ public class JobTokensTest {
     submit("tokens", 2);
     var job = job("tokens");
     var uid = job.getMetadata().getUid();
-    var name = JobTokens.secretName(job);
-    assertEquals("tokens-api-token-" + uid.substring(0, 8), name);
+    var name = secretNameOf(job);
+    assertTrue(name, name.matches("tokens-api-token-[a-z0-9]{10}"));
     var secret = secret(name);
     assertNotNull(secret);
     assertEquals(JobTokens.SECRET_TYPE, secret.getType());
@@ -140,8 +149,9 @@ public class JobTokensTest {
     var registry = mock.getInstance().getJobTokenRegistry();
     assertEquals(Optional.of(ApiPrincipal.job("tokens", uid)), registry.authenticate(token));
     /* The PE pods get it by reference, and are stamped with the secret. */
-    var stamp =
-        "job:" + secret.getMetadata().getUid() + "/" + secret.getMetadata().getResourceVersion();
+    var stamp = JobTokens.stampFor(secret.getMetadata().getUid(), token(secret));
+    assertTrue(stamp, stamp.matches("job:[0-9a-f-]+/[0-9a-f]{16}"));
+    assertFalse(stamp.contains(token(secret)));
     for (var pod : pods("tokens")) {
       assertEquals(Optional.of(name), tokenRef(pod));
       assertEquals(stamp, pod.getMetadata().getAnnotations().get(JobTokens.STAMP_ANNOTATION));
@@ -165,14 +175,14 @@ public class JobTokensTest {
   public void eachJobItsToken() {
     submit("first", 1);
     submit("second", 1);
-    var a = token(secret(JobTokens.secretName(job("first"))));
-    var b = token(secret(JobTokens.secretName(job("second"))));
+    var a = token(secret(secretNameOf(job("first"))));
+    var b = token(secret(secretNameOf(job("second"))));
     assertNotEquals(a, b);
     var registry = mock.getInstance().getJobTokenRegistry();
     assertEquals(Optional.of("first"), registry.authenticate(a).flatMap(ApiPrincipal::getJobName));
     assertEquals(Optional.of("second"), registry.authenticate(b).flatMap(ApiPrincipal::getJobName));
-    assertEquals(Optional.of(JobTokens.secretName(job("first"))), tokenRef(pods("first").get(0)));
-    assertEquals(Optional.of(JobTokens.secretName(job("second"))), tokenRef(pods("second").get(0)));
+    assertEquals(Optional.of(secretNameOf(job("first"))), tokenRef(pods("first").get(0)));
+    assertEquals(Optional.of(secretNameOf(job("second"))), tokenRef(pods("second").get(0)));
   }
 
   /*
@@ -185,7 +195,7 @@ public class JobTokensTest {
     /* Its PEs had the time to stop: here at once. */
     mock.getInstance().getJobTokens().setForgetDelay(java.time.Duration.ofSeconds(1));
     submit("gone", 1);
-    var name = JobTokens.secretName(job("gone"));
+    var name = secretNameOf(job("gone"));
     var token = token(secret(name));
     var registry = mock.getInstance().getJobTokenRegistry();
     assertTrue(registry.authenticate(token).isPresent());
@@ -195,7 +205,7 @@ public class JobTokensTest {
     Probe.watchUntil(
         "Token forgotten", TIMEOUT, () -> registry.authenticate(token).isEmpty(), true);
     submit("gone", 1);
-    var again = JobTokens.secretName(job("gone"));
+    var again = secretNameOf(job("gone"));
     assertNotEquals(name, again);
     var other = token(secret(again));
     assertNotEquals(token, other);
@@ -217,10 +227,173 @@ public class JobTokensTest {
       assertEquals(
           JobTokens.INSTANCE_STAMP,
           pod.getMetadata().getAnnotations().get(JobTokens.STAMP_ANNOTATION));
-      assertNull(secret(JobTokens.secretName(job("off"))));
+      assertNull(secret(secretNameOf(job("off"))));
       assertEquals(0, mock.getInstance().getJobTokenRegistry().size());
     } finally {
       mock.setJobApiTokens(true);
     }
+  }
+
+  private JobTokens jobTokens() {
+    return mock.getInstance().getJobTokens();
+  }
+
+  private void createJob(String name, java.util.Map<String, String> annotations) {
+    Job job = JobUtils.makeJob(name, JobUtils.parallelSab, 1);
+    if (annotations != null) {
+      var all = new java.util.HashMap<String, String>();
+      if (job.getMetadata().getAnnotations() != null) {
+        all.putAll(job.getMetadata().getAnnotations());
+      }
+      all.putAll(annotations);
+      job.getMetadata().setAnnotations(all);
+    }
+    mock.getJobClient().resource(job).createOr(NonDeletingOperation::update);
+    mock.assertJobSubmitted(name, TIMEOUT);
+    Probe.watchUntil("Pods", TIMEOUT, () -> pods(name).size(), 1);
+  }
+
+  /*
+   * The annotation that names the secret of a job's token is a pointer, not a proof: a job whose
+   * annotation names another job's token secret (its owner is that job), or the instance's secret
+   * (not a token secret), gets nothing from it but a token of its own, and the annotation is
+   * replaced. Also at a restart, with the annotation changed while no controller ran.
+   */
+  @Test
+  public void annotationNamingAnotherSecret() {
+    submit("victim", 1);
+    var victimSecret = secretNameOf(job("victim"));
+    var victimToken = token(secret(victimSecret));
+    var registry = mock.getInstance().getJobTokenRegistry();
+    createJob("thief", java.util.Map.of(JobTokens.TOKEN_SECRET_ANNOTATION, victimSecret));
+    createJob(
+        "thief2", java.util.Map.of(JobTokens.TOKEN_SECRET_ANNOTATION, MockEnvironment.API_SECRET));
+    for (var name : List.of("thief", "thief2")) {
+      var own = secretNameOf(job(name));
+      assertNotEquals(victimSecret, own);
+      assertTrue(own, own.matches(name + "-api-token-[a-z0-9]{10}"));
+      assertEquals(Optional.of(own), tokenRef(pods(name).get(0)));
+      assertNotEquals(victimToken, token(secret(own)));
+      assertEquals(
+          Optional.of(name),
+          registry.authenticate(token(secret(own))).flatMap(ApiPrincipal::getJobName));
+    }
+    assertEquals(
+        Optional.of("victim"),
+        registry.authenticate(victimToken).flatMap(ApiPrincipal::getJobName));
+    /* While no controller runs, the thief's annotation is pointed at the victim's secret. */
+    var thiefSecret = secretNameOf(job("thief"));
+    mock.stopController();
+    mock.getJobClient()
+        .withName("thief")
+        .edit(
+            j -> {
+              j.getMetadata().getAnnotations().put(JobTokens.TOKEN_SECRET_ANNOTATION, victimSecret);
+              return j;
+            });
+    mock.startController(new com.ibm.streams.controller.executor.DefaultExecutor());
+    var registry2 = mock.getInstance().getJobTokenRegistry();
+    Probe.watchUntil(
+        "A token of its own",
+        TIMEOUT,
+        () -> {
+          var name = secretNameOf(job("thief"));
+          return name != null && !name.equals(victimSecret) && !name.equals(thiefSecret);
+        },
+        true);
+    var own = secretNameOf(job("thief"));
+    Probe.watchUntil(
+        "The thief's PE with its own token",
+        TIMEOUT,
+        () -> pods("thief").size() == 1 && Optional.of(own).equals(tokenRef(pods("thief").get(0))),
+        true);
+    assertEquals(
+        Optional.of("victim"),
+        registry2.authenticate(victimToken).flatMap(ApiPrincipal::getJobName));
+    assertEquals(
+        Optional.of("thief"),
+        registry2.authenticate(token(secret(own))).flatMap(ApiPrincipal::getJobName));
+  }
+
+  /*
+   * The names of the token secrets cannot be guessed, and one that is taken (created first by
+   * someone else) only makes the controller take another.
+   */
+  @Test
+  public void secretNameTaken() {
+    var refused = new java.util.concurrent.atomic.AtomicInteger();
+    mock.setApiRefusal(
+        (method, path) ->
+            "POST".equals(method) && path.contains("/secrets") && refused.getAndIncrement() == 0
+                ? 409
+                : null);
+    try {
+      submit("taken", 1);
+    } finally {
+      mock.setApiRefusal(null);
+    }
+    assertEquals(2, refused.get());
+    var name = secretNameOf(job("taken"));
+    assertNotNull(secret(name));
+    assertEquals(Optional.of(name), tokenRef(pods("taken").get(0)));
+    submit("other", 1);
+    var a = secretNameOf(job("taken")).substring("taken".length());
+    var b = secretNameOf(job("other")).substring("other".length());
+    assertNotEquals(a, b);
+  }
+
+  /*
+   * A late attempt for a job that was deleted and submitted again (another UID) never touches the
+   * token of the later job: the registry keeps both apart, and ensure refuses another UID.
+   */
+  @Test
+  public void lateAttemptForAnEarlierJob() {
+    jobTokens().setForgetDelay(java.time.Duration.ofMillis(100));
+    submit("again", 1);
+    var uid1 = job("again").getMetadata().getUid();
+    mock.getJobClient().withName("again").delete();
+    mock.assertJobSize(0);
+    Probe.watchUntil(
+        "Forgotten",
+        TIMEOUT,
+        () -> mock.getInstance().getJobTokenRegistry().get("again", uid1).isEmpty(),
+        true);
+    submit("again", 1);
+    var uid2 = job("again").getMetadata().getUid();
+    assertNotEquals(uid1, uid2);
+    var token2 = token(secret(secretNameOf(job("again"))));
+    var registry = mock.getInstance().getJobTokenRegistry();
+    org.junit.Assert.assertThrows(
+        IllegalStateException.class, () -> jobTokens().ensure("again", uid1));
+    registry.register("again", uid1, "a-late-token-for-the-earlier-job", "job:late");
+    assertEquals(Optional.of(ApiPrincipal.job("again", uid2)), registry.authenticate(token2));
+    assertTrue(registry.get("again", uid2).isPresent());
+  }
+
+  /*
+   * Every failure leaves the job to be tried again, the read of the job included: once the API
+   * server answers, the job gets its token without a restart of the controller.
+   */
+  @Test
+  public void triedAgainWhenTheJobCannotBeRead() {
+    mock.setJobApiTokens(false);
+    submit("unread", 1);
+    var uid = job("unread").getMetadata().getUid();
+    var registry = mock.getInstance().getJobTokenRegistry();
+    assertTrue(registry.get("unread", uid).isEmpty());
+    jobTokens().setRetryDelay(java.time.Duration.ofMillis(500));
+    mock.setJobApiTokens(true);
+    mock.setApiRefusal(
+        (method, path) ->
+            "GET".equals(method) && path.contains("/streamsjobs/unread") ? 503 : null);
+    try {
+      assertTrue(jobTokens().current("unread", uid).isEmpty());
+      assertTrue(jobTokens().isPending("unread", uid));
+    } finally {
+      mock.setApiRefusal(null);
+    }
+    Probe.watchUntil("Token", TIMEOUT, () -> registry.get("unread", uid).isPresent(), true);
+    assertFalse(jobTokens().isPending("unread", uid));
+    assertNotNull(secret(secretNameOf(job("unread"))));
   }
 }
