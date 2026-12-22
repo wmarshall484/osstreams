@@ -795,7 +795,7 @@ none_left() {
 # 7. Delete the job, and at once the controller: the job's checkpoints are
 # deleted.
 delete_job() {
-  local id dir files pod entries cleanup out by
+  local id dir files pod entries cleanup out by next
   id=$(kn get streamsjob "$JOB" -o jsonpath='{.spec.id}')
   JOB_UID=$(kn get streamsjob "$JOB" -o jsonpath='{.metadata.uid}')
   dir=/checkpoint/kubernetes/$NAMESPACE/$id
@@ -803,8 +803,11 @@ delete_job() {
   [ -z "$(cleanup_of jobs)" ] || fail "job $JOB runs, and its checkpoints have a cleanup Job: $(cleanup_of jobs)"
   files=$(kn exec "$(pe_pod "$(pe_of Summed)")" -c pe -- find "$dir" -type f | wc -l)
   [ "$files" -gt 0 ] || fail "no checkpoint file in $dir"
+  # Job IDs never go back: the next one is past the job's.
+  next=$(kn get configmap streams-job-ids -o jsonpath='{.data.next}')
+  [ "${next:-0}" -gt "$id" ] || fail "the next job ID ($next, config map streams-job-ids) is not past $id"
   kn get configmaps -l "$CLEANUP_SELECTOR" | tee "$ARTIFACTS/cleanup.txt"
-  report "7. job $JOB (ID $id) ran with its checkpoints: $files files in $dir, recorded ($(cleanup_of configmaps)), no cleanup Job"
+  report "7. job $JOB (ID $id) ran with its checkpoints: $files files in $dir, recorded ($(cleanup_of configmaps)), no cleanup Job; next job ID $next"
   save_cro_log
   save_controller_log
   kn logs -l "$PE_SELECTOR" -c pe --tail=-1 --prefix > "$ARTIFACTS/pe-logs.txt" 2>&1 || true
