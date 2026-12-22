@@ -54,6 +54,7 @@
 #include <SPL/Runtime/ProcessingElement/ViewProperties.h>
 #include <SPL/Runtime/Serialization/NetworkByteBuffer.h>
 #include <SPL/Runtime/Utility/BackoffSpinner.h>
+#include <SPL/Runtime/Utility/CPUBudget.h>
 #include <SPL/Runtime/Utility/JNIUtils.h>
 #include <SPL/Runtime/Utility/LogTraceMessage.h>
 #include <SPL/Runtime/Utility/MessageFormatter.h>
@@ -1087,8 +1088,8 @@ void PEImpl::resolveThreadingModel()
                                                     << minThreads << ", max " << maxThreads
                                                     << " and elasticity is: " << elastic,
                    SPL_PE_DBG);
-            scheduledQueue_.reset(
-              new ScheduledQueue(minThreads, maxThreads, activeThreads, elastic, numInputPorts));
+            scheduledQueue_.reset(new ScheduledQueue(minThreads, maxThreads, activeThreads, elastic,
+                                                     numInputPorts, processCPUBudget()));
         } else {
             APPTRC(L_INFO,
                    "Dynamic threading not active because the PE has no operators with input ports "
