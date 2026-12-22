@@ -18,10 +18,12 @@
 # and appear in no resource or log.
 # With TLS (the chart's default), the API and the repository refuse plain
 # HTTP and plain Redis; a client that trusts another CA, or dials a name
-# that the certificate does not have, gets nothing; the PE pods mount the
-# CA's certificate and no key; no private key appears in a resource but its
-# secret, in a pod's environment or arguments, or in a log; an upgrade keeps
-# the certificate and the CA.
+# that the certificate does not have, gets nothing; the PE pods mount the CA
+# bundle that the controller publishes (a config map) and no secret; only
+# the controller mounts its secret, and the consistent region operators
+# theirs; no private key appears in a resource but its secret, in a pod's
+# environment or arguments, or in a log; an upgrade keeps the certificate
+# and the CA.
 #
 # Usage: tests/e2e/kind.sh
 #
@@ -311,13 +313,14 @@ repository_cli() {
   kn exec "${stdin[@]}" "deployment/$RELEASE" -c repository -- redis-cli $(repository_tls_args) "$@"
 }
 
-# The CA's certificate of the release's TLS secret, in a file of this host
-# (a certificate: public); prints its name.
+# The CA bundle that the PEs trust (ca.crt of the config map that the
+# controller publishes, streams-tls-ca-bundle: the CAs of the release's TLS
+# secrets), in a file of this host (certificates: public); prints its name.
 tls_ca_file() {
   local file=$ARTIFACTS/tls-ca.crt
   mkdir -p "$ARTIFACTS"
-  kn get secret "$(tls_secret)" -o jsonpath='{.data.ca\.crt}' | base64 -d > "$file"
-  [ -s "$file" ] || fail "no ca.crt in the TLS secret $(tls_secret)"
+  kn get configmap streams-tls-ca-bundle -o jsonpath='{.data.ca\.crt}' > "$file" || true
+  [ -s "$file" ] || fail "no ca.crt in the config map streams-tls-ca-bundle"
   echo "$file"
 }
 
@@ -465,8 +468,9 @@ req() {
 
 # Runs a bash SCRIPT in a pod of the namespace that runs as the PEs do (the
 # runtime image, uid 2098, the restricted profile), and prints its output.
-# The pod has the token of the API in TOKEN; with TLS, the CA's certificate
-# alone (ca.crt of the TLS secret, as the PE pods mount it) in the file $CA,
+# The pod has the token of the API in TOKEN; with TLS, the CA bundle (ca.crt
+# of the config map streams-tls-ca-bundle, as the PE pods mount it) in the
+# file $CA,
 # and another CA's, of a key made there, in /tmp/other-ca.crt; plus the
 # variables given (NAME=VALUE).
 #   client_pod POD SCRIPT [NAME=VALUE...]
@@ -491,8 +495,8 @@ client_pod() {
     volumes="
   volumes:
     - name: tls-ca
-      secret:
-        secretName: $tls
+      configMap:
+        name: streams-tls-ca-bundle
         items:
           - key: ca.crt
             path: ca.crt"
@@ -707,7 +711,7 @@ check_password_hidden() {
   tls=$(tls_secret)
   if [ -n "$tls" ]; then
     check_tls_mounts "$tls"
-    for key_secret in "$tls" "$RELEASE-tls-ca"; do
+    for key_secret in "$tls" "$(tls_operator_secret)" "$RELEASE-tls-ca"; do
       key_encoded=$(kn get secret "$key_secret" -o jsonpath='{.data.tls\.key}' 2> /dev/null || true)
       [ -n "$key_encoded" ] || continue
       keys+=(-e "${key_encoded:0:200}")
@@ -715,7 +719,7 @@ check_password_hidden() {
         keys+=(-e "$line")
       done < <(base64 -d <<< "$key_encoded" | grep -v -- '-----' | sed -n '1,3p')
     done
-    [ "${#keys[@]}" -ge 4 ] || fail "no private key in the TLS secret $tls"
+    [ "${#keys[@]}" -ge 8 ] || fail "no private key in the TLS secrets $tls, $(tls_operator_secret)"
   fi
   found=$({
     kn get deployments,replicasets,pods,services,configmaps,events,streamsjobs,streamspes,streamshostpools,streamsprs,streamsimports,streamsexports,streamscrs,streamscros -o yaml
@@ -734,35 +738,53 @@ check_password_hidden() {
       "neither the password nor the token is in a resource or log"
   fi
   if [ -n "$tls" ]; then
-    echo "no private key (the server's, the CA's) is in a resource but its secret, in an environment, arguments or a log"
+    echo "no private key (the servers', the CA's) is in a resource but its secret, in an environment, arguments or a log"
   fi
 }
 
-# Where the TLS secret ($1) goes: the PE pods mount its ca.crt alone, and
-# trust it (STREAMS_TLS_CA_FILE); only the controller pod and the consistent
-# region operators mount its key; no pod mounts the CA's secret (its key).
+# The TLS secret of the consistent region operators, as the controller has
+# it (the controller's own when they share it).
+tls_operator_secret() {
+  kn get deployment "$RELEASE" \
+    -o jsonpath='{.spec.template.spec.containers[?(@.name=="controller")].env[?(@.name=="STREAMS_TLS_OPERATOR_SECRET")].value}'
+}
+
+# Where the TLS secrets go: the controller's ($1) only to the controller pod;
+# the operators' only to the operators' pods (and its ca.crt alone to the
+# controller); no PE pod mounts a secret of them, nor any pod the CA's (its
+# key). The PE pods trust the CA bundle that the controller publishes
+# (STREAMS_TLS_CA_FILE in the config map streams-tls-ca-bundle).
 check_tls_mounts() {
-  local tls=$1 pod items mounts
+  local tls=$1 ops pod secret items owner
+  ops=$(tls_operator_secret)
+  [ -n "$ops" ] || fail "the controller has no STREAMS_TLS_OPERATOR_SECRET"
   # shellcheck disable=SC2016
-  while read -r pod items; do
+  while read -r pod secret items; do
     [ -n "$pod" ] || continue
     case $pod in
-      "$RELEASE"-* | *-consistent-region-operator-*) mounts=key ;;
-      *) mounts=ca ;;
+      "$RELEASE"-*) owner=controller ;;
+      *-consistent-region-operator-*) owner=operator ;;
+      *) owner=other ;;
     esac
-    if [ "$mounts" = ca ] && [ "$items" != "ca.crt" ]; then
-      fail "pod $pod mounts $items of the TLS secret $tls, not ca.crt alone"
-    fi
-  done < <(kn get pods -o go-template='{{range .items}}{{$p := .metadata.name}}{{range .spec.volumes}}{{if .secret}}{{if eq .secret.secretName "'"$tls"'"}}{{$p}} {{range .secret.items}}{{.key}},{{end}}{{"\n"}}{{end}}{{end}}{{end}}{{end}}' \
+    case $owner:$secret in
+      controller:"$tls") ;;
+      controller:"$ops") [ "$items" = ca.crt ] || fail "the controller pod mounts $items of $ops, not ca.crt alone" ;;
+      operator:"$ops") ;;
+      *) fail "pod $pod mounts ${items:-every key} of the TLS secret $secret" ;;
+    esac
+  done < <(kn get pods -o go-template='{{range .items}}{{$p := .metadata.name}}{{range .spec.volumes}}{{if .secret}}{{if or (eq .secret.secretName "'"$tls"'") (eq .secret.secretName "'"$ops"'")}}{{$p}} {{.secret.secretName}} {{range .secret.items}}{{.key}},{{end}}{{"\n"}}{{end}}{{end}}{{end}}{{end}}' \
     | sed 's/,$//; s/,/ /g')
   grep -qx -- "$RELEASE-tls-ca" \
     <<< "$(kn get pods -o jsonpath='{range .items[*]}{range .spec.volumes[*]}{.secret.secretName}{"\n"}{end}{end}')" \
     && fail "a pod mounts the CA's secret $RELEASE-tls-ca"
-  local ca
+  local ca bundle
   ca=$(kn get pods -l "$PE_SELECTOR" \
     -o jsonpath='{range .items[*]}{.spec.containers[0].env[?(@.name=="STREAMS_TLS_CA_FILE")].value}{"\n"}{end}' | sort -u)
-  [ "$ca" = /etc/streams/tls-ca/ca.crt ] || fail "the PE pods do not trust the CA of $tls: $ca"
-  echo "PE pods mount ca.crt alone of the TLS secret $tls; no pod mounts the CA's secret"
+  [ "$ca" = /etc/streams/tls-ca/ca.crt ] || fail "the PE pods do not trust the CA bundle: $ca"
+  bundle=$(kn get pods -l "$PE_SELECTOR" \
+    -o jsonpath='{range .items[*]}{range .spec.volumes[?(@.name=="tls-ca")]}{.configMap.name}{"\n"}{end}{end}' | sort -u)
+  [ "$bundle" = streams-tls-ca-bundle ] || fail "the PE pods do not mount the config map streams-tls-ca-bundle: $bundle"
+  echo "PE pods mount the CA bundle (config map streams-tls-ca-bundle) and no TLS secret; $tls is the controller's alone, $ops the operators'; no pod mounts the CA's secret"
 }
 
 # Every PE of the job reported full connectivity: through the REST API, with

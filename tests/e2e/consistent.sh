@@ -842,4 +842,7 @@ main() {
   fi
 }
 
-main "$@"
+# tests/e2e/tls.sh sources this file for its functions.
+if [ "${BASH_SOURCE[0]}" = "$0" ]; then
+  main "$@"
+fi
