@@ -233,6 +233,16 @@ public abstract class CommonEnvironment {
 
   public static final String DATA_TLS_SWITCH_DELAY_ENV = "STREAMS_DATA_TLS_SWITCH_DELAY";
 
+  /*
+   * A value of the chart (tls.dataPlane.caRotation): each new value rotates the data-plane CA
+   * once, as deleting its secret does (STREAMS_DATA_TLS_CA_ROTATION; none if unset).
+   */
+  public Optional<String> getDataTlsCaRotation() {
+    return getNonEmptyEnv(DATA_TLS_CA_ROTATION_ENV).map(String::trim).filter(v -> !v.isEmpty());
+  }
+
+  public static final String DATA_TLS_CA_ROTATION_ENV = "STREAMS_DATA_TLS_CA_ROTATION";
+
   /* A duration: 720h, 90m, 30s, 2d, or ISO-8601; the default if unset or invalid. */
   public static java.time.Duration parseDuration(String value) {
     var v = value.trim();

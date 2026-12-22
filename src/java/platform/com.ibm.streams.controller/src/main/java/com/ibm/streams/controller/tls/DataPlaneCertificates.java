@@ -281,6 +281,37 @@ public final class DataPlaneCertificates {
     }
   }
 
+  private static final byte[] ROTATION_CONTEXT =
+      "osstreams data-plane CA rotation\0".getBytes(StandardCharsets.US_ASCII);
+
+  /**
+   * The statement that a CA makes when the controller replaces it with the next one (a rotation):
+   * its signature of the next CA's certificate. A controller that starts trusts a CA that not every
+   * job trusts yet if a CA that they trust signed it so: the controller that made both, during a
+   * rotation (only it had the previous CA's key).
+   */
+  public static byte[] vouch(Issued previous, X509Certificate next)
+      throws GeneralSecurityException {
+    var signature = java.security.Signature.getInstance("SHA256withECDSA");
+    signature.initSign(previous.getKey(), RANDOM);
+    signature.update(ROTATION_CONTEXT);
+    signature.update(next.getEncoded());
+    return signature.sign();
+  }
+
+  /** Whether the previous CA signed the next one's certificate ({@link #vouch}). */
+  public static boolean vouches(X509Certificate previous, X509Certificate next, byte[] statement) {
+    try {
+      var signature = java.security.Signature.getInstance("SHA256withECDSA");
+      signature.initVerify(previous.getPublicKey());
+      signature.update(ROTATION_CONTEXT);
+      signature.update(next.getEncoded());
+      return signature.verify(statement);
+    } catch (GeneralSecurityException | IllegalArgumentException e) {
+      return false;
+    }
+  }
+
   /** Certificates in PEM. */
   public static String pem(List<X509Certificate> certificates) {
     var out = new StringWriter();

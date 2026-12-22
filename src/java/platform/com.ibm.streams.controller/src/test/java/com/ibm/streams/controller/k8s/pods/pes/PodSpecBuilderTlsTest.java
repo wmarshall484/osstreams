@@ -243,6 +243,16 @@ public class PodSpecBuilderTlsTest {
             .build();
     assertEquals(
         "on:app-data-tls-0123456789", com.ibm.streams.controller.tls.DataPlaneTls.stampOf(pod));
+    /* No init container mounts the job's secret. */
+    for (var init :
+        pod.getInitContainers() == null
+            ? java.util.List.<io.fabric8.kubernetes.api.model.Container>of()
+            : pod.getInitContainers()) {
+      assertTrue(
+          init.getVolumeMounts() == null
+              || init.getVolumeMounts().stream()
+                  .noneMatch(m -> m.getName().startsWith("data-tls")));
+    }
     env.setDataPlaneTls(false);
     assertEquals("off", com.ibm.streams.controller.tls.DataPlaneTls.stampOf(build(job(null), env)));
     /* The transport security of Streams (an earlier controller): no job's secret. */

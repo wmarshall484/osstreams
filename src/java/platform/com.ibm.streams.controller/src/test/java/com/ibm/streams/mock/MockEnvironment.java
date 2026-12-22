@@ -206,6 +206,20 @@ public class MockEnvironment extends CommonEnvironment {
     return dataTlsCaOverlap != null ? dataTlsCaOverlap : super.getDataTlsCaOverlap();
   }
 
+  /* The chart's value of a CA rotation: the controller's unless set. */
+  private volatile String dataTlsCaRotation;
+
+  public void setDataTlsCaRotation(String value) {
+    this.dataTlsCaRotation = value;
+  }
+
+  @Override
+  public java.util.Optional<String> getDataTlsCaRotation() {
+    return dataTlsCaRotation != null
+        ? java.util.Optional.of(dataTlsCaRotation)
+        : super.getDataTlsCaRotation();
+  }
+
   /* Whether jobs get tokens of their own (STREAMS_API_JOB_TOKENS): yes unless set. */
   private volatile boolean jobApiTokens = true;
 

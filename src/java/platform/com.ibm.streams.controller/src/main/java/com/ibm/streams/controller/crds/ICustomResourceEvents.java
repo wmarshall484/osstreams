@@ -52,7 +52,9 @@ public interface ICustomResourceEvents {
    * controller's, a job that asks for the transport's security while data-plane TLS is off (its
    * PEs get no pod), a job's secret whose contents the controller did not write (repaired); on the
    * CA's secret: a CA that the controller did not make for these jobs (replaced at start), a CA
-   * changed while it runs (refused, written back).
+   * changed while it runs (refused, written back), a rotation that an earlier controller did not
+   * finish (resumed at start), a secret held in its deletion by a finalizer (the controller
+   * renews with the CA it has meanwhile).
    */
   String JOB_DATA_TLS_FAILURE = "DataTlsFailed";
   String JOB_DATA_TLS_ISSUED = "DataTlsIssued";
@@ -61,6 +63,8 @@ public interface ICustomResourceEvents {
   String JOB_DATA_TLS_REPAIRED = "DataTlsRepaired";
   String DATA_TLS_CA_REPLACED = "DataTlsCaReplaced";
   String DATA_TLS_CA_REFUSED = "DataTlsCaRefused";
+  String DATA_TLS_CA_RESUMED = "DataTlsCaRotationResumed";
+  String DATA_TLS_CA_HELD = "DataTlsCaDeletionHeld";
   String BUNDLE_PIN_IGNORED = "BundlePinIgnored";
 
   /*

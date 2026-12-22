@@ -107,13 +107,14 @@ import org.slf4j.LoggerFactory;
  * only if it is of that type, with that label and owned by the job (a controller owner reference
  * with its UID), and only once its contents are checked: a certificate of the CA that names the job
  * and whose key the secret has, and the CAs to trust, no other; it writes good contents into a
- * secret that has others (a Warning event {@code DataTlsRepaired}). The controller watches the
- * namespace's secrets: a job's secret that changes, is deleted or replaced is checked at once (a
- * new one, or the one there checked and repaired), and until then it is not given to a new pod; the
- * PEs whose pod mounts another secret are launched again. Without the watch (it ended, or is not
- * allowed), the rounds (30 s) do the same. Only the job's PE pods mount it (the PE container, at
- * {@link #DIRECTORY}); no key is in a variable, an argument, a resource other than the secret, an
- * event or a log.
+ * secret that has others (a Warning event {@code DataTlsRepaired}). The controller watches the data
+ * plane's secrets (two watches: by the jobs' secrets' type, and the CA's by its name): a job's
+ * secret that changes, is deleted or replaced is checked at once (a new one, or the one there
+ * checked and repaired; one check queued per job), and until then it is not given to a new pod; the
+ * PEs whose pod mounts another secret are launched again. Without the watches (they ended, or are
+ * not allowed), the rounds (30 s) do the same. Only the job's PE pods mount it (the PE container,
+ * at {@link #DIRECTORY}); no key is in a variable, an argument, a resource other than the secret,
+ * an event or a log.
  *
  * <p><b>Renewal and rotation, in place.</b> The controller updates a job's secret, never replaces
  * it: the kubelet updates the PEs' files, and the runtime reads them again for new connections
@@ -125,6 +126,18 @@ import org.slf4j.LoggerFactory;
  * then a certificate of the previous CA stays, even one due for renewal, and the previous CA's key
  * is never used again), and the previous CA leaves {@code ca.crt} once the overlap has passed too.
  * A rotation keeps as previous only CAs that have not expired and are within their overlap.
+ *
+ * <p><b>No revocation.</b> A certificate is good until it expires or its CA leaves {@code ca.crt}.
+ * A deleted job's secret goes with it; to cut off a certificate that is out, rotate the CA (with
+ * the switch delay and the overlap at 0 the previous CA leaves {@code ca.crt} at once, otherwise
+ * once both have passed; the runtime closes the connections whose peer no longer verifies when its
+ * files change).
+ *
+ * <p><b>Rotations.</b> A new CA (its secret deleted, a new value of the chart's caRotation, the CA
+ * expiring) is vouched for by the CA it replaces (DataPlaneCertificates.vouch, kept in the CA's
+ * secret): a controller that starts while a rotation is not finished (a job's secret not given the
+ * new CA yet) goes on with it instead of replacing the CA. A CA's secret held in its deletion by a
+ * finalizer is reported (DataTlsCaDeletionHeld), and the controller renews with the CA it has.
  *
  * <p><b>Fail closed.</b> With data-plane TLS on, no PE pod is created without its job's secret: a
  * job whose secret cannot be had (the API server refuses or fails, a CA secret of another type) is
@@ -182,6 +195,14 @@ public class DataPlaneTls {
 
   public static final String PREVIOUS_UNTIL_ANNOTATION =
       "streams.ibm.com/data-tls-previous-ca-until";
+
+  /**
+   * In the CA's secret: the statement by which the previous CA vouched for this one (a rotation).
+   */
+  public static final String ROTATION_KEY = "rotation.json";
+
+  /** On the CA's secret: the chart's value (tls.dataPlane.caRotation) that made the CA. */
+  public static final String ROTATION_ANNOTATION = "streams.ibm.com/data-tls-ca-rotation";
 
   /** The PE container's files and settings. */
   public static final String VOLUME = "data-tls";
@@ -294,6 +315,17 @@ public class DataPlaneTls {
     }
   }
 
+  /* The statement by which the previous CA (its fingerprint) vouched for a CA: a rotation. */
+  private static final class Rotation {
+    final String signer;
+    final byte[] statement;
+
+    Rotation(String signer, byte[] statement) {
+      this.signer = signer;
+      this.statement = statement.clone();
+    }
+  }
+
   /* The CA, as its secret has it. */
   private static final class Ca {
     final DataPlaneCertificates.Issued issued;
@@ -301,18 +333,26 @@ public class DataPlaneTls {
     final List<X509Certificate> previous;
     final Instant previousUntil;
     final String resourceVersion;
+    /* How the previous CA vouched for this one, if it was made by a rotation. */
+    final Rotation rotation;
+    /* The chart's value of tls.dataPlane.caRotation that made it ("" if none). */
+    final String rotationValue;
 
     Ca(
         DataPlaneCertificates.Issued issued,
         Instant since,
         List<X509Certificate> previous,
         Instant previousUntil,
-        String resourceVersion) {
+        String resourceVersion,
+        Rotation rotation,
+        String rotationValue) {
       this.issued = issued;
       this.since = since;
       this.previous = List.copyOf(previous);
       this.previousUntil = previousUntil;
       this.resourceVersion = resourceVersion;
+      this.rotation = rotation;
+      this.rotationValue = rotationValue == null ? "" : rotationValue;
     }
 
     X509Certificate certificate() {
@@ -320,7 +360,11 @@ public class DataPlaneTls {
     }
 
     Ca withResourceVersion(String version) {
-      return new Ca(issued, since, previous, previousUntil, version);
+      return new Ca(issued, since, previous, previousUntil, version, rotation, rotationValue);
+    }
+
+    Ca withPrevious(List<X509Certificate> kept) {
+      return new Ca(issued, since, kept, previousUntil, null, rotation, rotationValue);
     }
   }
 
@@ -369,6 +413,14 @@ public class DataPlaneTls {
   private volatile BiConsumer<String, String> onReady = (name, uid) -> {};
   private volatile boolean renewBeforeWarned;
   private volatile boolean caDurationWarned;
+  /* Job names whose secret's check is queued (the watch): one at a time per job. */
+  private final Set<String> checksQueued = ConcurrentHashMap.newKeySet();
+  /* The watch of the CA's secret, by its name (the jobs' secrets: `watch`, by their type). */
+  private volatile Watch caWatch;
+  /* The CA's secret held in deletion (by a finalizer) that the controller reported: its UID. */
+  private volatile String reportedHeld;
+  /* Whether the CA's secret is held in its deletion: it is not written meanwhile. */
+  private volatile boolean caTerminating;
 
   public DataPlaneTls(KubernetesClient client, String ns, CommonEnvironment env) {
     this.client = client;
@@ -1194,11 +1246,13 @@ public class DataPlaneTls {
   /*
    * The CA when the controller starts, decided with the jobs' secrets (those of the jobs that have
    * one, not checked yet: the controller cannot check them without a CA). The CA there is kept
-   * only if every job's secret trusts it already, and so are its previous CAs (unexpired, within
-   * their overlap): the controller then gives no job a CA that not every job trusted. Otherwise a
-   * new CA, whose previous CAs (trusted for the overlap) are those that every job's secret trusts.
-   * With no job's secret, a new CA (no secret tells an earlier controller's CA from another).
-   * The caller holds caLock.
+   * only if every job's secret trusts it already, or if it comes from a rotation that a CA every
+   * job's secret trusts vouched for (a controller stopped while it rotated: the rotation goes on);
+   * and so are its previous CAs (unexpired, within their overlap, trusted by every job). The
+   * controller then gives no job a CA that not every job trusted, or that such a CA did not sign.
+   * Otherwise a new CA, whose previous CAs (trusted for the overlap) are those that every job's
+   * secret trusts. With no job's secret, a new CA (no secret tells an earlier controller's CA from
+   * another). The caller holds caLock.
    *
    * @throws KubernetesClientException if the secret cannot be read: nothing is decided
    * @throws IllegalStateException if the CA's secret is of another type
@@ -1220,7 +1274,7 @@ public class DataPlaneTls {
             jobs.size(),
             common.size());
       }
-      return createCa(name, common, null);
+      return createCa(name, common, null, null);
     }
     if (!CA_SECRET_TYPE.equals(secret.getType())) {
       throw new IllegalStateException(
@@ -1249,7 +1303,7 @@ public class DataPlaneTls {
                 + " trust it already)";
         LOGGER.info(message);
         event(secret, ICustomResourceEvents.DATA_TLS_CA_REPLACED, "Normal", message);
-        return createCa(name, List.of(), secret);
+        return createCa(name, List.of(), secret, null);
       }
       var fingerprint = CaBundle.fingerprint(parsed.certificate());
       if (commonFingerprints.contains(fingerprint)) {
@@ -1257,6 +1311,19 @@ public class DataPlaneTls {
             "The data-plane CA ({}) is valid until {}, and every job's secret trusts it",
             parsed.certificate().getSubjectX500Principal().getName(),
             parsed.certificate().getNotAfter().toInstant());
+        return kept(name, parsed, secret, commonFingerprints, now);
+      }
+      var signer = vouchedBy(parsed, jobs);
+      if (signer.isPresent()) {
+        var message =
+            "The data-plane CA of the secret "
+                + name
+                + " is not trusted by every job's secret yet, but the CA "
+                + ClusterTls.describe(signer.get())
+                + ", which every other job's secret trusts, made it (a rotation that an earlier"
+                + " controller did not finish): the rotation goes on";
+        LOGGER.info(message);
+        event(secret, ICustomResourceEvents.DATA_TLS_CA_RESUMED, "Normal", message);
         return kept(name, parsed, secret, commonFingerprints, now);
       }
       long trusting = jobs.stream().filter(e -> e.trusted.contains(fingerprint)).count();
@@ -1272,7 +1339,41 @@ public class DataPlaneTls {
             + "): it is replaced by a new CA, and the jobs' certificates are issued again by it";
     LOGGER.warn(message);
     event(secret, ICustomResourceEvents.DATA_TLS_CA_REPLACED, "Warning", message);
-    return createCa(name, common, secret);
+    return createCa(name, common, secret, null);
+  }
+
+  /*
+   * The previous CA that vouched for the secret's CA (DataPlaneCertificates.vouch: a rotation), if
+   * its statement is good and every job's secret trusts either of them: an earlier controller
+   * rotated the CA and did not give every job the new one (it stopped in the first round, or a
+   * job's secret could not be written). Only a controller that had the previous CA's key could
+   * have made the statement.
+   */
+  private Optional<X509Certificate> vouchedBy(Ca parsed, List<Entry> jobs) {
+    var rotation = parsed.rotation;
+    if (rotation == null) {
+      return Optional.empty();
+    }
+    X509Certificate signer = null;
+    var known = new ArrayList<X509Certificate>(parsed.previous);
+    jobs.forEach(e -> known.addAll(e.trustedCertificates));
+    for (var c : known) {
+      if (CaBundle.fingerprint(c).equals(rotation.signer)) {
+        signer = c;
+        break;
+      }
+    }
+    if (signer == null
+        || !DataPlaneCertificates.vouches(signer, parsed.certificate(), rotation.statement)) {
+      return Optional.empty();
+    }
+    var own = CaBundle.fingerprint(parsed.certificate());
+    for (var e : jobs) {
+      if (!e.trusted.contains(own) && !e.trusted.contains(rotation.signer)) {
+        return Optional.empty();
+      }
+    }
+    return Optional.of(signer);
   }
 
   /*
@@ -1286,10 +1387,14 @@ public class DataPlaneTls {
         stillTrusted(parsed, now).stream()
             .filter(p -> commonFingerprints.contains(CaBundle.fingerprint(p)))
             .collect(Collectors.toUnmodifiableList());
-    var stale =
-        previous.size() != parsed.previous.size()
-            || (secret.getData() != null && secret.getData().containsKey(PREVIOUS_PRIVATE_KEY));
-    var ca = new Ca(parsed.issued, parsed.since, previous, parsed.previousUntil, null);
+    var data = secret.getData() == null ? Map.<String, String>of() : secret.getData();
+    var stale = previous.size() != parsed.previous.size() || data.containsKey(PREVIOUS_PRIVATE_KEY);
+    var ca = parsed.withPrevious(previous);
+    if (secret.getMetadata().getDeletionTimestamp() != null) {
+      /* Held in its deletion: its finalizers are not the controller's to remove (maintainCa). */
+      caTerminating = true;
+      return ca.withResourceVersion(parsed.resourceVersion);
+    }
     if (!stale) {
       return ca.withResourceVersion(parsed.resourceVersion);
     }
@@ -1298,8 +1403,7 @@ public class DataPlaneTls {
           client
               .secrets()
               .inNamespace(ns)
-              .resource(
-                  caSecret(name, caData(ca.issued, previous), ca.since, ca.previousUntil, secret))
+              .resource(caSecret(name, ca, parsed.resourceVersion))
               .update();
       LOGGER.info(
           "The data-plane CA's secret {} keeps {} previous CA(s) of {} (those every job trusts,"
@@ -1354,12 +1458,31 @@ public class DataPlaneTls {
     if (until.isAfter(latest)) {
       until = latest;
     }
+    var rotationValue = annotations == null ? null : annotations.get(ROTATION_ANNOTATION);
     return new Ca(
         new DataPlaneCertificates.Issued(certificate, privateKey),
         since,
         previous,
         until,
-        secret.getMetadata().getResourceVersion());
+        secret.getMetadata().getResourceVersion(),
+        rotationOf(secret),
+        rotationValue);
+  }
+
+  /* The rotation statement of the CA's secret, if it has a well-formed one. */
+  private static Rotation rotationOf(Secret secret) {
+    var data = data(secret, ROTATION_KEY);
+    if (data == null) {
+      return null;
+    }
+    try {
+      var node = MAPPER.readTree(data);
+      var signer = node.path("signer").asText("");
+      var statement = Base64.getDecoder().decode(node.path("statement").asText(""));
+      return signer.isEmpty() || statement.length == 0 ? null : new Rotation(signer, statement);
+    } catch (java.io.IOException | IllegalArgumentException e) {
+      return null;
+    }
   }
 
   private static Optional<Instant> seconds(Map<String, String> annotations, String key) {
@@ -1373,20 +1496,23 @@ public class DataPlaneTls {
     }
   }
 
-  /* The data of the CA's secret for a CA. */
-  private static Map<String, String> caData(
-      DataPlaneCertificates.Issued issued, List<X509Certificate> previous) {
+  /*
+   * The CA's secret for a CA: its certificate and key, its previous CAs (not their keys), and the
+   * statement of the rotation that made it.
+   */
+  private Secret caSecret(String name, Ca ca, String resourceVersion) {
     var data = new LinkedHashMap<String, String>();
-    data.put(CA_KEY, encode(DataPlaneCertificates.pem(List.of(issued.getCertificate()))));
-    data.put(CA_PRIVATE_KEY, encode(DataPlaneCertificates.pem(issued.getKey())));
-    if (!previous.isEmpty()) {
-      data.put(PREVIOUS_KEY, encode(DataPlaneCertificates.pem(previous)));
+    data.put(CA_KEY, encode(DataPlaneCertificates.pem(List.of(ca.certificate()))));
+    data.put(CA_PRIVATE_KEY, encode(DataPlaneCertificates.pem(ca.issued.getKey())));
+    if (!ca.previous.isEmpty()) {
+      data.put(PREVIOUS_KEY, encode(DataPlaneCertificates.pem(ca.previous)));
     }
-    return data;
-  }
-
-  private Secret caSecret(
-      String name, Map<String, String> data, Instant since, Instant until, Secret replacing) {
+    if (ca.rotation != null) {
+      var node = MAPPER.createObjectNode();
+      node.put("signer", ca.rotation.signer);
+      node.put("statement", Base64.getEncoder().encodeToString(ca.rotation.statement));
+      data.put(ROTATION_KEY, encode(node.toString()));
+    }
     var meta =
         new ObjectMetaBuilder()
             .withName(name)
@@ -1394,10 +1520,14 @@ public class DataPlaneTls {
             .addToLabels(STREAMS_APP_LABEL_KEY, STREAMS_APP_LABEL_VALUE)
             .addToLabels(STREAMS_SVC_LABEL_KEY, "data-tls-ca")
             .addToLabels(ProtectedSecrets.PART_OF_LABEL, ProtectedSecrets.PART_OF_VALUE)
-            .addToAnnotations(CA_SINCE_ANNOTATION, Long.toString(since.getEpochSecond()))
-            .addToAnnotations(PREVIOUS_UNTIL_ANNOTATION, Long.toString(until.getEpochSecond()));
-    if (replacing != null) {
-      meta.withResourceVersion(replacing.getMetadata().getResourceVersion());
+            .addToAnnotations(CA_SINCE_ANNOTATION, Long.toString(ca.since.getEpochSecond()))
+            .addToAnnotations(
+                PREVIOUS_UNTIL_ANNOTATION, Long.toString(ca.previousUntil.getEpochSecond()));
+    if (!ca.rotationValue.isEmpty()) {
+      meta.addToAnnotations(ROTATION_ANNOTATION, ca.rotationValue);
+    }
+    if (resourceVersion != null) {
+      meta.withResourceVersion(resourceVersion);
     }
     return new SecretBuilder()
         .withMetadata(meta.build())
@@ -1406,22 +1536,56 @@ public class DataPlaneTls {
         .build();
   }
 
+  /* Whether two CA secrets have the same contents: their data and the controller's annotations. */
+  private static boolean sameContents(Secret a, Secret b) {
+    if (!Objects.equals(a.getData(), b.getData())) {
+      return false;
+    }
+    var aa =
+        a.getMetadata().getAnnotations() == null
+            ? Map.<String, String>of()
+            : a.getMetadata().getAnnotations();
+    var ba =
+        b.getMetadata().getAnnotations() == null
+            ? Map.<String, String>of()
+            : b.getMetadata().getAnnotations();
+    for (var key : List.of(CA_SINCE_ANNOTATION, PREVIOUS_UNTIL_ANNOTATION, ROTATION_ANNOTATION)) {
+      if (!Objects.equals(aa.get(key), ba.get(key))) {
+        return false;
+      }
+    }
+    return true;
+  }
+
   /*
    * A new CA, in a new secret (or in place of `replacing`): the previous CAs given (not expired)
-   * trusted for the switch delay and the overlap; their keys are not kept.
+   * trusted for the switch delay and the overlap; their keys are not kept. In a rotation, `from`
+   * is the CA replaced, whose key the controller has still: it vouches for the new CA (a
+   * controller that starts in the middle of the rotation goes on with it).
    */
-  private Ca createCa(String name, List<X509Certificate> previous, Secret replacing)
+  private Ca createCa(String name, List<X509Certificate> previous, Secret replacing, Ca from)
       throws GeneralSecurityException {
     var now = now();
+    var until = now.plus(env.getDataTlsSwitchDelay()).plus(env.getDataTlsCaOverlap());
+    Rotation rotation = null;
+    var issued = DataPlaneCertificates.newCa(ns, caDuration(), now);
+    if (from != null) {
+      rotation =
+          new Rotation(
+              CaBundle.fingerprint(from.certificate()),
+              DataPlaneCertificates.vouch(from.issued, issued.getCertificate()));
+    }
     var kept = new ArrayList<X509Certificate>();
     for (var p : previous) {
       if (p.getNotAfter().toInstant().isAfter(now)) {
         kept.add(p);
       }
     }
-    var issued = DataPlaneCertificates.newCa(ns, caDuration(), now);
-    var until = now.plus(env.getDataTlsSwitchDelay()).plus(env.getDataTlsCaOverlap());
-    var secret = caSecret(name, caData(issued, kept), now, until, replacing);
+    var created =
+        new Ca(issued, now, kept, until, null, rotation, env.getDataTlsCaRotation().orElse(""));
+    var secret =
+        caSecret(
+            name, created, replacing == null ? null : replacing.getMetadata().getResourceVersion());
     Secret written;
     try {
       written =
@@ -1453,7 +1617,7 @@ public class DataPlaneTls {
                 + ", the jobs' certificates are issued again by the new one after "
                 + env.getDataTlsSwitchDelay().toSeconds()
                 + " s");
-    return new Ca(issued, now, kept, until, written.getMetadata().getResourceVersion());
+    return created.withResourceVersion(written.getMetadata().getResourceVersion());
   }
 
   /*
@@ -1477,67 +1641,130 @@ public class DataPlaneTls {
   }
 
   /*
-   * Check the CA's secret while the controller runs: gone, a new CA (a rotation: the current CA
-   * and the previous ones still within their overlap stay trusted); changed by someone else to
-   * another CA, written back with the controller's (never propagated); a CA that would expire
-   * before a certificate it issues now, a new CA.
+   * A rotation by the controller that runs: a new CA, which the current one vouches for, with the
+   * current CA and the previous ones still within their overlap trusted for a while. The caller
+   * holds caLock.
    */
-  private boolean maintainCa() throws GeneralSecurityException {
+  private Ca rotate(String name, Secret replacing, Instant now) throws GeneralSecurityException {
+    var previous = new ArrayList<X509Certificate>();
+    previous.add(ca.certificate());
+    previous.addAll(stillTrusted(ca, now));
+    return createCa(name, previous, replacing, ca);
+  }
+
+  /*
+   * Check the CA's secret while the controller runs: gone, a new CA (a rotation: the current CA
+   * and the previous ones still within their overlap stay trusted); held in its deletion (a
+   * finalizer), reported, and the jobs' certificates renewed meanwhile with the CA the controller
+   * has; changed by someone else to another CA, written back with the controller's (never
+   * propagated); a CA that would expire before a certificate it issues now, or a new value of the
+   * chart's tls.dataPlane.caRotation, a new CA.
+   */
+  private void maintainCa() throws GeneralSecurityException {
     synchronized (caLock) {
       if (ca == null) {
         ca = startCa(startJobs());
         unverifiedAtStart = List.of();
-        return true;
+        return;
       }
       var name = env.getDataTlsCaSecret();
       var secret = readCaSecret(name);
       var now = now();
-      if (secret != null && secret.getMetadata().getDeletionTimestamp() != null) {
-        /* Going: a rotation once it is gone; nothing issued by this CA meanwhile. */
-        LOGGER.info(
-            "The data-plane CA's secret {} is being deleted: a new CA once it is gone", name);
-        return false;
-      }
       if (secret == null) {
-        var previous = new ArrayList<X509Certificate>();
-        previous.add(ca.certificate());
-        previous.addAll(stillTrusted(ca, now));
+        caTerminating = false;
         LOGGER.warn(
             "The data-plane CA's secret {} is gone: making a new CA (a rotation); the current CA"
                 + " and the previous ones within their overlap stay trusted for a while",
             name);
-        ca = createCa(name, previous, null);
-        return true;
+        ca = rotate(name, null, now);
+        return;
       }
-      if (!Objects.equals(ca.resourceVersion, secret.getMetadata().getResourceVersion())) {
+      caTerminating = secret.getMetadata().getDeletionTimestamp() != null;
+      if (caTerminating) {
+        /*
+         * Held in its deletion (a finalizer): a rotation once it is gone. Meanwhile the jobs'
+         * certificates are renewed with the CA the controller has, and the secret is not written.
+         */
+        var uid = secret.getMetadata().getUid();
+        if (!Objects.equals(uid, reportedHeld)) {
+          reportedHeld = uid;
+          var message =
+              "The data-plane CA's secret "
+                  + name
+                  + " is being deleted, and held (finalizers "
+                  + secret.getMetadata().getFinalizers()
+                  + "): the controller renews the jobs' certificates with the CA it has, and makes"
+                  + " a new CA once the secret is gone";
+          LOGGER.warn(message);
+          event(secret, ICustomResourceEvents.DATA_TLS_CA_HELD, "Warning", message);
+        }
+      } else {
+        reportedHeld = null;
+      }
+      if (caTerminating
+          && !Objects.equals(ca.resourceVersion, secret.getMetadata().getResourceVersion())
+          && sameCa(secret)) {
+        /* Its deletion (and finalizers) changed it: the same CA still. */
+        ca = ca.withResourceVersion(secret.getMetadata().getResourceVersion());
+      }
+      if (!caTerminating
+          && !Objects.equals(ca.resourceVersion, secret.getMetadata().getResourceVersion())) {
         if (!sameCa(secret)) {
           refuseCaChange(name, secret);
-          return true;
+          return;
         }
         ca = ca.withResourceVersion(secret.getMetadata().getResourceVersion());
+        /* The same CA, but other contents (the rotation's statement...): the controller's back. */
+        var mine = caSecret(name, ca, ca.resourceVersion);
+        if (!sameContents(mine, secret)) {
+          LOGGER.warn(
+              "The data-plane CA's secret {} was changed by someone else: the controller writes"
+                  + " its contents back",
+              name);
+          ca =
+              ca.withResourceVersion(
+                  client
+                      .secrets()
+                      .inNamespace(ns)
+                      .resource(mine)
+                      .update()
+                      .getMetadata()
+                      .getResourceVersion());
+        }
       }
       /* The previous CAs whose overlap ended (or that expired): out of the secret too. */
       var still = stillTrusted(ca, now);
       if (still.size() != ca.previous.size()) {
-        var pruned = new Ca(ca.issued, ca.since, still, ca.previousUntil, null);
-        var updated =
-            client
-                .secrets()
-                .inNamespace(ns)
-                .resource(
-                    caSecret(
-                        name,
-                        caData(pruned.issued, still),
-                        pruned.since,
-                        pruned.previousUntil,
-                        secret))
-                .update();
+        var removed = ca.previous.size() - still.size();
+        var pruned = ca.withPrevious(still);
+        if (caTerminating) {
+          ca = pruned.withResourceVersion(ca.resourceVersion);
+        } else {
+          var updated =
+              client
+                  .secrets()
+                  .inNamespace(ns)
+                  .resource(caSecret(name, pruned, ca.resourceVersion))
+                  .update();
+          ca = pruned.withResourceVersion(updated.getMetadata().getResourceVersion());
+        }
         LOGGER.info(
             "The data-plane CA's secret {}: {} previous CA(s) no longer trusted, removed",
             name,
-            ca.previous.size() - still.size());
-        ca = pruned.withResourceVersion(updated.getMetadata().getResourceVersion());
-        secret = updated;
+            removed);
+      }
+      if (caTerminating) {
+        return;
+      }
+      var wanted = env.getDataTlsCaRotation();
+      if (wanted.isPresent() && !wanted.get().equals(ca.rotationValue)) {
+        LOGGER.warn(
+            "The chart asks for a new data-plane CA (tls.dataPlane.caRotation {}, was {}): a"
+                + " rotation",
+            wanted.get(),
+            ca.rotationValue.isEmpty() ? "none" : ca.rotationValue);
+        ca = rotate(name, secret, now);
+        return;
       }
       var latest =
           now.plus(env.getDataTlsCertDuration())
@@ -1548,11 +1775,8 @@ public class DataPlaneTls {
             "The data-plane CA expires at {}, before a certificate it would issue now: making a"
                 + " new CA",
             ca.certificate().getNotAfter().toInstant());
-        var previous = new ArrayList<X509Certificate>();
-        previous.add(ca.certificate());
-        ca = createCa(name, previous, secret);
+        ca = rotate(name, secret, now);
       }
-      return true;
     }
   }
 
@@ -1592,9 +1816,7 @@ public class DataPlaneTls {
     }
     var mine = ca;
     try {
-      var restored =
-          caSecret(
-              name, caData(mine.issued, mine.previous), mine.since, mine.previousUntil, secret);
+      var restored = caSecret(name, mine, version);
       if (!CA_SECRET_TYPE.equals(secret.getType())) {
         /*
          * The type of a secret cannot change, and the controller may not delete secrets: it
@@ -1645,45 +1867,42 @@ public class DataPlaneTls {
 
   public void close() {
     closed = true;
-    var w = watch;
-    if (w != null) {
-      w.close();
+    for (var w : new Watch[] {watch, caWatch}) {
+      if (w != null) {
+        w.close();
+      }
     }
     executor.shutdownNow();
   }
 
   /*
-   * Watch the namespace's secrets: a job's secret or the CA's that changes, or goes, is checked
-   * (repaired, replaced) at once, on the maintenance thread, not at the next round; until then
-   * the job's entry is not given to the pods. The rounds stay, should the watch end.
+   * Watch the data plane's secrets: those of the jobs (a field selector on their type) and the
+   * CA's (on its name), not the namespace's others (Helm's releases...). A job's secret or the
+   * CA's that changes, or goes, is checked (repaired, replaced) at once, on the maintenance
+   * thread, not at the next round; until then the job's entry is not given to the pods. The
+   * rounds stay, should a watch end.
    */
   private void watchSecrets() {
     if (closed) {
       return;
     }
     try {
-      watch =
-          client
-              .secrets()
-              .inNamespace(ns)
-              .watch(
-                  new Watcher<Secret>() {
-                    @Override
-                    public void eventReceived(Action action, Secret secret) {
-                      onSecret(action, secret);
-                    }
-
-                    @Override
-                    public void onClose(WatcherException cause) {
-                      if (closed) {
-                        return;
-                      }
-                      LOGGER.info(
-                          "Data-plane TLS: the watch of the secrets ended ({}): watching again",
-                          cause.getMessage());
-                      schedule(DataPlaneTls.this::watchSecrets, Duration.ofSeconds(1));
-                    }
-                  });
+      if (watch == null) {
+        watch =
+            client
+                .secrets()
+                .inNamespace(ns)
+                .withField("type", SECRET_TYPE)
+                .watch(watcher("the jobs' secrets", () -> watch = null));
+      }
+      if (caWatch == null) {
+        caWatch =
+            client
+                .secrets()
+                .inNamespace(ns)
+                .withField("metadata.name", env.getDataTlsCaSecret())
+                .watch(watcher("the CA's secret", () -> caWatch = null));
+      }
     } catch (KubernetesClientException e) {
       LOGGER.warn(
           "Data-plane TLS: cannot watch the secrets ({}): their changes are seen at the rounds"
@@ -1692,6 +1911,26 @@ public class DataPlaneTls {
           maintainPeriod.toSeconds());
       schedule(this::watchSecrets, Duration.ofMinutes(1));
     }
+  }
+
+  private Watcher<Secret> watcher(String what, Runnable ended) {
+    return new Watcher<Secret>() {
+      @Override
+      public void eventReceived(Action action, Secret secret) {
+        onSecret(action, secret);
+      }
+
+      @Override
+      public void onClose(WatcherException cause) {
+        ended.run();
+        if (closed) {
+          return;
+        }
+        LOGGER.info(
+            "Data-plane TLS: the watch of {} ended ({}): watching again", what, cause.getMessage());
+        schedule(DataPlaneTls.this::watchSecrets, Duration.ofSeconds(1));
+      }
+    };
   }
 
   private void schedule(Runnable task, Duration delay) {
@@ -1718,32 +1957,45 @@ public class DataPlaneTls {
       }
       return;
     }
+    /* What the watches select, checked again: a job's secret is of its type. */
+    if (!SECRET_TYPE.equals(secret.getType())) {
+      return;
+    }
     for (var e : entries.values()) {
       if (!e.secretName.equals(name) || (!gone && Objects.equals(e.resourceVersion, version))) {
         continue;
       }
       e.verified = false;
-      LOGGER.info(
-          "Job {}: its data-plane TLS secret {} {}: checking it",
-          e.jobName,
-          name,
-          gone ? "is gone" : "changed");
-      try {
-        executor.execute(
-            () -> {
-              try {
+      queueCheck(e.jobName, gone ? "is gone" : "changed");
+    }
+  }
+
+  /*
+   * Check a job's secret soon, on the maintenance thread: one check queued per job, however many
+   * changes come meanwhile (the check reads the secret as it is then).
+   */
+  private void queueCheck(String jobName, String why) {
+    if (!checksQueued.add(jobName)) {
+      return;
+    }
+    LOGGER.info("Job {}: its data-plane TLS secret {}: checking it", jobName, why);
+    try {
+      executor.execute(
+          () -> {
+            checksQueued.remove(jobName);
+            try {
+              var e = entries.get(jobName);
+              if (e != null) {
                 renew(e);
-                deliverReady();
-              } catch (RuntimeException ex) {
-                LOGGER.warn(
-                    "Job {}: cannot check its data-plane TLS secret: {}",
-                    e.jobName,
-                    ex.getMessage());
               }
-            });
-      } catch (java.util.concurrent.RejectedExecutionException ignored) {
-        /* Closed. */
-      }
+              deliverReady();
+            } catch (RuntimeException ex) {
+              LOGGER.warn(
+                  "Job {}: cannot check its data-plane TLS secret: {}", jobName, ex.getMessage());
+            }
+          });
+    } catch (java.util.concurrent.RejectedExecutionException ignored) {
+      checksQueued.remove(jobName);
     }
   }
 
@@ -1777,9 +2029,7 @@ public class DataPlaneTls {
       return;
     }
     try {
-      if (!maintainCa()) {
-        return;
-      }
+      maintainCa();
       if (caFailure != null) {
         LOGGER.info("Data-plane TLS: the CA is available again");
       }

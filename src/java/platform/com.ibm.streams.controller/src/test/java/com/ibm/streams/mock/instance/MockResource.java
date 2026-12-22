@@ -242,6 +242,7 @@ public class MockResource extends MockResourceBase {
           dataTlsDurations[3],
           dataTlsDurations[4]);
     }
+    env.setDataTlsCaRotation(dataTlsCaRotation);
     if (bundleLoader != null) {
       env.setBundleLoader(bundleLoader.apply(controllerClient));
     }
@@ -387,6 +388,16 @@ public class MockResource extends MockResourceBase {
   }
 
   private volatile java.time.Duration[] dataTlsDurations;
+
+  /* tls.dataPlane.caRotation of the controller that runs and of those that start later. */
+  public void setDataTlsCaRotation(String value) {
+    dataTlsCaRotation = value;
+    if (env != null) {
+      env.setDataTlsCaRotation(value);
+    }
+  }
+
+  private volatile String dataTlsCaRotation;
 
   /* STREAMS_INSECURE_REGISTRIES of the controller that runs. */
   public void setInsecureRegistries(String registries) {
