@@ -16,6 +16,7 @@
 
 package com.ibm.streams.controller.crds.jobs.fsm;
 
+import static com.ibm.streams.controller.crds.ICustomResourceCommons.STREAMS_GENERATION_LABEL_KEY;
 import static com.ibm.streams.controller.crds.ICustomResourceCommons.STREAMS_JOB_LABEL_KEY;
 import static com.ibm.streams.controller.crds.jobs.EJobSubmissionStatus.Submitted;
 import static com.ibm.streams.controller.crds.jobs.EJobSubmissionStatus.Submitting;
@@ -45,9 +46,11 @@ import com.ibm.streams.controller.k8s.services.ServiceFactory;
 import com.ibm.streams.controller.k8s.services.ServiceStore;
 import com.ibm.streams.controller.utils.OperationInProgressException;
 import io.fabric8.kubernetes.api.model.HasMetadata;
+import java.io.InterruptedIOException;
 import java.math.BigInteger;
 import java.time.Duration;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Optional;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.LinkedBlockingQueue;
@@ -184,6 +187,13 @@ public class JobStateMachine implements Runnable, IEventConsumerDelegate<HasMeta
         process(job.get(), resource);
       } catch (InterruptedException | OperationInProgressException ignored) {
       } catch (RuntimeException e) {
+        if (!keepRunning.get() || isInterruption(e)) {
+          /*
+           * The controller stops: a request to the API server was interrupted.
+           */
+          LOGGER.debug("Job state machine stopped: {}", e.toString());
+          continue;
+        }
         /*
          * A failed request to the API server must not end the state machine: every job would
          * then stay in the Submitting state.
@@ -195,6 +205,30 @@ public class JobStateMachine implements Runnable, IEventConsumerDelegate<HasMeta
 
   public void terminate() {
     keepRunning.set(false);
+  }
+
+  private static boolean isInterruption(Throwable e) {
+    for (var cause = e; cause != null; cause = cause.getCause()) {
+      if (cause instanceof InterruptedException || cause instanceof InterruptedIOException) {
+        return true;
+      }
+    }
+    return false;
+  }
+
+  /*
+   * A job that the controller found being submitted when it started, and whose generation was
+   * submitted again (JobLauncher.resume): start over, every count is checked again.
+   */
+  public void resume(Job job) {
+    var name = job.getMetadata().getName();
+    var timeOut = Duration.ofSeconds(job.getSpec().getSubmissionTimeOutInSeconds());
+    this.states.put(name, new JobProgress(timeOut, EJobState.SUBMITTING));
+    try {
+      eventQueue.put(job);
+    } catch (InterruptedException e) {
+      Thread.currentThread().interrupt();
+    }
   }
 
   /*
@@ -449,9 +483,23 @@ public class JobStateMachine implements Runnable, IEventConsumerDelegate<HasMeta
   @Override
   public void onModification(AbstractEvent<? extends HasMetadata> event) {
     /*
-     * Only check modifications for Jobs.
+     * A resource that moved to another generation of the job (a PE or a pod moved to the next
+     * one) can complete a count: check the counts again. Other modifications of resources do not
+     * change them.
      */
     if (!(event.getResource() instanceof Job)) {
+      var pre = event.getPriorResource().getMetadata().getLabels();
+      var cur = event.getResource().getMetadata().getLabels();
+      if (pre != null
+          && cur != null
+          && !Objects.equals(
+              pre.get(STREAMS_GENERATION_LABEL_KEY), cur.get(STREAMS_GENERATION_LABEL_KEY))) {
+        try {
+          eventQueue.put(event.getResource());
+        } catch (InterruptedException e) {
+          Thread.currentThread().interrupt();
+        }
+      }
       return;
     }
     var pri = (Job) event.getPriorResource();

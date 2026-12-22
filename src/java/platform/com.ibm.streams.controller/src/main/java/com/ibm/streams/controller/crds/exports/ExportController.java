@@ -53,7 +53,9 @@ public class ExportController extends GenericEventQueueConsumer<Export> {
      * Create the controller.
      */
     controller =
-        new Controller<>(client.resources(Export.class, ExportList.class).inNamespace(ns), this);
+        fedBy(
+            new Controller<>(
+                client.resources(Export.class, ExportList.class).inNamespace(ns), this));
   }
 
   @Override

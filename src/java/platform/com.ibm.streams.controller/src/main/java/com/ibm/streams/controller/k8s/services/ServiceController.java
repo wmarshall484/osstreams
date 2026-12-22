@@ -61,13 +61,14 @@ public class ServiceController extends GenericEventQueueConsumer<Service> {
      * Create the controller.
      */
     controller =
-        new Controller<>(
-            client
-                .services()
-                .inNamespace(ns)
-                .withLabel(STREAMS_APP_LABEL_KEY, STREAMS_APP_LABEL_VALUE)
-                .withLabel(STREAMS_JOB_LABEL_KEY),
-            this);
+        fedBy(
+            new Controller<>(
+                client
+                    .services()
+                    .inNamespace(ns)
+                    .withLabel(STREAMS_APP_LABEL_KEY, STREAMS_APP_LABEL_VALUE)
+                    .withLabel(STREAMS_JOB_LABEL_KEY),
+                this));
   }
 
   @Override

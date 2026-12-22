@@ -1,0 +1,528 @@
+/*
+ * Copyright 2021 IBM Corporation
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *
+ *     http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ */
+
+package com.ibm.streams.controller.instance;
+
+import static com.ibm.streams.controller.crds.ICustomResourceCommons.STREAMS_JOB_LABEL_KEY;
+import static com.ibm.streams.controller.crds.ICustomResourceCommons.STREAMS_PE_LABEL_KEY;
+import static org.junit.Assert.assertEquals;
+import static org.junit.Assert.assertNotNull;
+import static org.junit.Assert.assertTrue;
+
+import com.ibm.streams.controller.crds.jobs.EJobSubmissionStatus;
+import com.ibm.streams.controller.crds.jobs.Job;
+import com.ibm.streams.controller.crds.pes.ProcessingElement;
+import com.ibm.streams.controller.crds.prs.ParallelRegion;
+import com.ibm.streams.controller.executor.DefaultExecutor;
+import com.ibm.streams.controller.executor.EExecutionCommand;
+import com.ibm.streams.controller.instance.utils.JobUtils;
+import com.ibm.streams.instance.sam.SAMXmlHelper;
+import com.ibm.streams.mock.instance.MockResource;
+import com.ibm.streams.mock.instance.PausingExecutor;
+import com.ibm.streams.utils.LogCapture;
+import com.ibm.streams.utils.Probe;
+import io.fabric8.kubernetes.api.model.DeletionPropagation;
+import io.fabric8.kubernetes.api.model.HasMetadata;
+import io.fabric8.kubernetes.api.model.Pod;
+import io.fabric8.kubernetes.client.dsl.NonDeletingOperation;
+import java.math.BigInteger;
+import java.util.HashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.Objects;
+import java.util.TreeMap;
+import java.util.concurrent.TimeUnit;
+import java.util.stream.Collectors;
+import org.junit.Rule;
+import org.junit.Test;
+import org.junit.rules.RuleChain;
+import org.junit.rules.TestRule;
+
+/*
+ * A restart of the controller in every phase of a job: the new controller (new stores, state
+ * machines and client over the same API server) must finish or redo what the previous one left,
+ * without losing the job, without duplicate PEs, pods, services or config maps, and without
+ * restarting the PEs that run.
+ *
+ * PausingExecutor stops the previous controller at a step of a submission, as a deletion of its pod
+ * would.
+ */
+public class ControllerRestartTest {
+
+  static final int TIMEOUT = 120;
+  static final String R1 = "Result.Region1";
+  static final String R2 = "Result.Region2";
+  static final String R3 = "Result.Region3";
+  /*
+   * The source and the sink of apps.parallel.Parallel: with legacy fusion, every operator and
+   * every channel has its own PE.
+   */
+  static final int OTHER_PES = 2;
+
+  private final MockResource mock = new MockResource();
+  private final LogCapture logs = new LogCapture();
+
+  @Rule public TestRule rules = RuleChain.outerRule(logs).around(mock);
+
+  private static Map<String, BigInteger> widths(int r1, int r2, int r3) {
+    var widths = new HashMap<String, BigInteger>();
+    widths.put(R1, BigInteger.valueOf(r1));
+    widths.put(R2, BigInteger.valueOf(r2));
+    widths.put(R3, BigInteger.valueOf(r3));
+    return widths;
+  }
+
+  private static int pes(int r1, int r2, int r3) {
+    return r1 + r2 + r3 + OTHER_PES;
+  }
+
+  private void createLegacy(String jobName, int r1, int r2, int r3) {
+    Job job = JobUtils.makeJobLegacy(jobName, JobUtils.parallelSab, widths(r1, r2, r3));
+    mock.getJobClient().resource(job).createOr(NonDeletingOperation::update);
+  }
+
+  private void submitLegacy(String jobName, int r1, int r2, int r3) {
+    createLegacy(jobName, r1, r2, r3);
+    mock.assertJobSubmitted(jobName, BigInteger.ZERO, TIMEOUT);
+    assertJobRuns(jobName, pes(r1, r2, r3));
+  }
+
+  private Job job(String jobName) {
+    var job = mock.getJobClient().withName(jobName).get();
+    assertNotNull("job " + jobName, job);
+    return job;
+  }
+
+  private <T extends HasMetadata> List<T> ofJob(String jobName, List<T> items) {
+    return items.stream()
+        .filter(r -> r.getMetadata().getDeletionTimestamp() == null)
+        .filter(r -> jobName.equals(r.getMetadata().getLabels().get(STREAMS_JOB_LABEL_KEY)))
+        .collect(Collectors.toList());
+  }
+
+  private List<ProcessingElement> pesOf(String jobName) {
+    return ofJob(jobName, mock.getPeClient().list().getItems());
+  }
+
+  private List<Pod> podsOf(String jobName) {
+    return ofJob(jobName, mock.getPodClient().list().getItems());
+  }
+
+  /*
+   * PE name -> launch count.
+   */
+  private Map<String, Integer> launchCounts(String jobName) {
+    return pesOf(jobName).stream()
+        .collect(
+            Collectors.toMap(
+                pe -> pe.getMetadata().getName(),
+                pe -> pe.getSpec().getLaunchCount(),
+                (a, b) -> a,
+                TreeMap::new));
+  }
+
+  /*
+   * PE ID -> UID of its pod; fails if a PE has more than one.
+   */
+  private Map<String, String> podUids(String jobName) {
+    var result = new TreeMap<String, String>();
+    for (var pod : podsOf(jobName)) {
+      var pe = pod.getMetadata().getLabels().get(STREAMS_PE_LABEL_KEY);
+      var prior = result.put(pe, pod.getMetadata().getUid());
+      assertTrue("PE " + pe + " of job " + jobName + " has two pods", prior == null);
+    }
+    return result;
+  }
+
+  /*
+   * The job runs its PEs: one pod each, one service each, one config map each and the job's.
+   */
+  private void assertJobRuns(String jobName, int pes) {
+    Probe.watchUntil("PEs", TIMEOUT, () -> pesOf(jobName).size(), pes);
+    Probe.watchUntil("Pods", TIMEOUT, () -> podsOf(jobName).size(), pes);
+    Probe.watchUntil(
+        "Services",
+        TIMEOUT,
+        () -> ofJob(jobName, mock.getServiceClient().list().getItems()).size(),
+        pes);
+    Probe.watchUntil(
+        "ConfigMaps",
+        TIMEOUT,
+        () -> ofJob(jobName, mock.getConfigMapClient().list().getItems()).size(),
+        pes + 1);
+    assertEquals(pes, podUids(jobName).size());
+    Probe.watchUntil(
+        "LaunchCounts",
+        TIMEOUT,
+        () -> launchCounts(jobName).values().stream().allMatch(c -> c > 0),
+        true);
+  }
+
+  /*
+   * What a PE runs, how many times it was launched and the pod it runs in.
+   */
+  private static final class PeState {
+    final String contentId;
+    final int launchCount;
+    final String podUid;
+
+    PeState(String contentId, int launchCount, String podUid) {
+      this.contentId = contentId;
+      this.launchCount = launchCount;
+      this.podUid = podUid;
+    }
+  }
+
+  private Map<String, PeState> peStates(String jobName) {
+    var pods = podUids(jobName);
+    return pesOf(jobName).stream()
+        .collect(
+            Collectors.toMap(
+                pe -> pe.getSpec().getId().toString(),
+                pe ->
+                    new PeState(
+                        pe.getSpec().getContentId(),
+                        pe.getSpec().getLaunchCount(),
+                        pods.get(pe.getSpec().getId().toString()))));
+  }
+
+  /*
+   * A PE whose AADL did not change kept its pod and its launch count; one whose AADL changed was
+   * launched once more, in a new pod; a new PE was launched once. Returns how many PEs kept
+   * running.
+   */
+  private int assertRestartedOnlyIfChanged(
+      Map<String, PeState> before, Map<String, PeState> after) {
+    int kept = 0;
+    for (var e : after.entrySet()) {
+      var pe = e.getKey();
+      var cur = e.getValue();
+      var pre = before.get(pe);
+      if (pre == null) {
+        assertEquals("launch count of the new PE " + pe, 1, cur.launchCount);
+      } else if (pre.contentId.equals(cur.contentId)) {
+        assertEquals("launch count of PE " + pe, pre.launchCount, cur.launchCount);
+        assertEquals("pod of PE " + pe, pre.podUid, cur.podUid);
+        kept += 1;
+      } else {
+        assertEquals("launch count of the changed PE " + pe, pre.launchCount + 1, cur.launchCount);
+        assertTrue("pod of the changed PE " + pe, !pre.podUid.equals(cur.podUid));
+      }
+    }
+    return kept;
+  }
+
+  private void assertSubmitted(String jobName, int generation) {
+    mock.assertJobSubmitted(jobName, BigInteger.valueOf(generation), TIMEOUT);
+  }
+
+  private ParallelRegion region(String jobName, String alias) {
+    return mock.getParallelRegionClient().list().getItems().stream()
+        .filter(pr -> alias.equals(pr.getSpec().getAlias()))
+        .filter(pr -> jobName.equals(pr.getMetadata().getLabels().get(STREAMS_JOB_LABEL_KEY)))
+        .findFirst()
+        .orElseThrow();
+  }
+
+  private void setWidth(String jobName, String alias, int width) {
+    mock.getParallelRegionClient()
+        .withName(region(jobName, alias).getMetadata().getName())
+        .edit(
+            pr -> {
+              pr.getSpec().setWidth(BigInteger.valueOf(width));
+              return pr;
+            });
+  }
+
+  private void assertStatusWidth(String jobName, String alias, int width) {
+    Probe.watchUntil(
+        "StatusWidth",
+        TIMEOUT,
+        () -> {
+          var status = region(jobName, alias).getStatus();
+          return status == null || status.getWidth() == null ? -1 : status.getWidth().intValue();
+        },
+        width);
+  }
+
+  /*
+   * Nothing changes for a while: no PE restarts, no pod is added or removed.
+   */
+  private void assertSteady(
+      String jobName, Map<String, Integer> launchCounts, Map<String, String> podUids)
+      throws InterruptedException {
+    TimeUnit.SECONDS.sleep(5);
+    assertEquals(launchCounts, launchCounts(jobName));
+    assertEquals(podUids, podUids(jobName));
+  }
+
+  private void assertNoErrorLogged() {
+    logs.assertNoNullPointerException();
+    logs.assertNoError(
+        LogCapture.thrownBy(PausingExecutor.ControllerStopped.class)
+            .or(LogCapture.watchReconnectRejected()));
+  }
+
+  /*
+   * Stop the controller at a step of the submission of a new job, then start another.
+   */
+  private void restartDuringSubmission(EExecutionCommand step) {
+    final String jobName = "submit-" + step.getName().toLowerCase();
+    var paused = new PausingExecutor(step);
+    mock.restartController(paused);
+    createLegacy(jobName, 2, 1, 1);
+    paused.awaitPause(TIMEOUT);
+    var uid = job(jobName).getMetadata().getUid();
+    assertEquals(EJobSubmissionStatus.Submitting, job(jobName).getSpec().getStatus());
+    mock.restartController();
+    /*
+     * The job is the same: neither deleted nor created again.
+     */
+    assertSubmitted(jobName, 0);
+    assertEquals(uid, job(jobName).getMetadata().getUid());
+    assertJobRuns(jobName, pes(2, 1, 1));
+    launchCounts(jobName)
+        .forEach((pe, count) -> assertEquals("launch count of " + pe, 1, (int) count));
+    assertStatusWidth(jobName, R1, 2);
+    assertNoErrorLogged();
+  }
+
+  /*
+   * An AADL is the same text in every controller, since its SHA-256 is the content ID of its PE:
+   * fixed namespace prefixes, declared in a fixed order. The JAXB runtime numbers the prefixes, and
+   * declares them, in an order that can change from one JVM to the next.
+   */
+  @Test
+  public void aadlsDeclareFixedNamespacesInAFixedOrder() {
+    var shuffled =
+        "<?xml version=\"1.0\"?>\n<ns2:augmentedPE xmlns=\"urn:a\" xmlns:ns4=\"urn:d\""
+            + " xmlns:ns2=\"urn:b\" xmlns:ns10=\"urn:e\" xmlns:ns3=\"urn:c\" id=\"0\""
+            + " name='x>y'><ns2:a xmlns:ns9=\"urn:f\" xmlns:ns8=\"urn:g\"/></ns2:augmentedPE>";
+    var sorted =
+        "<?xml version=\"1.0\"?>\n<ns2:augmentedPE xmlns=\"urn:a\" xmlns:ns2=\"urn:b\""
+            + " xmlns:ns3=\"urn:c\" xmlns:ns4=\"urn:d\" xmlns:ns10=\"urn:e\" id=\"0\""
+            + " name='x>y'><ns2:a xmlns:ns9=\"urn:f\" xmlns:ns8=\"urn:g\"/></ns2:augmentedPE>";
+    assertEquals(sorted, SAMXmlHelper.sortRootNamespaceDeclarations(shuffled));
+    assertEquals(sorted, SAMXmlHelper.sortRootNamespaceDeclarations(sorted));
+
+    submitLegacy("prefixes", 1, 1, 1);
+    var streams = "http://www.ibm.com/xmlns/prod/streams/";
+    var root =
+        "<ns4:augmentedPE xmlns=\""
+            + streams
+            + "application\" xmlns:ns2=\""
+            + streams
+            + "spl/tupleType\" xmlns:ns3=\""
+            + streams
+            + "application/physical\" xmlns:ns4=\""
+            + streams
+            + "application/augmented\" xmlns:ns5=\""
+            + streams
+            + "runtime/utils\" xmlns:ns6=\""
+            + streams
+            + "runtime/sam\" xmlns:ns7=\""
+            + streams
+            + "runtime/utils/mr\" id=";
+    var aadls =
+        ofJob("prefixes", mock.getConfigMapClient().list().getItems()).stream()
+            .map(cm -> cm.getData() == null ? null : cm.getData().get("aadl.xml"))
+            .filter(Objects::nonNull)
+            .collect(Collectors.toList());
+    assertEquals(pes(1, 1, 1), aadls.size());
+    aadls.forEach(aadl -> assertTrue(aadl, aadl.contains(root)));
+  }
+
+  @Test
+  public void submissionStoppedBeforeServices() {
+    restartDuringSubmission(EExecutionCommand.ADD_SERVICES);
+  }
+
+  @Test
+  public void submissionStoppedBeforePes() {
+    restartDuringSubmission(EExecutionCommand.ADD_PES);
+  }
+
+  @Test
+  public void submissionStoppedBeforePods() {
+    restartDuringSubmission(EExecutionCommand.ADD_POD);
+  }
+
+  @Test
+  public void submittedJobKeepsRunning() throws InterruptedException {
+    final String jobName = "running";
+    submitLegacy(jobName, 2, 1, 1);
+    assertStatusWidth(jobName, R1, 2);
+    var counts = launchCounts(jobName);
+    var pods = podUids(jobName);
+    mock.restartController();
+    /*
+     * The PEs keep running: no new pod, no launch.
+     */
+    assertSteady(jobName, counts, pods);
+    assertSubmitted(jobName, 0);
+    /*
+     * The new controller relaunches a PE: its pod is replaced, and only its pod.
+     */
+    var relaunched = jobName + "-1";
+    mock.getPeClient()
+        .withName(relaunched)
+        .edit(
+            pe -> {
+              pe.getSpec().setLaunchCount(pe.getSpec().getLaunchCount() + 1);
+              return pe;
+            });
+    Probe.watchUntil(
+        "Relaunched",
+        TIMEOUT,
+        () -> !pods.get("1").equals(podUids(jobName).getOrDefault("1", pods.get("1"))),
+        true);
+    assertJobRuns(jobName, pes(2, 1, 1));
+    var after = podUids(jobName);
+    after.remove("1");
+    var before = new TreeMap<>(pods);
+    before.remove("1");
+    assertEquals(before, after);
+    /*
+     * It changes widths.
+     */
+    setWidth(jobName, R2, 2);
+    assertSubmitted(jobName, 1);
+    assertStatusWidth(jobName, R2, 2);
+    assertJobRuns(jobName, pes(2, 2, 1));
+    assertNoErrorLogged();
+  }
+
+  /*
+   * Stop the controller at a step of a width change of R1 from 2 to the given width, then start
+   * another.
+   */
+  private void restartDuringWidthChange(EExecutionCommand step, int width)
+      throws InterruptedException {
+    final String jobName = "width-" + step.getName().toLowerCase();
+    submitLegacy(jobName, 2, 1, 1);
+    assertStatusWidth(jobName, R1, 2);
+    var before = peStates(jobName);
+    var paused = new PausingExecutor(step);
+    mock.restartController(paused);
+    setWidth(jobName, R1, width);
+    paused.awaitPause(TIMEOUT);
+    mock.restartController();
+    assertSubmitted(jobName, 1);
+    assertStatusWidth(jobName, R1, width);
+    assertJobRuns(jobName, pes(width, 1, 1));
+    var after = peStates(jobName);
+    /*
+     * The PEs of the regions that do not connect to R1 keep running.
+     */
+    assertTrue(assertRestartedOnlyIfChanged(before, after) > 0);
+    assertSteady(jobName, launchCounts(jobName), podUids(jobName));
+    assertSubmitted(jobName, 1);
+    assertNoErrorLogged();
+  }
+
+  @Test
+  public void widthChangeStoppedBeforePes() throws InterruptedException {
+    restartDuringWidthChange(EExecutionCommand.ADD_PES, 3);
+  }
+
+  @Test
+  public void widthChangeStoppedBeforePods() throws InterruptedException {
+    restartDuringWidthChange(EExecutionCommand.ADD_POD, 3);
+  }
+
+  @Test
+  public void widthChangeStoppedBeforeOldPesAreDeleted() throws InterruptedException {
+    restartDuringWidthChange(EExecutionCommand.DELETE_PES, 1);
+  }
+
+  @Test
+  public void widthAskedForWhileNoControllerRuns() {
+    final String jobName = "stopped";
+    submitLegacy(jobName, 2, 1, 1);
+    assertStatusWidth(jobName, R3, 1);
+    mock.stopController();
+    setWidth(jobName, R3, 3);
+    mock.restartController();
+    assertSubmitted(jobName, 1);
+    assertStatusWidth(jobName, R3, 3);
+    assertJobRuns(jobName, pes(2, 1, 3));
+    assertNoErrorLogged();
+  }
+
+  @Test
+  public void podEndedWhileNoControllerRuns() throws InterruptedException {
+    final String jobName = "ended";
+    submitLegacy(jobName, 2, 1, 1);
+    var pods = podUids(jobName);
+    var pe = mock.getPeClient().withName(jobName + "-0").get();
+    assertTrue(pe.getSpec().getRestartFailedPod());
+    assertEquals(1, pe.getSpec().getLaunchCount());
+    mock.stopController();
+    /*
+     * The PE fails while no controller runs.
+     */
+    var pod =
+        podsOf(jobName).stream()
+            .filter(p -> "0".equals(p.getMetadata().getLabels().get(STREAMS_PE_LABEL_KEY)))
+            .findFirst()
+            .orElseThrow();
+    pod.getStatus().setPhase("Failed");
+    mock.getPodClient().resource(pod).updateStatus();
+    mock.restartController();
+    /*
+     * The new controller launches it again, in a new pod, and only it.
+     */
+    mock.assertPeLaunchCount(jobName + "-0", 2, TIMEOUT);
+    Probe.watchUntil(
+        "Relaunched",
+        TIMEOUT,
+        () -> !pods.get("0").equals(podUids(jobName).getOrDefault("0", pods.get("0"))),
+        true);
+    assertJobRuns(jobName, pes(2, 1, 1));
+    var after = podUids(jobName);
+    after.remove("0");
+    var before = new TreeMap<>(pods);
+    before.remove("0");
+    assertEquals(before, after);
+    /*
+     * Launched again once: the launch count stays at 2.
+     */
+    assertSteady(jobName, launchCounts(jobName), podUids(jobName));
+    assertEquals(2, (int) launchCounts(jobName).get(jobName + "-0"));
+    assertNoErrorLogged();
+  }
+
+  @Test
+  public void jobDeletedDuringRestart() throws InterruptedException {
+    final String jobName = "deleted";
+    submitLegacy(jobName, 2, 1, 1);
+    mock.stopController();
+    mock.getJobClient()
+        .withName(jobName)
+        .withPropagationPolicy(DeletionPropagation.FOREGROUND)
+        .delete();
+    mock.startController(new DefaultExecutor());
+    mock.assertJobSize(0);
+    Probe.watchUntil("PEs", TIMEOUT, () -> pesOf(jobName).size(), 0);
+    Probe.watchUntil("Pods", TIMEOUT, () -> podsOf(jobName).size(), 0);
+    /*
+     * The job does not come back.
+     */
+    TimeUnit.SECONDS.sleep(5);
+    mock.assertJobSize(0);
+    assertNoErrorLogged();
+  }
+}

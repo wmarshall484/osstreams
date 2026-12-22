@@ -53,6 +53,7 @@ import com.ibm.streams.controller.crds.prs.ParallelRegionStore;
 import com.ibm.streams.controller.executor.IExecutor;
 import com.ibm.streams.controller.instance.broker.ImportExportBroker;
 import com.ibm.streams.controller.instance.jobs.JobLauncher;
+import com.ibm.streams.controller.instance.jobs.JobRecovery;
 import com.ibm.streams.controller.k8s.configmaps.ConfigMapCache;
 import com.ibm.streams.controller.k8s.configmaps.ConfigMapController;
 import com.ibm.streams.controller.k8s.configmaps.ConfigMapFactory;
@@ -73,9 +74,16 @@ import com.ibm.streams.controller.utils.CommonEnvironment;
 import io.fabric8.kubernetes.client.KubernetesClient;
 import java.io.IOException;
 import java.time.Instant;
+import java.util.List;
+import java.util.concurrent.TimeUnit;
 import lombok.Getter;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 
 public class StreamsInstance implements IStreamsInstance {
+
+  private static final Logger LOGGER = LoggerFactory.getLogger(StreamsInstance.class);
+  private static final long STATE_MACHINE_JOIN_SECONDS = 10;
 
   @Getter private final ConfigMapCache configMapCache;
   @Getter private final ConfigMapStore configMapStore;
@@ -115,6 +123,7 @@ public class StreamsInstance implements IStreamsInstance {
   @Getter private final JobStateMachine jobStateMachine;
   @Getter private final Thread jobStateMachineThread;
   @Getter private final JobLauncher jobLauncher;
+  @Getter private final JobRecovery jobRecovery;
 
   @Getter private final PodStateMachine podStateMachine;
   @Getter private final Thread podStateMachineThread;
@@ -209,7 +218,7 @@ public class StreamsInstance implements IStreamsInstance {
             parallelRegionStore,
             parallelRegionFactory,
             executor);
-    this.jobStateMachineThread = new Thread(jobStateMachine);
+    this.jobStateMachineThread = new Thread(jobStateMachine, "job-state-machine");
     this.jobLauncher =
         new JobLauncher(
             jobFactory,
@@ -229,6 +238,7 @@ public class StreamsInstance implements IStreamsInstance {
             consistentRegionFactory,
             consistentRegionOperatorFactory,
             configMapFactory,
+            configMapStore,
             serviceFactory,
             serviceStore,
             serviceCoordinator,
@@ -246,7 +256,7 @@ public class StreamsInstance implements IStreamsInstance {
             podFactory,
             executor,
             env);
-    this.podStateMachineThread = new Thread(podStateMachine);
+    this.podStateMachineThread = new Thread(podStateMachine, "pod-state-machine");
     /*
      * Create the controllers.
      */
@@ -280,6 +290,19 @@ public class StreamsInstance implements IStreamsInstance {
             configMapCache,
             configMapStore,
             env);
+    this.jobRecovery =
+        new JobRecovery(
+            client,
+            ns,
+            jobStore,
+            jobLauncher,
+            jobStateMachine,
+            podStateMachine,
+            parallelRegionReconciler,
+            parallelRegionStore,
+            processingElementStore,
+            processingElementCoordinator,
+            podStore);
     this.jobController =
         new JobController(
             creationTime,
@@ -287,6 +310,7 @@ public class StreamsInstance implements IStreamsInstance {
             jobFactory,
             jobStore,
             jobLauncher,
+            jobRecovery,
             parallelRegionReconciler,
             ns,
             env);
@@ -357,6 +381,22 @@ public class StreamsInstance implements IStreamsInstance {
   }
 
   public void start() throws IOException {
+    /*
+     * The jobs found at start are resumed once every controller has its first list.
+     */
+    jobRecovery.start(
+        List.of(
+            configMapController,
+            consistentRegionController,
+            consistentRegionOperatorController,
+            exportController,
+            hostPoolController,
+            importController,
+            jobController,
+            processingElementController,
+            podController,
+            parallelRegionController,
+            serviceController));
     configMapController.start();
     consistentRegionController.start();
     consistentRegionOperatorController.start();
@@ -383,14 +423,25 @@ public class StreamsInstance implements IStreamsInstance {
     hostPoolController.close();
     importController.close();
     jobController.close();
-    jobStateMachine.terminate();
-    jobLauncher.close();
-    podStateMachine.terminate();
+    jobRecovery.close();
     processingElementController.close();
     podController.close();
     parallelRegionController.close();
-    parallelRegionReconciler.close();
     serviceController.close();
+    jobStateMachine.terminate();
+    podStateMachine.terminate();
+    for (var thread : List.of(jobStateMachineThread, podStateMachineThread)) {
+      thread.interrupt();
+      try {
+        thread.join(TimeUnit.SECONDS.toMillis(STATE_MACHINE_JOIN_SECONDS));
+      } catch (InterruptedException e) {
+        Thread.currentThread().interrupt();
+      }
+      if (thread.isAlive()) {
+        LOGGER.warn("{} did not stop", thread.getName());
+      }
+    }
+    jobLauncher.close();
     /*
      * Clear all stores to help the JVM garbage-collect between test runs.
      */

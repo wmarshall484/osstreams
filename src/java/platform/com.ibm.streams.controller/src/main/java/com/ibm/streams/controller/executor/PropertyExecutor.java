@@ -17,8 +17,22 @@
 package com.ibm.streams.controller.executor;
 
 import java.util.Properties;
+import java.util.concurrent.TimeUnit;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 
+/*
+ * Failure injection for tests: the config map instance-operator-failure-configs names steps
+ * (EExecutionCommand names) and what happens at them:
+ *
+ *  - before, after: the controller exits before or after the step;
+ *  - pause: the step, and the thread that runs it, wait until the controller stops; the step is
+ *    not run. The test then stops the controller, e.g. deletes its pod.
+ */
 public class PropertyExecutor implements IExecutor {
+
+  private static final Logger LOGGER = LoggerFactory.getLogger(PropertyExecutor.class);
+
   private Properties properties;
 
   public void setProperties(Properties properties) {
@@ -29,6 +43,18 @@ public class PropertyExecutor implements IExecutor {
     var step = properties.getProperty(executionCommons.getName(), "none");
     if (step.equals("before")) {
       System.exit(1);
+    }
+    if (step.equals("pause")) {
+      LOGGER.warn("Failure injection: pausing before {}", executionCommons.getName());
+      while (true) {
+        try {
+          TimeUnit.MINUTES.sleep(1);
+        } catch (InterruptedException e) {
+          Thread.currentThread().interrupt();
+          throw new IllegalStateException(
+              "interrupted while paused before " + executionCommons.getName(), e);
+        }
+      }
     }
     fun.run();
     if (step.equals("after")) {

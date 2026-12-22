@@ -37,6 +37,11 @@
       <groupId>jakarta.xml.bind</groupId>
       <artifactId>jakarta.xml.bind-api</artifactId>
     </dependency>
+    <!-- SAMXmlHelper fixes the namespace prefixes with its NamespacePrefixMapper. -->
+    <dependency>
+      <groupId>org.glassfish.jaxb</groupId>
+      <artifactId>jaxb-runtime</artifactId>
+    </dependency>
     <dependency>
       <groupId>com.ibm.streams</groupId>
       <artifactId>streams.spl.expressions</artifactId>

@@ -316,6 +316,7 @@ is the `scenarios` job's matrix:
 | Shard | Scenarios |
 |---|---|
 | 2 | `placement` |
+| 3 | `restart` |
 | 4 | `current`, `oldest`, `oci`, `parallel` |
 
 Each scenario step runs in the shard whose `scenarios` name it, and is

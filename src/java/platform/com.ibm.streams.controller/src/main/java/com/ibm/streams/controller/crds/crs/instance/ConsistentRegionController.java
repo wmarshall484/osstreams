@@ -47,9 +47,12 @@ public class ConsistentRegionController extends GenericEventQueueConsumer<Consis
      * Create the controller.
      */
     controller =
-        new Controller<>(
-            client.resources(ConsistentRegion.class, ConsistentRegionList.class).inNamespace(ns),
-            this);
+        fedBy(
+            new Controller<>(
+                client
+                    .resources(ConsistentRegion.class, ConsistentRegionList.class)
+                    .inNamespace(ns),
+                this));
   }
 
   @Override

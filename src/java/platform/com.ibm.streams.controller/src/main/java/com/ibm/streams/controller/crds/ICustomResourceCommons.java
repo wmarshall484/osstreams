@@ -67,4 +67,10 @@ public interface ICustomResourceCommons {
   String STREAMS_APP_SCOPE_ANNOTATION_KEY = GROUP("applicationScope");
   String STREAMS_CONTENT_ID_ANNOTATION_KEY = GROUP("contentId");
   String STREAMS_REDIS_CONFIG_ANNOTATION_KEY = GROUP("redisConfig");
+  /*
+   * On a Job: the widths of the parallel regions of its generation, and for a generation that
+   * changes the width of a parallel region, the region and the widths of the generation before.
+   */
+  String STREAMS_PARALLEL_REGION_WIDTHS_ANNOTATION_KEY = GROUP("parallelRegionWidths");
+  String STREAMS_PARALLEL_REGION_CHANGE_ANNOTATION_KEY = GROUP("parallelRegionWidthChange");
 }

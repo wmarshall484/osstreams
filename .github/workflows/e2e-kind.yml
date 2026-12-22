@@ -14,8 +14,11 @@
 #         with credentials; the jobs name their bundle by an oci:// URL), and
 #         the width of a parallel region changed with kubectl scale, a patch
 #         of spec.width and a HorizontalPodAutoscaler (tests/e2e/parallel.sh:
-#         PE pods and the tuples of every channel follow the width), and the
-#         placement in tagged host pools (tests/e2e/placement.sh).
+#         PE pods and the tuples of every channel follow the width), the
+#         controller pod deleted while a job is submitted, runs, changes width
+#         and is deleted (tests/e2e/restart.sh: the job is resumed, running PEs
+#         are not restarted, no NullPointerException in the controller logs),
+#         and the placement in tagged host pools (tests/e2e/placement.sh).
 #         Diagnostics are uploaded when it fails.
 #
 # How the e2e part runs (docs/modernization/BUILDING.md, Continuous
@@ -251,6 +254,8 @@ jobs:
         include:
           - shard: 2
             scenarios: placement
+          - shard: 3
+            scenarios: restart
           - shard: 4
             scenarios: current oldest oci parallel
     env:
@@ -352,6 +357,20 @@ jobs:
           CLUSTER: e2e-parallel
           ARTIFACTS: build/e2e/parallel
         run: tests/e2e/parallel.sh
+
+      - name: End-to-end test, controller restarts
+        id: e2e-restart
+        if: ${{ !cancelled() && steps.tools.outcome == 'success' && contains(env.SCENARIOS, ' restart ') }}
+        timeout-minutes: 30
+        env:
+          KIND_NODE_IMAGE: ${{ env.NODE_IMAGE_CURRENT }}
+          CLUSTER: e2e-restart
+          ARTIFACTS: build/e2e/restart
+          # The bundle the parallel region step compiled, in its shard.
+          SAB: build/e2e/parallel-app/output/e2e.parallel.Main.sab
+        run: |
+          [ -f "$SAB" ] || unset SAB
+          tests/e2e/restart.sh
 
       - name: End-to-end test, placement in tagged host pools
         id: e2e-placement
