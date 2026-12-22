@@ -382,13 +382,24 @@ install_collector() {
 }
 
 # Copies what the collector exported to $EXPORTED (a line cut by a write in
-# progress is skipped by the checks).
+# progress is skipped by the checks). A file that cannot be read (the reader
+# restarts, the exporter has not written it yet) is tried again; then the
+# step fails, and the previous copy stays: never an empty file in its place,
+# which a check would pass.
 fetch_exported() {
   mkdir -p "$EXPORTED"
-  local f
+  local f _
   for f in traces metrics logs; do
-    ko exec "deployment/$COLLECTOR" -c reader -- cat "/data/$f.json" > "$EXPORTED/$f.json" 2> /dev/null \
-      || : > "$EXPORTED/$f.json"
+    for _ in 1 2 3 4 5 6; do
+      if ko exec "deployment/$COLLECTOR" -c reader -- cat "/data/$f.json" > "$EXPORTED/$f.json.part" 2> /dev/null; then
+        mv "$EXPORTED/$f.json.part" "$EXPORTED/$f.json"
+        continue 2
+      fi
+      sleep 5
+    done
+    rm -f "$EXPORTED/$f.json.part"
+    echo "cannot read /data/$f.json of the collector" >&2
+    return 1
   done
 }
 
@@ -484,6 +495,11 @@ if mode == "leaks":
     if found:
         print("LEAKS:\n  " + "\n  ".join(found))
         sys.exit(1)
+    # Nothing to search would pass: each signal must have arrived.
+    empty = [n for n, c in (("spans", spans), ("metric points", metrics), ("log records", logs)) if not c]
+    if empty:
+        print("NOTHING TO CHECK: no " + ", no ".join(empty))
+        sys.exit(1)
     sys.exit(0)
 
 problems, facts = [], []
@@ -523,6 +539,17 @@ if mode == "operator":
         facts.append("operator: %d spans, %d checkpoints of regions %s, %d transitions in them (%s), resource %s" % (
             len(operator), len(checkpoints), regions, len(transitions), ", ".join(moves),
             {k: resource.get(k) for k in ("service.name", "k8s.pod.name", "streams.job.name", "streams.job.uid")}))
+        # The PEs' completions: children of their checkpoint, never roots.
+        completion = lambda s: s.get("kind") == 2 and s["_attrs"].get("http.route", "").endswith(
+            ("/pe/{peId}/checkpoint", "/pe/{peId}/blockingcheckpoint", "/pe/{peId}/reset"))
+        completions = [s for s in operator if completion(s) and s.get("parentSpanId") in ids]
+        roots = [s for s in operator if completion(s) and not s.get("parentSpanId")]
+        if not completions:
+            problems.append("no PE's checkpoint completion (a SERVER span) is a child of a checkpoint")
+        if roots:
+            problems.append("%d PE completions are root spans" % len(roots))
+        facts.append("PE completions children of the checkpoints: %d (%s)" % (
+            len(completions), ", ".join(sorted(set(s["name"] for s in completions)))))
     names = set(n for n, r, a, p in metrics if r.get("service.name") == "osstreams-consistent-region-operator")
     if "streams.consistent_region.transitions" not in names:
         problems.append("the operator's metrics miss streams.consistent_region.transitions (has %s)" % sorted(names))
@@ -590,7 +617,7 @@ job_id() {
 }
 
 telemetry_arrived() {
-  fetch_exported
+  fetch_exported || return 1
   python3 "$CHECK" "$EXPORTED" "$JOB" "$(job_id)" ready
 }
 
@@ -601,10 +628,12 @@ secret_values() {
   printf 'the repository password\t%s\n' "$(base64 -d <<< "$encoded")"
   encoded=$(api_token_base64)
   printf "the instance's API token\t%s\n" "$(base64 -d <<< "$encoded")"
+  # The tokens of the jobs that run now (the consistent region job), and of
+  # the first job, kept before run_job deleted it (check_running_job).
   while IFS= read -r encoded; do
     [ -n "$encoded" ] || continue
     printf "a job's API token\t%s\n" "$(base64 -d <<< "$encoded")"
-  done < <(job_tokens_base64)
+  done < <(job_tokens_base64; cat "$SECRETS_DIR/job-tokens" 2> /dev/null || true)
   printf "the collector's bearer token\t%s\n" "$BEARER_TOKEN"
   printf 'word:Bearer\tBearer\n'
   printf 'word:authorization\tauthorization\n'
@@ -630,7 +659,7 @@ check_telemetry() {
   until telemetry_arrived > /dev/null 2>&1 || [ "$SECONDS" -ge "$end" ]; do
     sleep 5
   done
-  fetch_exported
+  fetch_exported || fail "cannot read what the collector exported"
   python3 "$CHECK" "$EXPORTED" "$JOB" "$(job_id)" report | tee -a "$SUMMARY" \
     || fail "the collector did not receive the job's telemetry (see $SUMMARY)"
 
@@ -640,10 +669,12 @@ check_telemetry() {
 # the collector's token is in its secret only.
 check_leaks() {
   log "Checking that nothing exported holds a secret, a key or a value of the job"
-  fetch_exported
+  fetch_exported || fail "cannot read what the collector exported"
   secret_values > "$SECRETS_DIR/needles"
   [ "$(grep -c "private key\|tls.key\|ca.key" "$SECRETS_DIR/needles")" -ge 3 ] \
     || fail "no private key found in the namespace's secrets"
+  [ "$(grep -c "^a job's API token" "$SECRETS_DIR/needles")" -ge 2 ] \
+    || fail "the API tokens of the two jobs are not both among the values searched"
   python3 "$CHECK" "$EXPORTED" "$JOB" "$(job_id)" leaks < "$SECRETS_DIR/needles" | tee -a "$SUMMARY" \
     || fail "what the installation exports holds a secret (see $SUMMARY)"
   # The bearer token: only in its secret; the pods refer to the secret.
@@ -703,7 +734,7 @@ cro_available() {
 }
 
 cr_telemetry_arrived() {
-  fetch_exported
+  fetch_exported || return 1
   python3 "$CHECK" "$EXPORTED" "$CR_JOB" "" operator
 }
 
@@ -722,7 +753,7 @@ check_operator_telemetry() {
   until cr_telemetry_arrived > /dev/null 2>&1 || [ "$SECONDS" -ge "$end" ]; do
     sleep 5
   done
-  fetch_exported
+  fetch_exported || fail "cannot read what the collector exported"
   python3 "$CHECK" "$EXPORTED" "$CR_JOB" "" operator report | tee -a "$SUMMARY" \
     || fail "the collector did not receive the consistent region operator's telemetry (see $SUMMARY)"
   report "the operator $CRO gets the headers from secret otel-auth and mounts the collector's CA (config map otel-ca)"
@@ -736,6 +767,10 @@ stop_cr_job() {
 
 check_running_job() {
   check_telemetry
+  # The job's API token, for check_leaks: run_job deletes the job, and its
+  # token's secret with it.
+  job_tokens_base64 > "$SECRETS_DIR/job-tokens"
+  [ -s "$SECRETS_DIR/job-tokens" ] || fail "job $JOB has no API token"
 }
 
 otel_diagnostics() {
