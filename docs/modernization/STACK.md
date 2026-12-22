@@ -11,8 +11,8 @@ The work is on the fork, wmarshall484/osstreams, in three lines:
 
 | Line | Head | What it is |
 |---|---|---|
-| `modernization` | 55b26aa | The integration branch and the full record: everything that was built, including what was later cut. |
-| `stack/target` | 6051056 | `modernization` minus the agreed cuts (below). 440 files differ; 381 of them exist only on `modernization`. |
+| `modernization` | 55b26aa is the last commit that changed code | The integration branch and the full record: everything that was built, including what was later cut. The wrap-up merged after 55b26aa (this file, the handoff) changed documents only. |
+| `stack/target` | 6051056 | `modernization` minus the agreed cuts (below). Against 55b26aa, 440 files differ; 381 of them exist only on `modernization`. |
 | `stack/v2/01-…` to `stack/v2/41-docs-index` | d2efe8b (the top) | The tree of `stack/target` as 41 stacked branches on upstream's `main` (c6287bd): layer 1 is based on upstream's `main`, each later layer on the one below. 417 commits, 1,542 files, +92,515 / −9,589 against upstream. |
 
 The top of the stack and `stack/target` have the same tree:

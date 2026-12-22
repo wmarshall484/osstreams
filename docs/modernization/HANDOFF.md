@@ -9,9 +9,9 @@ is open, and how to work on the code. State as of 2026-12-22.
 The modernization is finished as a body of work. No more features are being added. It is
 on the fork in three lines:
 
-| Line | Head | What it is | Tests at its head |
+| Line | Head | What it is | Tests |
 |---|---|---|---|
-| `modernization` | 55b26aa | The integration branch and the full record: everything that was built, including what was later cut. Pull request #1 into `main` is the owner's own. | 45 + 453 platform tests (2 skipped), 55 runtime tests, 53 under each sanitizer, 13 end-to-end scenarios |
+| `modernization` | 55b26aa is the last commit that changed code | The integration branch and the full record: everything that was built, including what was later cut. The wrap-up merged after 55b26aa (this file, STACK.md) changed documents only. Pull request #1 into `main` is the owner's own. | At 55b26aa: 45 + 453 platform tests (2 skipped), 55 runtime tests, 53 under each sanitizer, 13 end-to-end scenarios |
 | `stack/target` | 6051056 | `modernization` minus the agreed cuts | 45 + 445 (2 skipped), 55, 53 under each sanitizer, 12 scenarios, the hash check |
 | `stack/v2/01-…` to `stack/v2/41-docs-index` | d2efe8b | The tree of `stack/target` as 41 stacked branches on upstream's `main` (c6287bd), each green by itself. Pull requests #2 to #42 on the fork: layer N is #(N+1). | at the top, the same as `stack/target` |
 
@@ -21,10 +21,10 @@ on the fork in three lines:
   workstream; its top has the same tree as `stack/target`. So the stack's commits are new
   ones: the stack and `modernization` hold the same code where they overlap, and neither
   merges into the other without conflicts.
-- **Sizes.** `modernization` is 612 commits ahead of the fork's `main`: 1,923 files,
-  +235,614 / −9,578. The stack is 417 commits: 1,542 files, +92,515 / −9,589. The
-  difference is the cuts, about 144,000 lines, most of them raw benchmark results (about
-  102,000) and the Python toolkit (about 37,000).
+- **Sizes.** At 55b26aa, `modernization` is 612 commits ahead of the fork's `main`:
+  1,923 files, +235,614 / −9,578. The stack is 417 commits: 1,542 files, +92,515 /
+  −9,589. The difference is the cuts, about 144,000 lines, most of them raw benchmark
+  results (about 102,000) and the Python toolkit (about 37,000).
 - **Nothing has been proposed upstream** (IBMStreams/OSStreams), and nothing will be unless
   the owner says so.
 - **This file and [STACK.md](STACK.md) exist only on `modernization`.** The stack has the
@@ -350,7 +350,7 @@ What each count was before each workstream's tests:
 | Branch | Head | State | Next step |
 |---|---|---|---|
 | `main` | 60e4e12 | Upstream's `main` (c6287bd) plus a commit and its revert; the same tree as upstream. | The owner decides what it becomes. |
-| `modernization` | 55b26aa | The integration branch, the full record. Pull request #1 into `main`. | Stays, whatever `main` becomes. |
+| `modernization` | 55b26aa is the last commit that changed code; the wrap-up after it changed documents only | The integration branch, the full record. Pull request #1 into `main`. | Stays, whatever `main` becomes. |
 | `stack/target` | 6051056 | `modernization` minus the cuts; the tree the stack had to reach. | Keep as the reference for the stack's top. |
 | `stack/v2/01-…` to `stack/v2/41-docs-index` | d2efe8b (top) | The stack, 41 branches, pull requests #2 to #42. | [STACK.md](STACK.md). |
 | `mod/width-keep` | dfd5530 | Shelved: the design of live width changes, its review's findings, and the start of the controller's side (not compiled). Not merged. | Nothing. Not to be merged as it is. |
