@@ -633,7 +633,7 @@ public class PodStateMachine implements Runnable, IEventConsumerDelegate<HasMeta
         Optional<String> dataTlsSecret = Optional.empty();
         var dataTlsStamp = DataPlaneTls.OFF_STAMP;
         if (dataPlaneTls.enabled()) {
-          var tls = dataPlaneTls.current(job.get());
+          var tls = dataPlaneTls.forPod(job.get());
           if (tls.isEmpty()) {
             LOGGER.info("{} - Waits for the data-plane TLS certificate of job {}", header, jobName);
             break;
@@ -675,9 +675,20 @@ public class PodStateMachine implements Runnable, IEventConsumerDelegate<HasMeta
         }
         var apiTokenStamp = stamp;
         var podDataTlsStamp = dataTlsStamp;
+        /*
+         * The pod's spec first: a PE whose spec cannot be built (data-plane TLS turned on meanwhile)
+         * is not recorded as launched, and gets its pod at a later event.
+         */
+        io.fabric8.kubernetes.api.model.PodSpec podSpec;
+        try {
+          podSpec = builder.build();
+        } catch (RuntimeException e) {
+          LOGGER.error("{} - Gets no pod yet: {}", header, e.getMessage());
+          break;
+        }
         executor.execute(
             EExecutionCommand.ADD_POD,
-            () -> podFactory.addPod(pe.get(), builder.build(), apiTokenStamp, podDataTlsStamp));
+            () -> podFactory.addPod(pe.get(), podSpec, apiTokenStamp, podDataTlsStamp));
         jobState.launched.put(peId, launchOf(pe.get()));
         break;
     }
