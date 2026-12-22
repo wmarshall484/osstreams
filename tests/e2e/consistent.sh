@@ -120,7 +120,8 @@ export APP_OUT=$ROOT/build/e2e/consistent-app
 export JOB=cr
 export JOB_MANIFEST=$ROOT/tests/e2e/manifests/consistent-job.yaml
 export SAB_NAME=e2e.consistent.Main.sab
-export SINK_PATTERN='^CRD? received seq=[0-9]+ '
+# The records of the two sinks (tests/e2e/lib/sink.sh reads them).
+export SINK_RECORD='CR received seq=[0-9]+ sum=[0-9]+ count=[0-9]+|CRD received seq=[0-9]+ count=[0-9]+'
 export CLUSTER=${CLUSTER:-osstreams-e2e-consistent}
 export ARTIFACTS=${ARTIFACTS:-$ROOT/build/e2e/consistent}
 export MIN_TUPLES=${MIN_TUPLES:-100}
@@ -162,14 +163,14 @@ INITIAL_RESETS=" "
 pe_of() {
   kn get streamspes -l "$JOB_SELECTOR" \
     -o go-template='{{range .items}}{{$id := .spec.id}}{{range .spec.operators}}{{if eq . "'"$1"'"}}{{$id}}{{"\n"}}{{end}}{{end}}{{end}}' \
-    | head -n 1
+    | sed -n 1p
 }
 
 # The running pod of PE $1 that is not being deleted.
 pe_pod() {
   kn get pods -l "$PE_SELECTOR,streams.ibm.com/pe=$1" --field-selector=status.phase=Running \
     -o go-template='{{range .items}}{{if not .metadata.deletionTimestamp}}{{.metadata.name}}{{"\n"}}{{end}}{{end}}' \
-    | head -n 1
+    | sed -n 1p
 }
 
 launch_count() {
@@ -189,7 +190,7 @@ pe_launched() {
 region_with_trigger() {
   kn get streamscrs -l "$JOB_SELECTOR" \
     -o go-template='{{range .items}}{{if eq .spec.trigger "'"$1"'"}}{{.metadata.name}}{{"\n"}}{{end}}{{end}}' \
-    | head -n 1
+    | sed -n 1p
 }
 
 regions_exist() {
@@ -235,28 +236,16 @@ regions_line() {
   done
 }
 
-# The records that a sink printed, from the log of its PE on the standard
-# input: "CR received seq=<n> sum=<sum> count=<count>" or "CRD received
-# seq=<n> count=<count>". The sink and the PE's trace share the PE's output,
-# each line written in two parts (its text, then its newline), so the text of
-# a record may come after the text of a trace line, or before one, ahead of
-# either newline (two runs on kind saw "...pendCkpt=0CR received seq=1719 ..."
-# and "...count=272216 Dec 2026 07:00:31.076+0000 [51] INFO ..."): the log is
-# cut before every record and every trace line ("<day> <Mon> <year>
-# <time>+0000 ["), and a record taken at the start of a piece. Fails if there
-# is none.
-sink_records() {
-  sed -E -e 's/CRD? received seq=/\n&/g' \
-    -e 's/[0-9]{2} [A-Z][a-z]{2} [0-9]{4} [0-9]{2}:[0-9]{2}:[0-9]{2}\.[0-9]+\+[0-9]{4} \[/\n&/g' \
-    | grep -oE '^CRD? received seq=[0-9]+( sum=[0-9]+)? count=[0-9]+'
-}
-
-# The output of sink $1 ("Sink" or "DrivenSink"): its PE pod is never deleted.
+# The records of sink $1 ("Sink" or "DrivenSink"), from the log of its PE
+# (its pod is never deleted): "CR received seq=<n> sum=<sum> count=<count>"
+# or "CRD received seq=<n> count=<count>" (sink_records, which also reads a
+# record that shares a line of the log with a line of the PE's trace). Fails
+# if there is none.
 sink_output() {
   local pod
   pod=$(pe_pod "$(pe_of "$1")")
   [ -n "$pod" ] || return 1
-  kn logs "$pod" -c pe --tail=-1 2> /dev/null | sink_records
+  kn logs "$pod" -c pe --tail=-1 2> /dev/null | sink_records "$SINK_RECORD"
 }
 
 # Check the output of sink $1 and print "<lines> <highest seq> <replays>
@@ -363,7 +352,7 @@ cro_available() {
 cro_pod() {
   kn get pods -l "$CRO_SELECTOR" \
     -o go-template='{{range .items}}{{if not .metadata.deletionTimestamp}}{{.metadata.name}}{{"\n"}}{{end}}{{end}}' \
-    | head -n 1
+    | sed -n 1p
 }
 
 cro_restarts() {
@@ -390,7 +379,7 @@ save_cro_log() {
 controller_pod() {
   kn get pods -l "$CONTROLLER_SELECTOR" \
     -o go-template='{{range .items}}{{if not .metadata.deletionTimestamp}}{{.metadata.name}}{{"\n"}}{{end}}{{end}}' \
-    | head -n 1
+    | sed -n 1p
 }
 
 controller_replaced() {
@@ -528,7 +517,7 @@ plain_tuples() {
     echo 0
     return
   }
-  { kn logs "$pod" -c pe --tail=-1 2> /dev/null || true; } | { grep -c "PLAIN received seq=" || true; }
+  { kn logs "$pod" -c pe --tail=-1 2> /dev/null || true; } | log_count 'PLAIN received seq=[0-9]+'
 }
 
 # PE $1 (PlainSink) runs launch $2 and printed MIN_TUPLES tuples.
@@ -974,7 +963,7 @@ check_logs() {
   logs=$(cat "$ARTIFACTS"/controller-*.log "$ARTIFACTS"/cro.log)
   for n in NullPointerException IllegalStateException; do
     if grep -q "$n" <<< "$logs"; then
-      grep -n "$n" "$ARTIFACTS"/controller-*.log "$ARTIFACTS"/cro.log | head -n 20
+      grep -n "$n" "$ARTIFACTS"/controller-*.log "$ARTIFACTS"/cro.log | sed -n 1,20p
       fail "the logs mention $n"
     fi
   done

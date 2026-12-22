@@ -95,9 +95,14 @@ reject align-bogus "ALIGN_FUNCTIONS must be a number" -DALIGN_FUNCTIONS=x
 if [ -n "$INSTALL" ]; then
   lib=$INSTALL/lib/libstreams-spl-runtime.so
   [ -f "$lib" ] || fail "no $lib"
-  ! readelf --dyn-syms -W "$lib" | grep -q ' __tls_get_addr' ||
+  # Whole outputs first: "readelf ... | grep -q" fails under pipefail when
+  # grep exits at its match before readelf has written the rest (SIGPIPE), so
+  # the first check could not fail.
+  syms=$(readelf --dyn-syms -W "$lib")
+  ! grep -q ' __tls_get_addr' <<< "$syms" ||
     fail "$lib calls __tls_get_addr: not built with TLS_MODEL=initial-exec"
-  readelf -d "$lib" | grep -q 'STATIC_TLS' || fail "$lib: no STATIC_TLS flag"
+  dynamic=$(readelf -d "$lib")
+  grep -q 'STATIC_TLS' <<< "$dynamic" || fail "$lib: no STATIC_TLS flag"
   echo "$lib: initial-exec TLS (no __tls_get_addr, STATIC_TLS)"
 fi
 

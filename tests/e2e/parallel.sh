@@ -56,9 +56,9 @@ if [ "${BASH_SOURCE[0]}" = "$0" ]; then
   export JOB=parallel
   export JOB_MANIFEST=$ROOT/tests/e2e/manifests/parallel-job.yaml
   export SAB_NAME=e2e.parallel.Main.sab
-  # The sink prints a line per tuple: its 4th and 5th fields are the channel
-  # and the width (channel_counts).
-  export SINK_PATTERN='^PRS received seq=[0-9]+ channel=[0-9]+ width=[0-9]+$'
+  # The sink prints a record per tuple: its 4th and 5th fields are the
+  # channel and the width (channel_counts).
+  export SINK_RECORD='PRS received seq=[0-9]+ channel=[0-9]+ width=[0-9]+'
   export CLUSTER=${CLUSTER:-osstreams-e2e-parallel}
   export ARTIFACTS=${ARTIFACTS:-$ROOT/build/e2e/parallel}
 fi
@@ -107,7 +107,7 @@ status_width_is() {
 
 # "<channel> <tuples>" for the sink's tuples tagged with width $1.
 channel_counts() {
-  kn logs -l "$PE_SELECTOR" -c pe --tail=-1 2> /dev/null | grep -E "$SINK_PATTERN" \
+  pe_sink_records \
     | awk -v w="width=$1" '$5 == w { split($4, c, "="); n[c[2]]++ }
         END { for (k in n) print k, n[k] }' | sort -n
 }

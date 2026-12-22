@@ -7,26 +7,27 @@ describes how it works, how to deploy it with the Helm chart in
 that proves an SPL job runs on a current Kubernetes.
 
 What the end-to-end tests cover: an SPL job runs on kind with Kubernetes
-1.29.14 and 1.37.0 (`tests/e2e/kind.sh`, CI workflow `e2e-kind`), with its
-bundle uploaded to the bundle repository, which wants a password, or pulled
-from an OCI registry (`tests/e2e/oci.sh`); its PEs use the controller's REST
-API, which wants a token, each job's PEs their job's own, which reaches that
-job only (see [REST API](#rest-api)); both the API and the repository use TLS
+1.29.14 and 1.37.0 (`tests/e2e/kind.sh`, CI workflow `e2e-kind`), with its bundle
+uploaded to the bundle repository, which wants a password, or pulled from an
+OCI registry
+(`tests/e2e/oci.sh`); its PEs use the controller's REST API, which wants a
+token, each job's PEs their job's own, which reaches that job only (see
+[REST API](#rest-api)); both the API and the repository use TLS
 only, and a running job with consistent regions goes on, never submitted
-again, through the upgrade of a release without TLS, a renewal, a rotation of
-the CA and TLS turned off (`tests/e2e/tls.sh`, see [TLS](#tls)); the width of
-its parallel regions changes while it runs, through `kubectl scale`,
-autoscalers and the REST API (`tests/e2e/parallel.sh`, see [Parallel
-regions](#parallel-regions-width-and-autoscaling)), and it survives restarts
-of the controller in every phase (`tests/e2e/restart.sh`, see [Controller
-restarts](#controller-restarts)); its consistent regions checkpoint to a
-persistent volume and reset when a PE fails, without losing a tuple
-(`tests/e2e/consistent.sh`, see [Consistent regions](#consistent-regions));
-with the chart's telemetry on, an OpenTelemetry Collector receives the trace
-of its submission, of its PEs' launches and of their requests to the
-controller, the controller's and the PEs' metrics and the pods' logs, none of
-which holds a secret (`tests/e2e/otel.sh`, see
-[Telemetry](#telemetry-opentelemetry)).
+again, through the upgrade of a release without TLS, a renewal, a rotation
+of the CA and TLS turned off (`tests/e2e/tls.sh`, see [TLS](#tls)); the width of its parallel regions changes
+while it runs, through `kubectl scale`, autoscalers and the REST API
+(`tests/e2e/parallel.sh`, see
+[Parallel regions](#parallel-regions-width-and-autoscaling)), and it survives
+restarts of the controller in every phase (`tests/e2e/restart.sh`, see
+[Controller restarts](#controller-restarts)); its consistent regions
+checkpoint to a persistent volume and reset when a PE fails, without losing
+a tuple (`tests/e2e/consistent.sh`, see
+[Consistent regions](#consistent-regions)); with the chart's telemetry on,
+an OpenTelemetry Collector receives the trace of its submission, of its PEs'
+launches and of their requests to the controller, the controller's and the
+PEs' metrics and the pods' logs, none of which holds a secret
+(`tests/e2e/otel.sh`, see [Telemetry](#telemetry-opentelemetry)).
 
 ## Quick start
 
@@ -3174,7 +3175,26 @@ Variables: `RUNTIME_IMAGE`, `SAB` (skip the compilation), `CLUSTER` (an
 existing cluster is reused and kept), `KIND_NODE_IMAGE`, `NAMESPACE`,
 `POD_SECURITY`, `ARTIFACTS`, `TIMEOUT`, `MIN_TUPLES`, `PE_ALLOCATOR`, `KEEP`. Another
 application is tested by setting `SAB` and `JOB`, `JOB_MANIFEST`,
-`SAB_NAME` and `SINK_PATTERN` (its job, bundle name and sink output). `CHART_SET` adds chart values.
+`SAB_NAME` and `SINK_RECORD` (its job, bundle name and an extended regular
+expression of the whole record its sink prints per tuple), as the other
+scenarios do. `CHART_SET` adds chart values.
+
+Every scenario reads what its application prints in the logs of its PEs
+with `tests/e2e/lib/sink.sh` (`sink_records`, `log_lines`): the log is cut
+before every trace header (`<day> <Mon> <year> <time>+0000 [`) and before
+every match of the record's expression, and a record is a piece that the
+expression matches whole. A record is so read wherever it starts on a line
+of the log: the runtime of release 6.0.0.0 wrote a line in two parts (its
+text, then its newline), so a sink's record and a line of the PE's trace
+could share a line, in either order; the logs of two pods read one after
+the other can meet on a line too. A record followed by other text, or cut
+short, is not read. `tests/e2e/sink-check-test.sh` checks the record of
+every scenario (taken from its script) on these shapes, without a cluster,
+in the chart job of the `e2e-kind` workflow; so does
+`tests/e2e/pipefail-check.sh` for the pipelines of the scripts, which run
+under `pipefail`: none may end in `head`, `grep -q`, `-m` or `-L`, which
+stop reading early and can fail the pipeline with `SIGPIPE` although they
+matched (two e2e-kind runs failed so).
 
 `tests/e2e/parallel.sh` changes the width of a parallel region while its
 job runs. Its application, `tests/e2e/parallel` (`e2e.parallel::Main`), has a
@@ -3404,13 +3424,16 @@ PE of the region launched more than once, or a restart of the operator, of
 its container or its pod, when step 1 sees the region checkpointed), and only before any replay from a
 checkpoint; the summary then says so. Output that breaks these rules fails
 the test at once, with the line that breaks them. The sink and the PE's
-trace share the PE's output, and each writes a line in two parts (its text,
-then its newline): a record and a trace line may share a line of the log,
-in either order (two runs on kind read a gap so). The test cuts the log
-before every record and every trace line (`<day> <Mon> <year> <time>+0000
-[`) and takes a record at the start of a piece. `tests/e2e/sink-check-test.sh`
-checks these rules without a cluster (in the chart job of the `e2e-kind`
-workflow). The logs of the controllers and of the
+trace share the PE's output. In release 6.0.0.0 each wrote a line in
+two parts (its text, then its newline), so a record and a trace line could
+share a line of the log, in either order, and a test could read a gap
+there. The runtime
+now writes each line whole (`printStringLn`, `println`, the trace and the
+log hold the lock of `stdout` or `stderr` across the text and the newline;
+ctest `console-line-test`), and the test reads the records with
+`tests/e2e/lib/sink.sh`, as every scenario does (see the kind test above).
+`tests/e2e/sink-check-test.sh` checks these rules without a cluster (in the
+chart job of the `e2e-kind` workflow). The logs of the controllers and of the
 operator must not mention `NullPointerException` or
 `IllegalStateException`, and neither API may have refused a request of a
 PE. The results of the steps are in `consistent-summary.txt`, the sinks'
@@ -3587,13 +3610,14 @@ tails. `KEEP=1` keeps the cluster.
 
 The CI workflow `.github/workflows/e2e-kind.yml` runs on every push and pull
 request (except documentation-only changes) and on demand: chart validation,
-then a Release build, the runtime image and, in shards (see
+then a
+Release build, the runtime image and, in four shards (see
 [BUILDING.md](BUILDING.md#continuous-integration)), the end-to-end test on
-kind node images 1.37.0 and 1.29.14, the OCI registries, the parallel region
-widths, the autoscaling, the pinned bundles of OCI registries, the controller
-restarts, the placement in tagged host pools, the import and export of
-streams, the consistent regions (with the relaunch backoff), TLS (upgrade and
-renewal) and telemetry on 1.37.0 (kind, kubectl, helm, kubeconform and oras
-pinned and checked by sha256); each shard uploads its logs and diagnostics as
-the `e2e-kind-<shard>` artifact, and the workflow fails unless every scenario
-ran once and passed.
+kind node images 1.37.0 and 1.29.14, the OCI registries, the parallel
+region widths, the autoscaling, the pinned bundles of OCI registries, the
+controller restarts, the placement in tagged host pools, the import and
+export of streams, the consistent regions (with the relaunch backoff),
+TLS (upgrade and renewal) and telemetry on 1.37.0
+(kind, kubectl, helm, kubeconform and oras pinned and checked by sha256);
+each shard uploads its logs and diagnostics as the `e2e-kind-<shard>`
+artifact, and the workflow fails unless every scenario ran once and passed.

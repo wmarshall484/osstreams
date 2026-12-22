@@ -69,10 +69,7 @@ void ConsoleLogger::writeMessage(const string& aspect,
 
 void ConsoleLogger::output(const string& msg)
 {
-    if (_toStdout)
-        cout << msg << endl;
-    else
-        cerr << msg << endl;
+    writeConsoleLine(_toStdout, msg);
 }
 
 int ConsoleLogger::getFD() const

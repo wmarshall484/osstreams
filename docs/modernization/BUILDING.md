@@ -299,7 +299,7 @@ Three workflows run on a push (`.github/workflows`).
 |---|---|---|
 | `build` | every push and pull request, except documentation-only changes | `Platform tests`: platform build and `make platform-test`. `Build and test`: platform and Release runtime build, the formatting check (C++ and Java), `make runtime-test` (ctest), the [hash check](#hash-check), hardening, build options, the hello sample, message sets, threading models, tuple types, Java operators. |
 | `sanitizers` | every push and pull request, except documentation-only changes; weekly; on demand | The runtime built with ASan+UBSan and with TSan, and ctest under each (see [SANITIZERS.md](SANITIZERS.md)). |
-| `e2e-kind` | every push and pull request, except documentation-only changes; on demand (`gh workflow run e2e-kind.yml --ref <branch>`) | `chart` (Helm lint, schema validation); `build`, then the scenario shards (after `build`), then `summary` (after the shards). |
+| `e2e-kind` | every push and pull request, except documentation-only changes; on demand (`gh workflow run e2e-kind.yml --ref <branch>`) | `chart` (Helm lint, schema validation, the sink and pipefail checks); `build`, then the scenario shards (after `build`), then `summary` (after the shards). |
 
 Each job uploads its logs and test reports as an artifact
 (`platform-test-reports`, `build-reports`). The jobs read Maven Central
