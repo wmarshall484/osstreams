@@ -234,6 +234,9 @@ for path in paths:
     redis = containers["repository"]["args"]
     probe = containers["repository"]["readinessProbe"]["exec"]["command"]
     env = {e["name"]: e.get("value") for e in containers["controller"]["env"]}
+    # No job may name the CA's secret (nor the others, which the controller
+    # knows from their variables).
+    assert "osstreams-tls-ca" in env["STREAMS_PROTECTED_SECRETS"].split(","), path
     if "notls" in name:
         assert not any("tls" in s for s in secrets) and not certificates, path
         assert "tls" not in volumes, path + ": a TLS volume without TLS"
