@@ -455,7 +455,7 @@ give them `api.auth.existingSecret`.
 
 **Who can use the API.** The token is the same for every job of the
 namespace, and it stays in the environment of every PE: the application's
-code in a PE (operators, native functions, Java and Python operators) can
+code in a PE (operators, native functions, Java operators) can
 read it, and with it use the API for any job of the namespace (change a
 width, register endpoints, change the properties of exports...). So can
 whoever can read the namespace's secrets, create pods in it, or exec into a
