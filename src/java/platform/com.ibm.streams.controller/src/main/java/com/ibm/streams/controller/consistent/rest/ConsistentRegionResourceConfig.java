@@ -58,7 +58,7 @@ public class ConsistentRegionResourceConfig extends ResourceConfig {
     var principal = ApiPrincipal.job(jobName, null);
     register(
         new ApiTokenFilter(token, t -> jobToken.filter(j -> j.matches(t)).map(j -> principal)));
-    register(new JobScopeFilter(Optional.of(jobName)));
+    register(new JobScopeFilter(jobName));
     register(JacksonFeature.class);
     register(ConsistentRegionService.class);
     register(ConsistentRegionTestService.class);

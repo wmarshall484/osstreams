@@ -31,10 +31,13 @@ import io.fabric8.kubernetes.client.KubernetesClientException;
 import java.net.HttpURLConnection;
 import java.nio.charset.StandardCharsets;
 import java.security.SecureRandom;
+import java.time.Duration;
 import java.util.Base64;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
+import java.util.concurrent.Executors;
+import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.TimeUnit;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -82,12 +85,20 @@ public class JobTokens {
   private static final int MAX_NAME_LENGTH = 253;
   private static final int TOKEN_BYTES = 32;
   private static final long DELETION_WAIT_MILLIS = 30_000;
+  /*
+   * How long the token of a deleted job stays known: its PEs stop meanwhile (SIGTERM, the pod's
+   * grace period) and may still call the API. It reaches no later job of the same name
+   * (JobScopeFilter checks the job's UID), and its own job is gone.
+   */
+  private static final Duration FORGET_DELAY = Duration.ofSeconds(90);
 
   private final KubernetesClient client;
   private final String ns;
   private final CommonEnvironment env;
   private final JobTokenRegistry registry;
   private final SecureRandom random;
+  private final ScheduledExecutorService forgetter;
+  private volatile Duration forgetDelay = FORGET_DELAY;
   private boolean loaded;
 
   public JobTokens(
@@ -97,6 +108,22 @@ public class JobTokens {
     this.env = env;
     this.registry = registry;
     this.random = new SecureRandom();
+    this.forgetter =
+        Executors.newSingleThreadScheduledExecutor(
+            r -> {
+              var t = new Thread(r, "job-tokens");
+              t.setDaemon(true);
+              return t;
+            });
+  }
+
+  /* Tests: how long the token of a deleted job stays known. */
+  public void setForgetDelay(Duration delay) {
+    this.forgetDelay = delay;
+  }
+
+  public void close() {
+    forgetter.shutdownNow();
   }
 
   public JobTokenRegistry getRegistry() {
@@ -329,9 +356,19 @@ public class JobTokens {
     return registry.get(jobName, jobUid).orElseThrow();
   }
 
-  /* Forget the token of a deleted job: its secret goes with it. */
+  /*
+   * Forget the token of a deleted job (its secret goes with it), once its PEs had the time to stop
+   * (FORGET_DELAY): from then on the REST API refuses it (401).
+   */
   public void forget(Job job) {
-    registry.forget(job.getMetadata().getName(), job.getMetadata().getUid());
+    var name = job.getMetadata().getName();
+    var uid = job.getMetadata().getUid();
+    try {
+      forgetter.schedule(
+          () -> registry.forget(name, uid), forgetDelay.toMillis(), TimeUnit.MILLISECONDS);
+    } catch (java.util.concurrent.RejectedExecutionException e) {
+      registry.forget(name, uid);
+    }
   }
 
   /* The stamp of a job whose token cannot be had (a secret of its name that is not its token). */

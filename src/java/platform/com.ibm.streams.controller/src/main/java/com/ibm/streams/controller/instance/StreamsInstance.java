@@ -515,6 +515,7 @@ public class StreamsInstance implements IStreamsInstance {
       }
     }
     jobLauncher.close();
+    jobTokens.close();
     /*
      * Clear all stores to help the JVM garbage-collect between test runs.
      */

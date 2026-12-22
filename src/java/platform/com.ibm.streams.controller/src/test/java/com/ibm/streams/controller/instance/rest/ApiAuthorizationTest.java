@@ -565,6 +565,28 @@ public class ApiAuthorizationTest {
     assertEquals(403, send(server, "GET", "/application.wadl", null, null, TOKEN_A).statusCode());
   }
 
+  /*
+   * The token of a deleted job, still known while its PEs stop, does not reach a later job of the
+   * same name: the controller checks the UID of the job the path names.
+   */
+  @Test
+  public void staleTokenOfAnEarlierJob() throws Exception {
+    var later = JobUtils.makeJob("jobc");
+    later.getMetadata().setUid("uid-new");
+    mockInstance.getJobStore().put(later);
+    var registry = mockInstance.getJobTokenRegistry();
+    registry.register("jobc", "uid-old", TOKEN_CR, "job:old");
+    var path = "/api/state/job/jobc/pe/0/connectivity";
+    assertEquals(403, send(server, "GET", path, null, null, TOKEN_CR).statusCode());
+    assertEquals(403, send(server, "PUT", path, JSON, "\"None\"", TOKEN_CR).statusCode());
+    /* The ANY_JOB read stays open to it. */
+    assertAllowed(
+        "name",
+        send(server, "GET", "/api/state/job/by-id/1/name", null, null, TOKEN_CR).statusCode());
+    registry.register("jobc", "uid-new", TOKEN_CR, "job:new");
+    assertAllowed("current", send(server, "GET", path, null, null, TOKEN_CR).statusCode());
+  }
+
   /* A job's token is forgotten with its job: refused (401) from then on. */
   @Test
   public void forgottenToken() throws Exception {
