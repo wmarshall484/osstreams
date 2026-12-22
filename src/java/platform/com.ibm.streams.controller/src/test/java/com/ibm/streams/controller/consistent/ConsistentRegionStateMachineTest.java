@@ -53,6 +53,7 @@ import io.fabric8.kubernetes.client.ConfigBuilder;
 import io.fabric8.kubernetes.client.KubernetesClient;
 import io.fabric8.kubernetes.client.KubernetesClientBuilder;
 import io.fabric8.kubernetes.client.KubernetesClientException;
+import io.fabric8.kubernetes.client.utils.KubernetesSerialization;
 import java.math.BigInteger;
 import java.util.HashMap;
 import java.util.HashSet;
@@ -602,6 +603,27 @@ public class ConsistentRegionStateMachineTest {
     health(ENotificationType.PodPhase);
     assertEquals(
         "triggerReset seqId=0;resetAttempt=0", awaitFirst(PE1, "resumeSubmission", "triggerReset"));
+  }
+
+  /*
+   * The held drain is in the region's resource only while it is held, so that an operator or a
+   * controller of the version before, which refuses fields it does not know, reads the region; and
+   * this version ignores the fields of a later one.
+   */
+  @Test
+  public void drainHeldIsWrittenOnlyWhileHeld() {
+    var serialization = new KubernetesSerialization();
+    var spec = spec("operator driven", 1000, 1000, 5);
+    assertFalse(serialization.asJson(region(spec, 1)).contains("drainHeld"));
+    spec.setDrainHeld(true);
+    var json = serialization.asJson(region(spec, 1));
+    assertTrue(json, json.contains("\"drainHeld\":true"));
+    var read =
+        serialization.unmarshal(
+            json.replace("\"drainHeld\"", "\"aLaterField\":{\"a\":1},\"drainHeld\""),
+            ConsistentRegion.class);
+    assertTrue(read.getSpec().isDrainHeld());
+    assertEquals(EConsistentRegionState.STARTED, read.getSpec().getState());
   }
 
   /*
