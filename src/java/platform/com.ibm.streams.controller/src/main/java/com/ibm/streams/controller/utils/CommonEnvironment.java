@@ -210,21 +210,28 @@ public abstract class CommonEnvironment {
 
   /*
    * How long after a new data-plane CA the jobs' certificates are issued by it: the kubelet
-   * updates every PE's ca.crt meanwhile. The REST APIs' switch delay (STREAMS_TLS_CA_SWITCH_DELAY,
-   * seconds), 300 s by default.
+   * updates every PE's ca.crt meanwhile. STREAMS_DATA_TLS_SWITCH_DELAY (the chart's
+   * tls.dataPlane.caSwitchDelaySeconds), or else the REST APIs' (STREAMS_TLS_CA_SWITCH_DELAY),
+   * seconds; 300 s by default.
    */
   public java.time.Duration getDataTlsSwitchDelay() {
-    return getTlsCaSwitchDelay()
+    return getNonEmptyEnv(DATA_TLS_SWITCH_DELAY_ENV)
+        .or(this::getTlsCaSwitchDelay)
         .flatMap(
             v -> {
               try {
-                return Optional.of(java.time.Duration.ofSeconds(Long.parseLong(v.trim())));
+                var seconds = Long.parseLong(v.trim());
+                return seconds < 0
+                    ? Optional.<java.time.Duration>empty()
+                    : Optional.of(java.time.Duration.ofSeconds(seconds));
               } catch (NumberFormatException e) {
                 return Optional.empty();
               }
             })
         .orElse(java.time.Duration.ofSeconds(300));
   }
+
+  public static final String DATA_TLS_SWITCH_DELAY_ENV = "STREAMS_DATA_TLS_SWITCH_DELAY";
 
   /* A duration: 720h, 90m, 30s, 2d, or ISO-8601; the default if unset or invalid. */
   public static java.time.Duration parseDuration(String value) {

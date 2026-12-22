@@ -141,6 +141,11 @@ public class DataPlaneTls {
   public static final String CA_PRIVATE_KEY = "ca.key";
 
   public static final String PREVIOUS_KEY = "previous.crt";
+  /*
+   * And the previous CA's key, while the switch delay runs: the certificates issued meanwhile
+   * (new jobs, renewals) are of the previous CA, which every PE trusts already.
+   */
+  public static final String PREVIOUS_PRIVATE_KEY = "previous.key";
   /** On the CA's secret: since when its CA is (seconds), until when the previous one is trusted. */
   public static final String CA_SINCE_ANNOTATION = "streams.ibm.com/data-tls-ca-since";
 
@@ -248,6 +253,8 @@ public class DataPlaneTls {
     final Instant since;
     final List<X509Certificate> previous;
     final Instant previousUntil;
+    /* The previous CA with its key, during the switch delay only (null otherwise). */
+    final DataPlaneCertificates.Issued previousIssuer;
     final String resourceVersion;
 
     Ca(
@@ -255,11 +262,13 @@ public class DataPlaneTls {
         Instant since,
         List<X509Certificate> previous,
         Instant previousUntil,
+        DataPlaneCertificates.Issued previousIssuer,
         String resourceVersion) {
       this.issued = issued;
       this.since = since;
       this.previous = List.copyOf(previous);
       this.previousUntil = previousUntil;
+      this.previousIssuer = previousIssuer;
       this.resourceVersion = resourceVersion;
     }
 
@@ -331,6 +340,28 @@ public class DataPlaneTls {
   private Instant now() {
     return clock.get();
   }
+
+  /*
+   * How long before it expires a certificate is issued again: a third of its validity if the
+   * setting is not below the validity (every certificate would be issued again at once, forever).
+   */
+  private Duration renewBefore() {
+    var validity = env.getDataTlsCertDuration();
+    var before = env.getDataTlsRenewBefore();
+    if (before.compareTo(validity) >= 0) {
+      if (!renewBeforeWarned) {
+        renewBeforeWarned = true;
+        LOGGER.warn(
+            "Data-plane TLS: renewBefore ({}) is not below certDuration ({}): a third of it is used",
+            before,
+            validity);
+      }
+      return validity.dividedBy(3);
+    }
+    return before;
+  }
+
+  private volatile boolean renewBeforeWarned;
 
   /*
    * Names, stamps, pods.
@@ -696,7 +727,7 @@ public class DataPlaneTls {
     if (data.isEmpty() || !certificateIsGood(current, existing, jobId, now)) {
       var issued =
           DataPlaneCertificates.newJobCertificate(
-              current.issued, ns, jobId, jobName, jobUid, env.getDataTlsCertDuration(), now);
+              issuer(current, now), ns, jobId, jobName, jobUid, env.getDataTlsCertDuration(), now);
       data.put(CERT_KEY, encode(DataPlaneCertificates.pem(List.of(issued.getCertificate()))));
       data.put(KEY_KEY, encode(DataPlaneCertificates.pem(issued.getKey())));
     }
@@ -745,15 +776,13 @@ public class DataPlaneTls {
     if (!DataPlaneCertificates.jobIdOf(cert, ns).map(e.jobId::equals).orElse(false)) {
       return false;
     }
-    if (!cert.getNotAfter().toInstant().isAfter(now.plus(env.getDataTlsRenewBefore()))) {
+    if (!cert.getNotAfter().toInstant().isAfter(now.plus(renewBefore()))) {
       return false;
     }
     if (DataPlaneCertificates.issuedBy(cert, current.certificate())) {
       return true;
     }
-    var switching = now.isBefore(current.since.plus(env.getDataTlsSwitchDelay()));
-    return switching
-        && now.isBefore(current.previousUntil)
+    return switching(current, now)
         && current.previous.stream().anyMatch(p -> DataPlaneCertificates.issuedBy(cert, p));
   }
 
@@ -855,7 +884,7 @@ public class DataPlaneTls {
     if (!create) {
       throw new IllegalStateException("the data-plane CA's secret " + name + " does not exist");
     }
-    ca = createCa(name, trustedByJobs(), null);
+    ca = createCa(name, trustedByJobs(), null, null);
     return ca;
   }
 
@@ -888,11 +917,23 @@ public class DataPlaneTls {
     var annotations = secret.getMetadata().getAnnotations();
     var since = seconds(annotations, CA_SINCE_ANNOTATION).orElse(Instant.EPOCH);
     var until = seconds(annotations, PREVIOUS_UNTIL_ANNOTATION).orElse(Instant.EPOCH);
+    DataPlaneCertificates.Issued previousIssuer = null;
+    var previousKey = data(secret, PREVIOUS_PRIVATE_KEY);
+    if (previousKey != null && !previous.isEmpty()) {
+      var k = Pem.privateKey(previousKey);
+      for (var p : previous) {
+        if (DataPlaneCertificates.matches(p, k)) {
+          previousIssuer = new DataPlaneCertificates.Issued(p, k);
+          break;
+        }
+      }
+    }
     return new Ca(
         new DataPlaneCertificates.Issued(certificate, privateKey),
         since,
         previous,
         until,
+        previousIssuer,
         secret.getMetadata().getResourceVersion());
   }
 
@@ -911,7 +952,11 @@ public class DataPlaneTls {
    * A new CA, in a new secret (or in place of the one of resourceVersion `replacing`): the
    * previous CAs trusted for the switch delay and the overlap.
    */
-  private Ca createCa(String name, List<X509Certificate> previous, Secret replacing)
+  private Ca createCa(
+      String name,
+      List<X509Certificate> previous,
+      DataPlaneCertificates.Issued previousIssuer,
+      Secret replacing)
       throws GeneralSecurityException {
     var now = now();
     var issued = DataPlaneCertificates.newCa(ns, env.getDataTlsCaDuration(), now);
@@ -921,6 +966,11 @@ public class DataPlaneTls {
     data.put(CA_PRIVATE_KEY, encode(DataPlaneCertificates.pem(issued.getKey())));
     if (!previous.isEmpty()) {
       data.put(PREVIOUS_KEY, encode(DataPlaneCertificates.pem(previous)));
+    }
+    if (previousIssuer != null && env.getDataTlsSwitchDelay().compareTo(Duration.ZERO) > 0) {
+      data.put(PREVIOUS_PRIVATE_KEY, encode(DataPlaneCertificates.pem(previousIssuer.getKey())));
+    } else {
+      previousIssuer = null;
     }
     var meta =
         new ObjectMetaBuilder()
@@ -969,7 +1019,8 @@ public class DataPlaneTls {
                 + " issued again by the new one after "
                 + env.getDataTlsSwitchDelay().toSeconds()
                 + " s");
-    return new Ca(issued, now, previous, until, written.getMetadata().getResourceVersion());
+    return new Ca(
+        issued, now, previous, until, previousIssuer, written.getMetadata().getResourceVersion());
   }
 
   /*
@@ -999,9 +1050,11 @@ public class DataPlaneTls {
     var now = now();
     if (secret == null) {
       var previous = new ArrayList<X509Certificate>();
+      DataPlaneCertificates.Issued previousIssuer = null;
       if (ca != null) {
         previous.add(ca.certificate());
         previous.addAll(ca.previous);
+        previousIssuer = ca.issued;
         LOGGER.warn("The data-plane CA's secret {} is gone: making a new CA", name);
       } else if (entries.isEmpty()) {
         return;
@@ -1012,7 +1065,7 @@ public class DataPlaneTls {
                 + " for a while",
             name);
       }
-      ca = createCa(name, previous, null);
+      ca = createCa(name, previous, previousIssuer, null);
       return;
     }
     if (ca == null
@@ -1022,7 +1075,7 @@ public class DataPlaneTls {
     var latest =
         now.plus(env.getDataTlsCertDuration())
             .plus(env.getDataTlsSwitchDelay())
-            .plus(env.getDataTlsRenewBefore());
+            .plus(renewBefore());
     if (ca.certificate().getNotAfter().toInstant().isBefore(latest)) {
       LOGGER.info(
           "The data-plane CA expires at {}, before a certificate it would issue now: making a new"
@@ -1030,8 +1083,33 @@ public class DataPlaneTls {
           ca.certificate().getNotAfter().toInstant());
       var previous = new ArrayList<X509Certificate>();
       previous.add(ca.certificate());
-      ca = createCa(name, previous, secret);
+      ca = createCa(name, previous, ca.issued, secret);
+      return;
     }
+    /* The switch delay has passed: the previous CA's key leaves the secret. */
+    if (ca.previousIssuer != null && !switching(ca, now)) {
+      secret.getData().remove(PREVIOUS_PRIVATE_KEY);
+      var updated = client.secrets().inNamespace(ns).resource(secret).update();
+      ca = parseCa(updated);
+      LOGGER.info("The data-plane CA's secret {} no longer has the previous CA's key", name);
+    }
+  }
+
+  /* Whether the switch delay of the CA runs: the jobs' certificates are of the previous CA. */
+  private boolean switching(Ca current, Instant now) {
+    return now.isBefore(current.since.plus(env.getDataTlsSwitchDelay()))
+        && now.isBefore(current.previousUntil);
+  }
+
+  /* Who issues a job's certificate now: the previous CA during the switch delay, if it can. */
+  private DataPlaneCertificates.Issued issuer(Ca current, Instant now) {
+    var p = current.previousIssuer;
+    if (p != null
+        && switching(current, now)
+        && p.getCertificate().getNotAfter().toInstant().isAfter(now.plus(renewBefore()))) {
+      return p;
+    }
+    return current.issued;
   }
 
   /*

@@ -408,6 +408,48 @@ public class DataPlaneTlsTest {
             .getAsInt());
   }
 
+  /*
+   * A certificate issued during the switch delay (a renewal, a new job) is of the previous CA,
+   * which every PE trusts already; the previous CA's key leaves its secret once the delay has
+   * passed.
+   */
+  @Test
+  public void renewalDuringTheSwitchIsOfThePreviousCa() throws Exception {
+    mock.setDataTlsDurations(
+        Duration.ofHours(10),
+        Duration.ofHours(4),
+        Duration.ofDays(3650),
+        Duration.ofSeconds(300),
+        Duration.ofHours(24));
+    var tls = start();
+    submit("switch", 1);
+    var name = secretNameOf(job("switch"));
+    var oldCa = caOf(secret(CA_SECRET));
+    var first = certificate(secret(name));
+    mock.getClient().secrets().inNamespace(NS).withName(CA_SECRET).delete();
+    Probe.watchUntil("CA deleted", TIMEOUT, () -> secret(CA_SECRET) == null, true);
+    /* Seven hours later, the certificate is due, and the CA is made then. */
+    var later = Instant.now().plus(Duration.ofHours(7));
+    tls.setClock(() -> later);
+    tls.maintain();
+    var caSecret = secret(CA_SECRET);
+    var newCa = caOf(caSecret);
+    assertNotEquals(oldCa, newCa);
+    assertTrue(caSecret.getData().containsKey(DataPlaneTls.PREVIOUS_PRIVATE_KEY));
+    var renewed = certificate(secret(name));
+    assertNotEquals(first, renewed);
+    assertTrue(DataPlaneCertificates.issuedBy(renewed, oldCa));
+    assertEquals(
+        List.of(CaBundle.fingerprint(newCa), CaBundle.fingerprint(oldCa)), trusted(secret(name)));
+    /* After the switch delay: of the new CA, and the previous CA's key is gone. */
+    var switched = later.plus(Duration.ofSeconds(301));
+    tls.setClock(() -> switched);
+    tls.maintain();
+    assertTrue(DataPlaneCertificates.issuedBy(certificate(secret(name)), newCa));
+    assertFalse(secret(CA_SECRET).getData().containsKey(DataPlaneTls.PREVIOUS_PRIVATE_KEY));
+    assertTrue(secret(CA_SECRET).getData().containsKey(DataPlaneTls.PREVIOUS_KEY));
+  }
+
   /* A CA that would expire before a certificate it issues now is replaced the same way. */
   @Test
   public void caRenewedBeforeItExpires() throws Exception {
