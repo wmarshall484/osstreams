@@ -24,8 +24,8 @@
 #     controller before job tokens gave it), and the upgrade turns them on
 #     with no other step. The new controller gives the running job a token
 #     of its own (a secret the job owns) and launches every PE again with it
-#     (stamp job:<secret UID>/<resource version>, an ApiTokenRelaunch event
-#     each, one launch more, no failure counted);
+#     (stamp job:<secret UID>/<fingerprint of the token>, an ApiTokenRelaunch
+#     event each, one launch more, no failure counted);
 #     the job is the same (UID, Submitted/0), every PE reports full
 #     connectivity with its new token, and every channel delivers tuples.
 #  4. The controller pod is deleted during a width change from 2 to 3 (asked
@@ -329,21 +329,23 @@ $after"
     "$tuples" "$(tuples_processed)" | tee -a "$SUMMARY"
 }
 
-# The running PE pods of the job, not being deleted, are $2 and all have the
-# token stamp $1 (annotation streams.ibm.com/api-token).
+# The running PE pods of the job, not being deleted, are $2 and all have a
+# token stamp (annotation streams.ibm.com/api-token) that matches the
+# extended regular expression $1.
 pods_stamped() {
   local stamps
   stamps=$(kn get pods -l "$PE_SELECTOR" --field-selector=status.phase=Running \
     -o go-template='{{range .items}}{{if not .metadata.deletionTimestamp}}{{index .metadata.annotations "streams.ibm.com/api-token"}}{{"\n"}}{{end}}{{end}}')
-  [ "$(grep -c . <<< "$stamps")" -eq "$2" ] && ! grep -qvx -- "$1" <<< "$stamps"
+  [ "$(grep -c . <<< "$stamps")" -eq "$2" ] && ! grep -qvxE -- "$1" <<< "$stamps"
 }
 
 job_has_token_secret() {
   [ -n "$(job_token_secret "$JOB")" ]
 }
 
+# No token secret of the job is left (by its labels).
 no_token_secret() {
-  [ -z "$(job_token_secret "$JOB")" ]
+  [ -z "$(kn get secrets -l "app=streams,svc=api-token,streams.ibm.com/job=$JOB" -o name)" ]
 }
 
 # 3. Upgrade to job tokens.
@@ -365,9 +367,12 @@ upgrade_to_job_tokens() {
   job_tokens_on || fail "job tokens are off after the upgrade"
   wait_for "the token secret of job $JOB" "$TIMEOUT" job_has_token_secret
   secret=$(job_token_secret "$JOB")
-  stamp="job:$(kn get secret "$secret" -o jsonpath='{.metadata.uid}/{.metadata.resourceVersion}')"
+  # job:<UID of the secret>/<16 hex digits of a fingerprint of the token>
+  stamp="job:$(kn get secret "$secret" -o jsonpath='{.metadata.uid}')/[0-9a-f]{16}"
   [ "$(kn get secret "$secret" -o jsonpath='{.metadata.ownerReferences[0].uid}')" = "$uid" ] \
     || fail "the token secret $secret is not owned by job $JOB"
+  [ "$(kn get streamsjob "$JOB" -o jsonpath='{.metadata.annotations.streams\.ibm\.com/api-token-secret}')" = "$secret" ] \
+    || fail "job $JOB does not name its token secret $secret in its annotation"
   wait_for "every PE pod of job $JOB to have its job's token" "$TIMEOUT" pods_stamped "$stamp" $((2 + OTHER_PES))
   assert_resources $((2 + OTHER_PES))
   after=$(pe_states)

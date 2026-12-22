@@ -717,11 +717,14 @@ job_tokens_on() {
     -o jsonpath='{.spec.template.spec.containers[?(@.name=="controller")].env[?(@.name=="STREAMS_API_JOB_TOKENS")].value}')" != false ]
 }
 
-# The secret of the token of job $1 (labels svc=api-token and the job's name),
-# if it has one.
+# The secret of the token of job $1, as the job's annotation names it, if it
+# is a token secret of the job (labels svc=api-token and the job's name).
 job_token_secret() {
+  local name
+  name=$(kn get streamsjob "$1" -o jsonpath='{.metadata.annotations.streams\.ibm\.com/api-token-secret}' 2> /dev/null) || true
+  [ -n "$name" ] || return 0
   kn get secrets -l "app=streams,svc=api-token,streams.ibm.com/job=$1" \
-    -o jsonpath='{range .items[*]}{.metadata.name}{"\n"}{end}' | head -n 1
+    -o jsonpath='{range .items[*]}{.metadata.name}{"\n"}{end}' | grep -x -- "$name" || true
 }
 
 # Every job's token, base64-encoded as in its secret, one per line.
