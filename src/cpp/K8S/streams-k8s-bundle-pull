@@ -4,10 +4,14 @@
 # Pulls the bundle of a processing element from its OCI registry, by digest:
 # the init container of the PE pods of a job whose bundle comes from a
 # registry runs it. The client is the controller's (Java), with its rules:
-# HTTPS unless the registry is in STREAMS_INSECURE_REGISTRIES, the registry's
-# credentials from the file of --docker-config only (a secret volume), never
-# over plain HTTP but to an insecure registry, never to another host; the
-# size and digest of the bundle checked. See
+# HTTPS unless the registry is in STREAMS_INSECURE_REGISTRIES; the registry's
+# credentials from the file of --docker-config only (a secret volume), sent
+# to the registry and to the token service its challenge names (which may be
+# another host, as Docker Hub's), never over plain HTTP but to an insecure
+# registry, and not along redirects that leave the origin; the size and
+# digest of the bundle checked. The registries' CA certificates and proxy
+# are the controller's (STREAMS_REGISTRY_CA_FILE, STREAMS_REGISTRY_HTTPS_PROXY,
+# STREAMS_REGISTRY_NO_PROXY). See
 # com.ibm.streams.controller.bundle.oci.BundlePull for the arguments.
 #
 # A short-lived JVM: the serial collector, the client compiler only, no

@@ -69,6 +69,13 @@ spec:
               value: {{ include "osstreams.image" (dict "root" . "override" .Values.processingElements.image) | quote }}
             - name: STREAMS_IMAGE_PULL_POLICY
               value: {{ .Values.processingElements.imagePullPolicy | quote }}
+            # The controller's own image: the init containers that pull the
+            # bundles of PE pods run it (its streams-k8s-bundle-pull is the
+            # controller's version), whatever image the PEs run.
+            - name: STREAMS_CONTROLLER_IMAGE
+              value: {{ include "osstreams.image" (dict "root" . "override" .Values.controller.image) | quote }}
+            - name: STREAMS_PE_PULL_BUNDLES
+              value: {{ .Values.processingElements.pullBundles | quote }}
             # The bundle repository's password: the controller's, and the
             # secret that the PE pods get it from.
             - name: STREAMS_REPOSITORY_SECRET
@@ -99,6 +106,35 @@ spec:
             {{- with .Values.controller.insecureRegistries }}
             - name: STREAMS_INSECURE_REGISTRIES
               value: {{ join "," . | quote }}
+            {{- end }}
+            {{- with .Values.controller.registryCA }}
+            {{- if and .configMap .secret }}
+            {{- fail "controller.registryCA: set configMap or secret, not both" }}
+            {{- end }}
+            {{- if or .configMap .secret }}
+            # The registries' CA certificates: the controller's, and the
+            # config map or secret that it mounts into the init containers
+            # of the PE pods.
+            - name: STREAMS_REGISTRY_CA_FILE
+              value: /etc/streams/registry-ca/ca.crt
+            {{- if .configMap }}
+            - name: STREAMS_REGISTRY_CA_CONFIG_MAP
+              value: {{ .configMap | quote }}
+            {{- else }}
+            - name: STREAMS_REGISTRY_CA_SECRET
+              value: {{ .secret | quote }}
+            {{- end }}
+            - name: STREAMS_REGISTRY_CA_KEY
+              value: {{ .key | quote }}
+            {{- end }}
+            {{- end }}
+            {{- with .Values.controller.registryProxy.httpsProxy }}
+            - name: STREAMS_REGISTRY_HTTPS_PROXY
+              value: {{ . | quote }}
+            {{- end }}
+            {{- with .Values.controller.registryProxy.noProxy }}
+            - name: STREAMS_REGISTRY_NO_PROXY
+              value: {{ . | quote }}
             {{- end }}
             {{- with .Values.controller.javaOptions }}
             - name: JDK_JAVA_OPTIONS
@@ -135,6 +171,11 @@ spec:
             # performance data files here too.
             - name: tmp
               mountPath: /tmp
+            {{- if or .Values.controller.registryCA.configMap .Values.controller.registryCA.secret }}
+            - name: registry-ca
+              mountPath: /etc/streams/registry-ca
+              readOnly: true
+            {{- end }}
         # The bundle repository; see `repository` in values.yaml.
         - name: repository
           image: {{ include "osstreams.image" (dict "root" . "override" .Values.repository.image) | quote }}
@@ -197,6 +238,23 @@ spec:
       volumes:
         - name: tmp
           emptyDir: {}
+        {{- with .Values.controller.registryCA }}
+        {{- if .configMap }}
+        - name: registry-ca
+          configMap:
+            name: {{ .configMap }}
+            items:
+              - key: {{ .key }}
+                path: ca.crt
+        {{- else if .secret }}
+        - name: registry-ca
+          secret:
+            secretName: {{ .secret }}
+            items:
+              - key: {{ .key }}
+                path: ca.crt
+        {{- end }}
+        {{- end }}
         - name: repository
           {{- if .Values.repository.persistence.enabled }}
           persistentVolumeClaim:

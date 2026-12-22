@@ -19,6 +19,7 @@ package com.ibm.streams.controller.utils;
 import com.ibm.streams.controller.bundle.Bundle;
 import com.ibm.streams.controller.bundle.IBundleLoader;
 import com.ibm.streams.controller.bundle.oci.OciBundleLoader;
+import com.ibm.streams.controller.bundle.oci.RegistryHttp;
 import com.ibm.streams.controller.instance.rest.ApiToken;
 import com.ibm.streams.controller.k8s.pods.pes.RelaunchBackoff;
 import java.util.Optional;
@@ -112,6 +113,57 @@ public abstract class CommonEnvironment {
    */
   public Optional<String> getInsecureRegistries() {
     return getNonEmptyEnv(OciBundleLoader.INSECURE_REGISTRIES_ENV);
+  }
+
+  /*
+   * Whether the PE pods of jobs pinned to a bundle of a registry pull it themselves, in an init
+   * container: STREAMS_PE_PULL_BUNDLES, true unless "false". Without, they fetch it from the bundle
+   * repository, as the PEs of other bundles do (the jobs are pinned all the same).
+   */
+  public boolean pesPullBundles() {
+    return !getNonEmptyEnv(PE_PULL_BUNDLES_ENV).map(v -> v.equalsIgnoreCase("false")).orElse(false);
+  }
+
+  public static final String PE_PULL_BUNDLES_ENV = "STREAMS_PE_PULL_BUNDLES";
+
+  /*
+   * The image the controller runs, which the init containers that pull bundles run too (its
+   * streams-k8s-bundle-pull is the controller's version): STREAMS_CONTROLLER_IMAGE, or else the
+   * default runtime image of the controller's build type. Never a job's own PE image, which may be
+   * older.
+   */
+  public String getControllerImage() {
+    return getNonEmptyEnv("STREAMS_CONTROLLER_IMAGE")
+        .orElseGet(() -> getRuntimeImage(getBuildType()));
+  }
+
+  /*
+   * The CA certificates of registries (RegistryHttp): the config map, or the secret, of the
+   * controller's namespace that holds them (PEM) under the key getRegistryCaKey(). The controller
+   * mounts it itself (STREAMS_REGISTRY_CA_FILE), and into the init containers of PE pods.
+   */
+  public Optional<String> getRegistryCaConfigMap() {
+    return getNonEmptyEnv("STREAMS_REGISTRY_CA_CONFIG_MAP");
+  }
+
+  public Optional<String> getRegistryCaSecret() {
+    return getNonEmptyEnv("STREAMS_REGISTRY_CA_SECRET");
+  }
+
+  public String getRegistryCaKey() {
+    return getNonEmptyEnv("STREAMS_REGISTRY_CA_KEY").orElse("ca.crt");
+  }
+
+  /*
+   * The HTTP proxy for requests to registries, and the hosts reached without it (RegistryHttp):
+   * the controller uses them, and passes them to the init containers of PE pods.
+   */
+  public Optional<String> getRegistryHttpsProxy() {
+    return getNonEmptyEnv(RegistryHttp.HTTPS_PROXY_ENV);
+  }
+
+  public Optional<String> getRegistryNoProxy() {
+    return getNonEmptyEnv(RegistryHttp.NO_PROXY_ENV);
   }
 
   /*

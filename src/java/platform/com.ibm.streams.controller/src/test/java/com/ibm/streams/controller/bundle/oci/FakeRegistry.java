@@ -7,6 +7,8 @@ package com.ibm.streams.controller.bundle.oci;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.sun.net.httpserver.HttpExchange;
 import com.sun.net.httpserver.HttpServer;
+import com.sun.net.httpserver.HttpsConfigurator;
+import com.sun.net.httpserver.HttpsServer;
 import java.io.IOException;
 import java.net.InetAddress;
 import java.net.InetSocketAddress;
@@ -20,6 +22,7 @@ import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.atomic.AtomicInteger;
+import javax.net.ssl.SSLContext;
 
 /**
  * A plain-HTTP OCI registry on the JDK's HTTP server, for tests: manifests by tag and digest,
@@ -56,6 +59,8 @@ public class FakeRegistry implements AutoCloseable {
   public volatile boolean down = false;
 
   public final AtomicInteger manifestRequests = new AtomicInteger();
+  /* HEAD requests, of manifests and blobs (not counted in manifestRequests and blobRequests). */
+  public final AtomicInteger headRequests = new AtomicInteger();
   public final AtomicInteger blobRequests = new AtomicInteger();
   public final AtomicInteger tokenRequests = new AtomicInteger();
   public final AtomicInteger storageRequests = new AtomicInteger();
@@ -67,7 +72,21 @@ public class FakeRegistry implements AutoCloseable {
   private final String token = "token-" + System.nanoTime();
 
   public FakeRegistry() throws IOException {
-    server = HttpServer.create(new InetSocketAddress(InetAddress.getLoopbackAddress(), 0), 0);
+    this(null);
+  }
+
+  /**
+   * A registry served with HTTPS with that TLS context (its certificate), or plain HTTP if null.
+   */
+  public FakeRegistry(SSLContext tls) throws IOException {
+    var address = new InetSocketAddress(InetAddress.getLoopbackAddress(), 0);
+    if (tls != null) {
+      var https = HttpsServer.create(address, 0);
+      https.setHttpsConfigurator(new HttpsConfigurator(tls));
+      server = https;
+    } else {
+      server = HttpServer.create(address, 0);
+    }
     server.createContext("/v2/", this::registry);
     server.createContext("/token", this::token);
     server.createContext("/storage/", this::storage);
@@ -93,6 +112,17 @@ public class FakeRegistry implements AutoCloseable {
     var digest = Digest.sha256(content).toString();
     blobs.put(digest, content);
     return digest;
+  }
+
+  /** Forgets the blob of that digest (a garbage collection). */
+  public void deleteBlob(String digest) {
+    blobs.remove(digest);
+  }
+
+  /** Forgets the manifest of that reference (tag or digest) of the repository. */
+  public void deleteManifest(String repository, String reference) {
+    manifests.remove(repository + "@" + reference);
+    manifestTypes.remove(repository + "@" + reference);
   }
 
   /** Serves other content for the blob of that digest. */
@@ -163,6 +193,12 @@ public class FakeRegistry implements AutoCloseable {
     if (contentType != null) {
       ex.getResponseHeaders().set("Content-Type", contentType);
     }
+    if ("HEAD".equals(ex.getRequestMethod())) {
+      ex.getResponseHeaders().set("Content-Length", Integer.toString(body.length));
+      ex.sendResponseHeaders(status, -1);
+      ex.close();
+      return;
+    }
     ex.sendResponseHeaders(status, body.length == 0 ? -1 : body.length);
     if (body.length > 0) {
       try (var out = ex.getResponseBody()) {
@@ -222,8 +258,14 @@ public class FakeRegistry implements AutoCloseable {
     var path = ex.getRequestURI().getPath().substring("/v2/".length());
     var m = path.lastIndexOf("/manifests/");
     var b = path.lastIndexOf("/blobs/");
+    var head = "HEAD".equals(ex.getRequestMethod());
+    if (head) {
+      headRequests.incrementAndGet();
+    }
     if (m > 0) {
-      manifestRequests.incrementAndGet();
+      if (!head) {
+        manifestRequests.incrementAndGet();
+      }
       var repository = path.substring(0, m);
       var reference = path.substring(m + "/manifests/".length());
       if (!authorized(ex, repository)) {
@@ -237,7 +279,9 @@ public class FakeRegistry implements AutoCloseable {
       ex.getResponseHeaders().set("Docker-Content-Digest", Digest.sha256(bytes).toString());
       send(ex, 200, manifestTypes.get(repository + "@" + reference), bytes);
     } else if (b > 0) {
-      blobRequests.incrementAndGet();
+      if (!head) {
+        blobRequests.incrementAndGet();
+      }
       var repository = path.substring(0, b);
       var digest = path.substring(b + "/blobs/".length());
       if (!authorized(ex, repository)) {

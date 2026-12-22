@@ -48,6 +48,23 @@ controller:
   # Credentials and bundles cross the network unprotected: only for test
   # registries on a trusted network.
   insecureRegistries: []
+  # Certificate authorities (PEM) of registries whose TLS certificates do
+  # not chain to the runtime image's trust store: the key `key` of a config
+  # map, or of a secret, in the release namespace (set one of the two). The
+  # controller and the init containers of the PE pods trust them besides
+  # the default ones (STREAMS_REGISTRY_CA_FILE).
+  registryCA:
+    configMap: ""
+    secret: ""
+    key: ca.crt
+  # HTTP proxy of the requests to registries, http://host:port (HTTPS goes
+  # through CONNECT), for the controller and the init containers of the PE
+  # pods; noProxy: the hosts reached without it, comma-separated host,
+  # host:port or .domain. Empty: no proxy (the controller's own JVM options
+  # may still set one for itself).
+  registryProxy:
+    httpsProxy: ""
+    noProxy: ""
   resources:
     requests:
       cpu: 250m
@@ -142,6 +159,15 @@ processingElements:
   # Pull policy of those pods when the job sets none
   # (spec.processingElement.imagePullPolicy, then spec.imagePullPolicy).
   imagePullPolicy: IfNotPresent
+  # The PE pods of a job pinned to a bundle of an OCI registry pull it
+  # themselves, by digest, in an init container that runs the controller's
+  # image (STREAMS_PE_PULL_BUNDLES). false: they fetch it from the bundle
+  # repository by name, as the PEs of other bundles do (the jobs are still
+  # pinned, so width changes and resumed submissions load the same bundle).
+  # Turn it off where the PE pods cannot reach the registries (egress
+  # rules, a CA or proxy that only the controller has); the PEs then depend
+  # on the repository again.
+  pullBundles: true
 
 service:
   # Annotations of the streams-api service.
