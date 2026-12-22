@@ -41,6 +41,11 @@ public interface ICustomResourceEvents {
    */
   String JOB_API_TOKEN_FAILURE = "ApiTokenFailed";
   String JOB_API_TOKEN_ISSUED = "ApiTokenIssued";
+  /*
+   * A PE of a job accepted earlier waits for its pod: the job names a secret that a job may not use
+   * (ProtectedSecrets), which its pod would mount.
+   */
+  String PE_SECRET_REFUSED = "SecretRefused";
   String BUNDLE_PIN_IGNORED = "BundlePinIgnored";
 
   /*

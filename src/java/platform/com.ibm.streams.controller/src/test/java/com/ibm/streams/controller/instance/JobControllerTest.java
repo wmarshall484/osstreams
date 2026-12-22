@@ -342,10 +342,10 @@ public class JobControllerTest {
   }
 
   /*
-   * A job may not name a secret named as the token of a job, whether it exists or not: the names
-   * are predictable (the job's name and UID), and a PE waiting for a missing secret would mount the
-   * token of another job once the controller creates it. The submission fails, says why, and
-   * creates nothing; a PE of a job accepted earlier does not mount it either.
+   * A job may not name a secret of the form of the jobs' tokens (<name>-api-token-<10 letters and
+   * digits>), whether it exists or not: a PE waiting for a missing secret would mount a job's token
+   * if the controller ever gave it that name. The submission fails, says why, and creates nothing.
+   * Other names with "-api-token-" in them are the users' own: a job may name them.
    */
   @Test
   public void jobNamingATokenSecretIsRefused() {
@@ -359,7 +359,7 @@ public class JobControllerTest {
             .getMetadata()
             .getAnnotations()
             .get("streams.ibm.com/api-token-secret");
-    var missing = "gone-api-token-x";
+    var missing = "gone-api-token-0123456789";
     var cases =
         Map.<String, java.util.function.Consumer<Job>>of(
             "token-app",
@@ -383,6 +383,73 @@ public class JobControllerTest {
       assertNull(mock.getJobClient().withName(name).get().getSpec().getId());
     }
     mock.assertPodSize(1);
+    /* A user's secret whose name has "-api-token-" in it, not of that form. */
+    var own = JobUtils.makeJob("own-token", JobUtils.parallelSab, 1);
+    own.getSpec().getProcessingElement().setAppPropertiesSecret("github-api-token-ro");
+    mock.getJobClient().resource(own).createOr(NonDeletingOperation::update);
+    mock.assertJobSubmitted("own-token", DELAY_IN_SEC);
+    Probe.watchUntil(
+        "The pod of own-token mounts github-api-token-ro",
+        DELAY_IN_SEC,
+        () ->
+            mock.getPodClient().list().getItems().stream()
+                .filter(
+                    p -> "own-token".equals(p.getMetadata().getLabels().get("streams.ibm.com/job")))
+                .anyMatch(
+                    p ->
+                        p.getSpec().getVolumes().stream()
+                            .anyMatch(
+                                v ->
+                                    v.getSecret() != null
+                                        && "github-api-token-ro"
+                                            .equals(v.getSecret().getSecretName()))),
+        true);
+  }
+
+  /*
+   * A job accepted earlier whose secret has become one that a job may not use (here: named by the
+   * controller's settings since): the pod of its PE launched next is not created rather than run
+   * without the secret, and a Warning event on the job says why (SecretRefused).
+   */
+  @Test
+  public void peOfAJobNamingAProtectedSecretWaits() {
+    var job = JobUtils.makeJob("late", JobUtils.parallelSab, 1);
+    job.getSpec().getProcessingElement().setAppPropertiesSecret("late-props");
+    mock.getJobClient().resource(job).createOr(NonDeletingOperation::update);
+    mock.assertJobSubmitted("late", DELAY_IN_SEC);
+    mock.setProtectedSecrets(java.util.Set.of("late-props"));
+    var pe = mock.getPeClient().withName("late-0").get();
+    var pod =
+        mock.getPodClient().list().getItems().stream()
+            .filter(p -> "late".equals(p.getMetadata().getLabels().get("streams.ibm.com/job")))
+            .filter(p -> "0".equals(p.getMetadata().getLabels().get("streams.ibm.com/pe")))
+            .findFirst()
+            .orElseThrow();
+    pod.getStatus().setPhase("Failed");
+    mock.getPodClient().resource(pod).updateStatus();
+    mock.assertPeLaunchCount("late-0", pe.getSpec().getLaunchCount() + 1, DELAY_IN_SEC);
+    Probe.watchUntil(
+        "SecretRefused",
+        DELAY_IN_SEC,
+        () ->
+            mock.getEventClient().list().getItems().stream()
+                .anyMatch(
+                    e ->
+                        "late".equals(e.getInvolvedObject().getName())
+                            && "SecretRefused".equals(e.getReason())
+                            && e.getMessage()
+                                .contains(
+                                    "names the secret late-props, which a job may not use: it is"
+                                        + " a secret of the installation")),
+        true);
+    var launch = Integer.toString(pe.getSpec().getLaunchCount() + 1);
+    assertTrue(
+        mock.getPodClient().list().getItems().stream()
+            .filter(p -> "late".equals(p.getMetadata().getLabels().get("streams.ibm.com/job")))
+            .noneMatch(
+                p ->
+                    launch.equals(
+                        p.getMetadata().getLabels().get("streams.ibm.com/launch-count"))));
   }
 
   /* A secret with the chart's label is one of the installation (cert-manager's, the CA's). */

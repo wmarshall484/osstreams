@@ -308,7 +308,8 @@ public class Main {
       /*
        * Create the Streams instance, and start the Job FSM and the controllers: once start()
        * returns, the instance has read the job IDs, the checkpoint records and the tokens of the
-       * jobs, and the REST API accepts the PEs of every job from its first request.
+       * jobs, and the REST API accepts the PEs of every job from its first request. It creates no
+       * secret before: the tokens of the jobs found without one are issued once the API serves.
        */
       var instance = new StreamsInstance(client, loadExecutor(client, myNs), myNs, env, cTime);
       lock.lock();
@@ -344,6 +345,7 @@ public class Main {
                 + " reached without TLS",
             port);
       }
+      instance.serving();
       terminated.await();
       lock.unlock();
       /*
