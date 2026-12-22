@@ -71,7 +71,14 @@
 # least once delivery, and exactly once state. A reset that replays tuples
 # makes the sink print them again; each replay must start after 0 (from a
 # checkpoint, not from the start) and at most one past the highest number
-# printed before (no gap). The summary of the steps is in
+# printed before (no gap). The start of the job must reset no region: a drain
+# that the operator-driven region's Beacon asks for before the consistent
+# region operator sees the region healthy is held, not answered with a reset.
+# Only a failure before a region's first checkpoint (a PE of the region
+# launched again, or the operator restarted, by the time the region
+# checkpointed in step 1) resets it to its initial state: then, and only
+# before any replay from a checkpoint, its sink may replay from 0 (the summary
+# says so). The summary of the steps is in
 # $ARTIFACTS/consistent-summary.txt, the sinks' output in
 # $ARTIFACTS/sink-*.txt, the logs of the consistent region operator and of
 # the controllers in $ARTIFACTS/*.log, those of every PE pod, failed ones
@@ -117,6 +124,9 @@ export CHART_SET="${CHART_SET:+$CHART_SET }repository.persistence.enabled=true"
 # shellcheck source=tests/e2e/kind.sh
 source "$ROOT/tests/e2e/kind.sh"
 
+# The test's standard error, for the failures of wait_for's conditions.
+exec {TEST_STDERR}>&2
+
 PVC=cr-checkpoints
 PES=5
 CRO=$JOB-consistent-region-operator
@@ -134,6 +144,9 @@ CONTROLLERS=0
 # The ConsistentRegion resources of the periodic and operator-driven regions.
 REGION_P=
 REGION_D=
+# The sinks whose region had a failure before its first checkpoint (see
+# initial_reset_allowed): blank-separated, with a blank on each side.
+INITIAL_RESETS=" "
 
 # The ID of the PE that runs operator $1.
 # shellcheck disable=SC2016
@@ -226,14 +239,17 @@ sink_output() {
 # state (count = seq + 1; sum = seq * (seq + 1) / 2 where there is a sum),
 # the first number 0, no gap (every number at most one past the highest
 # before it), and every replay (a number that is not one past the previous)
-# after 0, from a checkpoint. Fails on the first violation.
+# after 0, from a checkpoint; from 0 only if the sink is in INITIAL_RESETS,
+# and then only before the first replay from a checkpoint. Fails on the first
+# violation.
 sink_check() {
-  local out result
+  local out result initial=0
   out=$(sink_output "$1") || {
     echo "no output from $1" >&2
     return 1
   }
-  result=$(awk '
+  [[ "$INITIAL_RESETS" == *" $1 "* ]] && initial=1
+  result=$(awk -v initial="$initial" '
     {
       split("", v)
       for (i = 3; i <= NF; i++) { split($i, kv, "="); v[kv[1]] = kv[2] }
@@ -248,7 +264,12 @@ sink_check() {
       }
       if (seq > max + 1) { printf "line %d: gap: seq %s after %s\n", NR, seq, max; bad = 1; exit }
       if (seq != prev + 1) {
-        if (seq == 0) { printf "line %d: replay from 0, not from a checkpoint\n", NR; bad = 1; exit }
+        # From 0: a reset to the initial state, which only a failure before
+        # the first checkpoint allows, before any replay from a checkpoint.
+        if (seq == 0 && !(initial && fromckpt == 0)) {
+          printf "line %d: replay from 0, not from a checkpoint\n", NR; bad = 1; exit
+        }
+        if (seq > 0) fromckpt++
         replays++; starts = starts sep seq; sep = ","
       }
       if (seq <= max) dups++
@@ -276,9 +297,19 @@ sink_max() {
   awk '{ print $2 }' <<< "$stats"
 }
 
-# Sink $1 printed a sequence number above $2.
+# Sink $1 printed a sequence number above $2. Output that breaks sink_check's
+# rules fails the test at once, with the reason (wait_for discards the
+# standard error of its condition: the reason goes to the test's).
 sink_beyond() {
-  [ "$(sink_max "$1")" -gt "$2" ]
+  local stats
+  if ! stats=$(sink_check "$1" 2>&1); then
+    case $stats in
+      "no output from "* | *": no tuples") return 1 ;;
+    esac
+    sink_output "$1" > "$ARTIFACTS/sink-$1.txt" 2>&1 || true
+    fail "$stats (see $ARTIFACTS/sink-$1.txt)" 2>&"$TEST_STDERR"
+  fi
+  [ "$(awk '{ print $2 }' <<< "$stats")" -gt "$2" ]
 }
 
 # Save the output of sink $1 and check it (sink_check): SINK_RESULT says
@@ -401,6 +432,36 @@ refused_pe_requests() {
   grep -E "Refused [A-Z]+ /api/[^ ]*/pe/[0-9]+" | grep -v -e "/pe/$NO_PE" -e "/job/e2e-intruder/" || true
 }
 
+# The failure that region $1 had, if any: a PE of the region launched more
+# than once, or the operator's container restarted. Prints it.
+region_failure() {
+  local pe count restarts
+  for pe in $(cr_field "$1" 'pesInRegion[*]'); do
+    count=$(launch_count "$pe")
+    if [ "$count" -gt 1 ]; then
+      echo "PE $pe launched $count times"
+      return
+    fi
+  done
+  restarts=$(cro_restarts)
+  if [ "${restarts:-0}" -gt 0 ]; then
+    echo "the operator restarted $restarts times"
+  fi
+}
+
+# Region $1, whose sink is $2, has just checkpointed for the first time: if it
+# had a failure by then, it may have reset to its initial state before, and
+# its sink replayed from 0 (sink_check accepts it). Otherwise no reset at 0 is
+# allowed: the start of a job must not reset a region.
+initial_reset_allowed() {
+  local cause
+  cause=$(region_failure "$1")
+  if [ -n "$cause" ]; then
+    INITIAL_RESETS+="$2 "
+    report "1. region $1 had a failure before its first checkpoint ($cause): $2 may replay from 0"
+  fi
+}
+
 # 1. Submit the job; wait for both regions to checkpoint.
 run_job() {
   local files
@@ -436,7 +497,9 @@ YAML
 
   log "Waiting for both regions to checkpoint"
   wait_for "region $REGION_P to checkpoint" "$TIMEOUT" region_checkpointed "$REGION_P" 1
+  initial_reset_allowed "$REGION_P" Sink
   wait_for "region $REGION_D to checkpoint" "$TIMEOUT" region_checkpointed "$REGION_D" 1
+  initial_reset_allowed "$REGION_D" DrivenSink
   wait_for "the sink of $REGION_P to print $MIN_TUPLES tuples" "$TIMEOUT" sink_beyond Sink "$MIN_TUPLES"
   wait_for "the sink of $REGION_D to print $MIN_TUPLES tuples" "$TIMEOUT" sink_beyond DrivenSink "$MIN_TUPLES"
   files=$(kn exec "$(pe_pod "$(pe_of Summed)")" -c pe -- find /checkpoint -type f | wc -l)
