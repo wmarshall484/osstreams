@@ -149,7 +149,7 @@ public class TelemetryPodConfigTest {
     assertTrue(
         attributes, attributes.contains("k8s.deployment.name=job1-consistent-region-operator"));
     assertTrue(attributes, attributes.contains("streams.job.name=job1"));
-    assertTrue(attributes, attributes.contains("streams.job.id=4"));
+    assertTrue(attributes, attributes.contains("streams.job.uid=4"));
     assertEquals(
         "metadata.name",
         byName.get("STREAMS_TELEMETRY_POD_NAME").getValueFrom().getFieldRef().getFieldPath());

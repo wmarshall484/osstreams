@@ -36,6 +36,8 @@ public final class TelemetryAttributes {
   /* Streams. */
   public static final AttributeKey<String> JOB_NAME = AttributeKey.stringKey("streams.job.name");
   public static final AttributeKey<String> JOB_ID = AttributeKey.stringKey("streams.job.id");
+  /* The UID of the Job resource: what a consistent region operator knows of its job. */
+  public static final AttributeKey<String> JOB_UID = AttributeKey.stringKey("streams.job.uid");
   public static final AttributeKey<Long> JOB_GENERATION =
       AttributeKey.longKey("streams.job.generation");
   public static final AttributeKey<String> JOB_OUTCOME =
