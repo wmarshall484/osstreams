@@ -50,7 +50,8 @@ declare -A VALUE_SETS=(
               --set rbac.create=false
               --set repository.persistence.enabled=true
               --set repository.persistence.existingClaim=bundles
-              --set repository.auth.existingSecret=bundles-auth"
+              --set repository.auth.existingSecret=bundles-auth
+              --set api.auth.existingSecret=api-auth"
 )
 
 echo "== helm lint"
@@ -120,35 +121,56 @@ for version in $K8S_VERSIONS; do
     "$ROOT/deploy/examples" "$ROOT/tests/e2e/manifests"
 done
 
-# The bundle repository's password: in the Secret the chart generates (or the
-# existing one), referred to by the controller and repository containers, and
-# nowhere else in clear or in base64 (pod arguments, environment values...).
-echo "== the bundle repository's password"
+# The bundle repository's password and the REST API's token: each in the
+# Secret the chart generates (or the existing one), referred to by the
+# containers that need it, and nowhere else in clear or in base64 (pod
+# arguments, environment values...).
+echo "== the bundle repository's password and the REST API's token"
 "$PYTHON" - "$OUT"/rendered/*.yaml <<'PY'
 import base64, sys, yaml
 
 for path in sys.argv[1:]:
     docs = [d for d in yaml.safe_load_all(open(path)) if d]
-    secrets = [d for d in docs if d["kind"] == "Secret"]
+    secrets = {d["metadata"]["name"]: d for d in docs if d["kind"] == "Secret"}
     deployment = next(d for d in docs if d["kind"] == "Deployment")
     containers = {c["name"]: c for c in deployment["spec"]["template"]["spec"]["containers"]}
-    if "external" in path:
-        assert not secrets, path + ": a Secret with an existing secret"
-        name = "bundles-auth"
-    else:
-        assert len(secrets) == 1, path + ": no Secret for the password"
-        name = secrets[0]["metadata"]["name"]
-        encoded = secrets[0]["data"]["password"]
-        password = base64.b64decode(encoded).decode()
-        assert len(password) == 32 and password.isalnum(), path + ": password"
-        text = open(path).read()
-        assert password not in text and text.count(encoded) == 1, path + ": the password leaks"
-    for c, var in (("controller", "STREAMS_REPOSITORY_PASSWORD"), ("repository", "REDISCLI_AUTH")):
+    text = open(path).read()
+    names = {}
+    for what, generated, existing, key in (
+        ("password", "osstreams-repository", "bundles-auth", "password"),
+        ("token", "osstreams-api", "api-auth", "token"),
+    ):
+        if "external" in path:
+            assert not secrets, path + ": a Secret with existing secrets"
+            names[what] = existing
+            continue
+        assert generated in secrets, path + ": no Secret for the " + what
+        data = secrets[generated]["data"]
+        assert list(data) == [key], path + ": keys of " + generated
+        encoded = data[key]
+        value = base64.b64decode(encoded).decode()
+        assert len(value) == 32 and value.isalnum(), path + ": " + what
+        assert value not in text and text.count(encoded) == 1, path + ": the " + what + " leaks"
+        names[what] = generated
+    if "external" not in path:
+        assert len(secrets) == 2, path + ": Secrets " + ", ".join(secrets)
+    password, token = names["password"], names["token"]
+    for c, var, name, key in (
+        ("controller", "STREAMS_REPOSITORY_PASSWORD", password, "password"),
+        ("repository", "REDISCLI_AUTH", password, "password"),
+        ("controller", "STREAMS_API_TOKEN", token, "token"),
+    ):
         env = {e["name"]: e for e in containers[c]["env"]}
-        assert env[var]["valueFrom"]["secretKeyRef"] == {"name": name, "key": "password"}, path
+        assert env[var]["valueFrom"]["secretKeyRef"] == {"name": name, "key": key}, path + ": " + var
     env = {e["name"]: e for e in containers["controller"]["env"]}
-    assert env["STREAMS_REPOSITORY_SECRET"]["value"] == name, path
-    print("  %s: secret %s" % (path.rsplit("/", 1)[-1], name))
+    assert env["STREAMS_REPOSITORY_SECRET"]["value"] == password, path
+    assert env["STREAMS_API_SECRET"]["value"] == token, path
+    # The repository's container has no business with the token.
+    assert all(
+        e.get("valueFrom", {}).get("secretKeyRef", {}).get("name") != token
+        for e in containers["repository"]["env"]
+    ), path + ": the repository container has the token"
+    print("  %s: secrets %s, %s" % (path.rsplit("/", 1)[-1], password, token))
 PY
 
 # The chart must not render anything that a supported Kubernetes no longer

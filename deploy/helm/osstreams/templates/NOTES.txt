@@ -26,4 +26,8 @@ namespace. Their processing elements run {{ include "osstreams.image" (dict "roo
    JOB
    kubectl -n {{ .Release.Namespace }} get streamsjobs,streamspes,pods
 
+The REST API (service streams-api, port 10000), which the processing elements
+use, wants the token of the secret {{ include "osstreams.apiSecretName" . }} with every request
+(Authorization: Bearer <token>).
+
 See docs/modernization/KUBERNETES.md in the OSStreams sources.
