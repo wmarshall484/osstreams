@@ -44,19 +44,24 @@ set -euo pipefail
 
 ROOT=$(cd "$(dirname "$0")/../.." && pwd)
 
-# tests/e2e/autoscale.sh sources this file, for its checks, with another
-# application: its own settings win.
-export APP_DIR=${APP_DIR:-$ROOT/tests/e2e/parallel}
-export MAIN_COMPOSITE=${MAIN_COMPOSITE:-e2e.parallel::Main}
-export APP_OUT=${APP_OUT:-$ROOT/build/e2e/parallel-app}
-export JOB=${JOB:-parallel}
-export JOB_MANIFEST=${JOB_MANIFEST:-$ROOT/tests/e2e/manifests/parallel-job.yaml}
-export SAB_NAME=${SAB_NAME:-e2e.parallel.Main.sab}
-# The sink prints a line per tuple: its 4th and 5th fields are the channel and
-# the width (channel_counts).
-export SINK_PATTERN=${SINK_PATTERN:-'^PRS received seq=[0-9]+ channel=[0-9]+ width=[0-9]+$'}
-export CLUSTER=${CLUSTER:-osstreams-e2e-parallel}
-export ARTIFACTS=${ARTIFACTS:-$ROOT/build/e2e/parallel}
+# Run on its own, it tests its own application: the environment only gives
+# what kind.sh reads (RUNTIME_IMAGE, CLUSTER, ARTIFACTS...) and
+# MIN_PER_CHANNEL. tests/e2e/autoscale.sh sources this file for its checks,
+# with an application of its own: it sets the variables below before, and
+# SUMMARY and METRICS after.
+if [ "${BASH_SOURCE[0]}" = "$0" ]; then
+  export APP_DIR=$ROOT/tests/e2e/parallel
+  export MAIN_COMPOSITE=e2e.parallel::Main
+  export APP_OUT=$ROOT/build/e2e/parallel-app
+  export JOB=parallel
+  export JOB_MANIFEST=$ROOT/tests/e2e/manifests/parallel-job.yaml
+  export SAB_NAME=e2e.parallel.Main.sab
+  # The sink prints a line per tuple: its 4th and 5th fields are the channel
+  # and the width (channel_counts).
+  export SINK_PATTERN='^PRS received seq=[0-9]+ channel=[0-9]+ width=[0-9]+$'
+  export CLUSTER=${CLUSTER:-osstreams-e2e-parallel}
+  export ARTIFACTS=${ARTIFACTS:-$ROOT/build/e2e/parallel}
+fi
 MIN_PER_CHANNEL=${MIN_PER_CHANNEL:-20}
 
 # shellcheck source=tests/e2e/kind.sh
@@ -67,8 +72,9 @@ PR=$JOB-0
 # The PEs other than the channels: the Beacon and the sink.
 OTHER_PES=2
 HPA=$JOB-width
-SUMMARY=${SUMMARY:-$ARTIFACTS/parallel-summary.txt}
-METRICS=${METRICS:-$ARTIFACTS/parallel-metrics.txt}
+# ARTIFACTS is absolute now (kind.sh).
+SUMMARY=$ARTIFACTS/parallel-summary.txt
+METRICS=$ARTIFACTS/parallel-metrics.txt
 
 job_generation_submitted() {
   [ "$(kn get streamsjob "$JOB" -o jsonpath='{.spec.status}/{.spec.generationId}')" = "Submitted/$1" ]
