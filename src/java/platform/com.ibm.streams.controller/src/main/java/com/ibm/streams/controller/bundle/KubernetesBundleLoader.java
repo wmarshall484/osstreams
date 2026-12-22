@@ -16,6 +16,7 @@
 
 package com.ibm.streams.controller.bundle;
 
+import com.ibm.streams.controller.bundle.oci.BundlePin;
 import com.ibm.streams.controller.bundle.oci.OciBundleLoader;
 import com.ibm.streams.controller.bundle.oci.OciReference;
 import com.ibm.streams.controller.bundle.oci.RegistryCredentials;
@@ -52,25 +53,72 @@ public class KubernetesBundleLoader implements IBundleLoader {
     this.repositories = repositories;
   }
 
-  /*
-   * The bundle of an oci:// URL, stored in the repository under the job's bundle name (or one
-   * derived from the reference).
-   */
-  private Bundle loadFromRegistry(BundleSpec spec, String namespace) {
-    OciReference ref;
+  private static OciReference parseUrl(BundleSpec spec) {
     try {
-      ref = OciReference.parse(spec.getUrl());
+      return OciReference.parse(spec.getUrl());
     } catch (IllegalArgumentException e) {
       throw new BundleLoadException("spec.bundle.url: " + e.getMessage());
     }
-    var credentials =
-        spec.getSecret() == null || spec.getSecret().isEmpty()
-            ? Optional.<RegistryCredentials>empty()
-            : registryCredentials(spec.getSecret(), namespace, ref);
+  }
+
+  /* The credentials of the job's secret for the reference's registry, if the job names a secret. */
+  private Optional<RegistryCredentials> credentials(
+      BundleSpec spec, String namespace, OciReference ref) {
+    return spec.getSecret() == null || spec.getSecret().isEmpty()
+        ? Optional.empty()
+        : registryCredentials(spec.getSecret(), namespace, ref);
+  }
+
+  /*
+   * The bundle of an oci:// URL, stored in the repository under the job's bundle name (or one
+   * derived from the reference), and its pin.
+   */
+  private Bundle loadFromRegistry(BundleSpec spec, String namespace) {
+    var ref = parseUrl(spec);
     var name = spec.effectiveName();
+    var loaded =
+        oci.load(
+            name,
+            ref,
+            spec.getPullPolicy(),
+            credentials(spec, namespace, ref),
+            repositories.apply(namespace));
+    return new Bundle(name, loaded.content(), loaded.pin());
+  }
+
+  /*
+   * The pinned bundle of a job: from its registry, by digest, whatever the job's URL names now. The
+   * credentials are those of the job's secret for the pin's registry.
+   */
+  private Bundle loadPinned(BundleSpec spec, String namespace, BundlePin pin) {
+    var name = pinnedName(spec, pin);
     var content =
-        oci.load(name, ref, spec.getPullPolicy(), credentials, repositories.apply(namespace));
-    return new Bundle(name, content);
+        oci.loadPinned(
+            name,
+            pin,
+            credentials(spec, namespace, pin.reference()),
+            repositories.apply(namespace));
+    return new Bundle(name, content, pin);
+  }
+
+  /* The name of a pinned bundle: the job's bundle name, else the one its reference gives. */
+  static String pinnedName(BundleSpec spec, BundlePin pin) {
+    var name = spec.effectiveName();
+    return name == null || name.isEmpty() ? pin.reference().defaultBundleName() : name;
+  }
+
+  @Override
+  public Optional<BundlePin> resolvePin(BundleSpec spec, String namespace) {
+    if (!OciReference.isOci(spec.getUrl())) {
+      return Optional.empty();
+    }
+    var ref = parseUrl(spec);
+    return Optional.of(
+        oci.resolvePin(
+            spec.effectiveName(),
+            ref,
+            credentials(spec, namespace, ref),
+            repositories.apply(namespace)));
   }
 
   /* The credentials for the reference's registry in a kubernetes.io/dockerconfigjson secret. */
@@ -133,7 +181,13 @@ public class KubernetesBundleLoader implements IBundleLoader {
   }
 
   @Override
-  public Optional<Bundle> load(BundleSpec spec, String namespace) {
+  public Optional<Bundle> load(BundleSpec spec, String namespace, Optional<BundlePin> pin) {
+    /*
+     * A job pinned to a bundle of a registry when it was submitted.
+     */
+    if (pin.isPresent()) {
+      return Optional.of(loadPinned(spec, namespace, pin.get()));
+    }
     /*
      * An OCI registry.
      */

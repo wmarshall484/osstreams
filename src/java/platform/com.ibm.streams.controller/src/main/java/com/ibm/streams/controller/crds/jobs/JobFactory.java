@@ -27,6 +27,8 @@ import static com.ibm.streams.controller.crds.ICustomResourceCommons.STREAMS_RED
 import static com.ibm.streams.controller.crds.ICustomResourceCommons.STREAMS_SVC_JOB_LABEL_VALUE;
 import static com.ibm.streams.controller.crds.ICustomResourceCommons.STREAMS_SVC_LABEL_KEY;
 
+import com.fasterxml.jackson.core.JsonProcessingException;
+import com.fasterxml.jackson.databind.ObjectMapper;
 import com.ibm.streams.controller.crds.CustomResourceContexts;
 import com.ibm.streams.controller.instance.utils.RedisServiceConfigurator;
 import com.ibm.streams.controller.utils.ObjectUtils;
@@ -37,6 +39,7 @@ import io.fabric8.kubernetes.client.dsl.base.PatchContext;
 import io.fabric8.kubernetes.client.dsl.base.PatchType;
 import java.math.BigInteger;
 import java.net.HttpURLConnection;
+import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.Map;
 import java.util.Optional;
@@ -46,6 +49,7 @@ import org.slf4j.LoggerFactory;
 public class JobFactory {
 
   private static final Logger LOGGER = LoggerFactory.getLogger(JobFactory.class);
+  private static final ObjectMapper MAPPER = new ObjectMapper();
   private static final int MAX_REPLACE_ATTEMPTS = 10;
   private static final int HTTP_UNPROCESSABLE_ENTITY = 422;
 
@@ -105,6 +109,42 @@ public class JobFactory {
       }
       throw e;
     }
+  }
+
+  /*
+   * Set an annotation of the job's generation: a JSON patch of that one annotation, applied only if
+   * the job still has the generation.
+   */
+  public void annotate(Job job, String key, String value) {
+    LOGGER.debug("UPD {} {}", job.getMetadata().getName(), key);
+    var annotations = job.getMetadata().getAnnotations();
+    var ops = new ArrayList<Map<String, Object>>();
+    ops.add(
+        Map.of(
+            "op", "test", "path", "/spec/generationId", "value", job.getSpec().getGenerationId()));
+    if (annotations == null) {
+      ops.add(Map.of("op", "add", "path", "/metadata/annotations", "value", Map.of(key, value)));
+    } else {
+      ops.add(
+          Map.of(
+              "op",
+              "add",
+              "path",
+              "/metadata/annotations/" + key.replace("~", "~0").replace("/", "~1"),
+              "value",
+              value));
+    }
+    String patch;
+    try {
+      patch = MAPPER.writeValueAsString(ops);
+    } catch (JsonProcessingException e) {
+      throw new IllegalStateException(e);
+    }
+    client
+        .resources(Job.class, JobList.class)
+        .inNamespace(job.getMetadata().getNamespace())
+        .withName(job.getMetadata().getName())
+        .patch(PatchContext.of(PatchType.JSON), patch);
   }
 
   /*

@@ -20,6 +20,11 @@ public interface ICustomResourceEvents {
 
   String JOB_SUBMISSION_SUCCESS = "SubmissionSucceeded";
   String JOB_SUBMISSION_FAILURE = "SubmissionFailed";
+  /*
+   * The bundle of a running job from a registry, submitted by an earlier controller, cannot be
+   * pinned.
+   */
+  String BUNDLE_PIN_FAILURE = "BundlePinFailed";
 
   /*
    * A PE whose launches fail waits to be launched again (as the kubelet's BackOff of a container).

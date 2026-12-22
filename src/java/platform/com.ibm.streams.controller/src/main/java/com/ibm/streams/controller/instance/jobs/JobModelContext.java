@@ -17,6 +17,7 @@
 package com.ibm.streams.controller.instance.jobs;
 
 import com.ibm.streams.control.internal.server.consistent.ConsistentRegion;
+import com.ibm.streams.controller.bundle.oci.BundlePin;
 import com.ibm.streams.controller.instance.sam.InputPortLabel;
 import com.ibm.streams.controller.instance.sam.Pipeline;
 import com.ibm.streams.instance.sam.model.InputPort;
@@ -29,6 +30,7 @@ import com.ibm.streams.instance.sam.model.topology.PoolLocation;
 import java.math.BigInteger;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 import java.util.Set;
 import java.util.SortedSet;
 import lombok.Getter;
@@ -115,9 +117,19 @@ public class JobModelContext {
    * host isolation.
    */
   @Getter private final Map<BigInteger, PoolLocation> pesHostPoolLocation;
+  /*
+   * The pin of the job's bundle, if it comes from an OCI registry: what the model was built from.
+   */
+  @Getter private final Optional<BundlePin> bundlePin;
 
-  public JobModelContext(Pipeline sam, BigInteger jobId, LogicalModel logicalModel, Job jobModel)
+  public JobModelContext(
+      Pipeline sam,
+      BigInteger jobId,
+      LogicalModel logicalModel,
+      Job jobModel,
+      Optional<BundlePin> bundlePin)
       throws Exception {
+    this.bundlePin = bundlePin;
     this.applicationName = jobModel.getApplicationName();
     this.applicationScope = jobModel.getApplicationScope();
     /*

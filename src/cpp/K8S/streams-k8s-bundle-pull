@@ -1,0 +1,28 @@
+#!/bin/sh
+# SPDX-License-Identifier: Apache-2.0
+#
+# Pulls the bundle of a processing element from its OCI registry, by digest:
+# the init container of the PE pods of a job whose bundle comes from a
+# registry runs it. The client is the controller's (Java), with its rules:
+# HTTPS unless the registry is in STREAMS_INSECURE_REGISTRIES, the registry's
+# credentials from the file of --docker-config only (a secret volume), never
+# over plain HTTP but to an insecure registry, never to another host; the
+# size and digest of the bundle checked. See
+# com.ibm.streams.controller.bundle.oci.BundlePull for the arguments.
+#
+# A short-lived JVM: the serial collector, the client compiler only, no
+# performance data file (the root file system of the init container is
+# read-only), and a quarter of the container's memory at most for the heap
+# (the bundle goes to the file as it comes).
+#
+
+STREAMS_INSTALL=${STREAMS_INSTALL:-/usr/local/streams}
+JAVA=${JAVA_HOME:+${JAVA_HOME}/bin/}java
+
+exec "${JAVA}" \
+    -XX:+UseSerialGC \
+    -XX:TieredStopAtLevel=1 \
+    -XX:-UsePerfData \
+    -XX:MaxRAMPercentage=25 \
+    -cp "${STREAMS_INSTALL}/system/impl/lib/com.ibm.streams.controller.jar" \
+    com.ibm.streams.controller.bundle.oci.BundlePull "$@"

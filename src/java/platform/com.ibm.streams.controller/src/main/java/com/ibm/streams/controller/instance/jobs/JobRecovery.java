@@ -17,6 +17,7 @@
 package com.ibm.streams.controller.instance.jobs;
 
 import static com.ibm.streams.controller.crds.ICustomResourceCommons.STREAMS_LAUNCH_COUNT_LABEL_KEY;
+import static com.ibm.streams.controller.crds.ICustomResourceEvents.BUNDLE_PIN_FAILURE;
 import static com.ibm.streams.controller.crds.ICustomResourceEvents.JOB_SUBMISSION_FAILURE;
 import static com.ibm.streams.controller.crds.jobs.EJobSubmissionStatus.Submitting;
 
@@ -63,6 +64,8 @@ import org.slf4j.LoggerFactory;
  *    over (JobLauncher.resume);
  *  - the pod state machine learns the job and creates the pods its PEs miss; running pods are left
  *    alone;
+ *  - a running job whose bundle comes from an OCI registry and that an earlier controller did not
+ *    pin is pinned (JobLauncher.pinBundle): its PE pods pull that bundle by digest from then on;
  *  - a PE whose pod ended while no controller ran is launched again, as the pod controller would
  *    have done (at once, or after its backoff: ProcessingElementRelauncher); a PE that waited to be
  *    launched again is launched at the time the previous controller set;
@@ -282,8 +285,39 @@ public class JobRecovery {
         LOGGER.warn("Cannot report the widths of the parallel regions of job {}", jobName, e);
       }
     }
+    /*
+     * While the job is resuming: no width change loads its bundle meanwhile.
+     */
+    pinBundle(job);
     jobLauncher.setResuming(jobName, false);
     prReconciler.jobSubmitted(job, context);
+  }
+
+  /*
+   * Pin the bundle of a running job that an earlier controller submitted without pinning it. A
+   * failure (the registry cannot be reached) does not stop the recovery: the job's PE pods fetch
+   * the bundle from the bundle repository, as they did, until its next load pins it.
+   */
+  private void pinBundle(Job job) {
+    try {
+      jobLauncher.pinBundle(job);
+    } catch (RuntimeException e) {
+      LOGGER.warn(
+          "Job {}: cannot pin its bundle ({}); its PEs fetch it from the bundle repository until"
+              + " it is loaded again",
+          job.getMetadata().getName(),
+          e.getMessage());
+      EventUtils.sendEvent(
+          client,
+          COMPONENT_NAME,
+          ns,
+          job,
+          BUNDLE_PIN_FAILURE,
+          "Warning",
+          "Cannot pin the bundle of the job: "
+              + e.getMessage()
+              + "; its PEs fetch it from the bundle repository until it is loaded again");
+    }
   }
 
   /*
