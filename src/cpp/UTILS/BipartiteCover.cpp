@@ -16,8 +16,8 @@
 
 #include <cfloat>
 #include <map>
-#include <tr1/unordered_map>
-#include <tr1/unordered_set>
+#include <unordered_map>
+#include <unordered_set>
 
 #include <UTILS/UTILSTypes.h>
 
@@ -28,7 +28,6 @@
 
 UTILS_NAMESPACE_USE
 using namespace std;
-using namespace std::tr1;
 DEBUG_NAMESPACE_USE
 
 // Constructor(n1,n2) - constructs the base empty bipartite graph.
@@ -90,8 +89,8 @@ void BipartiteCover::GreedySetCover()
 {
 
     // available edges
-    unordered_map<int, unordered_set<int> > lhs_avail_edges;
-    unordered_map<int, unordered_set<int> > rhs_avail_edges;
+    unordered_map<int, unordered_set<int>> lhs_avail_edges;
+    unordered_map<int, unordered_set<int>> rhs_avail_edges;
     // Current implementation copies over lhs_edge,rhs_edge into the map,
     // and removes entries. Could alternatively, map to reference to
     // lhs_edge,rhs_edge and mark removed elements. But this is much more
@@ -151,7 +150,7 @@ void BipartiteCover::GreedySetCover()
         SPCDBG(L_TRACE, "Picking largest cost rhs vertex", CORE_UTILS);
 
         bestcost = -DBL_MAX;
-        for (unordered_map<int, unordered_set<int> >::iterator vertiter = rhs_avail_edges.begin();
+        for (unordered_map<int, unordered_set<int>>::iterator vertiter = rhs_avail_edges.begin();
              vertiter != rhs_avail_edges.end(); vertiter++) {
 
             int currindex = vertiter->first;

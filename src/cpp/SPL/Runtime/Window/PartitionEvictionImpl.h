@@ -28,30 +28,18 @@
 #include <list>
 #include <memory>
 #include <sys/time.h>
-#include <tr1/unordered_map>
+#include <unordered_map>
 #include <utility>
 
 namespace SPL {
 /// Class that represents when partitions should be evicted from the window
-template<class T,
-         class G = int32_t,
-         class D = std::deque<T>,
-         class S = std::tr1::unordered_map<G, D> >
+template<class T, class G = int32_t, class D = std::deque<T>, class S = std::unordered_map<G, D>>
 class PartitionAgePartitionEvictionImpl;
-template<class T,
-         class G = int32_t,
-         class D = std::deque<T>,
-         class S = std::tr1::unordered_map<G, D> >
+template<class T, class G = int32_t, class D = std::deque<T>, class S = std::unordered_map<G, D>>
 class PartitionCountPartitionEvictionImpl;
-template<class T,
-         class G = int32_t,
-         class D = std::deque<T>,
-         class S = std::tr1::unordered_map<G, D> >
+template<class T, class G = int32_t, class D = std::deque<T>, class S = std::unordered_map<G, D>>
 class TupleCountPartitionEvictionImpl;
-template<class T,
-         class G = int32_t,
-         class D = std::deque<T>,
-         class S = std::tr1::unordered_map<G, D> >
+template<class T, class G = int32_t, class D = std::deque<T>, class S = std::unordered_map<G, D>>
 class PartitionEvictionImpl
 {
   public:
@@ -191,7 +179,7 @@ class PartitionEvictionImpl
 
   private:
     Type const type_;
-    std::auto_ptr<WindowEventType> selector_;
+    std::unique_ptr<WindowEventType> selector_;
 };
 }
 

@@ -42,6 +42,8 @@ import com.ibm.streams.controller.crds.crs.EPeStatus;
 import com.ibm.streams.controller.crds.crs.consistent.ConsistentRegionController;
 import com.ibm.streams.controller.crds.pes.ProcessingElementStore;
 import com.ibm.streams.controller.k8s.pods.PodStore;
+import com.ibm.streams.controller.telemetry.ConsistentRegionTraces;
+import com.ibm.streams.controller.telemetry.Telemetry;
 import java.io.IOException;
 import java.math.BigInteger;
 import java.net.DatagramPacket;
@@ -148,28 +150,165 @@ public class ConsistentRegionStateMachine implements Runnable {
         }
       }
       n = notificationQueue.poll();
-
-      if (n != null) {
-        Integer regionIndex = n.getRegionIndex();
-        crStore
-            .getWithJobNameAndRegionId(jobName, regionIndex)
-            .ifPresent(
-                cr -> {
-                  curCR = cr;
-                  spec = null;
-                  handleNotification(n);
-                  // set signal
-                  if (spec != null) {
-                    synchronized (fsmSignal) {
-                      waitOnModification.set(true);
-                      fsmSignal.set(false);
-                    }
-                    crFactory.addConsistentRegion(cr, spec);
-                  }
-                });
-      } else {
+      if (n == null) {
         break;
       }
+      var cr = crStore.getWithJobNameAndRegionId(jobName, n.getRegionIndex());
+      if (cr.isPresent()) {
+        process(cr.get(), n);
+      } else {
+        logger.warn(
+            "Job {}: no consistent region {}, {} notification ignored",
+            jobName,
+            n.getRegionIndex(),
+            n.getType());
+      }
+    }
+  }
+
+  /*
+   * Handle a notification for the region cr, and write the new state of the region, if any. The
+   * notifications it calls for are sent to the region's PEs once the store has the new state (the
+   * modification of the ConsistentRegion comes back to ConsistentRegionController); meanwhile, the
+   * next notifications wait. A notification that the state machine refuses (an unexpected sequence
+   * ID or completion) is logged and ignored, as the controller of Streams refused the request: it
+   * must not stop the state machine, which handles every region of the job.
+   */
+  void process(ConsistentRegion cr, Notification n) {
+    Integer regionIndex = n.getRegionIndex();
+    curCR = cr;
+    spec = null;
+    try {
+      handleNotification(n);
+    } catch (RuntimeException e) {
+      logger.error(
+          "Job {} region {}: {} notification ignored: {}",
+          jobName,
+          regionIndex,
+          n.getType(),
+          e.toString());
+      spec = null;
+      pendingNotifications.remove(regionIndex);
+      return;
+    }
+    if (spec == null) {
+      return;
+    }
+    synchronized (fsmSignal) {
+      waitOnModification.set(true);
+      fsmSignal.set(false);
+    }
+    /*
+     * The telemetry of the transition stays out of the write: a failure of its own is logged, and
+     * changes neither the write nor what follows it.
+     */
+    var transition = trace(cr, n);
+    ConsistentRegion written = null;
+    var took = false;
+    try {
+      written = crFactory.addConsistentRegion(cr, spec);
+      took = true;
+    } catch (RuntimeException e) {
+      /*
+       * The new state is lost (the timers it set run, and resolve it): do not wait for it.
+       */
+      logger.error(
+          "Job {} region {}: cannot write the state of the region: {}",
+          jobName,
+          regionIndex,
+          e.toString());
+      pendingNotifications.remove(regionIndex);
+      resume();
+      return;
+    } finally {
+      traced(transition, took, regionIndex);
+    }
+    /*
+     * The API server does not change a resource that a write leaves as it was: no modification
+     * comes back, and the notifications are sent now.
+     */
+    if (written != null
+        && written.getMetadata() != null
+        && cr.getMetadata().getResourceVersion() != null
+        && cr.getMetadata()
+            .getResourceVersion()
+            .equals(written.getMetadata().getResourceVersion())) {
+      logger.debug("Job {} region {}: state unchanged", jobName, regionIndex);
+      sendPendingNotification(spec);
+      resume();
+    }
+  }
+
+  /*
+   * The transition of the region that the new spec makes, if it makes one (another state, or
+   * another attempt to reset): its span (telemetry on), whose child is the write.
+   */
+  private ConsistentRegionTraces.Transition trace(ConsistentRegion cr, Notification n) {
+    try {
+      return transition(cr, n);
+    } catch (RuntimeException e) {
+      logger.warn(
+          "Job {} region {}: the transition is not traced: {}",
+          jobName,
+          n.getRegionIndex(),
+          e.toString());
+      return ConsistentRegionTraces.Transition.none();
+    }
+  }
+
+  /* The transition's span ends: written, or not. */
+  private void traced(
+      ConsistentRegionTraces.Transition transition, boolean written, Integer regionIndex) {
+    try {
+      if (written) {
+        transition.written();
+      }
+      transition.close();
+    } catch (RuntimeException e) {
+      logger.warn(
+          "Job {} region {}: the transition is not traced: {}", jobName, regionIndex, e.toString());
+    }
+  }
+
+  private ConsistentRegionTraces.Transition transition(ConsistentRegion cr, Notification n) {
+    var telemetry = Telemetry.get();
+    if (!telemetry.enabled()) {
+      return ConsistentRegionTraces.Transition.none();
+    }
+    var before = cr.getSpec().getState();
+    var after = spec.getState();
+    var newAttempt = spec.getCurrentResetAttempt() != cr.getSpec().getCurrentResetAttempt();
+    if (before == after && !(after == EConsistentRegionState.RESETTING && newAttempt)) {
+      return ConsistentRegionTraces.Transition.none();
+    }
+    String notification = String.valueOf(n.getType());
+    if (n.getProgress() != null && n.getProgress().getProgressType() != null) {
+      notification += "/" + n.getProgress().getProgressType();
+    } else if (n.getTimeout() != null && n.getTimeout().getEvent() != null) {
+      notification += "/" + n.getTimeout().getEvent();
+    }
+    return telemetry
+        .regions()
+        .transition(
+            new ConsistentRegionTraces.Region(jobName, jobId, n.getRegionIndex()),
+            new ConsistentRegionTraces.Change(
+                String.valueOf(before),
+                String.valueOf(after),
+                notification,
+                spec.getCurrentSeqID(),
+                spec.getCurrentResetAttempt(),
+                newAttempt,
+                spec.getTrigger()));
+  }
+
+  /*
+   * Process the next notifications without waiting for a modification of the region.
+   */
+  private void resume() {
+    synchronized (fsmSignal) {
+      waitOnModification.set(false);
+      fsmSignal.set(true);
+      fsmSignal.notify();
     }
   }
 
@@ -349,6 +488,8 @@ public class ConsistentRegionStateMachine implements Runnable {
     logger.info("Job " + jobName + " Resetting a consistent region " + regionIndex.toString());
     // Cancel all timers
     clearTimerNotifications(regionIndex);
+    // A drain held before the region was healthy is reset with it
+    spec.setDrainHeld(false);
 
     long currentResetAttempt = spec.getCurrentResetAttempt();
     long currentMaxResetAttempts = spec.getCurrentMaxResetAttempts();
@@ -390,10 +531,12 @@ public class ConsistentRegionStateMachine implements Runnable {
     String trigger = spec.getTrigger();
     if (healthyFirstTime) {
       if (mustReset) {
-        // Honoring request for a reset or recovering from a drain request when the region
-        // was not setup yet.
+        // Honoring a request for a reset, or recovering from a start that was not clean, from a
+        // restart of this operator or from a drain that could not be held. A held drain goes.
         spec.setMustReset(false);
         resetConsistentRegion();
+      } else if (spec.isDrainHeld()) {
+        resumeHeldDrain();
       } else {
         spec.setState(EConsistentRegionState.PROCESSING);
         if (trigger.equals("periodic")) {
@@ -413,8 +556,9 @@ public class ConsistentRegionStateMachine implements Runnable {
 
     logger.debug("checkpointCompleted invoked. peId: " + peId + " seqId: " + sequenceId);
 
-    // Error checks
+    // Error checks: a completion that the region does not wait for changes nothing
     if (!spec.getPesInRegion().contains(peId)) {
+      spec = null;
       return;
     }
 
@@ -423,26 +567,30 @@ public class ConsistentRegionStateMachine implements Runnable {
     long pendingSeqID = spec.getPendingSeqID();
     if (state == EConsistentRegionState.DRAINING) {
       if (sequenceId != currentSeqID) {
-        logger.error("Unexpected seqId processed: " + sequenceId);
         throw new IllegalStateException("Unexpected seqId processed: " + sequenceId);
       }
     } else if (state == EConsistentRegionState.CHECKPOINT_PENDING) {
       if (sequenceId != pendingSeqID) {
-        logger.error("Unexpected seqId processed: " + sequenceId);
         throw new IllegalStateException("Unexpected seqId processed: " + sequenceId);
       }
-    } else {
+    } else if (!isHeldDrain(state, sequenceId)) {
+      logger.debug("checkpointCompleted ignored in state " + state);
+      spec = null;
       return;
     }
 
     Map<BigInteger, EPeStatus> peToCompletion = spec.getPeToCompletion();
     if (peToCompletion.get(peId) == EPeStatus.CheckpointDone) {
-      logger.error("Duplicate completion notification from PE " + peId);
       throw new IllegalStateException("Duplicate completion notification from PE " + peId);
     }
     // Add PE to completed and remove from the set of PEs that have completed
     // only blocking checkpoint
     peToCompletion.put(peId, EPeStatus.CheckpointDone);
+
+    // A held drain completes once the region is healthy for the first time
+    if (state == EConsistentRegionState.STARTED) {
+      return;
+    }
 
     if (!isCheckpointComplete()) {
       if (isBlockingCheckpointComplete() && state == EConsistentRegionState.DRAINING) {
@@ -453,6 +601,46 @@ public class ConsistentRegionStateMachine implements Runnable {
 
     spec.resetPeToCompletion();
     finishCheckpoint();
+  }
+
+  /*
+   * A completion of the drain that the region holds until it is healthy for the first time.
+   */
+  private boolean isHeldDrain(EConsistentRegionState state, long sequenceId) {
+    return state == EConsistentRegionState.STARTED
+        && spec.isDrainHeld()
+        && sequenceId == spec.getCurrentSeqID();
+  }
+
+  /*
+   * The region is healthy for the first time, and started clean: the drain that it held goes on,
+   * with the completions the PEs reported meanwhile, and the drain timeout from now. Its drain time
+   * (avgDrainTime) counts from when the trigger operator asked for it: the trigger waited that long.
+   */
+  private void resumeHeldDrain() {
+    logger.info(
+        "Job "
+            + jobName
+            + " Region "
+            + spec.getRegionIndex()
+            + ": healthy, the drain "
+            + spec.getCurrentSeqID()
+            + " held until now goes on");
+    spec.setDrainHeld(false);
+    spec.setState(EConsistentRegionState.DRAINING);
+    if (isCheckpointComplete()) {
+      spec.resetPeToCompletion();
+      finishCheckpoint();
+      return;
+    }
+    createTimerNotification(
+        ETimerEvent.DrainTimeout,
+        spec.getDrainTimeout(),
+        spec.getRegionIndex(),
+        spec.getCurrentTimerSeqId());
+    if (isBlockingCheckpointComplete()) {
+      finishBlockingCheckpoint(spec.getCurrentSeqID());
+    }
   }
 
   private boolean isCheckpointComplete() {
@@ -553,20 +741,24 @@ public class ConsistentRegionStateMachine implements Runnable {
     int resetAttempt = progress.getResetAttempt();
     logger.info("restoreCompleted invoked. PE ID: " + peId + " sequenceId: " + sequenceId);
 
-    // Error checks
-    if (!spec.getPesInRegion().contains(peId)) {
-      return;
-    }
-    if (spec.getState() != EConsistentRegionState.RESETTING) {
-      return;
-    }
-    if (sequenceId != spec.getLastCompletedSeqID()
+    // Error checks: a reset that the region does not wait for (another reset attempt, one that
+    // timed out) changes nothing
+    if (!spec.getPesInRegion().contains(peId)
+        || spec.getState() != EConsistentRegionState.RESETTING
+        || sequenceId != spec.getLastCompletedSeqID()
         || resetAttempt != spec.getCurrentResetAttempt() - 1) {
+      logger.debug(
+          "resetCompleted ignored: state "
+              + spec.getState()
+              + ", lastCompletedSeqID "
+              + spec.getLastCompletedSeqID()
+              + ", reset attempt "
+              + (spec.getCurrentResetAttempt() - 1));
+      spec = null;
       return;
     }
 
-    if (spec.getPeToCompletion().get(peId).equals(EPeStatus.ResetDone)) {
-      logger.error("Duplicate completion notification from PE " + peId);
+    if (spec.getPeToCompletion().get(peId) == EPeStatus.ResetDone) {
       throw new IllegalStateException("Duplicate completion notification from PE " + peId);
     }
     spec.getPeToCompletion().put(peId, EPeStatus.ResetDone);
@@ -610,28 +802,31 @@ public class ConsistentRegionStateMachine implements Runnable {
     long pendingSeqID = spec.getPendingSeqID();
     logger.debug("blockingCheckpointCompleted invoked. peId: " + peId + " seqId: " + sequenceId);
 
+    if (!spec.getPesInRegion().contains(peId)) {
+      spec = null;
+      return;
+    }
     if (state == EConsistentRegionState.DRAINING) {
       if (sequenceId != currentSeqID) {
-        logger.error("Unexpected seqId processed: " + sequenceId);
         throw new IllegalStateException("Unexpected seqId processed: " + sequenceId);
       }
     } else if (state == EConsistentRegionState.CHECKPOINT_PENDING) {
       if (sequenceId != pendingSeqID) {
-        logger.error("Unexpected seqId processed: " + sequenceId);
         throw new IllegalStateException("Unexpected seqId processed: " + sequenceId);
       }
-    } else {
+    } else if (!isHeldDrain(state, sequenceId)) {
+      logger.debug("blockingCheckpointCompleted ignored in state " + state);
+      spec = null;
       return;
     }
 
-    if (spec.getPeToCompletion().get(peId).equals(EPeStatus.BlockingCheckpointDone)) {
-      logger.error("Duplicate completion notification from PE " + peId);
+    if (spec.getPeToCompletion().get(peId) == EPeStatus.BlockingCheckpointDone) {
       throw new IllegalStateException("Duplicate completion notification from PE " + peId);
     }
 
     spec.getPeToCompletion().put(peId, EPeStatus.BlockingCheckpointDone);
 
-    if (!isBlockingCheckpointComplete()) {
+    if (state == EConsistentRegionState.STARTED || !isBlockingCheckpointComplete()) {
       return;
     }
 
@@ -672,10 +867,44 @@ public class ConsistentRegionStateMachine implements Runnable {
     }
 
     if (curCR.getSpec().getState() == EConsistentRegionState.STARTED) {
-      // If the region is not yet ready to start processing DrainMarkers, mark the
-      // region for a reset once it is stabilized
+      /*
+       * The region is not healthy yet for this operator, which may have started after the PEs, or
+       * not have seen their pods yet: the trigger operator drains already. Hold the drain, and the
+       * completions the PEs report for it, until the region is healthy for the first time; then
+       * complete it, or reset if the region did not start clean (a PE launched again cannot
+       * complete a drain before a reset). A trigger operator drains as soon as it asks
+       * (ConsistentRegionContext::makeConsistent), and a region resets after a failure only: a
+       * reset here would send the region back to its initial state, and the sources would replay
+       * what the region processed. A drain of another sequence ID cannot be held: the region
+       * resets once healthy, as it did for any drain before.
+       */
       spec = new ConsistentRegionSpec(curCR.getSpec());
-      spec.setMustReset(true);
+      if (sequenceID == spec.getCurrentSeqID()) {
+        logger.info(
+            "Job "
+                + jobName
+                + " Region "
+                + spec.getRegionIndex()
+                + ": drain "
+                + sequenceID
+                + " held until the region is healthy for the first time");
+        if (!spec.isDrainHeld()) {
+          spec.setDrainHeld(true);
+          spec.setDrainStartTimestamp(System.currentTimeMillis());
+        }
+      } else {
+        logger.info(
+            "Job "
+                + jobName
+                + " Region "
+                + spec.getRegionIndex()
+                + ": unexpected drain "
+                + sequenceID
+                + " before the region is healthy (expected "
+                + spec.getCurrentSeqID()
+                + "): the region resets once healthy");
+        spec.setMustReset(true);
+      }
       return;
     }
     if (curCR.getSpec().getState() != EConsistentRegionState.PROCESSING) {
@@ -776,7 +1005,7 @@ public class ConsistentRegionStateMachine implements Runnable {
     ConsistentRegionTimerTask task =
         new ConsistentRegionTimerTask(crController, event, regionIndex, timerSeqId);
     logger.info("create timeout notification " + event + " for region " + regionIndex);
-    timers[regionIndex].schedule(task, (new Double(delay * 1000)).longValue());
+    timers[regionIndex].schedule(task, (long) (delay * 1000));
   }
 
   public void clearTimerNotifications(Integer regionIndex) {

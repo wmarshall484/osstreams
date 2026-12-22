@@ -35,7 +35,7 @@ namespace SPL {
  * the Window::deleteWindowObjects() method will attempt to delete the same.
  * tuple pointer multiple times.
  */
-typedef std::tr1::shared_ptr<EventTimeTType> EventTimeTTypePtr;
+typedef std::shared_ptr<EventTimeTType> EventTimeTTypePtr;
 
 /**
  * Tests for TimeIntervalWindow of tuple shared pointers with default trigger.
@@ -122,7 +122,7 @@ class WindowTestEventTime2 : public WindowTestBase
 
     void runTests()
     {
-        Operator& oper = *((Operator*)NULL);
+        Operator& oper = BaseWindow::noOperator();
 
         {
             // Time values represent number of seconds

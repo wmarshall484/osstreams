@@ -81,7 +81,7 @@ struct _cachedMembership
         }
     }
 
-    std::tr1::unordered_set<E> map;
+    std::unordered_set<E> map;
     T& raw;
 };
 #endif /* DOXYGEN_SKIP_FOR_USERS */
@@ -169,7 +169,7 @@ inline void clearM(SPL::blob& values)
 template<class T>
 inline SPL::int32 countDistinct(const SPL::list<T>& values)
 {
-    std::tr1::unordered_set<T> vmap;
+    std::unordered_set<T> vmap;
     for (size_t i = 0, ui = values.size(); i < ui; ++i) {
         vmap.insert(values[i]);
     }
@@ -182,7 +182,7 @@ inline SPL::int32 countDistinct(const SPL::list<T>& values)
 template<class T, int32_t N>
 inline SPL::int32 countDistinct(const SPL::blist<T, N>& values)
 {
-    std::tr1::unordered_set<T> vmap;
+    std::unordered_set<T> vmap;
     for (size_t i = 0, ui = values.size(); i < ui; ++i) {
         vmap.insert(values[i]);
     }
@@ -333,8 +333,8 @@ inline SPL::list<SPL::ustring> makeSequence<SPL::ustring>(const SPL::ustring& va
 /// @return A sequence of strings, where each string starts with the input value
 /// and has an index value appended at the end (index starts from 0).
 template<int32_t msize>
-inline SPL::list<SPL::bstring<msize> > makeSequence(const SPL::bstring<msize>& val,
-                                                    const SPL::int32 cnt)
+inline SPL::list<SPL::bstring<msize>> makeSequence(const SPL::bstring<msize>& val,
+                                                   const SPL::int32 cnt)
 {
     SPL::list<SPL::ustring> res;
     res.reserve(cnt);
@@ -1024,7 +1024,7 @@ inline SPL::int32 findLast(const SPL::list<T>& values, const T& item, const SPL:
     if (last >= values.size()) {
         last = values.size() - 1;
     }
-    for (size_t i = last; i >= 0; --i) {
+    for (size_t i = last;; --i) {
         if (values[i] == item) {
             return static_cast<SPL::int32>(i);
         }
@@ -1050,7 +1050,7 @@ inline SPL::int32 findLast(const SPL::blist<T, N>& values, const T& item, const 
     if (last >= values.size()) {
         last = values.size() - 1;
     }
-    for (size_t i = last; i >= 0; --i) {
+    for (size_t i = last;; --i) {
         if (values[i] == item) {
             return static_cast<SPL::int32>(i);
         }
@@ -1191,7 +1191,7 @@ inline SPL::int32 findLastOf(const SPL::list<T>& values,
     if (last >= values.size()) {
         last = values.size() - 1;
     }
-    for (size_t i = last; i >= 0; --i) {
+    for (size_t i = last;; --i) {
         if (cache.has(static_cast<T>(values[i]))) {
             return static_cast<SPL::int32>(i);
         }
@@ -1220,7 +1220,7 @@ inline SPL::int32 findLastOf(const SPL::blist<T, N>& values,
     if (last >= values.size()) {
         last = values.size() - 1;
     }
-    for (size_t i = last; i >= 0; --i) {
+    for (size_t i = last;; --i) {
         if (cache.has(static_cast<T>(values[i]))) {
             return static_cast<SPL::int32>(i);
         }
@@ -1249,7 +1249,7 @@ inline SPL::int32 findLastOf(const SPL::list<T>& values,
     if (last >= values.size()) {
         last = values.size() - 1;
     }
-    for (size_t i = last; i >= 0; --i) {
+    for (size_t i = last;; --i) {
         if (cache.has(static_cast<T>(values[i]))) {
             return static_cast<SPL::int32>(i);
         }
@@ -1278,7 +1278,7 @@ inline SPL::int32 findLastOf(const SPL::blist<T, N>& values,
     if (last >= values.size()) {
         last = values.size() - 1;
     }
-    for (size_t i = last; i >= 0; --i) {
+    for (size_t i = last;; --i) {
         if (cache.has(static_cast<T>(values[i]))) {
             return static_cast<SPL::int32>(i);
         }
@@ -1419,7 +1419,7 @@ inline SPL::int32 findLastNotOf(const SPL::list<T>& values,
     if (last >= values.size()) {
         last = values.size() - 1;
     }
-    for (size_t i = last; i >= 0; --i) {
+    for (size_t i = last;; --i) {
         if (!cache.has(static_cast<T>(values[i]))) {
             return static_cast<SPL::int32>(i);
         }
@@ -1448,7 +1448,7 @@ inline SPL::int32 findLastNotOf(const SPL::blist<T, N>& values,
     if (last >= values.size()) {
         last = values.size() - 1;
     }
-    for (size_t i = last; i >= 0; --i) {
+    for (size_t i = last;; --i) {
         if (!cache.has(static_cast<T>(values[i]))) {
             return static_cast<SPL::int32>(i);
         }
@@ -1477,7 +1477,7 @@ inline SPL::int32 findLastNotOf(const SPL::list<T>& values,
     if (last >= values.size()) {
         last = values.size() - 1;
     }
-    for (size_t i = last; i >= 0; --i) {
+    for (size_t i = last;; --i) {
         if (!cache.has(static_cast<T>(values[i]))) {
             return static_cast<SPL::int32>(i);
         }
@@ -1506,7 +1506,7 @@ inline SPL::int32 findLastNotOf(const SPL::blist<T, N>& values,
     if (last >= values.size()) {
         last = values.size() - 1;
     }
-    for (size_t i = last; i >= 0; --i) {
+    for (size_t i = last;; --i) {
         if (!cache.has(static_cast<T>(values[i]))) {
             return static_cast<SPL::int32>(i);
         }
@@ -2007,7 +2007,7 @@ template<class T>
 inline SPL::list<T> remove(const SPL::list<T>& values, const SPL::list<SPL::int32>& idxs)
 {
     SPL::list<T> res;
-    _cachedMembership<const SPL::list<SPL::int32> > cache(idxs);
+    _cachedMembership<const SPL::list<SPL::int32>> cache(idxs);
 
     for (size_t i = 0, iu = values.size(); i < iu; ++i) {
         if (!cache.has(static_cast<SPL::int32>(i))) {
@@ -2026,7 +2026,7 @@ template<class T, int32_t N>
 inline SPL::blist<T, N> remove(const SPL::blist<T, N>& values, const SPL::list<SPL::int32>& idxs)
 {
     SPL::blist<T, N> res;
-    _cachedMembership<const SPL::list<SPL::int32> > cache(idxs);
+    _cachedMembership<const SPL::list<SPL::int32>> cache(idxs);
 
     for (size_t i = 0, iu = values.size(); i < iu; ++i) {
         if (!cache.has(static_cast<SPL::int32>(i))) {
@@ -2082,9 +2082,13 @@ inline void sortM(SPL::blist<T, N>& values)
 #ifndef DOXYGEN_SKIP_FOR_USERS
 /// function object used for indexed sort
 template<class T>
-class ListIndexSorter : public std::binary_function<int32_t, int32_t, bool>
+class ListIndexSorter
 {
   public:
+    typedef int32_t first_argument_type;
+    typedef int32_t second_argument_type;
+    typedef bool result_type;
+
     ListIndexSorter(const SPL::list<T>& vec)
       : _vec(vec)
     {}
@@ -2096,9 +2100,13 @@ class ListIndexSorter : public std::binary_function<int32_t, int32_t, bool>
 
 // function object used for indexed sort
 template<class T, int32_t N>
-class BListIndexSorter : public std::binary_function<int32_t, int32_t, bool>
+class BListIndexSorter
 {
   public:
+    typedef int32_t first_argument_type;
+    typedef int32_t second_argument_type;
+    typedef bool result_type;
+
     BListIndexSorter(const SPL::blist<T, N>& vec)
       : _vec(vec)
     {}
@@ -2153,11 +2161,8 @@ inline SPL::list<T> reverse(const SPL::list<T>& values)
 {
     SPL::list<T> res;
     res.reserve(values.size());
-    for (size_t i = values.size() - 1; i >= 0; --i) {
-        res.push_back(values[i]);
-        if (i == 0) {
-            break;
-        }
+    for (size_t i = values.size(); i > 0; --i) {
+        res.push_back(values[i - 1]);
     }
     return res;
 }
@@ -2169,11 +2174,8 @@ template<class T, int32_t N>
 inline SPL::blist<T, N> reverse(const SPL::blist<T, N>& values)
 {
     SPL::blist<T, N> res;
-    for (size_t i = values.size() - 1; i >= 0; --i) {
-        res.push_back(values[i]);
-        if (i == 0) {
-            break;
-        }
+    for (size_t i = values.size(); i > 0; --i) {
+        res.push_back(values[i - 1]);
     }
     return res;
 }

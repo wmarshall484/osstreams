@@ -231,13 +231,13 @@ class OperatorGraphNode
     /// Note that this function should not be called until after the master has been set
     /// or it will assert.
     /// @return Returns the set of types used in the operator IR
-    const std::tr1::unordered_set<const RootTyp*>& collectedTypes() const;
+    const std::unordered_set<const RootTyp*>& collectedTypes() const;
 
     /// Get the set of functions used within the operator IR
     /// Note that this function should not be called until after the master has been set
     /// or it will assert.
     /// @return Returns the set of functions used in the operator IR
-    const std::tr1::unordered_set<const FunctionHeadSym*>& collectedFunctions() const;
+    const std::unordered_set<const FunctionHeadSym*>& collectedFunctions() const;
 
   private:
     // Only the OperatorGraph can construct a node or add the connections
@@ -288,11 +288,11 @@ class OperatorGraphNode
     Config::TransportKind _inputTransport;
     Config::TransportKind _outputTransport;
     std::vector<ConnectionInfo>*_inputOperatorPorts, *_outputOperatorPorts;
-    mutable std::tr1::unordered_set<const RootTyp*>* _collectedTypes;
-    mutable std::tr1::unordered_set<const FunctionHeadSym*>* _collectedFunctions;
+    mutable std::unordered_set<const RootTyp*>* _collectedTypes;
+    mutable std::unordered_set<const FunctionHeadSym*>* _collectedFunctions;
     OperatorInstanceModel _model;
     PlacementConstraint _placement;
-    std::tr1::unordered_map<uint32_t, bool> _singleThreadedOnActiveQueueInput;
+    std::unordered_map<uint32_t, bool> _singleThreadedOnActiveQueueInput;
 };
 
 inline std::ostream& operator<<(std::ostream& ostr, const OperatorGraphNode& n)

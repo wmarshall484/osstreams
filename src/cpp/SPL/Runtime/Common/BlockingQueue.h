@@ -31,8 +31,11 @@ PUSH_DLL_PUBLIC
  * BlockingQueue::try_pop while the queue is shutdown.
  */
 template<typename arg_>
-struct unary_handler : public std::unary_function<arg_, void>
+struct unary_handler
 {
+    typedef arg_ argument_type;
+    typedef void result_type;
+
     void operator()(arg_) const {}
 };
 
@@ -62,7 +65,7 @@ class queue_shutdown_exception : public std::runtime_error
  */
 struct shutdown_handler_throw : public unary_handler<const char*>
 {
-    void operator()(const char* s) const throw(queue_shutdown_exception&)
+    void operator()(const char* s) const
     {
         queue_shutdown_exception ex(s);
         throw ex;

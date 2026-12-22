@@ -50,6 +50,7 @@
     name() : val_() {}                         \
     name(const name &o)                        \
       : val_(o.val_) {}                        \
+    name & operator=(const name &) = default;  \
     name(const base &o)                        \
       : val_(o) {}                             \
     template <class T>                         \
@@ -323,7 +324,6 @@ namespace SPL
 #ifndef DOXYGEN_SKIP_FOR_USERS
 // Hashability requirements
 namespace std {
-    namespace tr1 {
         template<>
         struct hash<SPL::boolean> {
             inline size_t operator()(const SPL::boolean & b) const
@@ -347,7 +347,6 @@ namespace std {
                 return hash<size_t>()(static_cast<size_t>(b));
             }
         };
-    }
 
     template<>
     struct numeric_limits<SPL::boolean> : public numeric_limits<bool> {};

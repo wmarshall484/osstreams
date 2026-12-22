@@ -29,7 +29,6 @@ import java.util.List;
 import java.util.Optional;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.stream.Collectors;
-import lombok.var;
 
 public class ServiceStore extends ConcurrentHashMap<Object, Service> {
 
@@ -67,6 +66,13 @@ public class ServiceStore extends ConcurrentHashMap<Object, Service> {
 
   Optional<Service> getServiceWithName(String name) {
     return values().stream().filter(s -> s.getMetadata().getName().equals(name)).findAny();
+  }
+
+  public Optional<Service> getServiceWithJobAndPeId(Job job, BigInteger peId) {
+    return getServicesWithJob(job).stream()
+        .filter(s -> s.getMetadata().getLabels().containsKey(STREAMS_PE_LABEL_KEY))
+        .filter(s -> s.getMetadata().getLabels().get(STREAMS_PE_LABEL_KEY).equals(peId.toString()))
+        .findFirst();
   }
 
   public Optional<Service> getServiceWithJobPeIdAndPreviousGenerationId(Job job, BigInteger peId) {

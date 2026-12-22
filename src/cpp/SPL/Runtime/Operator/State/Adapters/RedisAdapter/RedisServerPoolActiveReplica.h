@@ -32,7 +32,7 @@
 #include <boost/noncopyable.hpp>
 #include <boost/random/mersenne_twister.hpp>
 #include <boost/random/uniform_int_distribution.hpp>
-#include <boost/shared_ptr.hpp>
+#include <memory>
 #include <sstream>
 #include <string>
 #include <vector>
@@ -125,7 +125,7 @@ class DLL_PUBLIC RedisServerPoolActiveReplica : public RedisServerPool
     /// &,std::vector<std::pair<char *, uint64_t> > &,bool &, const uint32_t &,const uint32_t &)
     void get(const std::string& storeName,
              const std::string& key,
-             std::vector<std::pair<char*, uint64_t> >& values,
+             std::vector<std::pair<char*, uint64_t>>& values,
              bool& isExisting,
              const uint32_t& shardID,
              const uint32_t& server);
@@ -139,10 +139,10 @@ class DLL_PUBLIC RedisServerPoolActiveReplica : public RedisServerPool
                 const uint32_t& server);
 
     /// @copydoc RedisServerPool#remove(const std::string &,const
-    /// std::tr1::unordered_set<std::string> &,DataStoreUpdateBatchImpl *, const uint32_t &,const
+    /// std::unordered_set<std::string> &,DataStoreUpdateBatchImpl *, const uint32_t &,const
     /// uint32_t &)
     void remove(const std::string& storeName,
-                const std::tr1::unordered_set<std::string>& keys,
+                const std::unordered_set<std::string>& keys,
                 DataStoreUpdateBatchImpl* batch,
                 const uint32_t& shardID,
                 const uint32_t& server);
@@ -158,7 +158,7 @@ class DLL_PUBLIC RedisServerPoolActiveReplica : public RedisServerPool
 
     /// @copydoc RedisServerPool#getKeys()
     void getKeys(const std::string& storeName,
-                 std::tr1::unordered_set<std::string>& keys,
+                 std::unordered_set<std::string>& keys,
                  const uint32_t& shardID,
                  const uint32_t& server);
 
@@ -182,8 +182,7 @@ class DLL_PUBLIC RedisServerPoolActiveReplica : public RedisServerPool
     bool isExistingRedisStoreEntry(const std::string& name);
 
     /// @copydoc RedisServerPool#getRedisStoreEntryNames()
-    void getRedisStoreEntryNames(const std::string& prefix,
-                                 std::tr1::unordered_set<std::string>& names);
+    void getRedisStoreEntryNames(const std::string& prefix, std::unordered_set<std::string>& names);
 
     /// @copydoc RedisServerPool#getShardID()
     uint32_t getShardID(const std::string& name);
@@ -268,11 +267,11 @@ class DLL_PUBLIC RedisServerPoolActiveReplica : public RedisServerPool
                                            std::stringstream& errMsg);
 
   private:
-    uint32_t numShards_;                                   // number of shards
-    uint32_t numReplicas_;                                 // number of active replicas
-    uint32_t majorityNumReplicas_;                         // majority number of active replicas
-    std::vector<boost::shared_ptr<RedisServer> > servers_; // Redis servers
-    RedisServerSelector selector_;                         // utility for selecting preferred server
+    uint32_t numShards_;                                // number of shards
+    uint32_t numReplicas_;                              // number of active replicas
+    uint32_t majorityNumReplicas_;                      // majority number of active replicas
+    std::vector<std::shared_ptr<RedisServer>> servers_; // Redis servers
+    RedisServerSelector selector_;                      // utility for selecting preferred server
 };
 } // namespace SPL
 

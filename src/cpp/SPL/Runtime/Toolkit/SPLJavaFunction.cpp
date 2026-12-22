@@ -93,7 +93,7 @@ class SPLJavaFunctionImpl
         jclass loaderClass = loaderJClass.get();
 
         string toolkitPath = SPL::ProcessingElement::pe().getToolkitDirectory(toolkitName);
-        UnicodeString us = icu::UnicodeString(toolkitPath.c_str(), "UTF-8");
+        icu::UnicodeString us = icu::UnicodeString(toolkitPath.c_str(), "UTF-8");
         jstring toolkitPathString = env_->NewString((jchar*)us.getBuffer(), (jsize)us.length());
         if (env_->ExceptionCheck()) {
             throwError("failed to create string '" + (string)toolkitPath + "'");

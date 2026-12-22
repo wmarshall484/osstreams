@@ -25,10 +25,13 @@ import com.ibm.streams.controller.crds.pes.instance.IProcessingElementCoordinato
 import com.ibm.streams.controller.crds.prs.IParallelRegionCoordinator;
 import com.ibm.streams.controller.crds.prs.ParallelRegion;
 import com.ibm.streams.controller.crds.prs.ParallelRegionStore;
+import com.ibm.streams.controller.instance.rest.JobScope;
 import com.ibm.streams.controller.state.capture.CaptureConverter;
+import com.ibm.streams.controller.telemetry.TracedOnlyWithContext;
 import com.ibm.xmlns.prod.streams.api.state.Instance;
 import java.math.BigInteger;
 import javax.inject.Inject;
+import javax.ws.rs.BadRequestException;
 import javax.ws.rs.Consumes;
 import javax.ws.rs.GET;
 import javax.ws.rs.NotFoundException;
@@ -39,7 +42,6 @@ import javax.ws.rs.Produces;
 import javax.ws.rs.core.Context;
 import javax.ws.rs.core.MediaType;
 import javax.ws.rs.core.Request;
-import lombok.var;
 
 @Path("/api/state")
 public class StateService {
@@ -75,7 +77,7 @@ public class StateService {
   }
 
   /*
-   * Capture state.
+   * Capture state: every job of the instance, for the instance's token only (no JobScope).
    */
 
   @GET
@@ -84,6 +86,13 @@ public class StateService {
     return captureConverter.captureInstanceState(namespace);
   }
 
+  /*
+   * The name of a job, for any job's token: the name service of a PE resolves the job of the PE
+   * that an import or export connects it to, which is another job's (K8S_NameService). Looked up
+   * again at each connection: a span only with a trace context (TracedOnlyWithContext).
+   */
+  @TracedOnlyWithContext
+  @JobScope(JobScope.Access.ANY_JOB)
   @GET
   @Path("/job/by-id/{jobId}/name")
   @Produces(MediaType.TEXT_PLAIN)
@@ -96,6 +105,7 @@ public class StateService {
    * PE health management.
    */
 
+  @JobScope(JobScope.Access.OWN_JOB)
   @GET
   @Path("/job/{jobName}/pe/{peId}/connectivity")
   @Produces(MediaType.APPLICATION_JSON)
@@ -108,6 +118,7 @@ public class StateService {
     return pe.getSpec().getConnectivity();
   }
 
+  @JobScope(JobScope.Access.OWN_JOB)
   @PUT
   @Path("/job/{jobName}/pe/{peId}/connectivity")
   @Consumes(MediaType.APPLICATION_JSON)
@@ -122,9 +133,12 @@ public class StateService {
   }
 
   /*
-   * Parallel region management.
+   * Parallel region management. A job's token may read the width of its own regions; only the
+   * instance's token may change a width (users, autoscalers): a width change launches the job's PEs
+   * again, and the runtime never asks for one.
    */
 
+  @JobScope(JobScope.Access.OWN_JOB)
   @GET
   @Path("/job/{jobName}/pr/{prId}/width")
   @Produces(MediaType.APPLICATION_JSON)
@@ -145,6 +159,9 @@ public class StateService {
       @PathParam("jobName") String jobName,
       @PathParam("prAlias") String prAlias,
       BigInteger width) {
+    if (width == null || width.signum() <= 0) {
+      throw new BadRequestException("the width of a parallel region is at least 1");
+    }
     var job = getJob(jobName);
     var pr = getParallelRegion(job, prAlias);
     prCoordinator.setParallelRegionWidth(pr, width);

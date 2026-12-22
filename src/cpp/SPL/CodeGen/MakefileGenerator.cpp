@@ -65,7 +65,6 @@ using namespace SPL;
 using namespace Enumeration_;
 using namespace Tuple_;
 using namespace std;
-using namespace std::tr1;
 using namespace Distillery;
 
 using namespace xmlns::prod::streams::spl::bundleInfoModel;
@@ -73,6 +72,13 @@ namespace bf = boost::filesystem;
 
 #define CPP_FLAG_FILE "cppOptions"
 #define LD_FLAG_FILE "ldOptions"
+
+// The hardening flags of the runtime build, for the applications that sc
+// compiles; set by cpp/SPL/CodeGen/CMakeLists.txt.
+#if !defined(STREAMS_HARDENING) || !defined(STREAMS_HARDENING_FORTIFY) ||                          \
+  !defined(STREAMS_HARDENING_CXXFLAGS) || !defined(STREAMS_HARDENING_LDFLAGS)
+#error "the STREAMS_HARDENING* definitions must be set"
+#endif
 
 MakefileGenerator::MakefileGenerator(std::string adlFileName)
   : _config(CompilerConfiguration::instance())
@@ -886,7 +892,7 @@ void MakefileGenerator::createStandaloneRules(ofstream& mf)
     mf << "bin/standalone.exe: build/standalone/standalone.o build/" LD_FLAG_FILE "\n";
     mf << "\t@echo ' [LD-standalone] standalone'\n";
     mf << "\t@$(CXX_LN) $(SPL_CXXFLAGS) -o bin/standalone.exe build/standalone/standalone.o "
-          "$(SO_STAND_LIB)\n";
+          "$(SO_STAND_LIB) $(SPL_EXE_LDFLAGS)\n";
 
     // Only create a symlink if the main composte name is not standalone
     // because there is already a script named standalone in that directory
@@ -914,7 +920,7 @@ void MakefileGenerator::generate()
 
     // Create the Makefile
     bf::path makefile = base / "build" / "Makefile";
-    std::auto_ptr<ofstream> mf(new ofstream(makefile.string().c_str()));
+    std::unique_ptr<ofstream> mf(new ofstream(makefile.string().c_str()));
     if (!*mf) {
         Utility::removeFile(makefile, false);
         mf.reset(new ofstream(makefile.string().c_str()));
@@ -994,7 +1000,7 @@ void MakefileGenerator::recursivelyAddDirectory(const bf::path& srcDir,
                                                 const bf::path& tgtDir,
                                                 const vector<string>& includeRegExs,
                                                 const vector<string>& excludeRegExs,
-                                                vector<pair<bf::path, bf::path> >& files) const
+                                                vector<pair<bf::path, bf::path>>& files) const
 {
     bf::path newSrcDir = bf::canonical(srcDir);
     SPLDBG("recursivelyAddDirectory: adding directory " << newSrcDir.string(),
@@ -1047,7 +1053,7 @@ void MakefileGenerator::copyToolkit(const bf::path& toolkitRoot,
     bf::path toolkitTgtPath = toolkitRoot / toolkit.name();
     Utility::createDirectory(toolkitTgtPath);
     bf::path toolkitSrcPath = bf::canonical(toolkit.path());
-    vector<pair<bf::path, bf::path> > files;
+    vector<pair<bf::path, bf::path>> files;
 
     vector<string> includeRegExs;
     vector<string>& toolkitRegExs = (isAppToolkit) ? applicationRegExs : includeRegExs;
@@ -1093,15 +1099,15 @@ void MakefileGenerator::copyToolkit(const bf::path& toolkitRoot,
         }
         toolkitPath = bf::canonical(bf::system_complete(toolkitPath));
         size_t len = toolkitPath.string().size() + 1;
-        auto_ptr<toolkitType> tkType(
+        unique_ptr<toolkitType> tkType(
           new toolkitType(toolkit.name(), toolkit.version(), toolkitPath.string()));
 
-        for (vector<pair<bf::path, bf::path> >::const_iterator it2 = files.begin(),
-                                                               it2End = files.end();
+        for (vector<pair<bf::path, bf::path>>::const_iterator it2 = files.begin(),
+                                                              it2End = files.end();
              it2 != it2End; ++it2) {
             const bf::path& file = it2->first;
-            auto_ptr<fileType> ft(new fileType(file.string().substr(len)));
-            tkType->file().push_back(ft);
+            unique_ptr<fileType> ft(new fileType(file.string().substr(len)));
+            tkType->file().push_back(std::move(ft));
             // The toolkit.xml file is always modified when a compile is run. We don't want the
             // bundle rebuild to be dependent on that.
             if (isAppToolkit && file.filename().string() == "toolkit.xml") {
@@ -1109,7 +1115,7 @@ void MakefileGenerator::copyToolkit(const bf::path& toolkitRoot,
             }
             bundleDepInfo += " \\\n  " + escapePath(file.string());
         }
-        biModel.toolkit().push_back(tkType);
+        biModel.toolkit().push_back(std::move(tkType));
     }
 }
 
@@ -1138,7 +1144,7 @@ void MakefileGenerator::createBundleRules(ofstream& mf)
                               "build" / "bundleInfo.xml";
         Utility::removeFile(bundleDesc, false);
 
-        auto_ptr<ofstream> ostr(new ofstream(bundleDesc.string().c_str()));
+        unique_ptr<ofstream> ostr(new ofstream(bundleDesc.string().c_str()));
         if (NULL != ostr.get()) {
             ofstream& biStream = *ostr;
             try {
@@ -1150,7 +1156,7 @@ void MakefileGenerator::createBundleRules(ofstream& mf)
                   bf::path(_config.getStringValue(CompilerConfiguration::OutputDir))
                     .filename()
                     .string();
-                auto_ptr<bundleInfoModelType> biModel(
+                unique_ptr<bundleInfoModelType> biModel(
                   new bundleInfoModelType(getBundleVersion(), "", "", appDirName, outputDirName,
                                           _adlFileName, "distributed"));
 
@@ -1191,14 +1197,14 @@ void MakefileGenerator::createBundleRules(ofstream& mf)
                 // If there are any includes specified for the output directory, write those to the
                 // bundleInfo file
                 if (!outputDirRegExs.empty()) {
-                    auto_ptr<outputIncludesType> outputIncludes(new outputIncludesType);
+                    unique_ptr<outputIncludesType> outputIncludes(new outputIncludesType);
                     for (vector<string>::const_iterator it = outputDirRegExs.begin(),
                                                         itEnd = outputDirRegExs.end();
                          it != itEnd; ++it) {
-                        auto_ptr<outputIncludeType> outputInclude(new outputIncludeType(*it));
-                        outputIncludes->outputInclude().push_back(outputInclude);
+                        unique_ptr<outputIncludeType> outputInclude(new outputIncludeType(*it));
+                        outputIncludes->outputInclude().push_back(std::move(outputInclude));
                     }
-                    biModel->outputIncludes(outputIncludes);
+                    biModel->outputIncludes(std::move(outputIncludes));
                 }
 
                 xml_schema::namespace_infomap map;
@@ -1293,10 +1299,15 @@ void MakefileGenerator::createHeader(ofstream& mf)
         cppFlags = "-O3 -DNDEBUG ";
     }
 
-    if (_config.getCxxLangLevel() == CompilerConfiguration::LangLevelCxx98) {
-        cppFlags += " -std=gnu++98 ";
-    } else if (_config.getCxxLangLevel() == CompilerConfiguration::LangLevelCxx11) {
-        cppFlags += " -std=gnu++11 -Wno-deprecated ";
+    // The runtime headers need C++17.
+    cppFlags += " -std=gnu++17 ";
+
+    // Hardening: the flags the runtime was built with (CMake option HARDENING,
+    // see docs/modernization/HARDENING.md). _FORTIFY_SOURCE needs optimization.
+    // Flags given with --cxx-flags come later on the command line and win.
+    cppFlags += " " STREAMS_HARDENING_CXXFLAGS " ";
+    if (STREAMS_HARDENING_FORTIFY && _config.getBooleanValue(CompilerConfiguration::Optimized)) {
+        cppFlags += "-U_FORTIFY_SOURCE -D_FORTIFY_SOURCE=3 ";
     }
 
     if (_config.isSet(CompilerConfiguration::CxxFlags)) {
@@ -1319,10 +1330,16 @@ void MakefileGenerator::createHeader(ofstream& mf)
 
     mf << "SPL_CXXFLAGS += $(SO_INCLUDE) " << cppFlags;
 
-    // Loader flags
-    string ldFlags;
+    // Loader flags. Write run paths as DT_RPATH, as the legacy toolchain did,
+    // not as the DT_RUNPATH that Ubuntu's linker writes by default: the DT_RPATH
+    // of the executable also applies to the libraries that the operators'
+    // shared objects need (libstreams-stdtk-runtime, ...). Then the hardening
+    // flags of the runtime (full RELRO, non-executable stack), then the flags
+    // given with --ld-flags, which win.
+    string ldFlags = " -Wl,--disable-new-dtags " STREAMS_HARDENING_LDFLAGS;
+    mf << "SPL_EXE_LDFLAGS =" << ldFlags << (STREAMS_HARDENING ? " -pie" : "") << '\n';
     if (_config.isSet(CompilerConfiguration::LdFlags)) {
-        ldFlags = " " + _config.getStringValue(CompilerConfiguration::LdFlags);
+        ldFlags += " " + _config.getStringValue(CompilerConfiguration::LdFlags);
     }
     ldFlags += '\n';
     mf << "SPL_LDFLAGS = $(SO_LIB)" << ldFlags << '\n';

@@ -48,9 +48,8 @@ import javax.ws.rs.client.Entity;
 import javax.ws.rs.core.MediaType;
 import javax.ws.rs.core.Response;
 import javax.ws.rs.core.UriBuilder;
-import lombok.var;
+import org.glassfish.jersey.apache.connector.ApacheConnectorProvider;
 import org.glassfish.jersey.client.ClientConfig;
-import org.glassfish.jersey.client.HttpUrlConnectorProvider;
 import org.glassfish.jersey.jackson.JacksonFeature;
 import org.glassfish.jersey.jdkhttp.JdkHttpServerFactory;
 import org.glassfish.jersey.logging.LoggingFeature;
@@ -98,7 +97,7 @@ public class SubscriptionsTest {
            */
           LOGGER.info("HTTP server listening on port: {}", httpPort);
           var baseUri = UriBuilder.fromUri("http://0.0.0.0/").port(httpPort).build();
-          var config = new StreamsResourceConfig(mockInstance, "test");
+          var config = new StreamsResourceConfig(mockInstance, "test", TestApiToken.TOKEN);
           config.register(
               new LoggingFeature(
                   java.util.logging.Logger.getLogger(getClass().getName()),
@@ -123,8 +122,12 @@ public class SubscriptionsTest {
             .register(StreamPropertyNamesTypeWriter.class)
             .register(StreamPropertiesTypeWriter.class)
             .register(StreamPropertyTypeWriter.class);
-    config.property(HttpUrlConnectorProvider.SET_METHOD_WORKAROUND, true);
-    return ClientBuilder.newClient(config);
+    /*
+     * The default HttpURLConnection connector cannot send PATCH requests: its workaround sets a
+     * private JDK field by reflection, which Java 17 denies. The Apache connector supports PATCH.
+     */
+    config.connectorProvider(new ApacheConnectorProvider());
+    return ClientBuilder.newClient(config).register(TestApiToken.BEARER);
   }
 
   private static List<StreamProperty> defaultProperties() {
@@ -141,6 +144,7 @@ public class SubscriptionsTest {
      */
     var client = ClientBuilder.newClient(new ClientConfig().register(LoggingFeature.class));
     client.register(JacksonFeature.class);
+    client.register(TestApiToken.BEARER);
     var webTarget =
         client
             .target("http://localhost:" + httpPort + "/api")
@@ -151,9 +155,15 @@ public class SubscriptionsTest {
             .path("0");
     var invocationBuilder = webTarget.request();
     /*
-     * Get an empty set.
+     * Without the job: a bad request, as for the other paths of a job.
      */
     var response = invocationBuilder.get();
+    assertEquals(Response.Status.BAD_REQUEST.getStatusCode(), response.getStatus());
+    /*
+     * Get an empty set.
+     */
+    mockInstance.getJobStore().put(JobUtils.makeJob("srcjob"));
+    response = invocationBuilder.get();
     assertEquals(Response.Status.NOT_FOUND.getStatusCode(), response.getStatus());
     /*
      * Add a one element in the set.
@@ -185,6 +195,7 @@ public class SubscriptionsTest {
      */
     var client = ClientBuilder.newClient(new ClientConfig().register(LoggingFeature.class));
     client.register(JacksonFeature.class);
+    client.register(TestApiToken.BEARER);
     var webTarget =
         client
             .target("http://localhost:" + httpPort + "/api")
@@ -857,6 +868,7 @@ public class SubscriptionsTest {
      */
     var client = ClientBuilder.newClient(new ClientConfig().register(LoggingFeature.class));
     client.register(JacksonFeature.class);
+    client.register(TestApiToken.BEARER);
     var webTarget =
         client
             .target("http://localhost:" + httpPort + "/api")
@@ -911,6 +923,7 @@ public class SubscriptionsTest {
      */
     var client = ClientBuilder.newClient(new ClientConfig().register(LoggingFeature.class));
     client.register(JacksonFeature.class);
+    client.register(TestApiToken.BEARER);
     var webTarget =
         client
             .target("http://localhost:" + httpPort + "/api")
@@ -951,6 +964,7 @@ public class SubscriptionsTest {
      */
     var client = ClientBuilder.newClient(new ClientConfig().register(LoggingFeature.class));
     client.register(JacksonFeature.class);
+    client.register(TestApiToken.BEARER);
     var webTarget =
         client
             .target("http://localhost:" + httpPort + "/api")
@@ -983,6 +997,7 @@ public class SubscriptionsTest {
      */
     var client = ClientBuilder.newClient(new ClientConfig().register(LoggingFeature.class));
     client.register(JacksonFeature.class);
+    client.register(TestApiToken.BEARER);
     var webTarget =
         client
             .target("http://localhost:" + httpPort + "/api")
@@ -1027,6 +1042,7 @@ public class SubscriptionsTest {
      */
     var client = ClientBuilder.newClient(new ClientConfig().register(LoggingFeature.class));
     client.register(JacksonFeature.class);
+    client.register(TestApiToken.BEARER);
     var webTarget =
         client
             .target("http://localhost:" + httpPort + "/api")
@@ -1071,6 +1087,7 @@ public class SubscriptionsTest {
      */
     var client = ClientBuilder.newClient(new ClientConfig().register(LoggingFeature.class));
     client.register(JacksonFeature.class);
+    client.register(TestApiToken.BEARER);
     var webTarget =
         client
             .target("http://localhost:" + httpPort + "/api")
@@ -1115,6 +1132,7 @@ public class SubscriptionsTest {
      */
     var client = ClientBuilder.newClient(new ClientConfig().register(LoggingFeature.class));
     client.register(JacksonFeature.class);
+    client.register(TestApiToken.BEARER);
     var webTarget =
         client
             .target("http://localhost:" + httpPort + "/api")
@@ -1155,6 +1173,7 @@ public class SubscriptionsTest {
      */
     var client = ClientBuilder.newClient(new ClientConfig().register(LoggingFeature.class));
     client.register(JacksonFeature.class);
+    client.register(TestApiToken.BEARER);
     var webTarget =
         client
             .target("http://localhost:" + httpPort + "/api")
@@ -1207,6 +1226,7 @@ public class SubscriptionsTest {
      */
     var client = ClientBuilder.newClient(new ClientConfig().register(LoggingFeature.class));
     client.register(JacksonFeature.class);
+    client.register(TestApiToken.BEARER);
     var webTarget =
         client
             .target("http://localhost:" + httpPort + "/api")

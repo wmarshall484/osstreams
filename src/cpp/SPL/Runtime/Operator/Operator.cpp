@@ -30,7 +30,6 @@
 
 using namespace SPL;
 using namespace std;
-using namespace std::tr1;
 
 unordered_map<string, Operator::Instantiator> Operator::instantiators_;
 
@@ -157,7 +156,7 @@ void Operator::performSynchronousCheckpoint(NetworkByteBuffer const& opstate)
     impl_->performSynchronousCheckpoint(opstate);
 }
 
-const std::tr1::unordered_set<std::string>& Operator::getParameterNames() const
+const std::unordered_set<std::string>& Operator::getParameterNames() const
 {
     return impl_->getParameterNames();
 }

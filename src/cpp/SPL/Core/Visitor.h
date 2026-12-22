@@ -126,46 +126,55 @@ namespace SPL {
                     done_ = visit(context, stmt.as<SPL::BlockStatement>());                        \
                     break;                                                                         \
                 }                                                                                  \
+                [[fallthrough]];                                                                   \
             case Statement::Break:                                                                 \
                 if (!done_) {                                                                      \
                     done_ = visit(context, stmt.as<SPL::BreakStatement>());                        \
                     break;                                                                         \
                 }                                                                                  \
+                [[fallthrough]];                                                                   \
             case Statement::Continue:                                                              \
                 if (!done_) {                                                                      \
                     done_ = visit(context, stmt.as<SPL::ContinueStatement>());                     \
                     break;                                                                         \
                 }                                                                                  \
+                [[fallthrough]];                                                                   \
             case Statement::Decl:                                                                  \
                 if (!done_) {                                                                      \
                     done_ = visit(context, stmt.as<SPL::DeclStatement>());                         \
                     break;                                                                         \
                 }                                                                                  \
+                [[fallthrough]];                                                                   \
             case Statement::Expr:                                                                  \
                 if (!done_) {                                                                      \
                     done_ = visit(context, stmt.as<SPL::ExpressionStatement>());                   \
                     break;                                                                         \
                 }                                                                                  \
+                [[fallthrough]];                                                                   \
             case Statement::For:                                                                   \
                 if (!done_) {                                                                      \
                     done_ = visit(context, stmt.as<SPL::ForStatement>());                          \
                     break;                                                                         \
                 }                                                                                  \
+                [[fallthrough]];                                                                   \
             case Statement::If:                                                                    \
                 if (!done_) {                                                                      \
                     done_ = visit(context, stmt.as<SPL::IfStatement>());                           \
                     break;                                                                         \
                 }                                                                                  \
+                [[fallthrough]];                                                                   \
             case Statement::Return:                                                                \
                 if (!done_) {                                                                      \
                     done_ = visit(context, stmt.as<SPL::ReturnStatement>());                       \
                     break;                                                                         \
                 }                                                                                  \
+                [[fallthrough]];                                                                   \
             case Statement::While:                                                                 \
                 if (!done_) {                                                                      \
                     done_ = visit(context, stmt.as<SPL::WhileStatement>());                        \
                     break;                                                                         \
                 }                                                                                  \
+                [[fallthrough]];                                                                   \
             default:                                                                               \
                 assert(!"Missing case in switch in visitStatement");                               \
         }                                                                                          \
@@ -366,101 +375,121 @@ namespace SPL {
                     done_ = visit(context, expr.as<SPL::AttributeExpression>());                   \
                     break;                                                                         \
                 }                                                                                  \
+                [[fallthrough]];                                                                   \
             case Expression::Binary:                                                               \
                 if (!done_) {                                                                      \
                     done_ = visit(context, expr.as<SPL::BinaryExpression>());                      \
                     break;                                                                         \
                 }                                                                                  \
+                [[fallthrough]];                                                                   \
             case Expression::Call:                                                                 \
                 if (!done_) {                                                                      \
                     done_ = visit(context, expr.as<SPL::CallExpression>());                        \
                     break;                                                                         \
                 }                                                                                  \
+                [[fallthrough]];                                                                   \
             case Expression::Cast:                                                                 \
                 if (!done_) {                                                                      \
                     done_ = visit(context, expr.as<SPL::CastExpression>());                        \
                     break;                                                                         \
                 }                                                                                  \
+                [[fallthrough]];                                                                   \
             case Expression::Conditional:                                                          \
                 if (!done_) {                                                                      \
                     done_ = visit(context, expr.as<SPL::ConditionalExpression>());                 \
                     break;                                                                         \
                 }                                                                                  \
+                [[fallthrough]];                                                                   \
             case Expression::Enum:                                                                 \
                 if (!done_) {                                                                      \
                     done_ = visit(context, expr.as<SPL::EnumExpression>());                        \
                     break;                                                                         \
                 }                                                                                  \
+                [[fallthrough]];                                                                   \
             case Expression::Lit:                                                                  \
                 if (!done_) {                                                                      \
                     done_ = visit(context, expr.as<SPL::LiteralExpression>());                     \
                     break;                                                                         \
                 }                                                                                  \
+                [[fallthrough]];                                                                   \
             case Expression::LiteralSymbol:                                                        \
                 if (!done_) {                                                                      \
                     done_ = visit(context, expr.as<SPL::LiteralSymbolExpression>());               \
                     break;                                                                         \
                 }                                                                                  \
+                [[fallthrough]];                                                                   \
             case Expression::Prefix:                                                               \
                 if (!done_) {                                                                      \
                     done_ = visit(context, expr.as<SPL::PrefixExpression>());                      \
                     break;                                                                         \
                 }                                                                                  \
+                [[fallthrough]];                                                                   \
             case Expression::Postfix:                                                              \
                 if (!done_) {                                                                      \
                     done_ = visit(context, expr.as<SPL::PostfixExpression>());                     \
                     break;                                                                         \
                 }                                                                                  \
+                [[fallthrough]];                                                                   \
             case Expression::StreamHistorySymbol:                                                  \
                 if (!done_) {                                                                      \
                     done_ = visit(context, expr.as<SPL::StreamHistorySymbolExpression>());         \
                     break;                                                                         \
                 }                                                                                  \
+                [[fallthrough]];                                                                   \
             case Expression::StreamSymbol:                                                         \
                 if (!done_) {                                                                      \
                     done_ = visit(context, expr.as<SPL::StreamSymbolExpression>());                \
                     break;                                                                         \
                 }                                                                                  \
+                [[fallthrough]];                                                                   \
             case Expression::Subscript:                                                            \
                 if (!done_) {                                                                      \
                     done_ = visit(context, expr.as<SPL::SubscriptExpression>());                   \
                     break;                                                                         \
                 }                                                                                  \
+                [[fallthrough]];                                                                   \
             case Expression::Symbol:                                                               \
                 if (!done_) {                                                                      \
                     done_ = visit(context, expr.as<SPL::SymbolExpression>());                      \
                     break;                                                                         \
                 }                                                                                  \
+                [[fallthrough]];                                                                   \
             case Expression::CustomLiteral:                                                        \
                 if (!done_) {                                                                      \
                     done_ = visit(context, expr.as<SPL::CustomLiteralExpression>());               \
                     break;                                                                         \
                 }                                                                                  \
+                [[fallthrough]];                                                                   \
             case Expression::Unary:                                                                \
                 if (!done_) {                                                                      \
                     done_ = visit(context, expr.as<SPL::UnaryExpression>());                       \
                     break;                                                                         \
                 }                                                                                  \
+                [[fallthrough]];                                                                   \
             case Expression::Nary:                                                                 \
                 if (!done_) {                                                                      \
                     done_ = visit(context, expr.as<SPL::NaryExpression>());                        \
                     break;                                                                         \
                 }                                                                                  \
+                [[fallthrough]];                                                                   \
             case Expression::Unwrap:                                                               \
                 if (!done_) {                                                                      \
                     done_ = visit(context, expr.as<SPL::UnwrapExpression>());                      \
                     break;                                                                         \
                 }                                                                                  \
+                [[fallthrough]];                                                                   \
             case Expression::UnwrapOrElse:                                                         \
                 if (!done_) {                                                                      \
                     done_ = visit(context, expr.as<SPL::UnwrapOrElseExpression>());                \
                     break;                                                                         \
                 }                                                                                  \
+                [[fallthrough]];                                                                   \
             case Expression::IsPresent:                                                            \
                 if (!done_) {                                                                      \
                     done_ = visit(context, expr.as<SPL::IsPresentExpression>());                   \
                     break;                                                                         \
                 }                                                                                  \
+                [[fallthrough]];                                                                   \
             default:                                                                               \
                 assert(!"Missing case in switch in visitExpression");                              \
         }                                                                                          \

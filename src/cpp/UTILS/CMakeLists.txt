@@ -34,7 +34,7 @@ file(GLOB SOURCES RELATIVE ${CMAKE_CURRENT_SOURCE_DIR} *.cpp *.h)
 list(REMOVE_ITEM SOURCES ${SKIP_SOURCES})
 
 add_format_target(utils_format SOURCES)
-add_lint_target(utils_lint gnu++03 SOURCES)
+add_lint_target(utils_lint gnu++17 SOURCES)
 
 set(APPUTILS_SOURCES
   BacktraceDumper.cpp BacktraceDumper.h
@@ -59,6 +59,15 @@ if(${ENABLE_DEBUG_INSTRUMENTATION})
     RegEx.cpp RegEx.h
     SymbolReader.cpp SymbolReader.h)
 endif()
+
+#
+# The weak instantiate_new_app() is there to be interposed: every application
+# executable defines its own. Keep it interposable when the libraries are
+# built with SEMANTIC_INTERPOSITION=OFF and LTO, which would otherwise let a
+# caller in the same library bind to it.
+#
+set_source_files_properties(DistilleryApplicationInstantiator.cpp PROPERTIES
+  COMPILE_OPTIONS -fsemantic-interposition)
 
 add_library(apputils OBJECT ${APPUTILS_SOURCES})
 add_dependencies(apputils schema_xsd streams_messages)

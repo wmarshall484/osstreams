@@ -66,10 +66,10 @@ import java.util.Optional;
 import java.util.Properties;
 import java.util.Set;
 import java.util.SortedMap;
+import java.util.SortedSet;
 import java.util.TreeMap;
 import java.util.TreeSet;
 import java.util.stream.Collectors;
-import lombok.var;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
@@ -128,9 +128,12 @@ public class Pipeline {
         SAMStaticContext.setObjectTracker(tracker);
       }
       /*
-       * Log some arguments.
+       * Log some arguments: the names of the submission-time values, never their values (a value
+       * may be a credential, and the log is collected, e.g. by an OpenTelemetry Collector).
        */
-      logger.info("Submission parameters: {}", submitParms);
+      logger.info(
+          "Submission parameters: {}",
+          submitParms == null ? "[]" : new java.util.TreeSet<>(submitParms.stringPropertyNames()));
       logger.info("Submission configuration: {}", cfgs);
       /*
        * Build the logical model.
@@ -530,6 +533,25 @@ public class Pipeline {
   public Map<BigInteger, Set<String>> getPesOperatorNames(Job job) {
     return job.getPes().values().stream()
         .collect(Collectors.toMap(Pe::getId, Pe::getOperatorNames));
+  }
+
+  /*
+   * Parallel region name -> IDs of the PEs that run operators of the region's channels.
+   */
+  public Map<String, SortedSet<BigInteger>> getParallelRegionPes(Job job) {
+    var result = new TreeMap<String, SortedSet<BigInteger>>();
+    for (var pe : job.getPes().values()) {
+      for (var nodeId : pe.getNodeIndexes()) {
+        var node = SAMStaticContext.getTopologyTracker().getTopologyNode(job.getId(), nodeId);
+        if (node.getParallelRegions() == null) {
+          continue;
+        }
+        for (var region : node.getParallelRegions()) {
+          result.computeIfAbsent(region.getName(), k -> new TreeSet<>()).add(pe.getId());
+        }
+      }
+    }
+    return result;
   }
 
   public Map<BigInteger, Hostpool> getHostPools(Job job) {

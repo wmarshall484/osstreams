@@ -16,11 +16,24 @@
 
 package com.ibm.streams.controller.crds.cros;
 
+import static com.ibm.streams.controller.crds.ICustomResourceCommons.STREAMS_CRD_GROUP;
+import static com.ibm.streams.controller.crds.ICustomResourceCommons.STREAMS_CRD_VERSION;
+
+import io.fabric8.kubernetes.api.model.Namespaced;
 import io.fabric8.kubernetes.client.CustomResource;
+import io.fabric8.kubernetes.model.annotation.Group;
+import io.fabric8.kubernetes.model.annotation.Kind;
+import io.fabric8.kubernetes.model.annotation.Plural;
+import io.fabric8.kubernetes.model.annotation.Singular;
+import io.fabric8.kubernetes.model.annotation.Version;
 
-public class ConsistentRegionOperator extends CustomResource {
-
-  private ConsistentRegionOperatorSpec spec;
+@Group(STREAMS_CRD_GROUP)
+@Version(STREAMS_CRD_VERSION)
+@Kind("ConsistentRegionOperator")
+@Singular("streamscro")
+@Plural("streamscros")
+public class ConsistentRegionOperator extends CustomResource<ConsistentRegionOperatorSpec, Void>
+    implements Namespaced {
 
   @Override
   public String toString() {
@@ -30,15 +43,7 @@ public class ConsistentRegionOperator extends CustomResource {
         + ", metadata="
         + getMetadata()
         + ", spec="
-        + spec
+        + getSpec()
         + '}';
-  }
-
-  public ConsistentRegionOperatorSpec getSpec() {
-    return spec;
-  }
-
-  public void setSpec(ConsistentRegionOperatorSpec spec) {
-    this.spec = spec;
   }
 }

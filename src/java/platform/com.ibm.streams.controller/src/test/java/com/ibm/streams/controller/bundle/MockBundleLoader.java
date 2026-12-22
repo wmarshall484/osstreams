@@ -16,13 +16,14 @@
 
 package com.ibm.streams.controller.bundle;
 
+import com.ibm.streams.controller.bundle.oci.BundlePin;
 import com.ibm.streams.controller.crds.jobs.BundleSpec;
 import java.util.Optional;
 
 public class MockBundleLoader implements IBundleLoader {
 
   @Override
-  public Optional<Bundle> load(BundleSpec bundleSpec, String namespace) {
+  public Optional<Bundle> load(BundleSpec bundleSpec, String namespace, Optional<BundlePin> pin) {
     return Optional.of(new Bundle(bundleSpec.getName()));
   }
 }

@@ -22,7 +22,7 @@
 #include <SPL/Runtime/Utility/Singleton.h>
 #include <SPL/Runtime/Utility/Visibility.h>
 
-#include <boost/atomic/atomic.hpp>
+#include <atomic>
 
 #include <cassert>
 #include <jni.h>
@@ -166,7 +166,7 @@ class DLL_PUBLIC JVMFactory : public Singleton<JVMFactory>
 
     mutable Distillery::Mutex javaMutex_;
     JavaVM* javaVM_;
-    boost::atomic<bool> isJVMStarted_;
+    std::atomic<bool> isJVMStarted_;
     std::vector<JVMListener*> listeners_;
 };
 
@@ -376,7 +376,7 @@ class DLL_PUBLIC JString
 
     static jstring newUnicodeString(JNIEnv* env, char const* const str)
     {
-        UnicodeString us = icu::UnicodeString(str, "UTF-8");
+        icu::UnicodeString us = icu::UnicodeString(str, "UTF-8");
         return env->NewString((jchar*)us.getBuffer(), (jsize)us.length());
     }
 

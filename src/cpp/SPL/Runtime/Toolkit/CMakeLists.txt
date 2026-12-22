@@ -20,7 +20,7 @@ include_directories(${CMAKE_CURRENT_BINARY_DIR}/Model)
 file(GLOB SOURCES RELATIVE ${CMAKE_CURRENT_SOURCE_DIR} *.cpp *.h)
 
 add_format_target(spl_runtime_toolkit_format SOURCES)
-add_lint_target(spl_runtime_toolkit_lint gnu++03 SOURCES)
+add_lint_target(spl_runtime_toolkit_lint gnu++17 SOURCES)
 
 set(JAVA_SOURCES SPLJavaFunction.cpp JavaOp.cpp)
 add_library(spl_runtime_toolkit_javaop OBJECT ${JAVA_SOURCES})

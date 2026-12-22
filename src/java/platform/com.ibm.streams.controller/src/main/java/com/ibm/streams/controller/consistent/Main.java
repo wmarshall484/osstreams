@@ -22,23 +22,26 @@ import com.ibm.streams.controller.consistent.utils.ConsistentRegionOperatorMetri
 import com.ibm.streams.controller.crds.cros.ConsistentRegionOperator;
 import com.ibm.streams.controller.crds.cros.ConsistentRegionOperatorFactory;
 import com.ibm.streams.controller.crds.cros.ConsistentRegionOperatorList;
-import com.ibm.streams.controller.crds.cros.DoneableConsistentRegionOperator;
 import com.ibm.streams.controller.crds.crs.ConsistentRegionFactory;
 import com.ibm.streams.controller.crds.crs.ConsistentRegionStore;
 import com.ibm.streams.controller.crds.crs.consistent.ConsistentRegionController;
 import com.ibm.streams.controller.crds.pes.ProcessingElementStore;
 import com.ibm.streams.controller.crds.pes.consistent.ProcessingElementController;
+import com.ibm.streams.controller.instance.rest.ApiToken;
 import com.ibm.streams.controller.k8s.pods.PodStore;
 import com.ibm.streams.controller.k8s.pods.crs.PodController;
-import io.fabric8.kubernetes.client.DefaultKubernetesClient;
+import com.ibm.streams.controller.telemetry.KubernetesApiTelemetry;
+import com.ibm.streams.controller.telemetry.Telemetry;
+import com.ibm.streams.controller.tls.ClusterTls;
 import io.fabric8.kubernetes.client.KubernetesClient;
 import io.fabric8.kubernetes.client.KubernetesClientException;
 import java.io.IOException;
+import java.util.Optional;
 import java.util.concurrent.locks.Condition;
 import java.util.concurrent.locks.Lock;
 import java.util.concurrent.locks.ReentrantLock;
+import javax.net.ssl.SSLContext;
 import javax.ws.rs.core.UriBuilder;
-import lombok.var;
 import org.apache.log4j.Level;
 import org.apache.log4j.LogManager;
 import org.apache.log4j.Logger;
@@ -51,7 +54,30 @@ public class Main {
   private static final Condition terminated = lock.newCondition();
 
   private static final int port = 10000;
-  private static final String host = "http://0.0.0.0/";
+
+  /*
+   * Warns if the certificate does not have the name the PEs dial,
+   * streams-<job>-consistentregion-api.<namespace>.svc (*.<namespace>.svc).
+   */
+  private static void checkTlsName(String ns, String jobName) {
+    var logger = org.slf4j.LoggerFactory.getLogger(Main.class);
+    try {
+      var file = java.nio.file.Path.of(System.getenv(ClusterTls.CERT_FILE_ENV).trim());
+      var certificate =
+          com.ibm.streams.controller.tls.Pem.certificates(java.nio.file.Files.readAllBytes(file))
+              .get(0);
+      var name = "streams-" + jobName + "-consistentregion-api." + ns + ".svc";
+      logger.info("TLS certificate: {}", ClusterTls.describe(certificate));
+      if (!ClusterTls.missingNames(certificate, java.util.List.of(name)).isEmpty()) {
+        logger.warn(
+            "The TLS certificate does not have the name {} (*.{}.svc): the PEs will refuse it",
+            name,
+            ns);
+      }
+    } catch (Exception e) {
+      logger.warn("Cannot read the TLS certificate: {}", e.getMessage());
+    }
+  }
 
   public static void main(String[] args) {
     /*
@@ -95,11 +121,40 @@ public class Main {
       var jobId = System.getenv("STREAMS_JOB_ID");
       var generationId = System.getenv("STREAMS_GENERATION_ID");
       var numRegions = Integer.parseInt(System.getenv("NUM_CONSISTENT_REGIONS"));
+      /*
+       * The instance's token (the controller sets it from its secret): the operator does not serve
+       * its API without it. And its job's token, which the job's processing elements send (job
+       * tokens on): it may do what they do on this operator's API, and no more.
+       */
+      ApiToken token;
+      Optional<ApiToken> jobToken;
+      try {
+        token = ApiToken.fromEnvironment();
+        jobToken = ApiToken.fromEnvironment(ApiToken.JOB_ENV);
+      } catch (IllegalStateException e) {
+        System.err.println("The consistent region operator cannot start: " + e.getMessage());
+        System.exit(1);
+        return;
+      }
+
+      /*
+       * The certificate of its API, which the controller mounts when TLS is on (the PEs then dial
+       * HTTPS): the operator does not start without it, nor with a certificate it cannot read.
+       */
+      Optional<SSLContext> tls;
+      try {
+        tls = ClusterTls.server(System.getenv());
+      } catch (IllegalArgumentException e) {
+        System.err.println("The consistent region operator cannot start: " + e.getMessage());
+        System.exit(1);
+        return;
+      }
 
       /*
        * Grab a new Kube client.
        */
-      final KubernetesClient client = new DefaultKubernetesClient();
+      Telemetry.init(Telemetry.OPERATOR_SERVICE);
+      final KubernetesClient client = KubernetesApiTelemetry.clientBuilder().build();
 
       /*
        * Update the loggers.
@@ -111,20 +166,18 @@ public class Main {
       }
 
       /*
-       * Create the consistent region store and factory
+       * Create the consistent region store and factory (the operator's: they do not look the CRDs
+       * up, which its service account may not).
        */
       var crStore = new ConsistentRegionStore();
-      var crFactory = new ConsistentRegionFactory(client);
+      var crFactory = ConsistentRegionFactory.forOperator(client);
 
-      ConsistentRegionOperatorFactory croFactory = new ConsistentRegionOperatorFactory(client);
+      ConsistentRegionOperatorFactory croFactory =
+          ConsistentRegionOperatorFactory.forOperator(client);
       String croName = jobName + "-consistent-region-operator";
       ConsistentRegionOperator consistentRegionOperator =
           client
-              .customResources(
-                  croFactory.getContext(),
-                  ConsistentRegionOperator.class,
-                  ConsistentRegionOperatorList.class,
-                  DoneableConsistentRegionOperator.class)
+              .resources(ConsistentRegionOperator.class, ConsistentRegionOperatorList.class)
               .inNamespace(myNs)
               .withName(croName)
               .get();
@@ -167,11 +220,17 @@ public class Main {
               numRegions);
       var peMonitor = new ProcessingElementController(client, crController, peStore, myNs, jobName);
       var podMonitor = new PodController(client, crController, podStore, peStore, myNs, jobName);
-      var baseUri = UriBuilder.fromUri(host).port(port).build();
       var config =
           new ConsistentRegionResourceConfig(
-              crController, crNotificationBoard, jobName, crStore, numRegions);
-      JdkHttpServerFactory.createHttpServer(baseUri, config);
+              crController, crNotificationBoard, jobName, crStore, numRegions, token, jobToken);
+      if (tls.isPresent()) {
+        var baseUri = UriBuilder.fromUri("https://0.0.0.0/").port(port).build();
+        JdkHttpServerFactory.createHttpServer(baseUri, config, tls.get(), true);
+        checkTlsName(myNs, jobName);
+      } else {
+        var baseUri = UriBuilder.fromUri("http://0.0.0.0/").port(port).build();
+        JdkHttpServerFactory.createHttpServer(baseUri, config);
+      }
 
       /*
        * Start the controllers.

@@ -73,9 +73,7 @@ PEMetricsImpl::PEMetricsImpl(PEImpl& pe)
 
 PEMetricsImpl::~PEMetricsImpl()
 {
-    APPTRC(L_DEBUG,
-           "Deallocating metrics data structure for PE "
-             << "'" << pe_.getPEId() << "'",
+    APPTRC(L_DEBUG, "Deallocating metrics data structure for PE " << "'" << pe_.getPEId() << "'",
            SPL_METRIC_DBG);
     for (size_t i = 0, iu = inputMetrics_.size(); i < iu; ++i) {
         for (size_t j = 0, ju = inputMetrics_[i].size(); j < ju; ++j) {
@@ -117,7 +115,7 @@ void PEMetricsImpl::createInputPortMetric(uint32_t port,
         inputMetrics_.push_back(vector<SystemMetricImpl*>());
     }
     inputMetrics_[port].push_back(m);
-    inputMetricsRaw_[port][name].store(0, boost::memory_order_relaxed);
+    inputMetricsRaw_[port][name].store(0, std::memory_order_relaxed);
 }
 
 void PEMetricsImpl::createOutputPortMetric(uint32_t port,
@@ -135,14 +133,14 @@ void PEMetricsImpl::createOutputPortMetric(uint32_t port,
         outputMetrics_.push_back(vector<SystemMetricImpl*>());
     }
     outputMetrics_[port].push_back(m);
-    outputMetricsRaw_[port][name].store(0, boost::memory_order_relaxed);
+    outputMetricsRaw_[port][name].store(0, std::memory_order_relaxed);
 }
 
 SystemMetricImpl* PEMetricsImpl::createPortMetric(uint32_t port,
                                                   string const& shortName,
                                                   string const& longName,
                                                   Metric::Kind kind,
-                                                  boost::atomic<int64_t>* value)
+                                                  std::atomic<int64_t>* value)
 {
     stringstream strLong;
     strLong.imbue(locale::classic());

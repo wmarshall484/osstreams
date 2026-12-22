@@ -21,7 +21,6 @@ import static com.ibm.streams.controller.crds.ICustomResourceCommons.STREAMS_JOB
 
 import com.ibm.streams.controller.crds.jobs.JobStore;
 import com.ibm.streams.controller.crds.pes.Connectivity;
-import com.ibm.streams.controller.crds.pes.DoneableProcessingElement;
 import com.ibm.streams.controller.crds.pes.ProcessingElement;
 import com.ibm.streams.controller.crds.pes.ProcessingElementFactory;
 import com.ibm.streams.controller.crds.pes.ProcessingElementList;
@@ -29,11 +28,9 @@ import com.ibm.streams.controller.crds.pes.ProcessingElementSpec;
 import com.ibm.streams.controller.crds.pes.ProcessingElementStore;
 import com.ibm.streams.controller.events.GenericEventQueueConsumer;
 import com.ibm.streams.controller.k8s.utils.ResourceUtils;
-import com.ibm.streams.controller.k8s.utils.TimeUtils;
 import io.fabric8.kubernetes.client.KubernetesClient;
 import java.io.IOException;
 import java.time.Instant;
-import lombok.var;
 import org.microbean.kubernetes.controller.AbstractEvent;
 import org.microbean.kubernetes.controller.Controller;
 import org.slf4j.Logger;
@@ -72,15 +69,12 @@ public class ProcessingElementController extends GenericEventQueueConsumer<Proce
      * Create the controller.
      */
     controller =
-        new Controller<>(
-            client
-                .customResources(
-                    this.factory.getContext(),
-                    ProcessingElement.class,
-                    ProcessingElementList.class,
-                    DoneableProcessingElement.class)
-                .inNamespace(ns),
-            this);
+        fedBy(
+            new Controller<>(
+                client
+                    .resources(ProcessingElement.class, ProcessingElementList.class)
+                    .inNamespace(ns),
+                this));
   }
 
   @Override
@@ -98,9 +92,11 @@ public class ProcessingElementController extends GenericEventQueueConsumer<Proce
         pe.getSpec().getLaunchCount(),
         pe.getSpec().getContentId());
     /*
-     * If the event happened before our creation time, skip it.
+     * A PE of the first list existed when the controller started: the recovery of its job
+     * (JobRecovery) launches it if the previous controller did not. A PE created since then is
+     * launched: its launch count goes from 0 to 1, or one more for a deleted PE that is restored.
      */
-    if (TimeUtils.happenedBefore(pe, this.creationTime)) {
+    if (!hasInitialList()) {
       return;
     }
     /*
@@ -161,9 +157,13 @@ public class ProcessingElementController extends GenericEventQueueConsumer<Proce
     }
     var name = pe.getMetadata().getName();
     LOGGER.debug("Restoring PE {}", name);
+    /*
+     * The restored PE is launched at once (see onAddition), with no connection yet.
+     */
     var spec = new ProcessingElementSpec(pe.getSpec());
     spec.setConnectivity(Connectivity.None);
-    factory.addPe(job.get(), name, pe.getSpec());
+    spec.setRelaunchTime(null);
+    factory.addPe(job.get(), name, spec);
   }
 
   public void start() throws IOException {

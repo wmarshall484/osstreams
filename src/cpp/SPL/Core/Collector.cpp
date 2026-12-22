@@ -21,7 +21,6 @@
 #include <SPL/FrontEnd/Typ.h>
 
 using namespace std;
-using namespace std::tr1;
 using namespace SPL;
 
 void Collector::collectType(unordered_set<const RootTyp*>& result, const RootTyp& b)
@@ -55,6 +54,7 @@ void Collector::collectType(unordered_set<const RootTyp*>& result, const RootTyp
             for (uint32_t i = 0, n = tt.getNumberOfAttributes(); i < n; i++)
                 collectType(result, tt.getAttributeType(i));
         }
+            [[fallthrough]];
         case MetaType::XML:
         case MetaType::ENUM:
             // This is as far down as we need to go.  Add the RootTyp

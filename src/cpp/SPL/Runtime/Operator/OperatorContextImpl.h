@@ -23,7 +23,7 @@
 #include <SPL/Runtime/Operator/State/CheckpointContextImpl.h>
 #include <UTILS/HashMapHelpers.h>
 
-#include <boost/shared_ptr.hpp>
+#include <memory>
 #include <sstream>
 #include <vector>
 
@@ -40,7 +40,7 @@ class annotationType;
 namespace SPL {
 class EventTimeContextSetup;
 
-typedef boost::shared_ptr<OperatorMetrics> OperatorMetricsPtr;
+typedef std::shared_ptr<OperatorMetrics> OperatorMetricsPtr;
 
 /// Context information regarding an operator
 class OperatorContextImpl : public OperatorContext
@@ -260,7 +260,7 @@ class OperatorContextImpl : public OperatorContext
     PEImpl& pe_;
     ProcessingElement& peHandle_;
     OPModel const* operModel_;
-    std::auto_ptr<OperatorMetricsImpl> opm_;
+    std::unique_ptr<OperatorMetricsImpl> opm_;
     OperatorMetrics* opmHandle_;
     StateHandler* stateHandler_;
     OperatorMetricsHandler* operatorMetricsHandler_;
@@ -282,11 +282,11 @@ class OperatorContextImpl : public OperatorContext
     bool checkpointing_;
     double ckptInterval_;
 
-    std::tr1::unordered_map<uint32_t, uint32_t> opIp2PeIp_;
-    std::tr1::unordered_map<uint32_t, uint32_t> opOp2PeOp_;
-    std::tr1::unordered_map<std::string, std::string> runtimeConstants_;
+    std::unordered_map<uint32_t, uint32_t> opIp2PeIp_;
+    std::unordered_map<uint32_t, uint32_t> opOp2PeOp_;
+    std::unordered_map<std::string, std::string> runtimeConstants_;
 
-    std::tr1::unordered_map<std::string, OptionalContext*> optContextMap_;
+    std::unordered_map<std::string, OptionalContext*> optContextMap_;
     Distillery::Mutex mutex_;
 };
 };

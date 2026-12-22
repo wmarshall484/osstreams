@@ -78,8 +78,7 @@ class SourceLocationFactory : public Singleton<SourceLocationFactory>
 {
     SourceLocation::String2Int _sourceString2idx;
     SourceLocation::Int2String _idx2sourceString;
-    typedef std::tr1::unordered_set<SourceLocation const*, SourceLocationHash, SourceLocationEquals>
-      Set;
+    typedef std::unordered_set<SourceLocation const*, SourceLocationHash, SourceLocationEquals> Set;
     Set _instances;
 
   public:

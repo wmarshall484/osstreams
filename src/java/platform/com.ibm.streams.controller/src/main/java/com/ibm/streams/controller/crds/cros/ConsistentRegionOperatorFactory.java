@@ -25,6 +25,7 @@ import static com.ibm.streams.controller.crds.ICustomResourceCommons.STREAMS_CRD
 import static com.ibm.streams.controller.crds.ICustomResourceCommons.STREAMS_GENERATION_LABEL_KEY;
 import static com.ibm.streams.controller.crds.ICustomResourceCommons.STREAMS_JOB_LABEL_KEY;
 
+import com.ibm.streams.controller.crds.CustomResourceContexts;
 import com.ibm.streams.controller.crds.jobs.Job;
 import com.ibm.streams.controller.utils.CommonEnvironment;
 import com.ibm.streams.controller.utils.ObjectUtils;
@@ -34,7 +35,6 @@ import io.fabric8.kubernetes.client.KubernetesClient;
 import io.fabric8.kubernetes.client.dsl.base.CustomResourceDefinitionContext;
 import java.util.Collections;
 import java.util.HashMap;
-import lombok.var;
 
 public class ConsistentRegionOperatorFactory {
 
@@ -45,23 +45,43 @@ public class ConsistentRegionOperatorFactory {
 
   public ConsistentRegionOperatorFactory(KubernetesClient client) {
     /*
-     * Save the client handle.
+     * Save the client handle, and look for the ConsistentRegionOperator CRD.
      */
-    this.client = client;
+    this(client, CustomResourceContexts.lookup(client, STREAMS_CRO_CRD_NAME));
+  }
 
-    /*
-     * Look for the ConsistentRegionOperator CRD.
-     */
-    this.context =
-        client.customResourceDefinitions().list().getItems().stream()
-            .filter(e -> e.getMetadata().getName().equals(STREAMS_CRO_CRD_NAME))
-            .findFirst()
-            .map(CustomResourceDefinitionContext::fromCrd)
-            .orElseThrow(RuntimeException::new);
+  private ConsistentRegionOperatorFactory(
+      KubernetesClient client, CustomResourceDefinitionContext context) {
+    this.client = client;
+    this.context = context;
+  }
+
+  /*
+   * The consistent region operator's: it does not look the CRD up, which needs the cluster-wide
+   * right to list CRDs that its service account does not have (the controller checked them).
+   */
+  public static ConsistentRegionOperatorFactory forOperator(KubernetesClient client) {
+    return new ConsistentRegionOperatorFactory(client, null);
   }
 
   public CustomResourceDefinitionContext getContext() {
     return context;
+  }
+
+  private static String getName(Job job) {
+    return job.getMetadata().getName() + "-consistent-region-operator";
+  }
+
+  /*
+   * True if the job has its consistent region operator.
+   */
+  public boolean hasConsistentRegionOperator(Job job) {
+    return client
+            .resources(ConsistentRegionOperator.class, ConsistentRegionOperatorList.class)
+            .inNamespace(job.getMetadata().getNamespace())
+            .withName(getName(job))
+            .get()
+        != null;
   }
 
   public void addConsistentRegionOperator(Job job, Integer numRegions, CommonEnvironment env) {
@@ -106,7 +126,7 @@ public class ConsistentRegionOperatorFactory {
      * Build the metadata.
      */
     var meta = new ObjectMeta();
-    meta.setName(job.getMetadata().getName() + "-consistent-region-operator");
+    meta.setName(getName(job));
     meta.setNamespace(job.getMetadata().getNamespace());
     meta.setOwnerReferences(Collections.singletonList(or));
     meta.setLabels(labels);
@@ -121,13 +141,10 @@ public class ConsistentRegionOperatorFactory {
      * Create the ConsistentRegionOperator.
      */
     client
-        .customResources(
-            this.getContext(),
-            ConsistentRegionOperator.class,
-            ConsistentRegionOperatorList.class,
-            DoneableConsistentRegionOperator.class)
+        .resources(ConsistentRegionOperator.class, ConsistentRegionOperatorList.class)
         .inNamespace(job.getMetadata().getNamespace())
-        .create(cro);
+        .resource(cro)
+        .create();
   }
 
   public void updateConsistentRegionOperator(ConsistentRegionOperator cro, boolean hasStarted) {
@@ -145,11 +162,7 @@ public class ConsistentRegionOperatorFactory {
                * Update the new CRO.
                */
               client
-                  .customResources(
-                      this.context,
-                      ConsistentRegionOperator.class,
-                      ConsistentRegionOperatorList.class,
-                      DoneableConsistentRegionOperator.class)
+                  .resources(ConsistentRegionOperator.class, ConsistentRegionOperatorList.class)
                   .inNamespace(cro.getMetadata().getNamespace())
                   .withName(cro.getMetadata().getName())
                   .patch(target);

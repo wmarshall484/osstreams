@@ -28,7 +28,7 @@ class GenericsUnifierTest : public DistilleryApplication
 
     void T(const std::string& expected, RootTyp const* const x, RootTyp const* const y)
     {
-        std::auto_ptr<GenericsUnifier const> gu(&GenericsUnifier::unify(*x, *y));
+        std::unique_ptr<GenericsUnifier const> gu(&GenericsUnifier::unify(*x, *y));
         std::string actual;
         if (gu->isFailure()) {
             actual = "failure";

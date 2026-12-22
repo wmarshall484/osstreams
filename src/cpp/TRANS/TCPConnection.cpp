@@ -46,12 +46,12 @@ bool TCPConnection::lockQueueOnWrite = TransportUtils::configureHeartbeatOn();
 // Private inlines
 inline streams_time_t TCPConnection::lastWriteTime() const
 {
-    return lastWrite_.load(boost::memory_order_relaxed);
+    return lastWrite_.load(std::memory_order_relaxed);
 }
 
 inline void TCPConnection::updateLastWriteTime(const size_t delta)
 {
-    lastWrite_.store(lastWrite_ + delta, boost::memory_order_relaxed);
+    lastWrite_.store(lastWrite_ + delta, std::memory_order_relaxed);
 }
 
 inline void TCPConnection::setState(const ConnectionState::State& cs)
@@ -184,7 +184,7 @@ inline bool TCPConnection::checkConnectionBeforeWrite()
 /////////////////////////////////////////////////////////////////////////////
 //
 TCPConnection::TCPConnection(const DataSender::PortDescription& pd,
-                             boost::shared_ptr<ConnectionHelper>& helper,
+                             std::shared_ptr<ConnectionHelper>& helper,
                              const bool required)
   : id_(0)
   , ns_label_(pd.label)
@@ -220,8 +220,8 @@ TCPConnection::TCPConnection(const DataSender::PortDescription& pd,
 
 TCPConnection::TCPConnection(const string& server,
                              uint16_t port,
-                             boost::shared_ptr<DataSender::ConnectionCallback>& cb,
-                             boost::shared_ptr<ConnectionHelper>& helper,
+                             std::shared_ptr<DataSender::ConnectionCallback>& cb,
+                             std::shared_ptr<ConnectionHelper>& helper,
                              const bool required)
   : id_(0)
   , ns_label_("")
@@ -249,15 +249,14 @@ TCPConnection::TCPConnection(const string& server,
   , savedCongestion_(0)
 {
     SPCDBG(L_INFO,
-           "Enter "
-             << "server address=" << server << " port=" << port << " required=" << required
-             << " blockOnCongestion=" << blockOnCongestion_,
+           "Enter " << "server address=" << server << " port=" << port << " required=" << required
+                    << " blockOnCongestion=" << blockOnCongestion_,
            CORE_TRANS_TCP);
 }
 
 TCPConnection* TCPConnection::newInstance(const DataSender::Id& senderId,
                                           const DataSender::PortDescription& pd,
-                                          boost::shared_ptr<ConnectionHelper>& helper,
+                                          std::shared_ptr<ConnectionHelper>& helper,
                                           const bool required)
 {
     TCPConnection* conn = new TCPConnection(pd, helper, required);
@@ -271,8 +270,8 @@ TCPConnection* TCPConnection::newInstance(const DataSender::Id& senderId,
 // Test only constructor; no connection handshake for testing
 TCPConnection* TCPConnection::newInstance(const string& server,
                                           uint16_t port,
-                                          boost::shared_ptr<DataSender::ConnectionCallback>& cb,
-                                          boost::shared_ptr<ConnectionHelper>& helper,
+                                          std::shared_ptr<DataSender::ConnectionCallback>& cb,
+                                          std::shared_ptr<ConnectionHelper>& helper,
                                           const bool required)
 {
     TCPConnection* conn = new TCPConnection(server, port, cb, helper, required);
@@ -638,6 +637,15 @@ void TCPConnection::doConnect()
     try {
         // Switch socket to be non-blocking
         socket_->setflag(O_NONBLOCK);
+        // With TLS, the server must present the certificate of the job of the port it serves:
+        // a port whose label names no job is not connected (fail closed). A connection without
+        // a label (the transport's tools and tests) takes any job of the installation.
+        if (!ns_label_.empty() && !ns_label_.isErrorJobId()) {
+            socket_->expectPeerJob(ns_label_.getJobId());
+        } else if (!ns_label_.empty() && socket_->isSecure()) {
+            THROW(CertificateValidationFailed,
+                  "TLS: the port label " << QT(label()) << " names no job to expect");
+        }
         socket_->connect(addr_, port_);
 
         if (TCPConnection::blockingWrites) {    // PERFORMANCE
@@ -712,6 +720,34 @@ void TCPConnection::close()
     setState(ConnectionState::CLOSED);
     notifyOnConnected(false); // no longer connecting; balance callbacks if necessary
     notifyOnClose();
+}
+
+namespace {
+std::atomic<uint64_t> s_untrustedClosed(0);
+}
+
+uint64_t TCPConnection::untrustedClosed()
+{
+    return s_untrustedClosed.load(std::memory_order_relaxed);
+}
+
+void TCPConnection::recheckPeer()
+{
+    AutoMutex am(mutex_);
+    if (!connConnected_ || socket_.get() == NULL || !socket_->isSecure()) {
+        return;
+    }
+    std::string why;
+    if (socket_->peerStillTrusted(why)) {
+        return;
+    }
+    SPCDBG(L_ERROR,
+           "Closing the TLS connection to " << QT(label()) << ": the receiver's certificate no "
+                                            << "longer verifies (" << why << "); connecting again",
+           CORE_TRANS_TCP);
+    // The socket stays the connection's: its next write fails, and connects again
+    ::shutdown(**socket_, SHUT_RDWR);
+    s_untrustedClosed.fetch_add(1, std::memory_order_relaxed);
 }
 
 void TCPConnection::doHeartbeat(streams_time_t beforeTime, streams_time_t curTime)
@@ -807,8 +843,8 @@ void TCPConnection::write(const void* data,
                 continue; // hold the lock and retry
             }
             SPCDBG(L_DEBUG,
-                   "Reconnecting because the connection is congested. "
-                     << " label=" << ns_label_ << ", index=" << portIndex_,
+                   "Reconnecting because the connection is congested. " << " label=" << ns_label_
+                                                                        << ", index=" << portIndex_,
                    CORE_TRANS_TCP);
         }
 

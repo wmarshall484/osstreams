@@ -42,25 +42,14 @@ bool TransportUtils::configureBlockingWrites()
 
 std::string TransportUtils::getTransportSecurityDirectory()
 {
-    return std::string("/etc/config/job/");
+    // The job's data-plane TLS secret, as the controller mounts it into the PE container.
+    return get_environment_variable("STREAMS_DATA_TLS_DIR", "/etc/streams/data-tls/");
 }
 
-std::string TransportUtils::getTransportCertificatePath()
+std::string TransportUtils::getTransportCrlFile()
 {
-    if (TCPInstance::instance()->hasSecurityDirectory()) {
-        return TCPInstance::instance()->getSecurityDirectory() + "transport.cert";
-    } else {
-        return getTransportSecurityDirectory() + "transport.cert";
-    }
-}
-
-std::string TransportUtils::getTransportKeyPath()
-{
-    if (TCPInstance::instance()->hasSecurityDirectory()) {
-        return TCPInstance::instance()->getSecurityDirectory() + "transport.key";
-    } else {
-        return getTransportSecurityDirectory() + "transport.key";
-    }
+    // The CRLs that the controller publishes in a config map, as it mounts it into the PE.
+    return get_environment_variable("STREAMS_DATA_TLS_CRL", "/etc/streams/data-tls-crl/ca.crl");
 }
 
 IMPL_EXCEPTION(Distillery, Transport, Distillery);

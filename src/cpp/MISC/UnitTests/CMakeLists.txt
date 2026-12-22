@@ -23,13 +23,21 @@ include_directories(
 file(GLOB SOURCES RELATIVE ${CMAKE_CURRENT_SOURCE_DIR} *.cpp)
 
 add_format_target(misc_unittests_format SOURCES)
-add_lint_target(misc_unittests_lint gnu++03 SOURCES)
+add_lint_target(misc_unittests_lint gnu++17 SOURCES)
 
 foreach(SOURCE ${SOURCES})
   get_filename_component(LABEL ${SOURCE} NAME_WE)
   add_executable(${LABEL} ${SOURCE})
   target_link_libraries(${LABEL} -Wl,-z,defs streams-runtime)
 endforeach()
+
+# The test builds message headers in local buffers, where GCC 12 and later
+# take the accesses past the zero-length viewIds array for overflows.
+if(CMAKE_CXX_COMPILER_ID STREQUAL "GNU" AND
+   CMAKE_CXX_COMPILER_VERSION VERSION_GREATER_EQUAL "12")
+  set_source_files_properties(ViewStreamMsgHeaderTest.cpp PROPERTIES
+    COMPILE_OPTIONS -Wno-array-bounds)
+endif()
 
 set_property(
   TARGET

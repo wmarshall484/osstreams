@@ -29,7 +29,6 @@
 
 using namespace icu;
 using namespace std;
-using namespace std::tr1;
 
 UTILS_NAMESPACE_USE
 using namespace SPL;
@@ -75,11 +74,9 @@ class netbuftest : public DistilleryApplication
             int32_t n32 = s.getInt32();
             cout << "int32_t: " << n32 << endl;
             assert(n32 == ii[i]);
-            char* ptr = s.getNTStr();
-            char str[strlen(ptr) + 1];
-            strncpy(str, ptr, strlen(ptr) + 1);
+            const std::string str(s.getNTStr());
             cout << "String: " << str << endl;
-            assert(strcmp(str, strs[i]) == 0);
+            assert(str == strs[i]);
         }
         double d = s.getDouble();
         cout << "Double: " << d << endl;
@@ -178,7 +175,7 @@ class netbuftest : public DistilleryApplication
         cout << endl;
         NetworkByteBuffer tmp5;
         char char_val = 'A', char_val_r;
-        UChar UChar_val = 4, UChar_val_r;
+        uint16_t UChar_val = 4, UChar_val_r; // UChar was uint16_t before ICU 59
         bool bool_val = true, bool_val_r;
         int8_t int8_t_val = -10, int8_t_val_r;
         int16_t int16_t_val = -40, int16_t_val_r;

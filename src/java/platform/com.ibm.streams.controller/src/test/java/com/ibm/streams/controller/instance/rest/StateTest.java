@@ -36,7 +36,6 @@ import javax.ws.rs.client.WebTarget;
 import javax.ws.rs.core.MediaType;
 import javax.ws.rs.core.Response;
 import javax.ws.rs.core.UriBuilder;
-import lombok.var;
 import org.glassfish.jersey.client.ClientConfig;
 import org.glassfish.jersey.jackson.JacksonFeature;
 import org.glassfish.jersey.jdkhttp.JdkHttpServerFactory;
@@ -84,7 +83,7 @@ public class StateTest {
            */
           LOGGER.info("HTTP server listening on port: {}", httpPort);
           var baseUri = UriBuilder.fromUri("http://0.0.0.0/").port(httpPort).build();
-          var config = new StreamsResourceConfig(mockInstance, "test");
+          var config = new StreamsResourceConfig(mockInstance, "test", TestApiToken.TOKEN);
           config.register(
               new LoggingFeature(
                   java.util.logging.Logger.getLogger(getClass().getName()),
@@ -107,6 +106,7 @@ public class StateTest {
      */
     Client client = ClientBuilder.newClient(new ClientConfig().register(LoggingFeature.class));
     client.register(JacksonFeature.class);
+    client.register(TestApiToken.BEARER);
     WebTarget webTarget = client.target("http://localhost:" + httpPort + "/api").path("state");
     /*
      * Get when the Job does not exist.
@@ -138,6 +138,7 @@ public class StateTest {
      */
     Client client = ClientBuilder.newClient(new ClientConfig().register(LoggingFeature.class));
     client.register(JacksonFeature.class);
+    client.register(TestApiToken.BEARER);
     WebTarget webTarget =
         client
             .target("http://localhost:" + httpPort + "/api")
@@ -172,6 +173,7 @@ public class StateTest {
      */
     Client client = ClientBuilder.newClient(new ClientConfig().register(LoggingFeature.class));
     client.register(JacksonFeature.class);
+    client.register(TestApiToken.BEARER);
     WebTarget webTarget =
         client
             .target("http://localhost:" + httpPort + "/api")
@@ -210,6 +212,7 @@ public class StateTest {
      */
     Client client = ClientBuilder.newClient(new ClientConfig().register(LoggingFeature.class));
     client.register(JacksonFeature.class);
+    client.register(TestApiToken.BEARER);
     WebTarget webTarget =
         client
             .target("http://localhost:" + httpPort + "/api")
@@ -253,6 +256,7 @@ public class StateTest {
      */
     Client client = ClientBuilder.newClient(new ClientConfig().register(LoggingFeature.class));
     client.register(JacksonFeature.class);
+    client.register(TestApiToken.BEARER);
     WebTarget webTarget =
         client
             .target("http://localhost:" + httpPort + "/api")
@@ -298,6 +302,7 @@ public class StateTest {
      */
     var client = ClientBuilder.newClient(new ClientConfig().register(LoggingFeature.class));
     client.register(JacksonFeature.class);
+    client.register(TestApiToken.BEARER);
     var webTarget =
         client
             .target("http://localhost:" + httpPort + "/api")
@@ -338,6 +343,7 @@ public class StateTest {
      */
     var client = ClientBuilder.newClient(new ClientConfig().register(LoggingFeature.class));
     client.register(JacksonFeature.class);
+    client.register(TestApiToken.BEARER);
     var webTarget =
         client
             .target("http://localhost:" + httpPort + "/api")
@@ -384,5 +390,40 @@ public class StateTest {
     assertEquals(Response.Status.OK.getStatusCode(), response.getStatus());
     width = response.readEntity(BigInteger.class);
     assertEquals(BigInteger.valueOf(1), width);
+  }
+
+  @Test
+  public void setInvalidParallelRegionWidth() {
+    var client = ClientBuilder.newClient(new ClientConfig().register(LoggingFeature.class));
+    client.register(JacksonFeature.class);
+    client.register(TestApiToken.BEARER);
+    var webTarget =
+        client
+            .target("http://localhost:" + httpPort + "/api")
+            .path("state")
+            .path("job")
+            .path("srcjob")
+            .path("pr")
+            .path("NestedPar.Nest.Nest")
+            .path("width");
+    var job = JobUtils.makeJob("srcjob");
+    var pr =
+        ParallelRegionUtils.makeParallelRegion(
+            job, "srcjob-0", "NestedPar.Nest.Nest", BigInteger.valueOf(5));
+    mockInstance.getJobStore().put(job);
+    mockInstance.getParallelRegionStore().put(pr);
+    /*
+     * A parallel region has at least one channel.
+     */
+    for (var invalid : new long[] {0, -1}) {
+      var response =
+          webTarget
+              .request()
+              .put(Entity.entity(BigInteger.valueOf(invalid), MediaType.APPLICATION_JSON_TYPE));
+      assertEquals(Response.Status.BAD_REQUEST.getStatusCode(), response.getStatus());
+    }
+    var response = webTarget.request().get();
+    assertEquals(Response.Status.OK.getStatusCode(), response.getStatus());
+    assertEquals(BigInteger.valueOf(5), response.readEntity(BigInteger.class));
   }
 }

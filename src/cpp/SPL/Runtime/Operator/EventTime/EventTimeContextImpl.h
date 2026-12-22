@@ -35,7 +35,6 @@
 #include <boost/noncopyable.hpp>
 
 #include <memory>
-#include <tr1/memory>
 #include <vector>
 
 namespace SPL {
@@ -244,7 +243,7 @@ class EventTimeContext::impl : private boost::noncopyable
 
   private:
     class EventTimeGetter;
-    typedef boost::shared_ptr<WatermarkReceiver> WatermarkReceiverPtr;
+    typedef std::shared_ptr<WatermarkReceiver> WatermarkReceiverPtr;
 
     // Retrieves the number of input ports of the operator associated with
     // the specified context.
@@ -270,7 +269,7 @@ class EventTimeContext::impl : private boost::noncopyable
     // Builds an array of event-time getters, one per output port.
     static void buildGetters(OperatorContextImpl const& ctx,
                              EventTimeContextSetup const& setup,
-                             std::vector<std::tr1::shared_ptr<EventTimeGetter> >& getters);
+                             std::vector<std::shared_ptr<EventTimeGetter>>& getters);
 
     /*
      * Sets the watermark for the given Punctuation if its payload is
@@ -375,9 +374,9 @@ class EventTimeContext::impl : private boost::noncopyable
     OperatorImpl& op_;
     WatermarkReceiverPtr receiver_;
     std::vector<WatermarkSender> senders_; // one per output port
-    std::vector<std::tr1::shared_ptr<EventTimeGetter> >
+    std::vector<std::shared_ptr<EventTimeGetter>>
       getters_; // one per output port. // c++11 use std::unique_ptr
-    std::auto_ptr<WatermarkGenerator> wmGenerator_;
+    std::unique_ptr<WatermarkGenerator> wmGenerator_;
     WatermarkHandler* wmh_;
     Watermark currentWatermark_;
     double lag_;

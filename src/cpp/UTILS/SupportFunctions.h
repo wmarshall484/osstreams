@@ -37,6 +37,7 @@
 #include <unicode/ustream.h>
 #include <unicode/ustring.h>
 #include <unicode/utypes.h>
+#include <unistd.h>
 
 // forward declarations
 U_NAMESPACE_BEGIN // from unicode/utypes.h
@@ -576,7 +577,7 @@ std::string time2str(time_t t);
 
 /// Convert a timestamp into a UnicodeString (in local time with globalization)
 /// @param t Timestamp to convert (as returned by time(2))
-UnicodeString time2str_global(time_t t);
+icu::UnicodeString time2str_global(time_t t);
 
 /// Get a date/time formatter for the iso8601 format: 2010-03-16T13:41:53-05:00
 /// NOTE, the caller owns the returned storage and must delete() it.
@@ -585,7 +586,7 @@ icu::SimpleDateFormat* iso8601DateTimeFormatter();
 /// Convert a timestamp into a UnicodeString using the provided formatter
 /// @param t Timestamp to convert (as returned by time(2))
 /// @param fmt ICU Formatter to use
-UnicodeString time2str_fmt(time_t t, icu::SimpleDateFormat& fmt);
+icu::UnicodeString time2str_fmt(time_t t, icu::SimpleDateFormat& fmt);
 
 /// Perform a case-insensitive string comparison
 /// We used to support a function for doing this but it is easier to
@@ -672,12 +673,12 @@ inline void splitDottedString(const std::string& s, std::vector<std::string>& vs
 /// returns a lower-case version of the string
 inline std::string tolowercase(const std::string& s)
 {
-    StringPiece sp1(s);
+    icu::StringPiece sp1(s);
 
     /// Convert from UTF8 to UTF16, convert to lower case
     /// and then convert back to UTF8
-    UnicodeString us1 = UnicodeString::fromUTF8(sp1);
-    us1.toLower(Locale("en_US"));
+    icu::UnicodeString us1 = icu::UnicodeString::fromUTF8(sp1);
+    us1.toLower(icu::Locale("en_US"));
     std::string s2;
     us1.toUTF8String(s2);
     return (s2);
@@ -688,12 +689,12 @@ inline std::string tolowercase(const std::string& s)
 /// returns an upper case version of the string
 inline std::string touppercase(const std::string& s)
 {
-    StringPiece sp1(s);
+    icu::StringPiece sp1(s);
 
     /// Convert from UTF8 to UTF16, convert to upper case
     /// and then convert back to UTF8
-    UnicodeString us1 = UnicodeString::fromUTF8(sp1);
-    us1.toUpper(Locale("en_US"));
+    icu::UnicodeString us1 = icu::UnicodeString::fromUTF8(sp1);
+    us1.toUpper(icu::Locale("en_US"));
     std::string s2;
     us1.toUTF8String(s2);
     return (s2);
@@ -781,11 +782,41 @@ inline std::string trim(const std::string& source, const std::string& t = " ")
     return ltrim(rtrim(str, t), t);
 }
 
+/// Write a whole buffer to a file descriptor, retrying after interruptions
+/// and partial writes. Async-signal-safe.
+/// @return false if write() failed (errno says why). Callers that write
+/// diagnostics or wake-up bytes, and cannot do anything about a failure, may
+/// ignore it.
+inline bool writeAll(int fd, const void* buf, size_t len)
+{
+    const char* p = static_cast<const char*>(buf);
+    while (len > 0) {
+        const ssize_t n = ::write(fd, p, len);
+        if (n < 0) {
+            if (errno == EINTR) {
+                continue;
+            }
+            return false;
+        }
+        p += n;
+        len -= static_cast<size_t>(n);
+    }
+    return true;
+}
+
+/// printf to a file descriptor through a stack buffer, for signal handlers.
+/// Output longer than the buffer is truncated.
 #define async_safe_printf(fd, fmt, args...)                                                        \
     do {                                                                                           \
         char _signal_printf_buffer[4096];                                                          \
-        int _signal_printf_buffer_size = snprintf(_signal_printf_buffer, 4096, fmt, ##args);       \
-        write(fd, _signal_printf_buffer, _signal_printf_buffer_size);                              \
+        int _signal_printf_buffer_size =                                                           \
+          snprintf(_signal_printf_buffer, sizeof(_signal_printf_buffer), fmt, ##args);             \
+        if (_signal_printf_buffer_size > 0) {                                                      \
+            UTILS_NAMESPACE_QUALIFIER writeAll(                                                    \
+              fd, _signal_printf_buffer,                                                           \
+              std::min(static_cast<size_t>(_signal_printf_buffer_size),                            \
+                       sizeof(_signal_printf_buffer) - 1));                                        \
+        }                                                                                          \
     } while (0)
 
 /// Converts a string to a different (numerical) type -- unsafe as it does

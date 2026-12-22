@@ -7,7 +7,7 @@ BreakConstructorInitializers: BeforeComma
 ColumnLimit: '100'
 IndentWidth: '4'
 ReflowComments: 'false'
-Standard: Cpp03
+Standard: c++17
 UseTab: Never
 
 BreakBeforeBraces: Custom

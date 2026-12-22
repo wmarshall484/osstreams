@@ -45,13 +45,11 @@
 #include <sys/stat.h>
 
 namespace std {
-namespace tr1 {
 template<>
 struct hash<struct stat>
 {
     size_t operator()(const struct stat& s) const { return s.st_ino ^ s.st_dev; }
 };
-}
 }
 
 bool operator==(const struct stat& l, const struct stat& r)
@@ -60,7 +58,6 @@ bool operator==(const struct stat& l, const struct stat& r)
 }
 
 using namespace std;
-using namespace std::tr1;
 using namespace SPL;
 using namespace xmlns::prod::streams::spl::toolkit;
 
@@ -257,7 +254,6 @@ void PathSearch::checkToolkits(unordered_set<string>& outOfDateDirectories)
 
 bool PathSearch::locateToolkits()
 {
-    AutoErrorTrap aet();
     uint32_t numDirs = _dirNames.size();
     bool success = true;
 
@@ -833,7 +829,7 @@ void PathSearch::processToolkitList(const string& fileName,
         SysOut::errorln(SPL_CORE_CANNOT_OPEN_FILE(fileName, RuntimeUtility::getErrorNoStr()));
         return;
     }
-    auto_ptr<toolkitListType> tkList;
+    unique_ptr<toolkitListType> tkList;
     string xsddir = _config.getStringValue(CompilerConfiguration::XsdDir);
 
     // Need the directory name for relative paths
@@ -1079,7 +1075,7 @@ void PathSearch::checkToolkitList(unordered_set<string>& outOfDateDirectories,
         SysOut::errorln(SPL_CORE_CANNOT_OPEN_FILE(fileName, RuntimeUtility::getErrorNoStr()));
         return;
     }
-    auto_ptr<toolkitListType> tkList;
+    unique_ptr<toolkitListType> tkList;
     string xsddir = _config.getStringValue(CompilerConfiguration::XsdDir);
 
     // Need the directory name for relative paths
@@ -1145,7 +1141,7 @@ bool PathSearch::processOneDirectory(ifstream& toolkitStr,
     string xsddir = _config.getStringValue(CompilerConfiguration::XsdDir);
     bf::path toolkitInfo = bf::path(dir) / "info.xml";
     ifstream toolkitInfoStr(toolkitInfo.string().c_str(), fstream::in);
-    auto_ptr<ToolkitInfoModel> infoModel;
+    unique_ptr<ToolkitInfoModel> infoModel;
     ToolkitInfoModelPtr infoPtr;
     if (toolkitInfoStr) {
         string toolkitInfoSchemaName((bf::path(xsddir) / "toolkitInfoModel.xsd").string());
@@ -1154,7 +1150,7 @@ bool PathSearch::processOneDirectory(ifstream& toolkitStr,
             ::xml_schema::properties props;
             props.schema_location("http://www.ibm.com/xmlns/prod/streams/spl/toolkitInfo",
                                   toolkitInfoSchemaName);
-            auto_ptr<toolkitInfoModelType> rawToolkitInfoModel =
+            unique_ptr<toolkitInfoModelType> rawToolkitInfoModel =
               toolkitInfoModel(toolkitInfoStr, errorPrinter, 0, props);
             infoPtr = ToolkitInfoModelPtr(new ToolkitInfo::ToolkitInfoModel(*rawToolkitInfoModel));
         } catch (::xsd::cxx::exception& e) {
@@ -1395,7 +1391,7 @@ bool PathSearch::addFunctionsFromModel(const string& dir,
     }
     using namespace Function;
     using namespace Common;
-    auto_ptr<functionModelType> rawModel;
+    unique_ptr<functionModelType> rawModel;
     string xsddir = _config.getStringValue(CompilerConfiguration::XsdDir);
     string schemaName((bf::path(xsddir) / "functionModel.xsd").string());
     XMLDiag::XMLDiagPrinter errorPrinter(modelFileName);
@@ -1408,7 +1404,7 @@ bool PathSearch::addFunctionsFromModel(const string& dir,
                         SourceLocation(modelFileName, 0, 0));
         return false;
     }
-    auto_ptr<FunctionModel> model;
+    unique_ptr<FunctionModel> model;
     try {
         model.reset(new FunctionModel(*rawModel, modelFile.branch_path().string()));
     } catch (SPLCompilerException& e) {
@@ -1609,7 +1605,7 @@ const Operator::OperatorModel* PathSearch::findOperatorModel(const string& name,
     // Load the operator model from the file
     using namespace xmlns::prod::streams::spl::operator_;
 
-    auto_ptr<operatorModelType> rawModel;
+    unique_ptr<operatorModelType> rawModel;
     string xsddir = _config.getStringValue(CompilerConfiguration::XsdDir);
     string schemaName((bf::path(xsddir) / "operatorModel.xsd").string());
     XMLDiag::XMLDiagPrinter errorPrinter(path.string());

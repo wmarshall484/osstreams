@@ -70,7 +70,7 @@ class ProbePointManager
                       uint32_t portIndex);
 
   private:
-    typedef std::tr1::unordered_map<uint32_t, ProbePointPtr> ProbePointsMapType;
+    typedef std::unordered_map<uint32_t, ProbePointPtr> ProbePointsMapType;
     ProbePointsMapType probePointsMap;
 };
 }

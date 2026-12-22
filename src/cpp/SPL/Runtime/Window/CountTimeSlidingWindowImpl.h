@@ -46,6 +46,9 @@ class CountTimeSlidingWindowImpl
 
     virtual ~CountTimeSlidingWindowImpl() {}
 
+    // Keep the base class's insert(Punctuation const&) visible.
+    using SlidingWindowImpl<T, G, D, S>::insert;
+
     void insert(TupleType const& tuple, PartitionType const& partition)
     {
         Distillery::AutoMutex am(this->mutex_);

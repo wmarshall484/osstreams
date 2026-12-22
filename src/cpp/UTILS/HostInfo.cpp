@@ -375,8 +375,7 @@ void HostInfo::initialize(const HostInfoType t, bool verify)
 
             if (!we_are_safe) {
                 THROW(HostInfo, "Unsupported network configuration. The DNS address ("
-                                  << buffer << ") "
-                                  << "of this host (" << configHost << ") "
+                                  << buffer << ") " << "of this host (" << configHost << ") "
                                   << "does not match any of the local IP addresses");
             }
 

@@ -66,15 +66,15 @@ class DLL_PUBLIC ObjectStorageDataStoreEntry : public DataStoreEntryImpl
     /// @copydoc DataStoreEntryImpl#get(const std::string &,std::vector<std::pair<char *, uint64_t>
     /// > &,bool &)
     void get(const std::string& key,
-             std::vector<std::pair<char*, uint64_t> >& values,
+             std::vector<std::pair<char*, uint64_t>>& values,
              bool& isExisting);
 
     /// @copydoc DataStoreEntryImpl#remove(const std::string &,DataStoreUpdateBatchImpl *)
     void remove(const std::string& key, DataStoreUpdateBatchImpl* batch);
 
-    /// @copydoc DataStoreEntryImpl#remove(const std::tr1::unordered_set<std::string> &,const
+    /// @copydoc DataStoreEntryImpl#remove(const std::unordered_set<std::string> &,const
     /// DataStoreUpdateBatchImpl *)
-    void remove(const std::tr1::unordered_set<std::string>& keys, DataStoreUpdateBatchImpl* batch);
+    void remove(const std::unordered_set<std::string>& keys, DataStoreUpdateBatchImpl* batch);
 
     /// @copydoc DataStoreEntryImpl#clear()
     void clear();
@@ -92,7 +92,7 @@ class DLL_PUBLIC ObjectStorageDataStoreEntry : public DataStoreEntryImpl
     uint32_t getDefaultChunkSize() const;
 
     /// @copydoc DataStoreEntryImpl#getKeys()
-    void getKeys(std::tr1::unordered_set<std::string>& keys);
+    void getKeys(std::unordered_set<std::string>& keys);
 
   private:
     // append '/' and key to the name

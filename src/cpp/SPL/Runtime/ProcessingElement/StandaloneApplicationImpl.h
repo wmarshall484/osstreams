@@ -155,21 +155,20 @@ class StandaloneApplicationImpl : public Distillery::DistilleryApplication
     bool _logLevelSet;
     bool _traceLevelSet;
     bool _stderrLoggerSet;
-    std::auto_ptr<PEModel> _theModel;
+    std::unique_ptr<PEModel> _theModel;
     SplPE* _thePE;
-    std::auto_ptr<PlatformAdapter> _thePlatform;
+    std::unique_ptr<PlatformAdapter> _thePlatform;
     double _shutdownTimer;
     std::string _dataDirectory;
     Distillery::debug::Tracer* _appLogger;
     Distillery::debug::Logger* _logLogger;
     SPL::list<rstring> _rawArgs; // raw arguments that are specified
-    std::tr1::unordered_set<std::string> _jvmArgs;
+    std::unordered_set<std::string> _jvmArgs;
     std::vector<std::string> _finalVMArgs;
-    std::tr1::unordered_set<std::string> _requiredArgs; // names of required args
-    std::tr1::unordered_map<std::string, std::string>
-      _optionalArgs; // names/values of optional args
-    std::vector<std::pair<std::string, std::string> > _namedArgValues; // values of named args
-    std::auto_ptr<xmlns::prod::streams::application::v4200::applicationSetType> _applicationSet;
+    std::unordered_set<std::string> _requiredArgs;              // names of required args
+    std::unordered_map<std::string, std::string> _optionalArgs; // names/values of optional args
+    std::vector<std::pair<std::string, std::string>> _namedArgValues; // values of named args
+    std::unique_ptr<xmlns::prod::streams::application::v4200::applicationSetType> _applicationSet;
 };
 }
 

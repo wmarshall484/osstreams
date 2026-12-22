@@ -23,7 +23,7 @@
 #include <UTILS/ThreadPool.h>
 #include <UTILS/WorkerThread.h>
 
-#include <boost/shared_ptr.hpp>
+#include <memory>
 
 namespace SPL {
 class Tuple;
@@ -64,7 +64,7 @@ class PECallbackRegistery
     /// @param callFirst 'true' if this should be added to the hed of the chain, rather than the
     /// tail
     /// @return the hook id associated with this probe point
-    uint32_t registerProbePoint(boost::shared_ptr<DebugHook> hndl,
+    uint32_t registerProbePoint(std::shared_ptr<DebugHook> hndl,
                                 std::string const& opname,
                                 PortType pt,
                                 uint32_t pidx,
@@ -112,11 +112,11 @@ class PECallbackRegistery
     void checkInjectPoint(uint32_t hookId);
 
   private:
-    std::tr1::unordered_map<OperPortPair, PortSignalPair> iport2Signals_;
-    std::tr1::unordered_map<OperPortPair, PortSignalPair> oport2Signals_;
-    std::tr1::unordered_map<uint32_t, Tuple*> hookId2Tuple_; // for inject points
-    std::tr1::unordered_map<uint32_t, PortType> hookId2PortType_;
-    std::tr1::unordered_map<uint32_t, OperPortPair> hookId2Port_;
+    std::unordered_map<OperPortPair, PortSignalPair> iport2Signals_;
+    std::unordered_map<OperPortPair, PortSignalPair> oport2Signals_;
+    std::unordered_map<uint32_t, Tuple*> hookId2Tuple_; // for inject points
+    std::unordered_map<uint32_t, PortType> hookId2PortType_;
+    std::unordered_map<uint32_t, OperPortPair> hookId2Port_;
 
     uint32_t hookId_; // current hook
     Distillery::Mutex mutex_;

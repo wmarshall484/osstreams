@@ -54,6 +54,7 @@
 #include <SPL/Runtime/ProcessingElement/ViewProperties.h>
 #include <SPL/Runtime/Serialization/NetworkByteBuffer.h>
 #include <SPL/Runtime/Utility/BackoffSpinner.h>
+#include <SPL/Runtime/Utility/CPUBudget.h>
 #include <SPL/Runtime/Utility/JNIUtils.h>
 #include <SPL/Runtime/Utility/LogTraceMessage.h>
 #include <SPL/Runtime/Utility/MessageFormatter.h>
@@ -83,7 +84,6 @@ using namespace Distillery;
 using namespace Streams;
 using namespace AADL;
 using namespace std;
-using namespace std::tr1;
 namespace bf = boost::filesystem;
 
 template class Singleton<SPL::PEImpl>; // explicitly instantiate the singleton here
@@ -232,7 +232,7 @@ PEImpl::PEImpl(SplPE& pex)
   , connStateListener_(NULL)
   , handback_(NULL)
   , visualizer_(new PEVisualizer(*this))
-  , javaVMArgs_(NULL)
+  , javaVMArgs_()
   , javaVMFactory_(new SPL::JNI::JVMFactory(getStreamsInstallDirectory(), javaVMArgs_.get()))
   , javaSPLRuntime_(new JavaSPLRuntime(*this, *(javaVMFactory_.get())))
   , oldSigPipeHandler_(NULL)
@@ -252,7 +252,7 @@ PEImpl::PEImpl(SplPE& pex, bool standalone)
   , connStateListener_(NULL)
   , handback_(NULL)
   , visualizer_(standalone ? NULL : new PEVisualizer(*this))
-  , javaVMArgs_(NULL)
+  , javaVMArgs_()
   , javaVMFactory_(new SPL::JNI::JVMFactory(getStreamsInstallDirectory(), javaVMArgs_.get()))
   , javaSPLRuntime_(new JavaSPLRuntime(*this, *(javaVMFactory_.get())))
   , oldSigPipeHandler_(NULL)
@@ -424,8 +424,15 @@ void PEImpl::initialize(PEModel& pemod, PlatformAdapter& platform)
         // Change working directory to data directory if one was specified
         bf::path cwd(currentWorkingDirectory_);
         assert(cwd.is_complete());
-        chdir(cwd.string().c_str());
-        APPTRC(L_INFO, "PE current working directory: " << cwd.string(), SPL_PE_DBG);
+        if (chdir(cwd.string().c_str()) == 0) {
+            APPTRC(L_INFO, "PE current working directory: " << cwd.string(), SPL_PE_DBG);
+        } else {
+            const int err = errno;
+            APPTRC(L_ERROR,
+                   "Cannot change the working directory to " << cwd.string() << ": "
+                                                             << strerror(err),
+                   SPL_PE_DBG);
+        }
     }
 
     inputPorts_.reset(new PETransportIPortCollection(*this));
@@ -1081,8 +1088,8 @@ void PEImpl::resolveThreadingModel()
                                                     << minThreads << ", max " << maxThreads
                                                     << " and elasticity is: " << elastic,
                    SPL_PE_DBG);
-            scheduledQueue_.reset(
-              new ScheduledQueue(minThreads, maxThreads, activeThreads, elastic, numInputPorts));
+            scheduledQueue_.reset(new ScheduledQueue(minThreads, maxThreads, activeThreads, elastic,
+                                                     numInputPorts, processCPUBudget()));
         } else {
             APPTRC(L_INFO,
                    "Dynamic threading not active because the PE has no operators with input ports "
@@ -2117,7 +2124,7 @@ void PEImpl::routingInfoNotificationHandler(const RoutingNotificationType ntype,
             try {
                 Distillery::DataSender::ConnectionCallback* c =
                   new PEOPortConnectionCallback(*this, opidx, oportid, nslabel);
-                boost::shared_ptr<Distillery::DataSender::ConnectionCallback> callback(c);
+                std::shared_ptr<Distillery::DataSender::ConnectionCallback> callback(c);
                 top->newConnectionStarting();
                 Distillery::DataSender::PortDescription pd(
                   nslabel, callback, remotePortIndex, isExportedPortWithBlockOnCongestion(opidx));
@@ -2141,7 +2148,7 @@ void PEImpl::routingInfoNotificationHandler(const RoutingNotificationType ntype,
                     // Remember even the ones with no filters, in case we get one later
                     top->addConnectionWithFilter(NULL, id, nslabel, filterExpression);
                 } else {
-                    std::auto_ptr<Tuple> tp = outputPortToOperPort_[opidx]->createTuple();
+                    std::unique_ptr<Tuple> tp = outputPortToOperPort_[opidx]->createTuple();
                     assert(tp.get());
                     top->addConnectionWithFilter(tp.get(), id, nslabel, filterExpression);
                 }
@@ -2177,7 +2184,7 @@ void PEImpl::routingInfoNotificationHandler(const RoutingNotificationType ntype,
                          << opidx << " has updated a consumer whose TCP endpoint is '" << nslabel
                          << " -- updating filter to " << filterExpression,
                        SPL_PE_DBG);
-                std::auto_ptr<Tuple> tp = outputPortToOperPort_[opidx]->createTuple();
+                std::unique_ptr<Tuple> tp = outputPortToOperPort_[opidx]->createTuple();
                 assert(tp.get());
                 top->updateFilter(tp.get(), nslabel, filterExpression);
             }

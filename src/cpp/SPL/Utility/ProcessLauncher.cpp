@@ -22,7 +22,7 @@
 #include <sys/wait.h>
 #include <unistd.h>
 
-#include <boost/scoped_array.hpp>
+#include <memory>
 
 #include <SPL/Core/CompilerError.h>
 #include <SPL/Core/CompilerException.h>
@@ -33,7 +33,6 @@
 
 using namespace SPL;
 using namespace std;
-using boost::scoped_array;
 
 static char const** getArguments(const string& name, vector<string> const& args)
 {
@@ -90,9 +89,8 @@ int ProcessLauncher::runProcess(string const& name,
 #define DUP2_CALL(call)                                                                            \
     {                                                                                              \
         if (0 > (call))                                                                            \
-            THROW(SPLCompiler, "dup2() failed, with "                                              \
-                                 << "error code: " << errno                                        \
-                                 << ", meaning: " << RuntimeUtility::getErrorNoStr());             \
+            THROW(SPLCompiler, "dup2() failed, with " << "error code: " << errno << ", meaning: "  \
+                                                      << RuntimeUtility::getErrorNoStr());         \
     }
 
 int ProcessLauncher::run(string const& name,
@@ -109,16 +107,14 @@ int ProcessLauncher::run(string const& name,
     int stdErrPipe[2]; // pipe for the std err
     if (stdOutResult != NULL) {
         if (pipe(stdOutPipe)) {
-            THROW(SPLCompiler, "pipe() failed, with "
-                                 << "error code: " << errno
-                                 << ", meaning: " << RuntimeUtility::getErrorNoStr());
+            THROW(SPLCompiler, "pipe() failed, with " << "error code: " << errno << ", meaning: "
+                                                      << RuntimeUtility::getErrorNoStr());
         }
     }
     if (stdErrResult != NULL) {
         if (pipe(stdErrPipe)) {
-            THROW(SPLCompiler, "pipe() failed, with "
-                                 << "error code: " << errno
-                                 << ", meaning: " << RuntimeUtility::getErrorNoStr());
+            THROW(SPLCompiler, "pipe() failed, with " << "error code: " << errno << ", meaning: "
+                                                      << RuntimeUtility::getErrorNoStr());
         }
     }
     pid_t pid = fork();
@@ -175,7 +171,7 @@ int ProcessLauncher::run(string const& name,
     } else {
         // We are in the child process
         try {
-            scoped_array<char const*> argv(getArguments(name, args));
+            unique_ptr<char const*[]> argv(getArguments(name, args));
             SPLDBG("Invoking '" << name << "' " << join(args), Debug::Core);
             if (silenceStdOut || silenceStdErr) {
                 int devnull = open("/dev/null", O_RDWR);

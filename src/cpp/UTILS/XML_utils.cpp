@@ -16,6 +16,7 @@
 
 #include <UTILS/SPCTypes.h>
 #include <UTILS/XML_utils.h>
+#include <memory>
 #include <xercesc/framework/MemBufFormatTarget.hpp>
 #include <xercesc/util/IOException.hpp>
 #include <xercesc/util/OutOfMemoryException.hpp>
@@ -68,18 +69,18 @@ string XML_utils::getRawTextValue(DOMNode* pCurrent)
         XMLString::release(&str);
     } catch (const XERCES_CPP_NAMESPACE_QUALIFIER OutOfMemoryException& ex) {
         stringstream msg;
-        msg << __FUNCTION__ << ": An error occurred during parsing/rewriting "
-            << ": " << ex.getType() << " (" << ex.getMessage() << ")";
+        msg << __FUNCTION__ << ": An error occurred during parsing/rewriting " << ": "
+            << ex.getType() << " (" << ex.getMessage() << ")";
         THROW(ParseError, msg.str());
     } catch (const XERCES_CPP_NAMESPACE_QUALIFIER IOException& ex) {
         stringstream msg;
-        msg << __FUNCTION__ << ": An error occurred during parsing/rewriting "
-            << ": " << ex.getType() << " (" << ex.getMessage() << ")";
+        msg << __FUNCTION__ << ": An error occurred during parsing/rewriting " << ": "
+            << ex.getType() << " (" << ex.getMessage() << ")";
         THROW(ParseError, msg.str());
     } catch (const XMLException& ex) {
         stringstream msg;
-        msg << __FUNCTION__ << ": An error occurred during parsing/rewriting "
-            << ": " << ex.getType() << " (" << ex.getMessage() << ")";
+        msg << __FUNCTION__ << ": An error occurred during parsing/rewriting " << ": "
+            << ex.getType() << " (" << ex.getMessage() << ")";
         THROW(ParseError, msg.str());
     } catch (const DOMException& ex) {
         stringstream msg;
@@ -240,10 +241,10 @@ string XML_utils::XMLCh2string(const XMLCh* chars)
 {
     const char* const outEncoding = "iso-8859-1";
     XMLSize_t length = XMLString::stringLen(chars);
-    auto_ptr<XMLByte> result(new XMLByte[length + 1]);
+    std::unique_ptr<XMLByte[]> result(new XMLByte[length + 1]);
     XMLTransService::Codes failReason;
     XMLCh* fOutEncoding = XMLString::transcode(outEncoding);
-    auto_ptr<XMLTranscoder> xml_iso_8859_1_transcoder(
+    unique_ptr<XMLTranscoder> xml_iso_8859_1_transcoder(
       XMLPlatformUtils::fgTransService->makeNewTranscoderFor(fOutEncoding, failReason, 1024));
     if (xml_iso_8859_1_transcoder.get() == NULL) {
         cerr << "ERROR: XMLCh2char: failed to switch encoding " << endl;

@@ -82,6 +82,7 @@ class memorybench : public DistilleryApplication
         signal(SIGALRM, alarm_handler);
 
         void* static_block = malloc(_size);
+        memset(static_block, 0xa5, _size); // copy initialized data
 
         alarm(_time);
 

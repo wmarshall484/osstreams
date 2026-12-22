@@ -1,0 +1,60 @@
+#
+# ccache for the runtime's C and C++ compilations, kept in the GitHub Actions
+# cache: restores the cache of this kind of build and sets CCACHE_DIR, which
+# the top-level Makefile mounts into the builder (src/Makefile then compiles
+# through ccache). Run .github/actions/ccache-save after the build.
+#
+# One cache per kind of build (release, asan, tsan) and toolchain (the
+# builder image's cache key): entries are named
+# ccache-<kind>-<builder key>-<commit>, and a run starts from the newest
+# entry of its kind and toolchain. ccache itself decides what is a hit: the
+# compiler (its size and time, within one builder image), every option and
+# the preprocessed source with every header it reads; it is configured with
+# no sloppiness, so a hit gives the object that the compiler would give.
+#
+name: ccache restore
+description: Restore the ccache of a kind of build and point the builder at it
+inputs:
+  kind:
+    description: release, asan or tsan
+    required: true
+  toolchain:
+    description: The builder image's cache key (.github/actions/builder-image)
+    required: true
+runs:
+  using: composite
+  steps:
+    - name: Name the ccache
+      id: name
+      shell: bash
+      env:
+        PREFIX: ccache-${{ inputs.kind }}-${{ inputs.toolchain }}-
+      run: |
+        {
+          echo "CCACHE_DIR=$HOME/.ccache"
+          echo "CCACHE_KEY=${PREFIX}${GITHUB_SHA}"
+          echo "CCACHE_STARTED=$(date +%s)"
+        } >> "$GITHUB_ENV"
+        echo "prefix=$PREFIX" >> "$GITHUB_OUTPUT"
+
+    - name: Restore the ccache
+      id: restore
+      uses: actions/cache/restore@v6
+      with:
+        path: ~/.ccache
+        key: ${{ steps.name.outputs.prefix }}${{ github.sha }}
+        restore-keys: ${{ steps.name.outputs.prefix }}
+
+    - name: Configure the ccache
+      shell: bash
+      env:
+        EXACT_HIT: ${{ steps.restore.outputs.cache-hit }}
+        RESTORED: ${{ steps.restore.outputs.cache-matched-key }}
+      run: |
+        echo "CCACHE_EXACT_HIT=${EXACT_HIT:-false}" >> "$GITHUB_ENV"
+        echo "restored: ${RESTORED:-nothing}"
+        mkdir -p "$CCACHE_DIR"
+        # Big enough that ccache never cleans up during a build; the save
+        # step keeps only what this build used.
+        printf 'max_size = 4G\n' > "$CCACHE_DIR/ccache.conf"
+        make --no-print-directory shell CMD='ccache --zero-stats > /dev/null && ccache --show-config'

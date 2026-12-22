@@ -29,7 +29,6 @@
 
 using namespace icu;
 using namespace std;
-using namespace std::tr1;
 
 UTILS_NAMESPACE_USE
 
@@ -100,11 +99,9 @@ class sbuftest : public DistilleryApplication
             int32_t n32 = s.getInt32();
             cout << "int32_t: " << n32 << endl;
             assert(n32 == ii[i]);
-            char* ptr = s.getNTStr();
-            char str[strlen(ptr) + 1];
-            strncpy(str, ptr, strlen(ptr) + 1);
+            const std::string str(s.getNTStr());
             cout << "String: " << str << endl;
-            assert(strcmp(str, strs[i]) == 0);
+            assert(str == strs[i]);
         }
         double d = s.getDouble();
         cout << "Double: " << d << endl;

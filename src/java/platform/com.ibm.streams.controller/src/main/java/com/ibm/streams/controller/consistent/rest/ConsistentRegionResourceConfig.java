@@ -20,7 +20,15 @@ import com.ibm.streams.controller.consistent.rest.services.ConsistentRegionServi
 import com.ibm.streams.controller.consistent.rest.services.ConsistentRegionTestService;
 import com.ibm.streams.controller.crds.crs.ConsistentRegionStore;
 import com.ibm.streams.controller.crds.crs.consistent.ConsistentRegionController;
+import com.ibm.streams.controller.instance.rest.ApiPrincipal;
+import com.ibm.streams.controller.instance.rest.ApiToken;
+import com.ibm.streams.controller.instance.rest.ApiTokenFilter;
+import com.ibm.streams.controller.instance.rest.JobScopeFilter;
 import com.ibm.streams.controller.instance.rest.NotFoundExceptionProvider;
+import com.ibm.streams.controller.instance.rest.StreamsResourceConfig;
+import com.ibm.streams.controller.telemetry.ConsistentRegionTraces;
+import com.ibm.streams.controller.telemetry.Telemetry;
+import java.util.Optional;
 import org.glassfish.jersey.jackson.JacksonFeature;
 import org.glassfish.jersey.server.ResourceConfig;
 
@@ -31,7 +39,29 @@ public class ConsistentRegionResourceConfig extends ResourceConfig {
       ConsistentRegionNotificationBoard crNotificationBoard,
       String jobName,
       ConsistentRegionStore crStore,
-      Integer numRegions) {
+      Integer numRegions,
+      ApiToken token) {
+    this(crController, crNotificationBoard, jobName, crStore, numRegions, token, Optional.empty());
+  }
+
+  /**
+   * @param token the instance's token, which may do anything
+   * @param jobToken the token of the operator's job, if it has one (job tokens on): its processing
+   *     elements send it, and it may do what they do (JobScope), not kill the operator. The tokens
+   *     of other jobs are unknown here: they are refused as wrong tokens (401).
+   */
+  public ConsistentRegionResourceConfig(
+      ConsistentRegionController crController,
+      ConsistentRegionNotificationBoard crNotificationBoard,
+      String jobName,
+      ConsistentRegionStore crStore,
+      Integer numRegions,
+      ApiToken token,
+      Optional<ApiToken> jobToken) {
+    var principal = ApiPrincipal.job(jobName, null);
+    register(
+        new ApiTokenFilter(token, t -> jobToken.filter(j -> j.matches(t)).map(j -> principal)));
+    register(new JobScopeFilter(jobName));
     register(JacksonFeature.class);
     register(ConsistentRegionService.class);
     register(ConsistentRegionTestService.class);
@@ -39,5 +69,28 @@ public class ConsistentRegionResourceConfig extends ResourceConfig {
         new ConsistentRegionBinder(
             crController, crNotificationBoard, jobName, crStore, numRegions));
     register(NotFoundExceptionProvider.class);
+    /*
+     * The PEs' checkpoint and reset completions, which they send without a trace context, are
+     * children of the checkpoint or reset attempt they complete, if it is still under way (none:
+     * no span).
+     */
+    register(
+        StreamsResourceConfig.restApiTelemetry(
+            (params, subject) -> {
+              var region = params.getFirst("regionId");
+              if (region == null || !(subject instanceof ConsistentRegionTraces.Completion)) {
+                return java.util.Optional.empty();
+              }
+              try {
+                return Telemetry.get()
+                    .regions()
+                    .context(
+                        jobName,
+                        Long.parseLong(region),
+                        (ConsistentRegionTraces.Completion) subject);
+              } catch (NumberFormatException e) {
+                return java.util.Optional.empty();
+              }
+            }));
   }
 }

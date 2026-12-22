@@ -113,8 +113,8 @@ class Statement
     /// @param types   if non-NULL, named types will be added
     /// @param fcns    if non-NULL, referenced functions will be added
     /// @param inFcns  if true, walk into references functions
-    void collectTypeAndFunctions(std::tr1::unordered_set<const RootTyp*>* types,
-                                 std::tr1::unordered_set<const FunctionHeadSym*>* fcns,
+    void collectTypeAndFunctions(std::unordered_set<const RootTyp*>* types,
+                                 std::unordered_set<const FunctionHeadSym*>* fcns,
                                  bool inFcns) const;
 
     /// Declares the primary template for a method to query if the object is one of a specific kind.

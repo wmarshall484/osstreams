@@ -99,6 +99,8 @@ class Tracer : public Logger
     Tracer(int level);
     virtual ~Tracer();
 
+    using Logger::writeMessage;
+
     virtual void writeMessage(int level,
                               const std::string& aspect,
                               const std::string& args,
@@ -129,6 +131,8 @@ class AuditLogger : public Logger
   public:
     AuditLogger();
     virtual ~AuditLogger();
+
+    using Logger::writeMessage;
 
     virtual void writeMessage(int level,
                               const std::string& aspect,

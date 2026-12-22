@@ -1,0 +1,110 @@
+{
+  "schema": "osstreams-bench/1",
+  "label": "dw2-tdf-B",
+  "env": {
+    "streams_install": "/home/user/wt/dwkB/build/install/Streams/6.0.0.0",
+    "streams_product": "Version=6.0.0.0 ProductName=Streams Build=20261213100056 Architecture=x86_64 OS=Unsupported OS: deb24 OS.VERSION=Unsupported OS: deb24 OS.PATCH=Unsupported OS: deb24 Edition=Open-source EditionName=Streams Open-source Edition",
+    "streams_version": "",
+    "runtime_lib_sha256": "fa50d613de915b8c0564a414aa27beb3e45954ebde8c2d4cde0a125ecd5fd63d",
+    "cxx": "g++ (Ubuntu 13.3.0-6ubuntu2~24.04.1) 13.3.0",
+    "java": "openjdk version \"17.0.21.1\" 2026-11-17",
+    "glibc": "ldd (Ubuntu GLIBC 2.39-0ubuntu8.12) 2.39",
+    "os": "Ubuntu 24.04.5 LTS",
+    "kernel": "6.18.44-fc-v1607",
+    "cpu_model": "Intel(R) Xeon(R) Processor @ 2.30GHz",
+    "nproc": "4",
+    "cpus_allowed": "0-3",
+    "scaling_governor": "",
+    "loadavg_inner_start": "2.05 1.33 1.35",
+    "taskset_cpus": "1-3",
+    "profile": "default",
+    "scale": "1",
+    "reps": "10",
+    "extra_sc_flags": "",
+    "xsd_shim": "no",
+    "selected_benchmarks": "threaded_dynamic",
+    "generated_cxx_std": "-std=gnu++17",
+    "loadavg_inner_end": "2.43 1.58 1.43",
+    "label": "dw2-tdf-B",
+    "date_utc": "2026-12-13T13:47:21Z",
+    "hostname": "vm",
+    "harness_commit": "cc27daf41beb1b3535446ff8c0da4bcbca04c00d",
+    "harness_branch": "modernization",
+    "harness_dirty": "no",
+    "install_commit": "778e107",
+    "image": "openstreams/streams-builder-modern:7.x86_64",
+    "image_id": "sha256:382dc7e2ee122d4de201c7b36648edbff42ad6e40797b0cb36527435fa640459",
+    "image_digest": "openstreams/streams-builder-modern@sha256:382dc7e2ee122d4de201c7b36648edbff42ad6e40797b0cb36527435fa640459",
+    "streams_install_arg": "/home/user/wt/dwkB/build/install/Streams/6.0.0.0",
+    "host_cpu_model": "Intel(R) Xeon(R) Processor @ 2.30GHz",
+    "host_nproc": "4",
+    "host_kernel": "6.18.44-fc-v1607",
+    "loadavg_start": "2.05 1.33 1.35",
+    "load_high_at_start": "1",
+    "max_load": "0.5",
+    "command": "benchmarks/run.sh --image openstreams/streams-builder-modern:7.x86_64 --cpus 1-3 --reps 10 --bench threaded_dynamic --streams-install /home/user/wt/dwkB/build/install/Streams/6.0.0.0 --install-commit 778e107 --label dw2-tdf-B --out /home/user/osstreams/benchmarks/results/dw2-tdf-B --skip-build --compare /home/user/osstreams/benchmarks/results/dw2-tdf-A",
+    "loadavg_end": "2.43 1.58 1.43"
+  },
+  "benchmarks": {
+    "threaded_dynamic": {
+      "kind": "throughput",
+      "runs": 10,
+      "errors": 0,
+      "error_messages": [],
+      "workload": {
+        "count": 10000000,
+        "warmup": 1000000
+      },
+      "metrics": {
+        "tuples_per_sec": {
+          "n": 10,
+          "values": [
+            1671472.0,
+            1663631.0,
+            2101207.0,
+            1565257.0,
+            1644555.0,
+            2003877.0,
+            1733189.0,
+            1990749.0,
+            1839511.0,
+            2222685.0
+          ],
+          "median": 1786350.0,
+          "min": 1565257.0,
+          "max": 2222685.0,
+          "mean": 1843613.3,
+          "stdev": 223290.1158921331,
+          "cv": 0.12111548332404257,
+          "unit": "tuples/s",
+          "better": "higher",
+          "gated": true
+        },
+        "cpu_ns_per_tuple": {
+          "n": 10,
+          "values": [
+            1556.5194443333332,
+            1486.0180107777778,
+            1202.0214441111111,
+            1748.6786427777777,
+            1523.2446392222223,
+            1315.9665385555556,
+            1481.1943161111112,
+            1332.8711233333333,
+            1443.8671307777777,
+            1213.7139362222222
+          ],
+          "median": 1462.5307234444444,
+          "min": 1202.0214441111111,
+          "max": 1748.6786427777777,
+          "mean": 1430.409522622222,
+          "stdev": 167.79578792349315,
+          "cv": 0.11730611777240581,
+          "unit": "ns",
+          "better": "lower",
+          "gated": false
+        }
+      }
+    }
+  }
+}

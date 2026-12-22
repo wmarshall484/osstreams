@@ -32,11 +32,11 @@
 #include <typeinfo>
 
 namespace SPL {
-typedef boost::shared_ptr<OperatorInputPortImpl> OperatorInputPortImplPtr;
-typedef boost::shared_ptr<OperatorOutputPortImpl> OperatorOutputPortImplPtr;
-typedef boost::shared_ptr<OperatorThread> OperatorThreadPtr;
-typedef boost::shared_ptr<ProcessSignal> ProcessSignalPtr;
-typedef boost::shared_ptr<SubmitSignal> SubmitSignalPtr;
+typedef std::shared_ptr<OperatorInputPortImpl> OperatorInputPortImplPtr;
+typedef std::shared_ptr<OperatorOutputPortImpl> OperatorOutputPortImplPtr;
+typedef std::shared_ptr<OperatorThread> OperatorThreadPtr;
+typedef std::shared_ptr<ProcessSignal> ProcessSignalPtr;
+typedef std::shared_ptr<SubmitSignal> SubmitSignalPtr;
 
 class ViewProperties;
 
@@ -117,18 +117,10 @@ class OperatorImpl
             portTypeCheck(tuple, port);
         }
 
-        timestamp ts;
-        if (watermarkFromOutputEventTime_) {
-            ts = eventTimeContext_->getEventTimeForOutput(tuple, port);
-        }
-
-        submit_[port]->submit(tuple);
-
-        if (watermarkFromOutputEventTime_) {
-            // Determine the watermark value which corresponds to the specified timestamp
-            // Takes into account the current watermark, the lag, etc.
-            Watermark wm = eventTimeContext_->getWatermarkFor(ts);
-            eventTimeContext_->setWatermark(wm);
+        if (UNLIKELY(watermarkFromOutputEventTime_)) {
+            submitWithOutputEventTime(*submit_[port], tuple, port);
+        } else {
+            submit_[port]->submit(tuple);
         }
     }
 
@@ -174,18 +166,10 @@ class OperatorImpl
             badConstTuple(port);
         }
 
-        timestamp ts;
-        if (watermarkFromOutputEventTime_) {
-            ts = eventTimeContext_->getEventTimeForOutput(tuple, port);
-        }
-
-        s->submit(const_cast<Tuple&>(tuple));
-
-        if (watermarkFromOutputEventTime_) {
-            // Determine the watermark value which corresponds to the specified timestamp
-            // Takes into account the current watermark, the lag, etc.
-            Watermark wm = eventTimeContext_->getWatermarkFor(ts);
-            eventTimeContext_->setWatermark(wm);
+        if (UNLIKELY(watermarkFromOutputEventTime_)) {
+            submitWithOutputEventTime(*s, const_cast<Tuple&>(tuple), port);
+        } else {
+            s->submit(const_cast<Tuple&>(tuple));
         }
     }
 
@@ -341,10 +325,10 @@ class OperatorImpl
     /// Return the set of parameter names for all operator parameters that do
     /// not reference input attributes
     /// @return all the parameter names for an operator instance
-    const std::tr1::unordered_set<std::string>& getParameterNames();
+    const std::unordered_set<std::string>& getParameterNames();
 
     typedef std::vector<ParameterValue*> ParameterValueListType;
-    typedef std::tr1::unordered_map<std::string, ParameterValueListType> ParameterMapType;
+    typedef std::unordered_map<std::string, ParameterValueListType> ParameterMapType;
 
     /// Get the list of parameter expression values for a given parameter name
     /// @param param parameter name
@@ -524,7 +508,7 @@ class OperatorImpl
     void tryCatchForwardWindowPunctuation(Punctuation const& punct);
     void tryCatchSubmit(Punctuation const& punct);
 
-    std::auto_ptr<OperatorContextImpl> context_;
+    std::unique_ptr<OperatorContextImpl> context_;
     OperatorContext* contextHandle_;
     std::vector<OperatorThreadPtr> thread_;
     std::vector<OperatorInputPortImplPtr> iport_;
@@ -532,7 +516,7 @@ class OperatorImpl
 
     // Window registry
     Distillery::Mutex windowMutex_;
-    typedef std::tr1::unordered_map<uint32_t, std::vector<BaseWindow*> > WindowRegistry;
+    typedef std::unordered_map<uint32_t, std::vector<BaseWindow*>> WindowRegistry;
     typedef WindowRegistry::key_type BaseWindowPortIndexType;
     typedef WindowRegistry::mapped_type::value_type BaseWindowIndexType;
 
@@ -540,12 +524,12 @@ class OperatorImpl
 
     // Active queue registry
     Distillery::Mutex activeQueueMutex_;
-    std::tr1::unordered_map<uint32_t, std::vector<ActiveQueue*> > activeQueues_;
+    std::unordered_map<uint32_t, std::vector<ActiveQueue*>> activeQueues_;
 
     // Shutdown handling
     Distillery::Mutex shutdownFuncMutex_;
     typedef void (*ShutdownFunction)(void*);
-    std::vector<std::pair<ShutdownFunction, void*> > shutdownFunc_;
+    std::vector<std::pair<ShutdownFunction, void*>> shutdownFunc_;
 
     uint32_t index_;        // Operator index
     uint32_t toolkitIndex_; // toolkit index
@@ -559,7 +543,7 @@ class OperatorImpl
     void badPortCtor(uint32_t port);
 
     // Parameter support
-    std::tr1::unordered_set<std::string> paramNames_;
+    std::unordered_set<std::string> paramNames_;
 
     // Parameter value is thread safe, because it will be initialized by the generated
     // operator in its base ctor.  For this reason, it will always be set to a valid value,
@@ -583,12 +567,19 @@ class OperatorImpl
 
     EventTimeContext::impl* getEventTimeContext() const { return eventTimeContext_; }
 
+    /// Submit a tuple and advance the watermark from its event time (operators that generate
+    /// watermarks from the event time of the tuples they submit). Out of line: the timestamps
+    /// it passes around would give the inline submit functions a stack protector.
+    __attribute__((noinline)) void submitWithOutputEventTime(SubmitSignal& signal,
+                                                             Tuple& tuple,
+                                                             uint32_t port);
+
     // Access to EventTimeContext::impl
     friend class ProcessSignal;
 
   public:
-    std::vector<boost::shared_ptr<ProcessSignal> > process_; ///< Process signals for the operator
-    std::vector<boost::shared_ptr<SubmitSignal> > submit_;   ///< Submit signals for the operator
+    std::vector<std::shared_ptr<ProcessSignal>> process_; ///< Process signals for the operator
+    std::vector<std::shared_ptr<SubmitSignal>> submit_;   ///< Submit signals for the operator
     bool connected_; /// Ports have been connected between operators
 
     void visualizeTuple(uint32_t port, const NativeByteBuffer& rawTuple);

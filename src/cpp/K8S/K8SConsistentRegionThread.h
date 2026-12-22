@@ -22,16 +22,16 @@
 #include <UTILS/Thread.h>
 #include <atomic>
 #include <boost/property_tree/ptree.hpp>
-#include <boost/shared_ptr.hpp>
 #include <curl/curl.h>
 #include <map>
+#include <memory>
 
 K8S_NAMESPACE_BEGIN
 
 class K8SConsistentRegionThread : public UTILS_NAMESPACE::Thread
 {
   public:
-    using PE = boost::shared_ptr<SPL::BasePE>;
+    using PE = std::shared_ptr<SPL::BasePE>;
 
     K8SConsistentRegionThread(PE const& pe,
                               std::string const& jobName,
@@ -72,6 +72,7 @@ class K8SConsistentRegionThread : public UTILS_NAMESPACE::Thread
     bool connected;
     std::string m_service;
     CURL* m_curl;
+    curl_slist* m_headers;
     int m_shutdown_pipe[2];
     Notifications m_notifications;
     std::string m_body;

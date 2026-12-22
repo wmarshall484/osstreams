@@ -23,8 +23,8 @@
 #include <SPL/Runtime/Operator/State/DataStoreByteBuffer.h>
 #include <SPL/Runtime/Operator/State/DataStoreException.h>
 #include <SPL/Runtime/Operator/State/UpdateLog.h>
-#include <boost/scoped_ptr.hpp>
 #include <exception>
+#include <memory>
 
 using namespace std;
 using namespace SPL;

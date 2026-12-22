@@ -398,7 +398,7 @@ char* StrDup(const char* s)
 
 double suffixedStr2double(const char* str)
 {
-    auto_ptr<char> ptr(StrDup(str));
+    std::unique_ptr<char[]> ptr(StrDup(str)); // StrDup uses new[]
     char* myptr = ptr.get();
     char suffix = static_cast<int>(myptr[strlen(myptr) - 1]);
     double temp;
@@ -618,8 +618,8 @@ string getInstallationOwner(void)
     string outStr = out.str();
 
     SPCDBG(L_DEBUG,
-           "installDir[" << installDir << "] installOwner[" << outStr << "] "
-                         << "rc[" << status << "]",
+           "installDir[" << installDir << "] installOwner[" << outStr << "] " << "rc[" << status
+                         << "]",
            CORE_UTILS);
     return (outStr);
 }
@@ -644,8 +644,8 @@ string getInstallationOwnerHomeDir(void)
 
     string outStr = out.str();
     SPCDBG(L_DEBUG,
-           "installOwner[" << installOwner << "] installHomeDir[" << outStr << "]"
-                           << "rc[" << status << "]",
+           "installOwner[" << installOwner << "] installHomeDir[" << outStr << "]" << "rc["
+                           << status << "]",
            CORE_UTILS);
     return (outStr);
 }
@@ -944,7 +944,7 @@ string getInstanceSWSConfigurationDirectory(const string& instanceid, bool creat
 
 void computeMD5Digest(const void* in, size_t inLen, SBuffer& out)
 {
-    EVP_MD_CTX mdctx;
+    EVP_MD_CTX* mdctx = EVP_MD_CTX_new(); // opaque since OpenSSL 1.1
     const EVP_MD* md;
     unsigned char md_value[EVP_MAX_MD_SIZE];
     unsigned int md_len;
@@ -952,18 +952,18 @@ void computeMD5Digest(const void* in, size_t inLen, SBuffer& out)
     OpenSSL_add_all_digests();
     md = EVP_get_digestbyname("md5");
     assert(md);
-    EVP_MD_CTX_init(&mdctx);
-    EVP_DigestInit_ex(&mdctx, md, NULL);
-    EVP_DigestUpdate(&mdctx, in, inLen);
-    EVP_DigestFinal_ex(&mdctx, md_value, &md_len);
-    EVP_MD_CTX_cleanup(&mdctx);
+    assert(mdctx);
+    EVP_DigestInit_ex(mdctx, md, NULL);
+    EVP_DigestUpdate(mdctx, in, inLen);
+    EVP_DigestFinal_ex(mdctx, md_value, &md_len);
+    EVP_MD_CTX_free(mdctx);
     out.setICursor(0);
     out.addBlob(md_value, md_len);
 }
 
 string computeMD5Digest(istream& strm)
 {
-    EVP_MD_CTX mdctx;
+    EVP_MD_CTX* mdctx = EVP_MD_CTX_new(); // opaque since OpenSSL 1.1
     const EVP_MD* md;
     unsigned char md_value[EVP_MAX_MD_SIZE];
     unsigned int md_len;
@@ -971,18 +971,18 @@ string computeMD5Digest(istream& strm)
     OpenSSL_add_all_digests();
     md = EVP_get_digestbyname("md5");
     assert(md);
-    EVP_MD_CTX_init(&mdctx);
-    EVP_DigestInit_ex(&mdctx, md, NULL);
+    assert(mdctx);
+    EVP_DigestInit_ex(mdctx, md, NULL);
     while (strm) {
         char c;
         strm.get(c);
         if (!strm) {
             break;
         }
-        EVP_DigestUpdate(&mdctx, &c, 1);
+        EVP_DigestUpdate(mdctx, &c, 1);
     }
-    EVP_DigestFinal_ex(&mdctx, md_value, &md_len);
-    EVP_MD_CTX_cleanup(&mdctx);
+    EVP_DigestFinal_ex(mdctx, md_value, &md_len);
+    EVP_MD_CTX_free(mdctx);
 
     string res;
     for (unsigned int i = 0; i < md_len; i++) {
@@ -1015,7 +1015,7 @@ string computeMD5Digest(istream& strm)
 
 void computeSHA1Digest(const SBuffer& in, SBuffer& out)
 {
-    EVP_MD_CTX mdctx;
+    EVP_MD_CTX* mdctx = EVP_MD_CTX_new(); // opaque since OpenSSL 1.1
     const EVP_MD* md;
     unsigned char md_value[EVP_MAX_MD_SIZE];
     unsigned int md_len;
@@ -1023,18 +1023,18 @@ void computeSHA1Digest(const SBuffer& in, SBuffer& out)
     OpenSSL_add_all_digests();
     md = EVP_get_digestbyname("sha1");
     assert(md);
-    EVP_MD_CTX_init(&mdctx);
-    EVP_DigestInit_ex(&mdctx, md, NULL);
-    EVP_DigestUpdate(&mdctx, in.getCharPtr(), in.getICursor());
-    EVP_DigestFinal_ex(&mdctx, md_value, &md_len);
-    EVP_MD_CTX_cleanup(&mdctx);
+    assert(mdctx);
+    EVP_DigestInit_ex(mdctx, md, NULL);
+    EVP_DigestUpdate(mdctx, in.getCharPtr(), in.getICursor());
+    EVP_DigestFinal_ex(mdctx, md_value, &md_len);
+    EVP_MD_CTX_free(mdctx);
     out.setICursor(0);
     out.addBlob(md_value, md_len);
 }
 
 void computeBase64SHA1Digest(const char* buf, const unsigned bufsize, string& out)
 {
-    EVP_MD_CTX mdctx;
+    EVP_MD_CTX* mdctx = EVP_MD_CTX_new(); // opaque since OpenSSL 1.1
     const EVP_MD* md;
     unsigned char md_value[EVP_MAX_MD_SIZE];
     unsigned int md_len;
@@ -1042,11 +1042,11 @@ void computeBase64SHA1Digest(const char* buf, const unsigned bufsize, string& ou
     OpenSSL_add_all_digests();
     md = EVP_get_digestbyname("sha1");
     assert(md);
-    EVP_MD_CTX_init(&mdctx);
-    EVP_DigestInit_ex(&mdctx, md, NULL);
-    EVP_DigestUpdate(&mdctx, buf, bufsize);
-    EVP_DigestFinal_ex(&mdctx, md_value, &md_len);
-    EVP_MD_CTX_cleanup(&mdctx);
+    assert(mdctx);
+    EVP_DigestInit_ex(mdctx, md, NULL);
+    EVP_DigestUpdate(mdctx, buf, bufsize);
+    EVP_DigestFinal_ex(mdctx, md_value, &md_len);
+    EVP_MD_CTX_free(mdctx);
     Base64::encode(reinterpret_cast<const char*>(md_value), md_len, out);
 }
 
@@ -1132,7 +1132,7 @@ string removeEscapingChars(const string& str)
 string removeCharIfPresent(const string& str, char c)
 {
     string sanitized(str);
-    sanitized.erase(remove_if(sanitized.begin(), sanitized.end(), bind2nd(equal_to<char>(), c)),
+    sanitized.erase(remove_if(sanitized.begin(), sanitized.end(), [c](char x) { return x == c; }),
                     sanitized.end());
     return sanitized;
 }
@@ -1302,7 +1302,7 @@ string time2str(time_t t)
     return string(time_buffer);
 }
 
-UnicodeString time2str_global(time_t t)
+icu::UnicodeString time2str_global(time_t t)
 {
 
     // set time_t into a double so we don't wrap when doing the conversion to
@@ -1312,14 +1312,14 @@ UnicodeString time2str_global(time_t t)
 
     UDate timeToConvert = (tempTime * tempOneMillisecond);
 
-    auto_ptr<icu::DateFormat> dfmt(
+    unique_ptr<icu::DateFormat> dfmt(
       icu::DateFormat::createDateTimeInstance(icu::DateFormat::FULL, icu::DateFormat::MEDIUM));
 
     if (dfmt.get() == NULL) {
         THROW(DateTimeFormatError, "Date or timestamp formatting error", UTILSDateTimeFormatError);
     };
 
-    UnicodeString cvtString;
+    icu::UnicodeString cvtString;
     dfmt->format(timeToConvert, cvtString);
 
     return cvtString;
@@ -1327,9 +1327,10 @@ UnicodeString time2str_global(time_t t)
 
 icu::SimpleDateFormat* iso8601DateTimeFormatter()
 {
-    const UnicodeString& pattern("yyyy-MM-dd'T'HH:mm:ssZ"); // e.g., "2010-03-16T13:41:53-05:00"
+    const icu::UnicodeString& pattern(
+      "yyyy-MM-dd'T'HH:mm:ssZ"); // e.g., "2010-03-16T13:41:53-05:00"
     UErrorCode status(U_ZERO_ERROR);
-    auto_ptr<icu::SimpleDateFormat> sdf(new icu::SimpleDateFormat(pattern, status));
+    unique_ptr<icu::SimpleDateFormat> sdf(new icu::SimpleDateFormat(pattern, status));
     if (U_FAILURE(status)) {
         THROW(DateTimeFormatError, "Unable to create date/time formatter - error: " << status,
               UTILSCantCreateDateTimeFormatter, toString(pattern).c_str(),
@@ -1339,7 +1340,7 @@ icu::SimpleDateFormat* iso8601DateTimeFormatter()
     return sdf.release();
 }
 
-UnicodeString time2str_fmt(time_t t, icu::SimpleDateFormat& fmt)
+icu::UnicodeString time2str_fmt(time_t t, icu::SimpleDateFormat& fmt)
 {
     // set time_t into a double so we don't wrap when doing the conversion to
     // milliseconds.  Also put the constant for 1 miullisecond in a double.
@@ -1348,7 +1349,7 @@ UnicodeString time2str_fmt(time_t t, icu::SimpleDateFormat& fmt)
 
     UDate timeToConvert = (tempTime * tempOneMillisecond);
 
-    UnicodeString cvtString;
+    icu::UnicodeString cvtString;
 
     return fmt.format(timeToConvert, cvtString);
 }
@@ -1964,9 +1965,7 @@ void traceAdditionalExceptionMsg(int l_level, const MessageElementType& msg)
          substTextIter != msg.substitutionText().end(); ++substTextIter) {
         substText << *substTextIter << "; ";
     }
-    SPCDBG(l_level,
-           msg.messageCode() << ": "
-                             << "substText[" << substText.str() << "]",
+    SPCDBG(l_level, msg.messageCode() << ": " << "substText[" << substText.str() << "]",
            CORE_UTILS);
 }
 
@@ -2098,7 +2097,7 @@ int runCommand(const vector<string>& args,
     do {                                                                                           \
         stringstream strm3eeb7ad3306cdc1;                                                          \
         strm3eeb7ad3306cdc1 << stmt << endl;                                                       \
-        write(2, strm3eeb7ad3306cdc1.str().c_str(), strm3eeb7ad3306cdc1.str().length());           \
+        writeAll(2, strm3eeb7ad3306cdc1.str().c_str(), strm3eeb7ad3306cdc1.str().length());        \
     } while (0)
 
         close_pipe_in_1.now();  // Read side of pipe not used by child

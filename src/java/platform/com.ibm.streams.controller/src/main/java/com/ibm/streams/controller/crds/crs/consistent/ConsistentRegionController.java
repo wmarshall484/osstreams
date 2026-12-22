@@ -28,13 +28,17 @@ import com.ibm.streams.controller.crds.crs.ConsistentRegionFactory;
 import com.ibm.streams.controller.crds.crs.ConsistentRegionList;
 import com.ibm.streams.controller.crds.crs.ConsistentRegionSpec;
 import com.ibm.streams.controller.crds.crs.ConsistentRegionStore;
-import com.ibm.streams.controller.crds.crs.DoneableConsistentRegion;
 import com.ibm.streams.controller.crds.crs.EConsistentRegionState;
 import com.ibm.streams.controller.crds.pes.ProcessingElementStore;
 import com.ibm.streams.controller.events.GenericEventQueueConsumer;
 import com.ibm.streams.controller.k8s.pods.PodStore;
 import io.fabric8.kubernetes.client.KubernetesClient;
 import java.io.IOException;
+import java.util.HashMap;
+import java.util.HashSet;
+import java.util.Map;
+import java.util.Objects;
+import java.util.Set;
 import java.util.concurrent.ConcurrentLinkedDeque;
 import java.util.concurrent.atomic.AtomicBoolean;
 import org.microbean.kubernetes.controller.AbstractEvent;
@@ -45,6 +49,11 @@ import org.slf4j.LoggerFactory;
 public class ConsistentRegionController extends GenericEventQueueConsumer<ConsistentRegion> {
 
   private static final Logger LOGGER = LoggerFactory.getLogger(ConsistentRegionController.class);
+  /*
+   * The waits between the attempts to write the restart of a region.
+   */
+  static final long RESTART_RETRY_MS = 1000;
+  static final long RESTART_RETRY_MAX_MS = 30000;
 
   private final Controller<ConsistentRegion> controller;
   private final ConcurrentLinkedDeque<Notification> notificationQueue;
@@ -55,8 +64,17 @@ public class ConsistentRegionController extends GenericEventQueueConsumer<Consis
   private final ConsistentRegionFactory crFactory;
   private final boolean isRestart;
   private final Integer numRegions;
-  private Integer numAddedRegions;
+  private final String jobName;
+  /*
+   * The start-up: the state machine waits until every region of the job is in the store, and, when
+   * this operator restarted, until the store has the restart that it writes to each region
+   * (STARTED, not healthy). The regions added, and those whose restart the store does not have yet,
+   * with the resource version that the write gave them.
+   */
+  private final Set<String> addedRegions;
+  private final Map<String, String> pendingRestarts;
   private boolean startUp;
+  private volatile boolean closed;
 
   public ConsistentRegionController(
       boolean isRestart,
@@ -80,8 +98,10 @@ public class ConsistentRegionController extends GenericEventQueueConsumer<Consis
      */
     this.numRegions = numRegions;
     this.isRestart = isRestart;
+    this.jobName = jobName;
     startUp = true;
-    numAddedRegions = 0;
+    addedRegions = new HashSet<>();
+    pendingRestarts = new HashMap<>();
     this.crMetrics = crMetrics;
     /*
      * Initialize and run the consistent region FSM
@@ -121,11 +141,7 @@ public class ConsistentRegionController extends GenericEventQueueConsumer<Consis
     controller =
         new Controller<>(
             client
-                .customResources(
-                    crFactory.getContext(),
-                    ConsistentRegion.class,
-                    ConsistentRegionList.class,
-                    DoneableConsistentRegion.class)
+                .resources(ConsistentRegion.class, ConsistentRegionList.class)
                 .inNamespace(ns)
                 .withLabel(STREAMS_JOB_LABEL_KEY, jobName),
             this);
@@ -138,22 +154,96 @@ public class ConsistentRegionController extends GenericEventQueueConsumer<Consis
      */
     ConsistentRegion cr = event.getResource();
     updateMetric(cr.getSpec());
-    numAddedRegions++;
-
+    String name = cr.getMetadata().getName();
+    if (!startUp || !addedRegions.add(name)) {
+      return;
+    }
     if (isRestart) {
-      crFactory.updateConsistentRegion(cr, EConsistentRegionState.STARTED, false);
-    } else {
-      if (numAddedRegions == numRegions) {
-        synchronized (fsmSignal) {
-          startUp = false;
-          waitOnModification.set(false);
-          if (!notificationQueue.isEmpty()) {
-            if (fsmSignal.compareAndSet(false, true)) {
-              fsmSignal.notify();
-            }
-          }
+      /*
+       * The operator restarted: every region starts over (STARTED, not healthy), and resets once
+       * healthy. A write that changes the region comes back from the watch, and the state machine
+       * waits for it; one that changes nothing (the region was STARTED and not healthy already: the
+       * operator restarted before it saw the region healthy) leaves the resource version as it was,
+       * and brings no modification: the store has the restart already.
+       */
+      var written = restartRegion(cr);
+      if (written != null
+          && written.getMetadata() != null
+          && !Objects.equals(
+              written.getMetadata().getResourceVersion(), cr.getMetadata().getResourceVersion())) {
+        LOGGER.info(
+            "Job {}: region {} restarted, at version {}",
+            jobName,
+            name,
+            written.getMetadata().getResourceVersion());
+        pendingRestarts.put(name, written.getMetadata().getResourceVersion());
+      } else {
+        LOGGER.info("Job {}: region {} restarted, STARTED and not healthy already", jobName, name);
+      }
+    }
+    startWhenReady();
+  }
+
+  /*
+   * Write the restart of region cr, again and again until the API server takes it (the state
+   * machine cannot start without it): the region as the API server has it then, or null if this
+   * controller closed meanwhile.
+   */
+  private ConsistentRegion restartRegion(ConsistentRegion cr) {
+    long delay = RESTART_RETRY_MS;
+    while (!closed) {
+      try {
+        return crFactory.updateConsistentRegion(cr, EConsistentRegionState.STARTED, false);
+      } catch (RuntimeException e) {
+        LOGGER.error(
+            "Job {}: cannot write the restart of the consistent region {}, trying again in {} ms: {}",
+            jobName,
+            cr.getMetadata().getName(),
+            delay,
+            e.toString());
+        try {
+          Thread.sleep(delay);
+        } catch (InterruptedException ie) {
+          Thread.currentThread().interrupt();
+          return null;
+        }
+        delay = Math.min(delay * 2, RESTART_RETRY_MAX_MS);
+      }
+    }
+    return null;
+  }
+
+  /*
+   * Start the state machine once every region is in the store, with its restart if any.
+   */
+  private void startWhenReady() {
+    if (!startUp || addedRegions.size() < numRegions || !pendingRestarts.isEmpty()) {
+      return;
+    }
+    LOGGER.info("Job {}: the {} consistent regions are in the store", jobName, numRegions);
+    synchronized (fsmSignal) {
+      startUp = false;
+      waitOnModification.set(false);
+      if (!notificationQueue.isEmpty()) {
+        if (fsmSignal.compareAndSet(false, true)) {
+          fsmSignal.notify();
         }
       }
+    }
+  }
+
+  /*
+   * Resource version a is that of b or a later one (resource versions are etcd revisions; anything
+   * else counts as later only if equal).
+   */
+  private static boolean notOlder(String a, String b) {
+    if (Objects.equals(a, b)) {
+      return true;
+    }
+    try {
+      return Long.parseLong(a) >= Long.parseLong(b);
+    } catch (NumberFormatException e) {
+      return false;
     }
   }
 
@@ -169,20 +259,15 @@ public class ConsistentRegionController extends GenericEventQueueConsumer<Consis
     ConsistentRegion cur = event.getResource();
     updateMetric(cur.getSpec());
     if (startUp) {
-      numAddedRegions++;
-      if (numAddedRegions == 2 * numRegions) {
-        /*
-         * first time trigger the crFsm
-         */
-        synchronized (fsmSignal) {
-          startUp = false;
-          waitOnModification.set(false);
-          if (!notificationQueue.isEmpty()) {
-            if (fsmSignal.compareAndSet(false, true)) {
-              fsmSignal.notify();
-            }
-          }
-        }
+      /*
+       * The state machine has not started: nothing of it to send. The store may now have the restart
+       * of the region.
+       */
+      String name = cur.getMetadata().getName();
+      String written = pendingRestarts.get(name);
+      if (written != null && notOlder(cur.getMetadata().getResourceVersion(), written)) {
+        pendingRestarts.remove(name);
+        startWhenReady();
       }
     } else {
       crFsm.sendPendingNotification(cur.getSpec());
@@ -216,6 +301,9 @@ public class ConsistentRegionController extends GenericEventQueueConsumer<Consis
   }
 
   private void updateMetric(ConsistentRegionSpec spec) {
+    if (crMetrics == null) {
+      return;
+    }
     Integer regionIndex = spec.getRegionIndex();
     crMetrics.updateMetric(regionIndex, EMetric.STATE, Long.valueOf(spec.getState().ordinal()));
     crMetrics.updateMetric(regionIndex, EMetric.AVERAGE_DRAIN_TIME, spec.getAvgDrainTimeMetric());
@@ -236,6 +324,7 @@ public class ConsistentRegionController extends GenericEventQueueConsumer<Consis
   }
 
   public void close() throws IOException {
+    closed = true;
     /*
      * terminate the crFsm
      */

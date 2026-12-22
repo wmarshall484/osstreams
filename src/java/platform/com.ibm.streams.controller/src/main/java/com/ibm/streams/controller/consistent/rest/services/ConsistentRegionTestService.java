@@ -22,6 +22,9 @@ import javax.ws.rs.Path;
 @Path("/api/consistentregion")
 public class ConsistentRegionTestService {
 
+  /*
+   * The tests' kill of the operator: the instance's token only (no JobScope), never a PE's.
+   */
   @PUT
   @Path("/internal/kill")
   public void exitCROImmediately() {

@@ -136,7 +136,7 @@ class ProbePoint : public DebugHook
     virtual bool process(uint32_t hookId, Tuple* tuple, Punctuation* punct) = 0;
 };
 
-typedef boost::shared_ptr<ProbePoint> ProbePointPtr;
+typedef std::shared_ptr<ProbePoint> ProbePointPtr;
 }; // namespace SPL
 
 #endif /* SPL_DEBUGGER_ProbePoint_H */

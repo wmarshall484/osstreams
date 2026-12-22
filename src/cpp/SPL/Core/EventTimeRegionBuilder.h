@@ -237,12 +237,12 @@ class EventTimeRegionBuilder : public Singleton<EventTimeRegionBuilder>
     void build();
 
   private:
-    typedef std::tr1::
+    typedef std::
       unordered_map<OutputPortIdentifier, EventTimeRegionInfo, OutputPortIdentifierHasher>
         OutputPortEventTimeMap;
     OutputPortEventTimeMap outputPortEventTimeMap;
 
-    typedef std::tr1::
+    typedef std::
       unordered_map<InputConnectionIdentifier, EventTimeRegionInfo, InputConnectionIdentifierHasher>
         InputConnectionEventTimeMap;
     InputConnectionEventTimeMap inputConnectionEventTimeMap;

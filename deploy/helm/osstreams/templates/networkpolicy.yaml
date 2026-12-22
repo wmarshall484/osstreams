@@ -1,0 +1,25 @@
+{{- /* SPDX-License-Identifier: Apache-2.0 */ -}}
+{{- if .Values.networkPolicy.enabled }}
+# Only pods of this namespace (the processing elements) may reach the REST API
+# and the bundle repository, which also want their token and password.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: {{ include "osstreams.fullname" . }}
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "osstreams.labels" . | nindent 4 }}
+spec:
+  podSelector:
+    matchLabels:
+      {{- include "osstreams.controllerSelectorLabels" . | nindent 6 }}
+  policyTypes: ["Ingress"]
+  ingress:
+    - from:
+        - podSelector: {}
+      ports:
+        - port: api
+          protocol: TCP
+        - port: redis
+          protocol: TCP
+{{- end }}

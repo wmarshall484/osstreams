@@ -1,0 +1,62 @@
+// SPDX-License-Identifier: Apache-2.0
+//
+// The applications of test.sh, one per threading model (see Common.spl).
+
+namespace threading;
+
+// Dynamic threading, three scheduler threads, thread count fixed.
+@threading(model = dynamic, threads = 3, elastic = false)
+public composite Dynamic {
+    param
+        expression<int64> $bursts : (int64)getSubmissionTimeValue("bursts", "300");
+        expression<int64> $maxBurst : (int64)getSubmissionTimeValue("maxBurst", "400");
+    graph
+        stream<SeqT> Src = BurstSource() {
+            param bursts : $bursts; maxBurst : $maxBurst;
+        }
+        stream<SeqT> Kept = Pipeline(Src) {}
+        () as Sink = CheckSink(Kept) {
+            param name : "dynamic"; bursts : $bursts; maxBurst : $maxBurst;
+        }
+}
+
+// Dynamic threading with elasticity: the runtime adapts the thread count and switches
+// queues on and off every 10 s.
+@threading(model = dynamic, elastic = true)
+public composite DynamicElastic {
+    param
+        expression<int64> $bursts : (int64)getSubmissionTimeValue("bursts", "3000");
+        expression<int64> $maxBurst : (int64)getSubmissionTimeValue("maxBurst", "400");
+    graph
+        stream<SeqT> Src = BurstSource() {
+            param bursts : $bursts; maxBurst : $maxBurst;
+        }
+        stream<SeqT> Kept = Pipeline(Src) {}
+        () as Sink = CheckSink(Kept) {
+            param name : "elastic"; bursts : $bursts; maxBurst : $maxBurst;
+        }
+}
+
+// Threaded ports (SPL::ActiveQueue) in front of the Functor and the Filter.
+@threading(model = manual)
+public composite ThreadedPort {
+    param
+        expression<int64> $bursts : (int64)getSubmissionTimeValue("bursts", "300");
+        expression<int64> $maxBurst : (int64)getSubmissionTimeValue("maxBurst", "400");
+    graph
+        stream<SeqT> Src = BurstSource() {
+            param bursts : $bursts; maxBurst : $maxBurst;
+        }
+        stream<SeqT> Mapped = Functor(Src) {
+            output Mapped : val = Src.val * 1.5 + 1.0,
+                            flag = dropped(Src.seq, Src.first) ? 3 : 0;
+            config threadedPort : queue(Src, Sys.Wait, 100);
+        }
+        stream<SeqT> Kept = Filter(Mapped) {
+            param filter : flag != 3;
+            config threadedPort : queue(Mapped, Sys.Wait, 100);
+        }
+        () as Sink = CheckSink(Kept) {
+            param name : "threadedport"; bursts : $bursts; maxBurst : $maxBurst;
+        }
+}

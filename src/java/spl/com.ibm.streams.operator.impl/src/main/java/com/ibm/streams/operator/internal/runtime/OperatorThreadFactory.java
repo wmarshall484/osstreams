@@ -37,8 +37,8 @@ public final class OperatorThreadFactory implements ThreadFactory {
   private boolean shutdown;
   private final String groupName;
   /**
-   * Use a fixed thread group for the parent to avoid the thread groups we create for the operator
-   * being related which seems to cause the vm to hang when they are destroyed.
+   * Use a fixed thread group for the parent so that the thread groups we create for the operator
+   * are not related to each other.
    */
   private final ThreadGroup parentGroup;
 
@@ -51,6 +51,13 @@ public final class OperatorThreadFactory implements ThreadFactory {
     parentGroup = Thread.currentThread().getThreadGroup();
   }
 
+  /**
+   * The thread group gives the operator's threads, and any thread they create, the operator's
+   * handling of uncaught exceptions. It is not destroyed explicitly: ThreadGroup.destroy() and
+   * ThreadGroup.setDaemon() are deprecated for removal and do nothing from Java 19, where a thread
+   * group is released once it has no live threads. On Java 17 the empty group stays referenced by
+   * its parent until the process exits, which is at most two groups for each operator.
+   */
   private synchronized ThreadGroup getThreadGroup(boolean create) {
     if (create && threadGroup == null) {
       threadGroup =
@@ -66,7 +73,6 @@ public final class OperatorThreadFactory implements ThreadFactory {
                 super.uncaughtException(t, e);
             }
           };
-      threadGroup.setDaemon(false);
     }
     return threadGroup;
   }
@@ -141,25 +147,13 @@ public final class OperatorThreadFactory implements ThreadFactory {
       for (Thread t : leftoverThreads) t.interrupt();
 
       // Briefly try to wait for threads to
-      // complete so that the thread group
-      // can be destroyed.
+      // complete.
       for (Thread t : leftoverThreads) {
         try {
           t.join(10);
         } catch (InterruptedException e) {
         }
       }
-    }
-
-    // Allow the thread group to be destroyed
-    // automatically if we can't destroy it
-    // due to a thread still executing.
-    group.setDaemon(true);
-
-    try {
-      group.destroy();
-    } catch (IllegalThreadStateException e) {
-      // group.setDaemon(true);
     }
 
     synchronized (this) {

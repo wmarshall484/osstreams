@@ -18,7 +18,7 @@
 #define SPL_RUNTIME_PROCESSING_ELEMENT_PE_CONSISTENT_REGION_SERVICE_H
 
 #include <stdint.h>
-#include <tr1/unordered_map>
+#include <unordered_map>
 #include <vector>
 
 #include <SPL/Runtime/Common/ImplForwardDeclarations.h>
@@ -26,7 +26,7 @@
 #include <SPL/Runtime/Operator/State/CheckpointThreadPool.h>
 #include <SPL/Runtime/ProcessingElement/PEConsistentRegionInfo.h>
 #include <UTILS/Mutex.h>
-#include <boost/atomic/atomic.hpp>
+#include <atomic>
 
 namespace SPL {
 class CheckpointContextImpl;
@@ -133,10 +133,10 @@ class PEConsistentRegionService
 
     int numRegisteredOps;
 
-    boost::atomic<bool> isConnectedToJCP;
+    std::atomic<bool> isConnectedToJCP;
 
     // Map between a consistent region index and the PE consistent region information
-    typedef std::tr1::unordered_map<int32_t, PEConsistentRegionInfo> CRegionInfoMap;
+    typedef std::unordered_map<int32_t, PEConsistentRegionInfo> CRegionInfoMap;
     CRegionInfoMap regionIndexToCRegionInfo;
 };
 };

@@ -27,6 +27,7 @@ if(XSD_EXECUTABLE)
 else(XSD_EXECUTABLE)
   find_program(XSD_EXECUTABLE
     NAMES
+    xsdcxx
     xsd
     PATHS
     /usr/bin
@@ -42,12 +43,18 @@ FIND_PACKAGE_HANDLE_STANDARD_ARGS(XSD REQUIRED_VARS XSD_EXECUTABLE)
 
 MARK_AS_ADVANCED(XSD_EXECUTABLE)
 
+#
+# FLAGS names a list that starts with the xsd command (cxx-tree) and its
+# options. The code is always generated for C++11 (--std c++11), so that the
+# generated API passes ownership in std::unique_ptr; xsd 4.0 defaults to C++98,
+# whose smart pointer C++17 removed.
+#
 MACRO(XSD FILE VAR FLAGS)
   ADD_CUSTOM_COMMAND(
     WORKING_DIRECTORY ${CMAKE_CURRENT_BINARY_DIR}
     OUTPUT ${FILE}.cpp ${FILE}.h ${FILE}.ixx
     COMMAND
-    ${XSD_EXECUTABLE} ${${FLAGS}} ${CMAKE_CURRENT_SOURCE_DIR}/${FILE}.xsd
+    ${XSD_EXECUTABLE} ${${FLAGS}} --std c++11 ${CMAKE_CURRENT_SOURCE_DIR}/${FILE}.xsd
       > ${CMAKE_CURRENT_BINARY_DIR}/${FILE}.xsd.log
       2>&1
     BYPRODUCTS
@@ -55,6 +62,14 @@ MACRO(XSD FILE VAR FLAGS)
     MAIN_DEPENDENCY
     ${CMAKE_CURRENT_SOURCE_DIR}/${FILE}.xsd
     VERBATIM)
+  # The .ixx files hold inline definitions that the .h files include. CMake
+  # 3.28 and later compile .ixx sources as C++ module units: mark them as
+  # headers.
+  SET_SOURCE_FILES_PROPERTIES(${CMAKE_CURRENT_BINARY_DIR}/${FILE}.ixx
+    PROPERTIES HEADER_FILE_ONLY TRUE)
+  # xsd 4.0 generates classes with a copy constructor but no copy assignment.
+  SET_SOURCE_FILES_PROPERTIES(${CMAKE_CURRENT_BINARY_DIR}/${FILE}.cpp
+    PROPERTIES COMPILE_OPTIONS -Wno-deprecated-copy)
   LIST(APPEND ${VAR}
     ${CMAKE_CURRENT_BINARY_DIR}/${FILE}.cpp
     ${CMAKE_CURRENT_BINARY_DIR}/${FILE}.h

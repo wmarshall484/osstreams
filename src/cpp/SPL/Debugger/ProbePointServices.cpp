@@ -45,7 +45,6 @@
 
 UTILS_NAMESPACE_USE
 using namespace std;
-using namespace std::tr1;
 using namespace SPL;
 using namespace Distillery;
 
@@ -327,9 +326,7 @@ void ProbePointServices::continueRunning(uint32_t probepointId)
             }
             breakPoint.signal();
         } else {
-            cerr << "Probe point (" << probepointId << ") "
-                 << "is not stopped!" << endl
-                 << flush;
+            cerr << "Probe point (" << probepointId << ") " << "is not stopped!" << endl << flush;
         }
     } else if (probePoint->isType("Injectpoint")) {
         pe_.submitTuple(probepointId);
@@ -350,9 +347,7 @@ void ProbePointServices::continueRunning(uint32_t probepointId, BreakPoint& brea
         }
         breakPoint.signal();
     } else {
-        cerr << "Probe point (" << probepointId << ") "
-             << "is not stopped!" << endl
-             << flush;
+        cerr << "Probe point (" << probepointId << ") " << "is not stopped!" << endl << flush;
     }
 }
 
@@ -690,7 +685,7 @@ void ProbePointServices::saveCfg(const string& cfgName)
     outputFileName.append("/").append(cfgName).append("_debug.cfg");
 
     ofstream of;
-    auto_ptr<ostream> o;
+    unique_ptr<ostream> o;
 
     of.open(outputFileName.c_str());
     if (!of) {
@@ -1030,7 +1025,7 @@ void ProbePointServices::writeTraceRecords(const string& oFileName,
     cout << "writing to file " << outputFileName << endl << flush;
 
     ofstream of;
-    auto_ptr<ostream> o;
+    unique_ptr<ostream> o;
 
     of.open(outputFileName.c_str());
     if (!of) {
@@ -1070,8 +1065,7 @@ void ProbePointServices::writeTraceRecords(const string& oFileName,
             tupleCount++;
         } else {
             stringstream str;
-            str << "######### "
-                << " --> punctuation marker at time "
+            str << "######### " << " --> punctuation marker at time "
                 << setprecision(numeric_limits<SPL::float64>::digits10) << traceRecord->arrivalTime
                 << " value=" << *traceRecord->punct;
             (*o) << str.str() << "\n" << flush;

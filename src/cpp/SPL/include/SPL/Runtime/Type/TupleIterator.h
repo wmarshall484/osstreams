@@ -130,6 +130,11 @@ namespace SPL
         TupleIterator(const TupleIterator & ot)
             : tp_(ot.tp_), idx_(ot.idx_) {}
 
+        /// Assignment operator
+        /// @param ot tuple iterator to assign from
+        /// @return this
+        TupleIterator & operator=(const TupleIterator & ot) = default;
+
         /// Post increment operator
         /// @return the current iterator
         TupleIterator operator++(int)
@@ -196,6 +201,11 @@ namespace SPL
         /// @param ot const tuple iterator to construct from
         ConstTupleIterator(const ConstTupleIterator & ot)
             : tp_(ot.tp_), idx_(ot.idx_) {}
+
+        /// Assignment operator
+        /// @param ot const tuple iterator to assign from
+        /// @return this
+        ConstTupleIterator & operator=(const ConstTupleIterator & ot) = default;
 
         /// Post increment operator
         /// @return the current iterator

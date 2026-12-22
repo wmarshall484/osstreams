@@ -79,9 +79,9 @@ class PECheckpointService : public Thread
         std::string tempFile;
     };
     std::string ckptDirName_;
-    std::tr1::unordered_map<uint32_t, CkptFiles> ckptFileNames_;
+    std::unordered_map<uint32_t, CkptFiles> ckptFileNames_;
     std::priority_queue<std::pair<OperatorImpl*, double>,
-                        std::vector<std::pair<OperatorImpl*, double> >,
+                        std::vector<std::pair<OperatorImpl*, double>>,
                         OperatorTimeoutPairComparer>
       timeoutQueue_;
     std::deque<OperatorImpl*> userReqQueue_;

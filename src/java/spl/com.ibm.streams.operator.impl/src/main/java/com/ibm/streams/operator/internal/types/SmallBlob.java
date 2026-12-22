@@ -22,7 +22,7 @@ import java.io.InputStream;
 import java.io.Serializable;
 import java.nio.ByteBuffer;
 import java.util.Arrays;
-import javax.xml.bind.DatatypeConverter;
+import java.util.HexFormat;
 
 /**
  * SPL blob implementation when the blob size fits in a ByteBuffer or byte array. That is, less than
@@ -75,7 +75,7 @@ public class SmallBlob implements Blob, Serializable {
 
   @Override
   public String toString() {
-    return DatatypeConverter.printHexBinary(data);
+    return HexFormat.of().withUpperCase().formatHex(data);
   }
 
   @Override

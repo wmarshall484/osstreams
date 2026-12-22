@@ -31,8 +31,8 @@ class TimeStarSlidingWindowImpl
   public:
 #include "SlidingTypedefs.h"
 
-    typedef std::tr1::unordered_map<typename SPL::WindowImpl<T, G, D, S>::PartitionType,
-                                    std::deque<double> >
+    typedef std::unordered_map<typename SPL::WindowImpl<T, G, D, S>::PartitionType,
+                               std::deque<double>>
       TimestampsMapType;
 
     TimeStarSlidingWindowImpl(WindowType& window, OperatorImpl& oper)
@@ -169,6 +169,10 @@ class TimeStarSlidingWindowImpl
         return oldest;
     }
 
+    // Keep the insert(Punctuation const&) override visible next to this
+    // helper, which would otherwise hide it.
+    using SlidingWindowImpl<T, G, D, S>::insert;
+
     void insert(DataType& gdata, TupleType const& tuple, PartitionType const& partition)
     {
         // sliding windows with time based eviction policies
@@ -236,12 +240,12 @@ class TimeStarSlidingWindowImpl
         size_t result = 0;
         for (typename TimestampsMapType::const_iterator it = timestamps_.begin();
              it != timestamps_.end(); ++it) {
-            result ^= std::tr1::hash<PartitionType>()(it->first);
+            result ^= std::hash<PartitionType>()(it->first);
 
             std::deque<double> const& stamps = it->second;
             for (std::deque<double>::const_iterator it2 = stamps.begin(); it2 != stamps.end();
                  ++it2) {
-                result ^= std::tr1::hash<double>()(*it2);
+                result ^= std::hash<double>()(*it2);
             }
         }
 
@@ -331,7 +335,7 @@ class TimeStarSlidingWindowImpl
     // TODO const
     double wsize_;
     OperatorImpl& oper_;
-    std::auto_ptr<WindowEvictionThread> evictThread_;
+    std::unique_ptr<WindowEvictionThread> evictThread_;
     TimestampsMapType timestamps_;
 };
 

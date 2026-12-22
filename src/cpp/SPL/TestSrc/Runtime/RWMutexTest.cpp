@@ -20,6 +20,8 @@
 #include <SPL/Runtime/Utility/Thread.h>
 #include <UTILS/DistilleryApplication.h>
 
+#include <atomic>
+
 using namespace std;
 using namespace SPL;
 using namespace Distillery;
@@ -66,7 +68,7 @@ class Worker : public SPL::Thread
 
   private:
     bool reader_;
-    volatile bool shutdown_;
+    std::atomic<bool> shutdown_;
 };
 
 class RWMutexTest : public DistilleryApplication

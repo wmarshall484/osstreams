@@ -28,7 +28,7 @@
 #include <boost/noncopyable.hpp>
 #include <stdint.h>
 #include <string>
-#include <tr1/unordered_set>
+#include <unordered_set>
 
 namespace SPL {
 /// Forward declaration
@@ -105,7 +105,7 @@ class DLL_PUBLIC DataStoreEntryImpl : private boost::noncopyable
     /// @throws DataStoreException if the value referenced by the key cannot be retrieved from the
     /// Data Store Entry
     virtual void get(const std::string& key,
-                     std::vector<std::pair<char*, uint64_t> >& values,
+                     std::vector<std::pair<char*, uint64_t>>& values,
                      bool& isExisting) = 0;
 
     /// Delete the given key and its associated value from this Data Store Entry
@@ -120,7 +120,7 @@ class DLL_PUBLIC DataStoreEntryImpl : private boost::noncopyable
     /// @param batch batch handle if the operation is in a batch; NULL if the operation is not in a
     /// batch
     /// @throws DataStoreException if the key-value pairs cannot be removed
-    virtual void remove(const std::tr1::unordered_set<std::string>& keys,
+    virtual void remove(const std::unordered_set<std::string>& keys,
                         DataStoreUpdateBatchImpl* batch);
 
     /// Test if a key exixts in this Data Store Entry
@@ -177,7 +177,7 @@ class DLL_PUBLIC DataStoreEntryImpl : private boost::noncopyable
     /// Get all the keys in this Data Store Entry
     /// @param keys return all the keys in this Data Store Entry
     /// @throws DataStoreException if any error happens during operation
-    virtual void getKeys(std::tr1::unordered_set<std::string>& keys) = 0;
+    virtual void getKeys(std::unordered_set<std::string>& keys) = 0;
 
 #ifndef DOXYGEN_SKIP_FOR_USERS
     virtual void compactDatabaseIfNeeded() {}

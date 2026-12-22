@@ -30,8 +30,7 @@ class SlidingWindowImpl : public WindowImpl<T, G, D, S>
 {
   public:
 #include "SlidingTypedefs.h"
-    typedef
-      typename std::tr1::unordered_set<PartitionType>::const_iterator PartitionSetConstIterator;
+    typedef typename std::unordered_set<PartitionType>::const_iterator PartitionSetConstIterator;
 
     SlidingWindowImpl(WindowType& window)
       : WindowImpl<T, G, D, S>(window)
@@ -98,7 +97,7 @@ class SlidingWindowImpl : public WindowImpl<T, G, D, S>
         size_t result = WindowImpl<T, G, D, S>::hash();
 
         for (PartitionSetConstIterator it = windowFull_.begin(); it != windowFull_.end(); ++it) {
-            result ^= std::tr1::hash<PartitionType>()(*it);
+            result ^= std::hash<PartitionType>()(*it);
         }
         return result;
     }
@@ -159,7 +158,7 @@ class SlidingWindowImpl : public WindowImpl<T, G, D, S>
   protected:
     WindowType& window_;
     mutable Distillery::Mutex mutex_;
-    std::tr1::unordered_set<PartitionType> windowFull_;
+    std::unordered_set<PartitionType> windowFull_;
 };
 
 };

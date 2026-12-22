@@ -204,7 +204,7 @@ class DLL_PUBLIC FileSystemDataStoreEntry : public DataStoreEntryImpl
     /// @throws DataStoreException if the value referenced by the key cannot be retrieved from the
     /// Data Store Entry
     void get(const std::string& key,
-             std::vector<std::pair<char*, uint64_t> >& values,
+             std::vector<std::pair<char*, uint64_t>>& values,
              bool& isExisting)
     {
         std::pair<char*, uint64_t> pr;
@@ -289,7 +289,7 @@ class DLL_PUBLIC FileSystemDataStoreEntry : public DataStoreEntryImpl
     /// Get all the keys in this Data Store Entry
     /// @param keys return all the keys in this Data Store Entry
     /// @throws DataStoreException if any error happens during operation
-    void getKeys(std::tr1::unordered_set<std::string>& keys)
+    void getKeys(std::unordered_set<std::string>& keys)
     {
         rocksdb::Iterator* it = db_->NewIterator(rocksdb::ReadOptions());
         for (it->SeekToFirst(); it->Valid(); it->Next()) {

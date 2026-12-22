@@ -19,7 +19,6 @@ package com.ibm.streams.controller.utils;
 import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
-import io.fabric8.kubernetes.client.utils.Serialization;
 import io.fabric8.zjsonpatch.JsonDiff;
 import java.io.IOException;
 import java.util.Optional;
@@ -41,7 +40,7 @@ public class ObjectUtils {
     ObjectMapper objectMapper = new ObjectMapper();
     JsonNode diff = JsonDiff.asJson(objectMapper.valueToTree(objA), objectMapper.valueToTree(objB));
     try {
-      return Optional.of(Serialization.jsonMapper().writeValueAsString(diff));
+      return Optional.of(objectMapper.writeValueAsString(diff));
     } catch (JsonProcessingException e) {
       e.printStackTrace();
     }

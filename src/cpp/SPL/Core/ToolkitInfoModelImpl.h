@@ -29,9 +29,9 @@ using namespace xmlns::prod::streams::spl::toolkitInfo;
 using namespace xmlns::prod::streams::spl::common;
 
 class Dependency;
-typedef boost::shared_ptr<Dependency> DependencyPtr;
+typedef std::shared_ptr<Dependency> DependencyPtr;
 class MessageSet;
-typedef boost::shared_ptr<MessageSet> MessageSetPtr;
+typedef std::shared_ptr<MessageSet> MessageSetPtr;
 
 class DLL_PUBLIC ToolkitInfoModel
 {
@@ -50,7 +50,7 @@ class DLL_PUBLIC ToolkitInfoModel
     const std::string getRequiredProductVersion() const { return requiredProductVersion_; }
     const std::vector<DependencyPtr>& getDependencies() const { return dependencies_; }
     const std::vector<MessageSetPtr>& getMessageSets() const { return messageSets_; }
-    const std::vector<std::pair<std::string, RootType> >& includes() const { return includes_; }
+    const std::vector<std::pair<std::string, RootType>>& includes() const { return includes_; }
     const std::vector<std::string>& excludes() const { return excludes_; }
 
   private:
@@ -60,7 +60,7 @@ class DLL_PUBLIC ToolkitInfoModel
     std::string requiredProductVersion_;
     std::vector<DependencyPtr> dependencies_;
     std::vector<MessageSetPtr> messageSets_;
-    std::vector<std::pair<std::string, RootType> > includes_;
+    std::vector<std::pair<std::string, RootType>> includes_;
     std::vector<std::string> excludes_;
 };
 
@@ -93,7 +93,7 @@ class MessageSet
     std::string defaultLang_;
     std::vector<std::string> langs_;
 };
-typedef boost::shared_ptr<ToolkitInfoModel> ToolkitInfoModelPtr;
+typedef std::shared_ptr<ToolkitInfoModel> ToolkitInfoModelPtr;
 };
 };
 

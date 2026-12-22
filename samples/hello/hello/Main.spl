@@ -1,0 +1,20 @@
+// SPDX-License-Identifier: Apache-2.0
+namespace hello;
+
+// The smallest OSStreams application: five tuples from a Beacon, printed by
+// a Custom operator. Compile and run it standalone (README.md, Quick start):
+//   sc -M hello::Main -a && output/bin/standalone
+composite Main {
+  graph
+    stream<uint32 n, rstring greeting> Greetings = Beacon() {
+      param
+        iterations : 5u;
+      output
+        Greetings : n = (uint32)IterationCount(), greeting = "Hello, OSStreams";
+    }
+
+    () as Printer = Custom(Greetings) {
+      logic
+        onTuple Greetings : printStringLn(greeting + " #" + (rstring)n);
+    }
+}

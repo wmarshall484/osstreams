@@ -169,7 +169,7 @@ class DLL_PUBLIC MakeToolkit
     class NameSpaces;
     class PrimitiveOperators
     {
-        typedef std::vector<std::pair<std::string, std::string> > OperatorInformation;
+        typedef std::vector<std::pair<std::string, std::string>> OperatorInformation;
 
       public:
         void add(const std::string& opName, const std::string& modelFile)
@@ -239,7 +239,7 @@ class DLL_PUBLIC MakeToolkit
               , _splFileIndex(splFileIndex)
               , _ast(&a)
             {}
-            std::auto_ptr<xmlns::prod::streams::spl::toolkit::toolkitTypeType> populate() const;
+            std::unique_ptr<xmlns::prod::streams::spl::toolkit::toolkitTypeType> populate() const;
             AstNode& ast() const { return *_ast; }
 
           private:
@@ -303,7 +303,7 @@ class DLL_PUBLIC MakeToolkit
               , _ast(&ast)
               , _typeDef(typeDef)
             {}
-            std::auto_ptr<xmlns::prod::streams::spl::toolkit::enumLiteralsType> populate() const;
+            std::unique_ptr<xmlns::prod::streams::spl::toolkit::enumLiteralsType> populate() const;
 
           private:
             NameLocation _enumLit;
@@ -393,7 +393,7 @@ class DLL_PUBLIC MakeToolkit
         bool nothingToDo() const;
         int uriIndex(const std::string& uri);
         int fileUriIndex(const std::string& fileName);
-        typedef std::tr1::unordered_map<NameLocation, std::string> NameLoc;
+        typedef std::unordered_map<NameLocation, std::string> NameLoc;
         bool checkName(const std::string& namespaceName,
                        const std::string& fileName,
                        NameLoc& map,
@@ -414,7 +414,7 @@ class DLL_PUBLIC MakeToolkit
             NameLoc _allNames;
         };
 
-        typedef std::tr1::unordered_map<std::string, NSInfo> NSMap;
+        typedef std::unordered_map<std::string, NSInfo> NSMap;
         NSMap _map;
         bool _inComposite;
         NameLoc _currentCompositeNames;
@@ -434,7 +434,7 @@ class DLL_PUBLIC MakeToolkit
         boost::filesystem::path _file;
 
         // Map for URIs
-        typedef std::tr1::unordered_map<std::string, int> URITableType;
+        typedef std::unordered_map<std::string, int> URITableType;
         URITableType _uriTable;
     };
 
@@ -489,12 +489,12 @@ class DLL_PUBLIC MakeToolkit
     void createSourceModelFile(const boost::filesystem::path& tkdir);
     void createToolkitXMLFiles(
       const boost::filesystem::path& tkdir,
-      const std::vector<std::pair<std::string, ToolkitInfo::ToolkitInfoModel::RootType> >& includes,
+      const std::vector<std::pair<std::string, ToolkitInfo::ToolkitInfoModel::RootType>>& includes,
       const std::vector<std::string>& excludes);
     void populateToolkit(
       const boost::filesystem::path& tkdir,
       xmlns::prod::streams::spl::toolkit::toolkitModelType& tk,
-      const std::vector<std::pair<std::string, ToolkitInfo::ToolkitInfoModel::RootType> >& includes,
+      const std::vector<std::pair<std::string, ToolkitInfo::ToolkitInfoModel::RootType>>& includes,
       const std::vector<std::string>& excludes);
 
     bool computeCompilerPaths();
@@ -512,7 +512,7 @@ class DLL_PUBLIC MakeToolkit
     // All the collected information about each namespace
     NameSpaces _namespaces;
 
-    typedef std::tr1::unordered_map<std::string, std::string> NameSpaceMapType;
+    typedef std::unordered_map<std::string, std::string> NameSpaceMapType;
     NameSpaceMapType _namespacePathMap;
 
     bool checkAndFixupNamespacePath(const boost::filesystem::path& path,
@@ -520,10 +520,10 @@ class DLL_PUBLIC MakeToolkit
                                     const std::string& item);
 
     // Interfaces to other parts of the compiler
-    std::auto_ptr<CompilerConfiguration> _config;
-    std::auto_ptr<ModelDumper> _modelDumper;
-    std::auto_ptr<FrontEndDriver> _frontEnd;
-    std::auto_ptr<PathSearch> _pathSearch;
+    std::unique_ptr<CompilerConfiguration> _config;
+    std::unique_ptr<ModelDumper> _modelDumper;
+    std::unique_ptr<FrontEndDriver> _frontEnd;
+    std::unique_ptr<PathSearch> _pathSearch;
 
     // Ctrl-C handling (not needed?)
     volatile bool _interruptable;
@@ -540,7 +540,7 @@ class DLL_PUBLIC MakeToolkit
     std::vector<std::string> _preprocessorArgs;
 
     // Info model for dependencies
-    std::auto_ptr<xmlns::prod::streams::spl::toolkitInfo::toolkitInfoModelType> _info;
+    std::unique_ptr<xmlns::prod::streams::spl::toolkitInfo::toolkitInfoModelType> _info;
 
     // Number of components in rootDir
     uint32_t _rootDirCount;

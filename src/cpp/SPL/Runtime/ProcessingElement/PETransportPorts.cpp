@@ -92,6 +92,7 @@ PETransportIPort::PETransportIPort(DataReceiver::port_data_t opdata,
     switch (transport.getValue()) {
         case PETransportType::TCP_SECURE:
             TCPInstance::instance()->setSecureMethod(sectype);
+            [[fallthrough]];
         case PETransportType::TCP:
             receiver_ = new TCPReceiver(pdata_);
             waiter_.reset(new TransportWaiter(receiver_));
@@ -106,8 +107,8 @@ PETransportIPort::~PETransportIPort()
 {
     APPTRC(L_DEBUG, "Destroying transport receiver...", SPL_PE_DBG);
     assert(pdata_.size() == 1);
-    delete[](pdata_[0].ns_label);
-    delete[](pdata_[0].operator_ns_label);
+    delete[] (pdata_[0].ns_label);
+    delete[] (pdata_[0].operator_ns_label);
     delete receiver_;
     APPTRC(L_DEBUG, "Destroyed transport receiver.", SPL_PE_DBG);
 }
@@ -142,6 +143,7 @@ PETransportOPort::PETransportOPort(uint64_t peId,
     switch (transport.getValue()) {
         case PETransportType::TCP_SECURE:
             TCPInstance::instance()->setSecureMethod(sectype);
+            [[fallthrough]];
         case PETransportType::TCP:
             if (exported) {
                 sender_ = new DynDataSender(
@@ -350,6 +352,12 @@ void PETransportIPortCollection::open()
         if (isShutdown_) {
             return;
         }
+        // The TCP instance's identity, as for the output ports: with TLS, the PE takes only a
+        // certificate of its own job, also when it has no output port
+        if (transport_ == PETransportType::TCP) {
+            TCPInstance::instance()->setId(
+              TCPInstance::makeId(pe_->getJobId(), pe_->getPEId(), pe_->getRelaunchCount()));
+        }
         uint64_t i = 0;
         augmentedPEInputPortsType::inputPort_const_iterator ip;
         for (ip = ipdc.inputPort().begin(); ip != ipdc.inputPort().end(); ++ip) {
@@ -370,6 +378,10 @@ void PETransportIPortCollection::open()
             pd.ns_label = StrDup(endpoint.c_str());
             pd.operator_ns_label = StrDup(operator_endpoint.c_str());
             pd.callback = pe_;
+            /*
+             * With TLS, PEs of other jobs may connect to the ports that import streams only.
+             */
+            pd.otherJobs = pe_->isImportedPort(static_cast<uint32_t>(i));
             pd.user_data.u64 = i++;
             /*
              * Prepare the recipient list.
@@ -556,8 +568,6 @@ void PETransportOPortCollection::open(const std::vector<bool>& autoRetryAfterRec
             instance->setId(
               TCPInstance::makeId(pe_->getJobId(), pe_->getPEId(), pe_->getRelaunchCount()));
         }
-        // Index for oportToOperMapping array
-        uint32_t operMapIt = 0;
         augmentedPEOutputPortsType::outputPort_const_iterator op;
         for (op = opdc.outputPort().begin(); op != opdc.outputPort().end(); ++op) {
             vector<DataSender::PortDescription> pds;
@@ -579,7 +589,7 @@ void PETransportOPortCollection::open(const std::vector<bool>& autoRetryAfterRec
                  */
                 DataSender::PortDescription pd(
                   label,
-                  boost::shared_ptr<PETransportOPort::ConnectionCallback>(
+                  std::shared_ptr<PETransportOPort::ConnectionCallback>(
                     new PEOPortConnectionCallback(*pe_, o, op->id(), label)),
                   sc->iportIndex(), true, operator_label);
                 /*
@@ -597,12 +607,24 @@ void PETransportOPortCollection::open(const std::vector<bool>& autoRetryAfterRec
                        SPL_PE_DBG);
             }
             /*
-             * Create the transport output port.
+             * Create the transport output port. Whether it sends again what it sends after a
+             * connection came back is the port's own (PEImpl::configureAutoRetryAfterReconnect:
+             * one per PE output port, in the order of the model's): off for a port of an operator
+             * inside a consistent region, which then drops everything until a ResetMarker passes.
+             * Every port had port 0's before.
              */
+            bool autoRetry = autoRetryAfterReconnect.at(o);
+            for (DataSender::PortDescription const& pd : pds) {
+                SPCDBG(L_INFO,
+                       "PE output port " << o << " to " << QT(pd.label) << ": "
+                                         << (autoRetry ? "sends again" : "drops until a reset")
+                                         << " after a reconnection",
+                       DEBUG_NAMESPACE_QUALIFIER CORE_TRANS);
+            }
             std::string sectype = pe_->getPlatform().getTransportSecurityType();
-            PETransportOPort* pop = new PETransportOPort(
-              pe_->getPEId(), static_cast<uint64_t>(op->id()), pds, transport_,
-              pe_->isExportedPort(o), autoRetryAfterReconnect[operMapIt], sectype);
+            PETransportOPort* pop =
+              new PETransportOPort(pe_->getPEId(), static_cast<uint64_t>(op->id()), pds, transport_,
+                                   pe_->isExportedPort(o), autoRetry, sectype);
             pop->getStaticConnectionIds();
             pop->getStaticConnectionLabels();
             push_back(pop);

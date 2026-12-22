@@ -16,6 +16,8 @@
 
 package com.ibm.streams.tools.doc.generator.dita;
 
+import static com.ibm.streams.tools.doc.utilities.Constants.PATH_SEPARATOR;
+
 import com.ibm.streams.spl.messages.Message;
 import com.ibm.streams.spl.messages.doc.StreamsSPLDOCMessagesKey.Key;
 import com.ibm.streams.tools.doc.generator.dita.GeneratorDita.LocationType;
@@ -43,7 +45,6 @@ import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.regex.Pattern;
-import org.eclipse.core.runtime.Path;
 
 /**
  * This class provides methods for translating the SPLDOC model (the abstract syntax tree
@@ -591,12 +592,12 @@ public class Translater {
               int ix = docFileUri.lastIndexOf("/");
               if (ix == -1) {
                 // SPL artifact in toolkit root
-                path = toolkitPath + Path.SEPARATOR + path;
+                path = toolkitPath + PATH_SEPARATOR + path;
               } else {
                 String relRoot = docFileUri.substring(0, ix);
                 // Current working directory for DITA is <toolkit>/doc/spldoc/dita.
                 // Reposition path to image file so that the toolkit is the root.
-                path = toolkitPath + Path.SEPARATOR + relRoot + Path.SEPARATOR + path;
+                path = toolkitPath + PATH_SEPARATOR + relRoot + PATH_SEPARATOR + path;
               }
             }
             File file = new File(path);

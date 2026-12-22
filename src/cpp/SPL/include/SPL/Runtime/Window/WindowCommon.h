@@ -67,10 +67,16 @@ namespace SPL
         /// Destructor
         virtual ~BaseWindow();
 
-        /// @brief Returns the operator associated with the window.
-        /// @throw SPLRuntimeInvalidOperationException if no operator is registered
-        /// with the window
+        /// @brief Returns the operator associated with the window, or
+        /// noOperator() if the window is not associated with an operator.
         Operator & getOperator() const;
+
+        /// @brief Returns the placeholder that stands for "no operator".
+        ///
+        /// A window constructed with it is not registered with an operator
+        /// (unit tests do this). It is not an operator object: do not call
+        /// anything on it.
+        static Operator & noOperator();
 
         /// @brief Returns the port index of the operator associated with the
         /// window, or std::numeric_limits<uint32_t>::max() if the window is
@@ -100,7 +106,7 @@ namespace SPL
     /// @ingroup Window
     /// @brief Common base for window classes with template parameters.
     template <class T, class G=int32_t, class D=std::deque<T>,
-              class S=std::tr1::unordered_map<G, D> >
+              class S=std::unordered_map<G, D> >
     class Window : public BaseWindow
     {
     public:
@@ -326,7 +332,7 @@ namespace SPL
         WindowEventType * onWindowPartitionEvictionSelection_;
         WindowEventType * onWindowPartitionEviction_;
         WindowEventType * onSerialization_;
-        std::auto_ptr<PartitionEvictionPolicy const> partitionEvictionPolicy_;
+        std::unique_ptr<PartitionEvictionPolicy const> partitionEvictionPolicy_;
 
 #endif /* DOXYGEN_SKIP_FOR_USERS */
     };
@@ -348,7 +354,7 @@ namespace SPL
         and when destructed, calls releaseData() on the window
     */
     template <class T, class G=int32_t, class D=std::deque<T>,
-              class S=std::tr1::unordered_map<G, D> >
+              class S=std::unordered_map<G, D> >
     class AutoWindowDataAcquirer
     {
     public:

@@ -39,7 +39,6 @@
 
 using namespace SPL;
 using namespace std;
-using namespace tr1;
 
 static bool canCast(const MetaType actualType, const MetaType desiredType)
 {
@@ -50,8 +49,9 @@ static bool canCast(const MetaType actualType, const MetaType desiredType)
         // TODO: int casts to float?
         // TODO: how to deal with over/underflow?
         case MetaType::INT8:
-            return desiredType == MetaType::INT16 || desiredType == MetaType::INT32 ||
-                   desiredType == MetaType::INT64 || MetaType::UINT64;
+            // This used to end in "|| MetaType::UINT64", a non-zero constant, so
+            // that int8 casts to any type. Kept that way.
+            return true;
         case MetaType::INT16:
             return desiredType == MetaType::INT32 || desiredType == MetaType::INT64;
         case MetaType::INT32:
@@ -69,9 +69,8 @@ static bool canCast(const MetaType actualType, const MetaType desiredType)
             return desiredType == MetaType::INT64;
         case MetaType::FLOAT32:
             return desiredType == MetaType::FLOAT64;
-        default
-          : /* fallthrough */
-            ;
+        default: /* fallthrough */
+          ;
     }
     return false;
 }
@@ -388,14 +387,14 @@ const ImportSpec* ImportSpec::createFromImportOper(PrimitiveOperatorInstance con
     return &spec;
 }
 
-auto_ptr<const Expression> ImportSpec::simplify(const Expression& e) const
+unique_ptr<const Expression> ImportSpec::simplify(const Expression& e) const
 {
-    return auto_ptr<const Expression>(Expression::simplify(&e.clone(), *_ee));
+    return unique_ptr<const Expression>(Expression::simplify(&e.clone(), *_ee));
 }
 
 void ImportSpec::checkSubscriptionExpression(const Expression& e, Context context) const
 {
-    auto_ptr<const Expression> lhs;
+    unique_ptr<const Expression> lhs;
     switch (context) {
         case SymbolMod:
             // Support Symbol % Const
@@ -415,7 +414,7 @@ void ImportSpec::checkSubscriptionExpression(const Expression& e, Context contex
                         CompilationState& state = CompilationState::instance();
                         state.push();
                         state.setEvaluateUDPIntrinsicsAs64BitLiteral();
-                        auto_ptr<const Expression> r(simplify(rhs));
+                        unique_ptr<const Expression> r(simplify(rhs));
                         state.pop();
 
                         const Expression* expr = r.get();
@@ -481,7 +480,7 @@ void ImportSpec::checkSubscriptionExpression(const Expression& e, Context contex
                         }
                         // subscript better be a literal
                         const Expression& subscript = *se.lower();
-                        auto_ptr<const Expression> rhs = simplify(subscript);
+                        unique_ptr<const Expression> rhs = simplify(subscript);
                         if (rhs->getKind() != Expression::Lit) {
                             SysOut::errorln(
                               SPL_CORE_IMPORT_INVALID_SUBSCRIPTION_LITERAL(subscript.toString()),
@@ -606,7 +605,7 @@ MetaType ImportSpec::checkFilterExpression(const Expression& e,
                                            Context context,
                                            const PrimitiveOperatorInstance& operatorIR) const
 {
-    auto_ptr<const Expression> lhs;
+    unique_ptr<const Expression> lhs;
     switch (context) {
         case SymbolMod:
             // Support Symbol % Const
@@ -655,7 +654,7 @@ MetaType ImportSpec::checkFilterExpression(const Expression& e,
                         CompilationState& state = CompilationState::instance();
                         state.push();
                         state.setEvaluateUDPIntrinsicsAs64BitLiteral();
-                        auto_ptr<const Expression> r(simplify(rhs));
+                        unique_ptr<const Expression> r(simplify(rhs));
                         state.pop();
 
                         const Expression* expr = r.get();
@@ -778,7 +777,7 @@ MetaType ImportSpec::checkFilterExpression(const Expression& e,
                         }
                         // subscript better be a literal
                         const Expression& subscript = *se.lower();
-                        auto_ptr<const Expression> rhs = simplify(subscript);
+                        unique_ptr<const Expression> rhs = simplify(subscript);
                         if (rhs->getKind() != Expression::Lit) {
                             SysOut::errorln(
                               SPL_CORE_IMPORT_INVALID_FILTER_LITERAL(subscript.toString()),
@@ -1069,7 +1068,7 @@ MetaType ImportSpec::checkFilterExpression(const Expression& e,
                     }
                     // subscript better be a literal
                     const Expression& subscript = *se.lower();
-                    auto_ptr<const Expression> rhs = simplify(subscript);
+                    unique_ptr<const Expression> rhs = simplify(subscript);
                     if (rhs->getKind() != Expression::Lit) {
                         SysOut::errorln(
                           SPL_CORE_IMPORT_INVALID_FILTER_LITERAL(subscript.toString()),
@@ -1599,7 +1598,7 @@ struct TupleTypValidator : FilterExpression::NameValidator
 
   private:
     const TupleTyp& _tuple;
-    const std::tr1::unordered_map<string, uint32_t>& _nameMap;
+    const std::unordered_map<string, uint32_t>& _nameMap;
 };
 
 Meta::Type TupleTypValidator::validate(const string& name, bool isList, uint32_t& index) const

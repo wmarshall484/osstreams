@@ -25,10 +25,9 @@ class StarCountSlidingWindowImpl : public virtual SlidingWindowImpl<T, G, D, S>
 {
   public:
 #include "SlidingTypedefs.h"
-    typedef typename std::tr1::unordered_map<PartitionType, uint32>::const_iterator
+    typedef typename std::unordered_map<PartitionType, uint32>::const_iterator
       PartitionUint32MapConstIterator;
-    typedef
-      typename std::tr1::unordered_map<PartitionType, uint32>::iterator PartitionUint32MapIterator;
+    typedef typename std::unordered_map<PartitionType, uint32>::iterator PartitionUint32MapIterator;
 
     StarCountSlidingWindowImpl(WindowType& window)
       : SlidingWindowImpl<T, G, D, S>(window)
@@ -45,8 +44,9 @@ class StarCountSlidingWindowImpl : public virtual SlidingWindowImpl<T, G, D, S>
     void trigger(DataType& gdata, TupleType const& tuple, PartitionType const& partition)
     {
         if (tsize_ > 0) {
-            std::pair<PartitionUint32MapIterator, bool> itp =
-              triggers_.insert(std::make_pair(partition, 0));
+            // try_emplace allocates a node only for a new partition; insert(make_pair(...))
+            // allocated one for every tuple and freed it when the partition was there.
+            std::pair<PartitionUint32MapIterator, bool> itp = triggers_.try_emplace(partition, 0);
             uint32_t trigger2 = ++(itp.first->second);
             if (trigger2 == tsize_) {
                 this->emitOnWindowTriggerEvent(partition);
@@ -62,8 +62,8 @@ class StarCountSlidingWindowImpl : public virtual SlidingWindowImpl<T, G, D, S>
     {
         size_t result = static_cast<size_t>(14695981039346656037ULL);
         for (PartitionUint32MapConstIterator it = triggers_.begin(); it != triggers_.end(); ++it) {
-            result ^= std::tr1::hash<PartitionType>()(it->first);
-            result ^= std::tr1::hash<size_t>()(it->second);
+            result ^= std::hash<PartitionType>()(it->first);
+            result ^= std::hash<size_t>()(it->second);
         }
         return result;
     }
@@ -112,7 +112,7 @@ class StarCountSlidingWindowImpl : public virtual SlidingWindowImpl<T, G, D, S>
 
   protected:
     /* TODO const */ uint32_t tsize_;
-    std::tr1::unordered_map<PartitionType, uint32> triggers_;
+    std::unordered_map<PartitionType, uint32> triggers_;
 };
 };
 

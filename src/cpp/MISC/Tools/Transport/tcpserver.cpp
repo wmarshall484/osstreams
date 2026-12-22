@@ -105,8 +105,8 @@ class datareceiver
 
     void setName(const option_t* option, const char* value)
     {
-        DataReceiver::port_data_t pd;
-        memset(&pd, 0, sizeof(pd));
+        DataReceiver::port_data_t pd; // the constructor clears the pointers
+        pd.user_data.u64 = 0;
         pd.ns_label = StrDup(value);
         pd.user_data.u32 = _port_flag;
         pd.recipients = _senders;
@@ -173,10 +173,10 @@ class datareceiver
 
     virtual int run(const vector<string>& remainings_args)
     {
-        auto_ptr<DataReceiver> data_recv;
+        unique_ptr<DataReceiver> data_recv;
 
-        TCPInstance::instance()->setSecureMethod(_secure ? "TLSv1.2" : "none");
         TCPInstance::instance()->setSecurityDirectory("./");
+        TCPInstance::instance()->setSecureMethod(_secure ? "TLSv1.3" : "none");
         data_recv.reset(new TCPReceiver(_ports));
 
         cout << "[tcpserver] Listening on several ports" << endl;

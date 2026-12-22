@@ -252,7 +252,10 @@ void AstVisitorPushPop::visitTupleExtend(AstNode& ast)
 }
 
 #define AST_PUSH_POP_DEFAULT(x)                                                                    \
-    void AstVisitorPushPop::x(AstNode& ast) { AstVisitor::x(ast); }
+    void AstVisitorPushPop::x(AstNode& ast)                                                        \
+    {                                                                                              \
+        AstVisitor::x(ast);                                                                        \
+    }
 
 AST_PUSH_POP_DEFAULT(visitContinueStmt)
 AST_PUSH_POP_DEFAULT(visitTupleT)

@@ -24,14 +24,20 @@ import java.nio.file.attribute.BasicFileAttributes;
 import java.util.Arrays;
 import java.util.List;
 import java.util.Map;
+import java.util.Queue;
 import java.util.concurrent.*;
 import java.util.jar.*;
 import java.util.stream.Collectors;
 import java.util.stream.IntStream;
-import lombok.var;
 import org.apache.commons.cli.*;
 
 class Main {
+
+  /*
+   * Problems found while processing the install tree. Any of them fails the run: a jar with an
+   * unresolved Class-Path entry would fail at run time instead.
+   */
+  private static final Queue<String> ERRORS = new ConcurrentLinkedQueue<>();
 
   private static class FileCollector extends SimpleFileVisitor<Path> {
 
@@ -70,6 +76,7 @@ class Main {
 
     @Override
     public FileVisitResult visitFileFailed(Path file, IOException exc) {
+      ERRORS.add(file + ": " + exc);
       return FileVisitResult.CONTINUE;
     }
   }
@@ -105,7 +112,7 @@ class Main {
        * Check if the entry is valid.
        */
       if (!this.content.containsKey(entry)) {
-        throw new RuntimeException("Invalid Class-Path entry: " + entry);
+        throw new IllegalArgumentException("Invalid Class-Path entry: " + entry);
       }
       /*
        * Compute the relative path and make sure it is valid.
@@ -113,7 +120,7 @@ class Main {
       var relativePath = Paths.get(this.dotPrefix, this.content.get(entry), entry);
       var fullPath = installPath.resolve(this.prefix).resolve(relativePath);
       if (!Files.exists(fullPath)) {
-        throw new RuntimeException("Invalid Class-Path entry: " + entry);
+        throw new IllegalArgumentException("Invalid Class-Path entry: " + entry);
       }
       return relativePath.toString();
     }
@@ -135,9 +142,11 @@ class Main {
       /*
        * Load the manifest.
        */
-      var zipfs = FileSystems.newFileSystem(file, null);
-      var mf = zipfs.getPath("/META-INF/MANIFEST.MF");
-      var manifest = new Manifest(Files.newInputStream(mf));
+      Manifest manifest;
+      try (var zipfs = FileSystems.newFileSystem(file);
+          var mf = Files.newInputStream(zipfs.getPath("/META-INF/MANIFEST.MF"))) {
+        manifest = new Manifest(mf);
+      }
       var attributes = manifest.getMainAttributes();
       var classPath = attributes.getValue("Class-Path");
       if (classPath == null) {
@@ -146,32 +155,40 @@ class Main {
       /*
        * Compute the new classpath.
        */
-      var result =
-          Arrays.stream(classPath.split(" "))
-              .map(this::convert)
-              .sorted()
-              .collect(Collectors.joining(" "));
+      String result;
+      try {
+        result =
+            Arrays.stream(classPath.split(" "))
+                .map(this::convert)
+                .sorted()
+                .collect(Collectors.joining(" "));
+      } catch (IllegalArgumentException e) {
+        /*
+         * Leave this jar alone and go on, to report every invalid entry at once.
+         */
+        ERRORS.add(file + ": " + e.getMessage());
+        return FileVisitResult.CONTINUE;
+      }
       manifest.getMainAttributes().put(new Attributes.Name("Class-Path"), result);
       /*
        * Alter the classpath.
        */
-      var is = new JarInputStream(Files.newInputStream(file));
       var tf = File.createTempFile("st_", ".jar");
-      var os = new JarOutputStream(new FileOutputStream(tf), manifest);
-      /*
-       * Scan and write the entries;
-       */
-      int len;
-      var buffer = new byte[1024];
-      JarEntry entry;
-      while ((entry = is.getNextJarEntry()) != null) {
-        os.putNextEntry(entry);
-        while ((len = is.read(buffer)) > 0) {
-          os.write(buffer, 0, len);
+      try (var is = new JarInputStream(Files.newInputStream(file));
+          var os = new JarOutputStream(new FileOutputStream(tf), manifest)) {
+        /*
+         * Scan and write the entries;
+         */
+        int len;
+        var buffer = new byte[1024];
+        JarEntry entry;
+        while ((entry = is.getNextJarEntry()) != null) {
+          os.putNextEntry(entry);
+          while ((len = is.read(buffer)) > 0) {
+            os.write(buffer, 0, len);
+          }
         }
       }
-      is.close();
-      os.close();
       /*
        * Delete the original file and move the new file.
        */
@@ -182,15 +199,19 @@ class Main {
 
     @Override
     public FileVisitResult visitFileFailed(Path file, IOException exc) {
+      ERRORS.add(file + ": " + exc);
       return FileVisitResult.CONTINUE;
     }
   }
 
-  private static void waitFutureNoException(Future future) {
+  private static void waitFuture(Future<Path> future) {
     try {
       future.get();
-    } catch (InterruptedException | ExecutionException e) {
-      e.printStackTrace();
+    } catch (InterruptedException e) {
+      Thread.currentThread().interrupt();
+      ERRORS.add("Interrupted: " + e);
+    } catch (ExecutionException e) {
+      ERRORS.add(String.valueOf(e.getCause()));
     }
   }
 
@@ -209,7 +230,7 @@ class Main {
             () ->
                 Files.walkFileTree(
                     insPath, new FileCollector(insPath, "system/impl/lib", libFiles)));
-    exec.invokeAll(collectors).forEach(Main::waitFutureNoException);
+    exec.invokeAll(collectors).forEach(Main::waitFuture);
     exec.shutdown();
     /*
      * Alter the manifests.
@@ -221,7 +242,7 @@ class Main {
             () ->
                 Files.walkFileTree(
                     insPath, new ManifestUpdater(insPath, "system/impl/lib", libFiles)));
-    exec.invokeAll(updaters).forEach(Main::waitFutureNoException);
+    exec.invokeAll(updaters).forEach(Main::waitFuture);
     exec.shutdown();
   }
 
@@ -241,6 +262,13 @@ class Main {
     try {
       var cmd = parser.parse(options, args);
       processInstallPath(cmd.getOptionValue("install"));
+      /*
+       * Fail the build on any problem.
+       */
+      if (!ERRORS.isEmpty()) {
+        ERRORS.forEach(e -> System.err.println("ERROR: " + e));
+        System.exit(1);
+      }
     } catch (ParseException e) {
       e.printStackTrace();
       formatter.printHelp("streams.manifest", options);

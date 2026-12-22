@@ -42,7 +42,6 @@
 
 using namespace SPL;
 using namespace std;
-using namespace std::tr1;
 
 #define PHS_INFO Debug::instance().indebugCheck(Debug::PhsInfo)
 
@@ -706,6 +705,7 @@ bool DepthFirstVisitor<TupleMutatorOptimizeContext>::visit(TupleMutatorOptimizeC
                 break;
             }
         }
+            [[fallthrough]];
 
         default:
             assert(!"Unexpected operator type");
@@ -890,6 +890,7 @@ void OperatorGraph::setPlacements(const PrimitiveOperatorInstance& op, Placement
                                       hp.hostName, e.getExplanation()),
                                     c->getLocation());
                 }
+                [[fallthrough]];
             case PlacementConstraint::Pool:
             case PlacementConstraint::PoolExpn: {
                 if (!hp.poolName.empty()) {

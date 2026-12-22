@@ -80,7 +80,7 @@ void MY_OPERATOR::process(Tuple const & tuple, uint32_t port)
         MatchKeyType mkey (<%=$eqCond1Initializer%>);
         Match1Index::iterator mit = _match1Index.find(mkey);
         if (mit == _match1Index.end()) {
-            std::tr1::unordered_set<Replacement1KeyType>* mset = new std::tr1::unordered_set<Replacement1KeyType>();
+            std::unordered_set<Replacement1KeyType>* mset = new std::unordered_set<Replacement1KeyType>();
             _match1Index.insert (std::make_pair(mkey, mset));
             mset->insert (rkey);
         } else
@@ -92,7 +92,7 @@ void MY_OPERATOR::process(Tuple const & tuple, uint32_t port)
             return;
 
         // okay, it matched, send the right output
-        std::tr1::unordered_set<Replacement2KeyType>::iterator sit;
+        std::unordered_set<Replacement2KeyType>::iterator sit;
         for (sit = mit2->second->begin(); sit != mit2->second->end(); sit++) {
             Replacement2Table::iterator rit2 = _replacement2Table.find(*sit);
             IPort1Type const & <%=$rhsInTupleName%> = static_cast<IPort1Type const&>(*rit2->second);
@@ -124,7 +124,7 @@ void MY_OPERATOR::process(Tuple const & tuple, uint32_t port)
         MatchKeyType mkey (<%=$eqCond2Initializer%>);
         Match2Index::iterator mit = _match2Index.find(mkey);
         if (mit == _match2Index.end()) {
-            std::tr1::unordered_set<Replacement2KeyType>* mset = new std::tr1::unordered_set<Replacement2KeyType>();
+            std::unordered_set<Replacement2KeyType>* mset = new std::unordered_set<Replacement2KeyType>();
             _match2Index.insert (std::make_pair(mkey, mset));
             mset->insert (rkey);
         } else
@@ -136,7 +136,7 @@ void MY_OPERATOR::process(Tuple const & tuple, uint32_t port)
             return;
 
         // okay, it matched, send the right output
-        std::tr1::unordered_set<Replacement1KeyType>::iterator sit;
+        std::unordered_set<Replacement1KeyType>::iterator sit;
         for (sit = mit2->second->begin(); sit != mit2->second->end(); sit++) {
             Replacement1Table::iterator rit2 = _replacement1Table.find(*sit);
             IPort0Type const & <%=$lhsInTupleName%> = static_cast<IPort0Type const&>(*rit2->second);

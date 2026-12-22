@@ -1,0 +1,202 @@
+{{- /* SPDX-License-Identifier: Apache-2.0 */ -}}
+{{- if .Values.tls.enabled }}
+{{- $ns := .Release.Namespace }}
+{{- if .Values.tls.existingSecret }}
+{{- /* The user's secrets: nothing to make. */}}
+{{- else if include "osstreams.tlsCertManager" . }}
+{{- /*
+cert-manager issues the certificates into their secrets (named apart from
+the chart's own, so that a switch between the two never has two owners of
+one secret), and renews them; the controller, the bundle repository and the
+consistent region operators read the renewed files without restarting.
+*/}}
+{{- range $cert := list (dict "name" (printf "%s-tls" (include "osstreams.fullname" $)) "secret" (include "osstreams.tlsSecretName" $) "names" (include "osstreams.tlsDnsNames" $) "component" "controller") (dict "name" (printf "%s-tls-operators" (include "osstreams.fullname" $)) "secret" (include "osstreams.tlsOperatorSecretName" $) "names" (include "osstreams.tlsOperatorDnsNames" $) "component" "consistent-region-operator") }}
+{{- with $.Values.tls.certManager }}
+---
+apiVersion: cert-manager.io/v1
+kind: Certificate
+metadata:
+  name: {{ $cert.name }}
+  namespace: {{ $ns }}
+  labels:
+    {{- include "osstreams.labels" $ | nindent 4 }}
+    app.kubernetes.io/component: {{ $cert.component }}
+spec:
+  secretName: {{ $cert.secret }}
+  secretTemplate:
+    labels:
+      {{- include "osstreams.labels" $ | nindent 6 }}
+      app.kubernetes.io/component: {{ $cert.component }}
+  dnsNames:
+    {{- range splitList "\n" $cert.names }}
+    - {{ . | quote }}
+    {{- end }}
+  duration: {{ .duration | quote }}
+  renewBefore: {{ .renewBefore | quote }}
+  privateKey:
+    rotationPolicy: Always
+  usages:
+    - server auth
+    - digital signature
+    - key encipherment
+  issuerRef:
+    name: {{ .issuerRef.name | quote }}
+    kind: {{ default "Issuer" .issuerRef.kind | quote }}
+    group: {{ default "cert-manager.io" .issuerRef.group | quote }}
+{{- end }}
+{{- end }}
+{{- else }}
+{{- /*
+The chart's own CA and certificates (Helm's genCA and genSignedCert, RSA
+2048): one for the controller's REST API and the bundle repository, one for
+the consistent region operators.
+
+The CA (its certificate and key) is kept in a secret that no pod mounts:
+only Helm reads it back, at an upgrade, to sign new certificates. The pods
+get its certificate, as ca.crt of the certificates' secrets (the PEs: from
+the CA bundle the controller publishes).
+
+A new CA is made when there is none (an install, or its secret was deleted:
+a rotation), or when it would expire before a new certificate (its
+annotation streams.ibm.com/tls-ca-not-after). The previous one stays in
+ca.crt, trusted, for tls.generated.caOverlapDays (previous.crt of the CA's
+secret, streams.ibm.com/tls-previous-ca-until), and the servers serve the
+certificates of the new CA only tls.caSwitchDelaySeconds after they see
+them, once every client trusts it.
+
+A certificate is kept at an upgrade, unless it expires within
+tls.generated.renewBeforeDays (the annotation streams.ibm.com/tls-renew-after
+has the time, in seconds since the epoch: a template cannot read a
+certificate's dates), or the names it must have changed
+(streams.ibm.com/tls-names, a digest), or its CA changed (streams.ibm.com/tls-ca).
+
+Without a cluster (helm template, GitOps tools) every rendering has a new CA
+and certificates: give such tools tls.existingSecret, or cert-manager.
+*/}}
+{{- $g := .Values.tls.generated }}
+{{- $now := now | unixEpoch | int64 }}
+{{- $days := int $g.certDays }}
+{{- $before := int $g.renewBeforeDays }}
+{{- $caDays := int $g.caDays }}
+{{- if ge $before $days }}
+{{- fail "tls.generated.renewBeforeDays must be less than tls.generated.certDays" }}
+{{- end }}
+{{- if le $caDays $days }}
+{{- fail "tls.generated.caDays must be more than tls.generated.certDays: the CA must outlive the certificates it signs" }}
+{{- end }}
+{{- $caName := include "osstreams.tlsCASecretName" . }}
+{{- $name := include "osstreams.tlsSecretName" . }}
+{{- $caSecret := lookup "v1" "Secret" $ns $caName }}
+{{- $caCrt := dig "data" "tls.crt" "" $caSecret }}
+{{- $caKey := dig "data" "tls.key" "" $caSecret }}
+{{- $caNotAfter := dig "metadata" "annotations" "streams.ibm.com/tls-ca-not-after" "0" $caSecret | int64 }}
+{{- $previous := dig "data" "previous.crt" "" $caSecret }}
+{{- $previousUntil := dig "metadata" "annotations" "streams.ibm.com/tls-previous-ca-until" "0" $caSecret | int64 }}
+{{- $expiring := and (gt $caNotAfter 0) (lt $caNotAfter (add $now (mul $days 86400))) }}
+{{- $ca := dict }}
+{{- if and $caCrt $caKey (not $expiring) }}
+{{- $ca = buildCustomCert $caCrt $caKey }}
+{{- else }}
+{{- /* The previous CA: the one of the secret, or else the one that signed the existing certificate. */}}
+{{- $old := $caCrt }}
+{{- if not $old }}
+{{- $existing := dig "data" "ca.crt" "" (lookup "v1" "Secret" $ns $name) }}
+{{- if $existing }}
+{{- $first := regexFind "-----BEGIN CERTIFICATE-----[^-]+-----END CERTIFICATE-----" ($existing | b64dec) }}
+{{- if $first }}
+{{- $old = printf "%s\n" $first | b64enc }}
+{{- end }}
+{{- end }}
+{{- end }}
+{{- $ca = genCA (printf "OSStreams CA %s" $ns) $caDays }}
+{{- $caCrt = $ca.Cert | b64enc }}
+{{- $caKey = $ca.Key | b64enc }}
+{{- $caNotAfter = add $now (mul $caDays 86400) }}
+{{- $previous = $old }}
+{{- $previousUntil = 0 }}
+{{- if $old }}
+{{- $previousUntil = add $now (mul (int $g.caOverlapDays) 86400) }}
+{{- end }}
+{{- end }}
+{{- if le $previousUntil $now }}
+{{- $previous = "" }}
+{{- end }}
+{{- $bundle := $caCrt | b64dec }}
+{{- if $previous }}
+{{- $bundle = printf "%s%s" $bundle ($previous | b64dec) }}
+{{- end }}
+{{- $caFingerprint := $caCrt | sha256sum | trunc 16 }}
+apiVersion: v1
+kind: Secret
+metadata:
+  name: {{ $caName }}
+  namespace: {{ $ns }}
+  labels:
+    {{- include "osstreams.labels" . | nindent 4 }}
+    app.kubernetes.io/component: controller
+  annotations:
+    streams.ibm.com/description: >-
+      The CA of the certificates of the REST APIs and the bundle repository. No
+      pod mounts it: Helm signs the renewed certificates with it.
+    {{- if gt $caNotAfter 0 }}
+    streams.ibm.com/tls-ca-not-after: {{ $caNotAfter | quote }}
+    {{- end }}
+    {{- if $previous }}
+    streams.ibm.com/tls-previous-ca-until: {{ $previousUntil | quote }}
+    {{- end }}
+type: kubernetes.io/tls
+data:
+  tls.crt: {{ $caCrt | quote }}
+  tls.key: {{ $caKey | quote }}
+  {{- if $previous }}
+  previous.crt: {{ $previous | quote }}
+  {{- end }}
+{{- $common := dict "root" . "ca" $ca "caFingerprint" $caFingerprint "bundle" $bundle "now" $now "days" $days "before" $before }}
+{{- include "osstreams.tlsServerSecret" (merge (dict "name" $name "cn" (printf "streams-api.%s" $ns) "names" (include "osstreams.tlsDnsNames" .) "component" "controller") $common) }}
+{{- include "osstreams.tlsServerSecret" (merge (dict "name" (include "osstreams.tlsOperatorSecretName" .) "cn" (printf "consistentregion-api.%s.svc" $ns) "names" (include "osstreams.tlsOperatorDnsNames" .) "component" "consistent-region-operator") $common) }}
+{{- end }}
+{{- end }}
+
+{{- /*
+A certificate of the chart's CA in its secret: kept, or issued again (see
+above). (dict root name cn names component ca caFingerprint bundle now days
+before)
+*/}}
+{{- define "osstreams.tlsServerSecret" -}}
+{{- $ns := .root.Release.Namespace }}
+{{- $names := list }}
+{{- range splitList "\n" .names }}
+{{- $names = append $names . }}
+{{- end }}
+{{- $digest := $names | join "," | sha256sum | trunc 16 }}
+{{- $secret := lookup "v1" "Secret" $ns .name }}
+{{- $crt := dig "data" "tls.crt" "" $secret }}
+{{- $key := dig "data" "tls.key" "" $secret }}
+{{- $renewAfter := dig "metadata" "annotations" "streams.ibm.com/tls-renew-after" "0" $secret | int64 }}
+{{- $issuedFor := dig "metadata" "annotations" "streams.ibm.com/tls-names" "" $secret }}
+{{- $issuedBy := dig "metadata" "annotations" "streams.ibm.com/tls-ca" "" $secret }}
+{{- if or (not $crt) (not $key) (ne $issuedFor $digest) (ne $issuedBy .caFingerprint) (gt .now $renewAfter) }}
+{{- $cert := genSignedCert .cn nil $names .days .ca }}
+{{- $crt = $cert.Cert | b64enc }}
+{{- $key = $cert.Key | b64enc }}
+{{- $renewAfter = add .now (mul (sub .days .before) 86400) }}
+{{- end }}
+---
+apiVersion: v1
+kind: Secret
+metadata:
+  name: {{ .name }}
+  namespace: {{ $ns }}
+  labels:
+    {{- include "osstreams.labels" .root | nindent 4 }}
+    app.kubernetes.io/component: {{ .component }}
+  annotations:
+    streams.ibm.com/tls-renew-after: {{ $renewAfter | quote }}
+    streams.ibm.com/tls-names: {{ $digest | quote }}
+    streams.ibm.com/tls-ca: {{ .caFingerprint | quote }}
+type: kubernetes.io/tls
+data:
+  tls.crt: {{ $crt | quote }}
+  tls.key: {{ $key | quote }}
+  ca.crt: {{ .bundle | b64enc | quote }}
+{{- end -}}

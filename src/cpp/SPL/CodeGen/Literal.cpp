@@ -24,7 +24,6 @@
 #include <SPL/Utility/SourceLocation.h>
 
 using namespace std;
-using namespace std::tr1;
 
 namespace SPL {
 //    unordered_map<const Literal*, string> Literal::_enumMap;
@@ -57,7 +56,7 @@ Literal::Literal(const RootTyp& type, const ExpressionValue* v, const string& in
   , _varType(_type)
 {
     initialize(v);
-    _enumMap.insert(make_pair<const Literal*, string>(this, inenumValueName));
+    _enumMap.insert(make_pair(static_cast<const Literal*>(this), inenumValueName));
 }
 
 Literal::Literal(const RootTyp& type, const ExpressionValue* v)
@@ -128,7 +127,7 @@ void Literal::copy(const Literal& rhs)
             _primitives = new ExpressionValue(*rhs._primitives);
             const string* eName = rhs.enumValueName();
             if (eName) {
-                _enumMap.insert(make_pair<const Literal*, string>(this, *eName));
+                _enumMap.insert(make_pair(static_cast<const Literal*>(this), *eName));
             }
         } break;
     }

@@ -226,8 +226,8 @@ class PrimitiveOperatorInstance
     /// @param types   if non-NULL, named types will be added
     /// @param fcns    if non-NULL, referenced functions will be added
     /// @param inFcns  if true, walk into references functions
-    void collectTypeAndFunctions(std::tr1::unordered_set<const RootTyp*>* types,
-                                 std::tr1::unordered_set<const FunctionHeadSym*>* fcns,
+    void collectTypeAndFunctions(std::unordered_set<const RootTyp*>* types,
+                                 std::unordered_set<const FunctionHeadSym*>* fcns,
                                  bool inFcns) const;
 
     /// Determine if this primitive operator represents a parallel region
@@ -418,8 +418,8 @@ class PrimitiveOperatorInstance
         /// @param types   if non-NULL, named types will be added
         /// @param fcns    if non-NULL, referenced functions will be added
         /// @param inFcns  if true, walk into references functions
-        void collectTypeAndFunctions(std::tr1::unordered_set<const RootTyp*>* types,
-                                     std::tr1::unordered_set<const FunctionHeadSym*>* fcns,
+        void collectTypeAndFunctions(std::unordered_set<const RootTyp*>* types,
+                                     std::unordered_set<const FunctionHeadSym*>* fcns,
                                      bool inFcns) const;
 
         /// Set the 'submit called' flag for this port
@@ -575,8 +575,8 @@ class PrimitiveOperatorInstance
         /// @param types   if non-NULL, named types will be added
         /// @param fcns    if non-NULL, referenced functions will be added
         /// @param inFcns  if true, walk into references functions
-        void collectTypeAndFunctions(std::tr1::unordered_set<const RootTyp*>* types,
-                                     std::tr1::unordered_set<const FunctionHeadSym*>* fcns,
+        void collectTypeAndFunctions(std::unordered_set<const RootTyp*>* types,
+                                     std::unordered_set<const FunctionHeadSym*>* fcns,
                                      bool inFcns) const;
 
       private:
@@ -814,8 +814,8 @@ class PrimitiveOperatorInstance
         /// @param types   if non-NULL, named types will be added
         /// @param fcns    if non-NULL, referenced functions will be added
         /// @param inFcns  if true, walk into references functions
-        void collectTypeAndFunctions(std::tr1::unordered_set<const RootTyp*>* types,
-                                     std::tr1::unordered_set<const FunctionHeadSym*>* fcns,
+        void collectTypeAndFunctions(std::unordered_set<const RootTyp*>* types,
+                                     std::unordered_set<const FunctionHeadSym*>* fcns,
                                      bool inFcns) const;
 
         /// Get the intervalDuration of the window.  This is valid only if the
@@ -905,8 +905,8 @@ class PrimitiveOperatorInstance
         /// @param types   if non-NULL, named types will be added
         /// @param fcns    if non-NULL, referenced functions will be added
         /// @param inFcns  if true, walk into references functions
-        void collectTypeAndFunctions(std::tr1::unordered_set<const RootTyp*>* types,
-                                     std::tr1::unordered_set<const FunctionHeadSym*>* fcns,
+        void collectTypeAndFunctions(std::unordered_set<const RootTyp*>* types,
+                                     std::unordered_set<const FunctionHeadSym*>* fcns,
                                      bool inFcns) const;
 
       private:
@@ -925,7 +925,7 @@ class PrimitiveOperatorInstance
     std::vector<Port*> _iports;
     std::vector<Port*> _oports;
     Logic _logic;
-    std::tr1::unordered_map<uint32_t, Window*> _windows;
+    std::unordered_map<uint32_t, Window*> _windows;
     std::vector<Param*> _params;
     std::vector<Output> _outputs;
     std::vector<Config*> _configs;

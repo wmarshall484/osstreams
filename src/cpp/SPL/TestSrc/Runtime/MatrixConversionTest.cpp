@@ -38,7 +38,7 @@ class MatrixConversionTest : public DistilleryApplication
 
     virtual int run(const std::vector<std::string>& /*remains*/)
     {
-        list<list<double> > lm;
+        list<list<double>> lm;
         lm.push_back(list<double>());
         lm.push_back(list<double>());
         lm[0].push_back(11);
@@ -60,7 +60,7 @@ class MatrixConversionTest : public DistilleryApplication
         FASSERT(ostr.str() == "[2,3]((11,12,13),(21,22,23))");
 
         // large matrix, from small list
-        list<list<double> > lm1(lm);
+        list<list<double>> lm1(lm);
         lm1.pop_back();
         SPL::Functions::Math::Compat::convertFromNestedListToUblasMatrix(m, lm1);
         ostr.str("");
@@ -76,7 +76,7 @@ class MatrixConversionTest : public DistilleryApplication
         SPL::Functions::Math::Compat::convertFromNestedListToUblasMatrix(m, lm);
 
         // large matrix, to small list
-        list<list<double> > lm2;
+        list<list<double>> lm2;
         SPL::Functions::Math::Compat::convertToNestedListFromUblasMatrix(lm2, m);
         ostr.str("");
         ostr << lm2;

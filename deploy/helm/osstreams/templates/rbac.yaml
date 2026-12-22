@@ -1,0 +1,177 @@
+{{- /* SPDX-License-Identifier: Apache-2.0 */ -}}
+{{- if .Values.rbac.create }}
+# What the controller does in its namespace: it watches and writes the Streams
+# resources, and creates the pods, services, config maps and deployments of
+# the jobs.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: {{ include "osstreams.fullname" . }}
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "osstreams.labels" . | nindent 4 }}
+rules:
+  - apiGroups: ["streams.ibm.com"]
+    resources:
+      - streamsjobs
+      - streamspes
+      - streamshostpools
+      - streamsimports
+      - streamsexports
+      - streamscrs
+      - streamscros
+      - streamsprs
+    verbs: ["get", "list", "watch", "create", "update", "patch", "delete"]
+  # The width a parallel region runs with, and the selector of its pods (the
+  # scale subresource reads both).
+  - apiGroups: ["streams.ibm.com"]
+    resources:
+      - streamsprs/status
+    verbs: ["get", "update", "patch"]
+  # Owner references with blockOwnerDeletion need this where the
+  # OwnerReferencesPermissionEnforcement admission plugin is on.
+  - apiGroups: ["streams.ibm.com"]
+    resources:
+      - streamsjobs/finalizers
+      - streamspes/finalizers
+      - streamscros/finalizers
+    verbs: ["update"]
+  - apiGroups: [""]
+    resources: ["pods", "services", "configmaps"]
+    verbs: ["get", "list", "watch", "create", "update", "patch", "delete"]
+  - apiGroups: ["apps"]
+    resources: ["deployments"]
+    verbs: ["get", "list", "watch", "create", "update", "patch", "delete"]
+  - apiGroups: [""]
+    resources: ["events"]
+    verbs: ["get", "create", "update", "patch"]
+  # The checkpoints of a deleted job on a persistent volume claim: a Job that
+  # deletes them, which the controller creates and follows (the Job deletes
+  # itself once finished, ttlSecondsAfterFinished), and the claim, to know it
+  # still exists. Their records are config maps.
+  - apiGroups: ["batch"]
+    resources: ["jobs"]
+    verbs: ["create", "list"]
+  - apiGroups: [""]
+    resources: ["persistentvolumeclaims"]
+    verbs: ["get"]
+  # A job's spec.bundle.secret: the token to download its bundle, or the
+  # credentials (kubernetes.io/dockerconfigjson) of the OCI registry to pull it
+  # from: the controller reads the one secret a job names. And the token of
+  # each job for the REST APIs: the controller reads it back when it starts,
+  # and with api.auth.jobTokens creates its secret, owned by the job (deleted
+  # with it by the garbage collector). With tls.dataPlane.enabled, the
+  # data-plane CA's secret and each job's certificate, which the controller
+  # creates and updates in place (renewals, a new CA), and watches (a change
+  # of them is checked at once: two watches, one with a field selector on
+  # the jobs' secrets' type, one on the CA's secret's name; RBAC cannot grant
+  # a watch by type, so `watch` covers the namespace's secrets). No list or
+  # delete. tls.dataPlane.admissionPolicy keeps the data plane's secrets to
+  # the controller.
+  - apiGroups: [""]
+    resources: ["secrets"]
+    {{- if .Values.tls.dataPlane.enabled }}
+    verbs: ["get", "create", "update", "watch"]
+    {{- else if .Values.api.auth.jobTokens }}
+    verbs: ["get", "create"]
+    {{- else }}
+    verbs: ["get"]
+    {{- end }}
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: {{ include "osstreams.fullname" . }}
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "osstreams.labels" . | nindent 4 }}
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: {{ include "osstreams.fullname" . }}
+subjects:
+  - kind: ServiceAccount
+    name: {{ include "osstreams.serviceAccountName" . }}
+    namespace: {{ .Release.Namespace }}
+---
+# What a consistent region operator does: it watches the ConsistentRegion,
+# ProcessingElement and pod resources of its job, writes the state of its
+# job's consistent regions (create or update, as the controller made them,
+# owned by the job) and marks its ConsistentRegionOperator started. No
+# secrets, no pods, no events: an operator's pod cannot read the TLS keys,
+# the token or the password through the API.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: {{ include "osstreams.fullname" . }}-consistent-region-operator
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "osstreams.labels" . | nindent 4 }}
+    app.kubernetes.io/component: consistent-region-operator
+rules:
+  - apiGroups: ["streams.ibm.com"]
+    resources: ["streamscrs"]
+    verbs: ["get", "list", "watch", "create", "update", "patch"]
+  - apiGroups: ["streams.ibm.com"]
+    resources: ["streamscros"]
+    verbs: ["get", "update", "patch"]
+  - apiGroups: ["streams.ibm.com"]
+    resources: ["streamspes"]
+    verbs: ["get", "list", "watch"]
+  # The consistent regions are owned by their job (blockOwnerDeletion).
+  - apiGroups: ["streams.ibm.com"]
+    resources: ["streamsjobs/finalizers"]
+    verbs: ["update"]
+  - apiGroups: [""]
+    resources: ["pods"]
+    verbs: ["get", "list", "watch"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: {{ include "osstreams.fullname" . }}-consistent-region-operator
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "osstreams.labels" . | nindent 4 }}
+    app.kubernetes.io/component: consistent-region-operator
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: {{ include "osstreams.fullname" . }}-consistent-region-operator
+subjects:
+  - kind: ServiceAccount
+    name: {{ include "osstreams.operatorServiceAccountName" . }}
+    namespace: {{ .Release.Namespace }}
+---
+# Cluster-scoped reads: the controller looks the Streams CRDs up at start, and
+# lists the nodes to size automatic fusion and to place PEs on hosts named by
+# address.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: {{ include "osstreams.clusterName" . }}
+  labels:
+    {{- include "osstreams.labels" . | nindent 4 }}
+rules:
+  - apiGroups: ["apiextensions.k8s.io"]
+    resources: ["customresourcedefinitions"]
+    verbs: ["get", "list"]
+  - apiGroups: [""]
+    resources: ["nodes"]
+    verbs: ["get", "list"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  name: {{ include "osstreams.clusterName" . }}
+  labels:
+    {{- include "osstreams.labels" . | nindent 4 }}
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: {{ include "osstreams.clusterName" . }}
+subjects:
+  - kind: ServiceAccount
+    name: {{ include "osstreams.serviceAccountName" . }}
+    namespace: {{ .Release.Namespace }}
+{{- end }}

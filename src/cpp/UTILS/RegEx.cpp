@@ -67,9 +67,7 @@ RegEx& RegEx::operator=(const RegEx& other)
 RegEx::~RegEx(void)
 {
     AutoMutex lck(_mutex);
-    if (&_re) {
-        regfree(&_re);
-    }
+    regfree(&_re);
 }
 
 void RegEx::compile(void)

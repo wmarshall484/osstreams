@@ -328,7 +328,6 @@ namespace SPL
 #ifndef DOXYGEN_SKIP_FOR_USERS
 // Hashability requirement
 namespace std {
-    namespace tr1 {
         template <>
         struct hash<SPL::decimal32>
         {
@@ -365,7 +364,6 @@ namespace std {
                 return r;
             }
         };
-    }
 }
 
 #undef dec_isinf

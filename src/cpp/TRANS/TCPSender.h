@@ -25,9 +25,9 @@
 #include <UTILS/DistilleryException.h>
 
 #include <boost/noncopyable.hpp>
-#include <boost/shared_ptr.hpp>
+#include <memory>
 
-#include <tr1/unordered_map>
+#include <unordered_map>
 #include <vector>
 
 namespace Distillery {
@@ -156,8 +156,8 @@ class TCPSender
   protected:
     friend class TCPInstance; // TCPSender factory, calls doHeartbeat()
 
-    typedef boost::shared_ptr<ConnectionHelper> ConnectionHelperRef;
-    typedef std::tr1::unordered_map<ConnectionId, TCPConnection*> ConnectionMap;
+    typedef std::shared_ptr<ConnectionHelper> ConnectionHelperRef;
+    typedef std::unordered_map<ConnectionId, TCPConnection*> ConnectionMap;
     typedef std::list<TCPConnection*> Connections;
 
     /**
@@ -179,6 +179,10 @@ class TCPSender
     TCPSender(const std::string& address, uint16_t port, TCPInstance::shared_ptr const& instance);
 
     // Task invoked by the TCPInstance.
+    /// With TLS: check the receiver of each connection again (the TLS files changed), and make
+    /// the connections to those that no longer verify again.
+    virtual void recheckPeers();
+
     virtual void doHeartbeat(volatile bool* interruptFlag,
                              streams_time_t beforeTime,
                              streams_time_t curTime);

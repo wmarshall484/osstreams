@@ -39,7 +39,6 @@ using namespace ADL;
 using namespace PADL;
 using namespace SAM_INTERFACE;
 using namespace std;
-using namespace std::tr1;
 
 #define SAM_OBJ_TO_XML_STRING(_func, _var, _str)                                                   \
     do {                                                                                           \
@@ -76,7 +75,7 @@ using namespace std::tr1;
     do {                                                                                           \
         try {                                                                                      \
             stringstream _ts(_str);                                                                \
-            auto_ptr<_func##Type> _tobj = _func(_ts, SAM_XSD_FLAGS);                               \
+            unique_ptr<_func##Type> _tobj = _func(_ts, SAM_XSD_FLAGS);                             \
             _var = *_tobj;                                                                         \
         } catch (const xml_schema::exception& e) {                                                 \
             THROW(MalformedXMLObject,                                                              \
@@ -101,7 +100,7 @@ using namespace std::tr1;
 #define SAM_XML_STREAM_TO_OBJ(_str, _func, _var)                                                   \
     do {                                                                                           \
         try {                                                                                      \
-            auto_ptr<_func##Type> _tobj = _func(_str, SAM_XSD_FLAGS);                              \
+            unique_ptr<_func##Type> _tobj = _func(_str, SAM_XSD_FLAGS);                            \
             _var = *_tobj;                                                                         \
         } catch (const xml_schema::exception& e) {                                                 \
             THROW(MalformedXMLObject,                                                              \
@@ -128,7 +127,10 @@ using namespace std::tr1;
         SAM_OBJ_TO_XML_STRING(dtype, var, s);                                                      \
         return s;                                                                                  \
     }                                                                                              \
-    void fromString(dtype##Type& var, const string& s) { SAM_XML_STRING_TO_OBJ(s, dtype, var); }
+    void fromString(dtype##Type& var, const string& s)                                             \
+    {                                                                                              \
+        SAM_XML_STRING_TO_OBJ(s, dtype, var);                                                      \
+    }
 
 // DRH Note this macro was needed to avoid a signature collision with toString(JobIdType)
 // also note the toString2 functions also created for this reason.
@@ -139,7 +141,10 @@ using namespace std::tr1;
         SAM_OBJ_TO_XML_STRING(dtype, var, s);                                                      \
         return s;                                                                                  \
     }                                                                                              \
-    void fromString2(dtype##Type& var, const string& s) { SAM_XML_STRING_TO_OBJ(s, dtype, var); }
+    void fromString2(dtype##Type& var, const string& s)                                            \
+    {                                                                                              \
+        SAM_XML_STRING_TO_OBJ(s, dtype, var);                                                      \
+    }
 
 SAM_NAMESPACE_BEGIN
 
@@ -244,22 +249,22 @@ const libraryType& retrieveLibrary(const applicationType& app,
           UTILS_NAMESPACE::toString(lindex).c_str());
 }
 
-auto_ptr<librariesType> createLibraries(const applicationType& app, const peType& pe)
+unique_ptr<librariesType> createLibraries(const applicationType& app, const peType& pe)
 {
-    auto_ptr<librariesType> libraries(new librariesType);
+    unique_ptr<librariesType> libraries(new librariesType);
     for (dependenciesType::dependency_const_iterator dep =
            pe.executable().dependencies().dependency().begin();
          dep != pe.executable().dependencies().dependency().end(); ++dep) {
-        auto_ptr<libraryType> library(new libraryType(retrieveLibrary(app, dep->libIndex())));
-        libraries->library().push_back(library);
+        unique_ptr<libraryType> library(new libraryType(retrieveLibrary(app, dep->libIndex())));
+        libraries->library().push_back(std::move(library));
     }
 
     return libraries;
 }
 
-auto_ptr<hostpoolsType> createHostpools(const applicationType& app, const peType& pe)
+unique_ptr<hostpoolsType> createHostpools(const applicationType& app, const peType& pe)
 {
-    auto_ptr<hostpoolsType> hostpools(new hostpoolsType());
+    unique_ptr<hostpoolsType> hostpools(new hostpoolsType());
 
     // iterate over operators and retrieve all references to specific host
     // pools
@@ -273,17 +278,17 @@ auto_ptr<hostpoolsType> createHostpools(const applicationType& app, const peType
                 continue;
             }
             pools.insert(index);
-            auto_ptr<hostpoolType> hostpool(new hostpoolType(retrieveHostpool(app, index)));
-            hostpools->hostpool().push_back(hostpool);
+            unique_ptr<hostpoolType> hostpool(new hostpoolType(retrieveHostpool(app, index)));
+            hostpools->hostpool().push_back(std::move(hostpool));
         }
     }
 
     return hostpools;
 }
 
-auto_ptr<tupleTypesType> createTupleTypes(const applicationType& app, const peType& pe)
+unique_ptr<tupleTypesType> createTupleTypes(const applicationType& app, const peType& pe)
 {
-    auto_ptr<tupleTypesType> tupleTypes(new tupleTypesType());
+    unique_ptr<tupleTypesType> tupleTypes(new tupleTypesType());
 
     // iterate over operators and retrieve all references to specific tuple
     // types
@@ -299,9 +304,9 @@ auto_ptr<tupleTypesType> createTupleTypes(const applicationType& app, const peTy
             if (tuples.find(index) != tuples.end())
                 continue;
             tuples.insert(index);
-            auto_ptr<tupleTypeType> tupleType(new tupleTypeType(retrieveTupleType(app, index)));
+            unique_ptr<tupleTypeType> tupleType(new tupleTypeType(retrieveTupleType(app, index)));
             ensureTupleTypeCreated(*tupleType);
-            tupleTypes->tupleType().push_back(tupleType);
+            tupleTypes->tupleType().push_back(std::move(tupleType));
         }
 
         // iterate over operator's output ports
@@ -312,9 +317,9 @@ auto_ptr<tupleTypesType> createTupleTypes(const applicationType& app, const peTy
             if (tuples.find(index) != tuples.end())
                 continue;
             tuples.insert(index);
-            auto_ptr<tupleTypeType> tupleType(new tupleTypeType(retrieveTupleType(app, index)));
+            unique_ptr<tupleTypeType> tupleType(new tupleTypeType(retrieveTupleType(app, index)));
             ensureTupleTypeCreated(*tupleType);
-            tupleTypes->tupleType().push_back(tupleType);
+            tupleTypes->tupleType().push_back(std::move(tupleType));
         }
     }
 
@@ -355,7 +360,7 @@ void createRuntimeIncomingStaticConnections(const managedPEsType& mpes,
         incomingStaticIPConnectionType::peId_type peId = pe.id();
         incomingStaticIPConnectionType::oportId_type oportId = op.id();
         incomingStaticIPConnectionType::oportIndex_type oportIndex = op.index();
-        auto_ptr<incomingStaticIPConnectionType> augsc(
+        unique_ptr<incomingStaticIPConnectionType> augsc(
           new incomingStaticIPConnectionType(peId, oportId, oportIndex));
         augip.staticConnections().staticConnection().push_back(*augsc);
     }
@@ -387,7 +392,7 @@ void createRuntimeOutgoingStaticConnections(const managedPEsType& mpes,
         outgoingStaticOPConnectionType::peId_type peId = pe.id();
         outgoingStaticOPConnectionType::iportId_type iportId = ip.id();
         outgoingStaticOPConnectionType::iportIndex_type iportIndex = ip.index();
-        auto_ptr<outgoingStaticOPConnectionType> augsc(new outgoingStaticOPConnectionType(
+        unique_ptr<outgoingStaticOPConnectionType> augsc(new outgoingStaticOPConnectionType(
           peId, iportId, iportIndex, ip.operInstanceConnection().operInstanceIndex(),
           ip.operInstanceConnection().iportIndex()));
         augop.staticConnections().staticConnection().push_back(*augsc);
@@ -413,7 +418,7 @@ static void formatRstring(ostringstream& ostr, const string& str)
 
 #define DISPLAY_VAR_NAME "streams::pe.display"
 
-typedef tr1::unordered_map<uint32_t, pair<string, const submissionTimeValueType*> > IndexMap;
+typedef std::unordered_map<uint32_t, pair<string, const submissionTimeValueType*>> IndexMap;
 
 void processingParallelRegions(applicationType& adl, const IndexMap* indexToValue)
 {
@@ -654,7 +659,7 @@ void processingSPLAnnotations(applicationType& adl, const IndexMap* indexToValue
 }
 
 void replaceSubmissionTimeValues(ADL::applicationSetType& adl,
-                                 const vector<pair<string, string> >& namedValues,
+                                 const vector<pair<string, string>>& namedValues,
                                  SubmissionTimeErrors& problems,
                                  bool updatePeConstants)
 {
@@ -683,7 +688,7 @@ void replaceSubmissionTimeValues(ADL::applicationSetType& adl,
             const string sName = sit->compositeName() + '.' + sit->name();
             SPCDBG(L_DEBUG, "Looking for " << sName, SAM_ASP);
             bool matchFound = false;
-            vector<pair<string, string> >::const_iterator nit;
+            vector<pair<string, string>>::const_iterator nit;
             for (nit = namedValues.begin(); nit != namedValues.end(); nit++) {
                 const string& n = nit->first;
                 SPCDBG(L_DEBUG, "Comparing " << sName << " and " << n, SAM_ASP);
@@ -713,7 +718,7 @@ void replaceSubmissionTimeValues(ADL::applicationSetType& adl,
             }
         }
         // Check for namedValues that match more than one entry in the submissionTimeValues table
-        vector<pair<string, string> >::const_iterator nit;
+        vector<pair<string, string>>::const_iterator nit;
         IndexMap indexToValue;
         bool ambigFlag = false;
         string displayVar;
@@ -834,8 +839,8 @@ void replaceSubmissionTimeValues(ADL::applicationSetType& adl,
 }
 
 void findSubmissionTimeValues(const ADL::applicationSetType& adl,
-                              tr1::unordered_set<string>& requiredValues,
-                              tr1::unordered_map<string, string>& optionalValues)
+                              std::unordered_set<string>& requiredValues,
+                              std::unordered_map<string, string>& optionalValues)
 {
     using namespace xmlns::prod::streams::application;
     // Get the required command line arguments from ADL
@@ -883,10 +888,10 @@ void findSubmissionTimeValues(const ADL::applicationSetType& adl,
     } while (0);
 
 void setSubmissionTimeValues(ADL::applicationSetType& adl,
-                             const vector<pair<string, string> >& namedValues)
+                             const vector<pair<string, string>>& namedValues)
 {
     SPCDBG(L_DEBUG, "setSubmissionTimeValues", SAM_ASP);
-    for (vector<pair<string, string> >::const_iterator i = namedValues.begin();
+    for (vector<pair<string, string>>::const_iterator i = namedValues.begin();
          i != namedValues.end(); ++i) {
         SPCDBG(L_DEBUG, "NV pair=" << i->first << " - " << i->second, SAM_ASP);
     }
@@ -976,7 +981,7 @@ void setSubmissionTimeValues(ADL::applicationSetType& adl,
          i < adl.application().end(); i++) {
         if (i->submissionTimeValues().present()) {
             bool wasDisplayFound = false, wasDisplaySet = false;
-            vector<pair<string, string> >::const_iterator nit;
+            vector<pair<string, string>>::const_iterator nit;
             for (nit = namedValues.begin(); nit != namedValues.end(); nit++) {
                 // find match and write
                 const string& n = nit->first;
@@ -1058,7 +1063,7 @@ void setSubmissionTimeValues(ADL::applicationSetType& adl,
 }
 
 void setSubmissionAppConfigs(ADL::applicationSetType& adl,
-                             const vector<pair<string, string> >& namedValues)
+                             const vector<pair<string, string>>& namedValues)
 {
     SPCDBG(L_DEBUG, "Enter, setSubmissionAppConfigs", SAM_ASP);
     if (!namedValues.empty()) {
@@ -1066,7 +1071,7 @@ void setSubmissionAppConfigs(ADL::applicationSetType& adl,
              i < adl.application().end(); i++) {
             submissionTimeConfigurationType stct;
             ::xsd::cxx::tree::sequence<submissionTimeConfigurationParameterType> stcpts;
-            vector<pair<string, string> >::const_iterator nit;
+            vector<pair<string, string>>::const_iterator nit;
             for (nit = namedValues.begin(); nit != namedValues.end(); nit++) {
                 submissionTimeConfigurationParameterType stcpt(nit->first, nit->second);
                 stcpts.push_back(stcpt);
@@ -1176,9 +1181,9 @@ static bool isScalar(const string& type)
     return true;
 }
 
-static auto_ptr<listOrSetType> doListOrSetType(const string& type);
-static auto_ptr<mapType> doMapType(const string& type);
-static auto_ptr<tupleType> doTupleType(const string& type);
+static unique_ptr<listOrSetType> doListOrSetType(const string& type);
+static unique_ptr<mapType> doMapType(const string& type);
+static unique_ptr<tupleType> doTupleType(const string& type);
 
 static void createType(listOrSetType& ls, const string& type)
 {
@@ -1203,9 +1208,9 @@ static void createType(listOrSetType& ls, const string& type)
     }
 }
 
-static auto_ptr<listOrSetType> doListOrSetType(const string& type)
+static unique_ptr<listOrSetType> doListOrSetType(const string& type)
 {
-    auto_ptr<listOrSetType> ls(new listOrSetType);
+    unique_ptr<listOrSetType> ls(new listOrSetType);
     // ('list'|'set') '<' XX '>' ( '[' bound ']' )?
     size_t start = type[0] == 's' ? 4 : 5;
     size_t size = type.size();
@@ -1218,9 +1223,9 @@ static auto_ptr<listOrSetType> doListOrSetType(const string& type)
     return ls;
 }
 
-static auto_ptr<typeType> createTypeType(const string& type)
+static unique_ptr<typeType> createTypeType(const string& type)
 {
-    auto_ptr<typeType> tt(new typeType);
+    unique_ptr<typeType> tt(new typeType);
     switch (type[0]) {
         case 'l':
             tt->list(doListOrSetType(type));
@@ -1238,9 +1243,9 @@ static auto_ptr<typeType> createTypeType(const string& type)
     return tt;
 }
 
-static auto_ptr<mapType> doMapType(const string& type)
+static unique_ptr<mapType> doMapType(const string& type)
 {
-    auto_ptr<mapType> m(new mapType);
+    unique_ptr<mapType> m(new mapType);
     // 'map<' XX ',' YY '>' ( '[' bound ']' )?
     size_t start = 4;
     size_t size = type.size();
@@ -1296,9 +1301,9 @@ static void createType(attrType& attr, const string& type)
     }
 }
 
-static auto_ptr<tupleType> doTupleType(const string& type)
+static unique_ptr<tupleType> doTupleType(const string& type)
 {
-    auto_ptr<tupleType> tt(new tupleType);
+    unique_ptr<tupleType> tt(new tupleType);
 
     // break down the tuple type into its pieces
     // 'tuple<' TYPE ' ' NAME (',' TYPE ' ' NAME)* '>'
@@ -1316,13 +1321,13 @@ static auto_ptr<tupleType> doTupleType(const string& type)
             // We have hit the end of the name - create the attribute entry
             const string elemType = type.substr(start, blank - start);
 
-            auto_ptr<attrType> a(new attrType);
+            unique_ptr<attrType> a(new attrType);
             a->name(type.substr(blank + 1, p - blank - 1));
             if (isScalar(elemType))
                 a->type(elemType);
             else
                 createType(*a, elemType);
-            tt->attr().push_back(a);
+            tt->attr().push_back(std::move(a));
             start = p + 1;
         } else if (c == '<' || c == '{')
             count++;
@@ -1345,10 +1350,10 @@ void ensureTupleTypeCreated(tupleTypeType& tt)
         return;
 
     // We need to create a tuple clause based on the attributes
-    auto_ptr<tupleType> t(new tupleType);
+    unique_ptr<tupleType> t(new tupleType);
     const tupleTypeType::attribute_sequence& attrs = tt.attribute();
     for (tupleTypeType::attribute_const_iterator it = attrs.begin(); it != attrs.end(); it++) {
-        auto_ptr<attrType> a(new attrType);
+        unique_ptr<attrType> a(new attrType);
         a->name(it->name());
         const string& type = it->type();
         if (isScalar(type))
@@ -1356,9 +1361,9 @@ void ensureTupleTypeCreated(tupleTypeType& tt)
         else
             createType(*a, type);
 
-        t->attr().push_back(a);
+        t->attr().push_back(std::move(a));
     }
-    tt.tuple(t);
+    tt.tuple(std::move(t));
 }
 
 string genKey(const streamIdType& sid)

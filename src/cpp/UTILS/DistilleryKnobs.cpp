@@ -123,7 +123,7 @@ void DistilleryKnobSet::setIntKnob(const string& knobName,
     try {
         DistilleryIntKnob& d = dynamic_cast<DistilleryIntKnob&>(*(dki->second));
         d.kvalue = knobValue;
-    } catch (bad_cast) {
+    } catch (bad_cast const&) {
         THROW(InvalidKnob, "knob '" + knobName + "' is not an integer value");
     }
 
@@ -146,7 +146,7 @@ void DistilleryKnobSet::setFloatKnob(const string& knobName,
     try {
         DistilleryFloatKnob& d = dynamic_cast<DistilleryFloatKnob&>(*(dki->second));
         d.kvalue = knobValue;
-    } catch (bad_cast) {
+    } catch (bad_cast const&) {
         THROW(InvalidKnob, "knob '" + knobName + "' is not a floating point value");
     }
 
@@ -169,7 +169,7 @@ void DistilleryKnobSet::setStringKnob(const string& knobName,
     try {
         DistilleryStringKnob& d = dynamic_cast<DistilleryStringKnob&>(*(dki->second));
         d.kvalue = knobValue;
-    } catch (bad_cast) {
+    } catch (bad_cast const&) {
         THROW(InvalidKnob, "knob '" + knobName + "' is not a string value");
     }
 
@@ -190,7 +190,7 @@ int DistilleryKnobSet::getIntKnob(const string& knobName) const
     try {
         DistilleryIntKnob& d = dynamic_cast<DistilleryIntKnob&>(*(dki->second));
         return d.kvalue;
-    } catch (bad_cast) {
+    } catch (bad_cast const&) {
         THROW(InvalidKnob, "knob '" + knobName + "' is not an integer value");
     }
     return 0;
@@ -205,7 +205,7 @@ float DistilleryKnobSet::getFloatKnob(const string& knobName) const
     try {
         DistilleryFloatKnob& d = dynamic_cast<DistilleryFloatKnob&>(*(dki->second));
         return d.kvalue;
-    } catch (bad_cast) {
+    } catch (bad_cast const&) {
         THROW(InvalidKnob, "knob '" + knobName + "' is not a floating point value");
     }
     return 0;
@@ -220,7 +220,7 @@ string DistilleryKnobSet::getStringKnob(const string& knobName) const
     try {
         DistilleryStringKnob& d = dynamic_cast<DistilleryStringKnob&>(*(dki->second));
         return d.kvalue;
-    } catch (bad_cast) {
+    } catch (bad_cast const&) {
         THROW(InvalidKnob, "knob '" + knobName + "' is not a string value");
     }
     return 0;

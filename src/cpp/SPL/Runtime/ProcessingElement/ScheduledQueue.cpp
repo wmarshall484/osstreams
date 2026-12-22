@@ -18,11 +18,19 @@
 #include <SPL/Runtime/ProcessingElement/PEImpl.h>
 #include <SPL/Runtime/ProcessingElement/ScheduledQueue.h>
 
+#include <algorithm>
 #include <time.h>
 
 using namespace SPL;
 
 const long ScheduledQueue::ONE_MILLISECOND = 1000000;
+// An idle scheduler thread is woken by new work (push), and also at least this often, so
+// that it notices a suspension request and counts as runnable for thread elasticity
+// (someThreadsRunnable).
+const long ScheduledQueue::IDLE_TIMEOUT = 100 * ScheduledQueue::ONE_MILLISECOND;
+// A scheduler thread that found no work sleeps for 1 ns, 10 ns, ..., 100 us, as it always did;
+// from here on its sleep ends with the next push (waitForWork).
+const long ScheduledQueue::WAKEABLE_SLEEP = ScheduledQueue::ONE_MILLISECOND;
 const uint32_t ScheduledQueue::queueSize = 1000;
 const int64_t ADAPT_PERIOD = 10;
 const double THRESHOLD = 0.05;
@@ -36,7 +44,9 @@ ScheduledQueue::ScheduleThread::ScheduleThread()
   , _shutdown(false)
   , _allPortsClosed(false)
   , _active(false)
-{}
+{
+    _workNotified = false;
+}
 ScheduledQueue::ScheduleThread::~ScheduleThread() {}
 
 void* ScheduledQueue::ScheduleThread::run(void* threadArgs)
@@ -80,13 +90,23 @@ void ScheduledQueue::ScheduleThread::suspend()
     APPTRC(L_DEBUG, "Dynamic thread waking up", SPL_PE_DBG);
 }
 
-void ScheduledQueue::ScheduleThread::block(long ns)
+void ScheduledQueue::ScheduleThread::waitForWork(long ns)
 {
     Distillery::AutoMutex am(_mutex);
-    timespec delay;
-    delay.tv_sec = 0;
-    delay.tv_nsec = ns;
-    _cv.waitFor(_mutex, delay);
+    if (!_workNotified && !_shutdown && !_allPortsClosed && !_suspended) {
+        timespec delay;
+        delay.tv_sec = ns / 1000000000;
+        delay.tv_nsec = ns % 1000000000;
+        _cv.waitFor(_mutex, delay);
+    }
+    _workNotified = false;
+}
+
+void ScheduledQueue::ScheduleThread::notifyWork()
+{
+    Distillery::AutoMutex am(_mutex);
+    _workNotified = true;
+    _cv.signal();
 }
 
 void ScheduledQueue::ScheduleThread::notifySuspended()
@@ -118,7 +138,7 @@ void ScheduledQueue::ScheduleThread::notifyAllPortsClosed()
 class ScheduledQueue::AdaptThread : public Thread
 {
   public:
-    AdaptThread(boost::atomic<bool>& s, boost::atomic<bool>& c, time_t p, ScheduledQueue& sq)
+    AdaptThread(std::atomic<bool>& s, std::atomic<bool>& c, time_t p, ScheduledQueue& sq)
       : _isShutdown(s)
       , _allPortsClosed(c)
       , _period(p)
@@ -148,8 +168,8 @@ class ScheduledQueue::AdaptThread : public Thread
     }
 
   private:
-    boost::atomic<bool>& _isShutdown;
-    boost::atomic<bool>& _allPortsClosed;
+    std::atomic<bool>& _isShutdown;
+    std::atomic<bool>& _allPortsClosed;
     time_t _period;
     ScheduledQueue& _sq;
     Distillery::Mutex _mutex;
@@ -160,8 +180,12 @@ ScheduledQueue::ScheduledQueue(uint32_t minThreads,
                                uint32_t maxThreads,
                                uint32_t activeThreads,
                                bool adaptOn,
-                               uint32_t allInputPorts)
+                               uint32_t allInputPorts,
+                               double cpuBudget)
   : _freePorts(NULL)
+  , _globalIsShutdown(false)
+  , _globalAllPortsClosed(false)
+  , _idleCount(0)
   , _minThreads(minThreads)
   , _maxThreads(maxThreads)
   , _activeThreads(activeThreads)
@@ -171,9 +195,11 @@ ScheduledQueue::ScheduledQueue(uint32_t minThreads,
   , _adaptThread(NULL)
   , _portsClosed(0)
   , _allInputPorts(allInputPorts)
-  , _globalIsShutdown(false)
-  , _globalAllPortsClosed(false)
   , _prevNTuples(0)
+  , _cpuBudget(cpuBudget)
+  , _prevCPUTime(0)
+  , _prevWallTime(0)
+  , _idleCPUs(0)
   , _portAdapter(NULL)
   , _adaptCount(0)
 {
@@ -219,6 +245,7 @@ ScheduledQueue::ScheduledQueue(uint32_t minThreads,
         efficiencyFactor = 0.6;
         _lastQueueAdjustment = NULL;
         _adapter.initialize(_minThreads, _maxThreads, _activeThreads);
+        APPTRC(L_INFO, "thread elasticity: CPU budget " << _cpuBudget, SPL_PE_DBG);
         _portAdapter = new ElasticPortAdapter(*this);
         _adaptThread =
           new AdaptThread(_globalIsShutdown, _globalAllPortsClosed, ADAPT_PERIOD, *this);
@@ -255,6 +282,7 @@ void ScheduledQueue::registerOperatorPort(ProcessSignal* sig,
     uint32_t queueIndex = static_cast<uint32_t>(_queues.size());
     sig->setQueueIndex(queueIndex);
     _queues.push_back(new SPSCEnforcer(queue));
+    _queuePorts.push_back(sig);
     opm.setQueueSize(port, queueSize);
 
     operatorSigMap[sig->getOperatorIndex()].push_back(sig);
@@ -282,8 +310,8 @@ ScheduledQueue::~ScheduledQueue()
     for (size_t i = 0; i < _threads.size(); ++i) {
         delete _threads[i];
     }
-    for (std::vector<SPSCEnforcer*>::iterator it = _queues.begin(); it != _queues.end(); ++it) {
-        (*it)->freeQueue();
+    for (size_t i = 0; i < _queues.size(); ++i) {
+        delete _queues[i];
     }
     if (_freePorts != NULL) {
         delete _freePorts;
@@ -300,7 +328,7 @@ void ScheduledQueue::start()
 {
     APPTRC(L_INFO, "ScheduledQueue allocating freePorts queue of size " << _startupFreePorts.size(),
            SPL_PE_DBG);
-    _freePorts = new boost::lockfree::queue<ProcessSignal*, boost::lockfree::fixed_sized<true> >(
+    _freePorts = new boost::lockfree::queue<ProcessSignal*, boost::lockfree::fixed_sized<true>>(
       _startupFreePorts.size());
     for (size_t i = 0; i < _startupFreePorts.size(); ++i) {
         _freePorts->push(_startupFreePorts[i]);
@@ -313,6 +341,7 @@ void ScheduledQueue::start()
     }
 
     if (_adaptThread) {
+        sampleCPUUsage();
         _adaptThread->create(NULL, false, NULL);
     }
 }
@@ -329,6 +358,97 @@ void ScheduledQueue::createNewThreads(uint32_t toCreate)
 {
     for (size_t i = 0; i < toCreate; ++i) {
         createNewThread();
+    }
+}
+
+static inline void cpuRelax()
+{
+#if defined(__i386__) || defined(__x86_64__)
+    __builtin_ia32_pause();
+#endif
+}
+
+// Called by a scheduler thread that found no work (findWorkBlocking). It puts itself on the
+// idle list, then looks at every queue under the queue's producer lock. A producer takes that
+// lock to push, then checks _idleCount (push()). If the producer took the lock first, this
+// thread sees its item; otherwise the producer sees this thread on the list and wakes it. The
+// thread waits until a producer wakes it, the PE shuts down, or IDLE_TIMEOUT passes.
+void ScheduledQueue::waitForWork()
+{
+    ScheduleThread* self = _thisThread.get();
+    {
+        Distillery::AutoMutex am(_idleMutex);
+        _idleThreads.push_back(self);
+        _idleCount.store(static_cast<uint32_t>(_idleThreads.size()), std::memory_order_relaxed);
+    }
+
+    if (!queuesMayHaveWork()) {
+        self->waitForWork(IDLE_TIMEOUT);
+    }
+
+    // A producer that woke this thread took it off the list already.
+    Distillery::AutoMutex am(_idleMutex);
+    std::vector<ScheduleThread*>::iterator it =
+      std::find(_idleThreads.begin(), _idleThreads.end(), self);
+    if (it != _idleThreads.end()) {
+        _idleThreads.erase(it);
+        _idleCount.store(static_cast<uint32_t>(_idleThreads.size()), std::memory_order_relaxed);
+    }
+}
+
+// False if no queue has work that this thread could take: each queue is empty, or another
+// thread holds its consumer lock (and looks at the queue again when it releases it), or its
+// port is called directly (elastic mode turned the queue off, and it is drained).
+bool ScheduledQueue::queuesMayHaveWork()
+{
+    for (size_t i = 0; i < _queues.size(); ++i) {
+        SPSCEnforcer* q = _queues[i];
+        ProcessSignal* port = _queuePorts[i];
+        // A producer holds the lock for one push, unless the port is called directly: then it
+        // holds it while the downstream operator runs, but pushes nothing into the queue.
+        while (!(port->shouldSkipScheduledPort() && port->hasDrained())) {
+            if (!q->isProducerLocked() && q->tryLockProducer()) {
+                bool work = q->hasUnclaimedWork();
+                q->unLockProducer();
+                if (work) {
+                    return true;
+                }
+                break;
+            }
+            if (isFinished()) {
+                return true;
+            }
+            cpuRelax();
+        }
+    }
+    return false;
+}
+
+void ScheduledQueue::wakeIdleThread()
+{
+    ScheduleThread* thread;
+    {
+        Distillery::AutoMutex am(_idleMutex);
+        if (_idleThreads.empty()) {
+            return;
+        }
+        thread = _idleThreads.back();
+        _idleThreads.pop_back();
+        _idleCount.store(static_cast<uint32_t>(_idleThreads.size()), std::memory_order_relaxed);
+    }
+    thread->notifyWork();
+}
+
+void ScheduledQueue::wakeAllIdleThreads()
+{
+    std::vector<ScheduleThread*> threads;
+    {
+        Distillery::AutoMutex am(_idleMutex);
+        threads.swap(_idleThreads);
+        _idleCount.store(0, std::memory_order_relaxed);
+    }
+    for (size_t i = 0; i < threads.size(); ++i) {
+        threads[i]->notifyWork();
     }
 }
 
@@ -457,10 +577,10 @@ void ScheduledQueue::joinThreads()
     APPTRC(L_DEBUG, "ScheduledQueue all threads joined", SPL_PE_DBG);
 }
 
-void ScheduledQueue::schedule(const boost::atomic<bool>& suspended,
-                              const boost::atomic<bool>& localShutdown,
-                              const boost::atomic<bool>& localAllPortsClosed,
-                              boost::atomic<bool>& active)
+void ScheduledQueue::schedule(const std::atomic<bool>& suspended,
+                              const std::atomic<bool>& localShutdown,
+                              const std::atomic<bool>& localAllPortsClosed,
+                              std::atomic<bool>& active)
 {
     APPTRC(L_DEBUG, "ScheduledQueue thread starting", SPL_PE_DBG);
 
@@ -526,6 +646,7 @@ void ScheduledQueue::adapt()
     if (_globalIsShutdown || _globalAllPortsClosed) {
         return;
     }
+    sampleCPUUsage();
     uint64_t nTuples = PEImpl::instance().getOperatorsNTuplesSubmitted();
     uint64_t diff = nTuples - _prevNTuples;
     double throughput = diff / static_cast<double>(ADAPT_PERIOD);
@@ -592,6 +713,46 @@ void ScheduledQueue::validatePerformance(double& throughput)
     _portAdapter->adjust(throughput);
 }
 
+static int64_t clockNanos(clockid_t clock)
+{
+    timespec ts;
+    clock_gettime(clock, &ts);
+    return static_cast<int64_t>(ts.tv_sec) * 1000000000 + ts.tv_nsec;
+}
+
+// The CPUs that the PE's threads (all of them: scheduler threads, sources, threaded ports, PE
+// input ports, the JVM's) left idle since the last sample: _cpuBudget minus their CPU time per
+// second.
+void ScheduledQueue::sampleCPUUsage()
+{
+    int64_t cpu = clockNanos(CLOCK_PROCESS_CPUTIME_ID);
+    int64_t wall = clockNanos(CLOCK_MONOTONIC);
+    if (_prevWallTime != 0 && wall > _prevWallTime) {
+        double busy = static_cast<double>(cpu - _prevCPUTime) / (wall - _prevWallTime);
+        _idleCPUs = _cpuBudget - busy;
+        APPTRC(L_INFO, "CPUs busy " << busy << " of " << _cpuBudget, SPL_PE_DBG);
+    }
+    _prevCPUTime = cpu;
+    _prevWallTime = wall;
+}
+
+// The most scheduler threads that thread elasticity may run in the next period, for a level not
+// measured yet: one more for each CPU of the budget that the PE left idle in the last period (a
+// CPU counts from a quarter idle), at most _maxThreads. The PE's other busy threads (sources,
+// threaded ports, PE input ports) count against it, as do the scheduler threads that are busy. A
+// thread for which no CPU is idle takes its time from the other threads.
+uint32_t ScheduledQueue::threadLimit()
+{
+    uint32_t limit = ElasticThreadAdapter::threadLimit(_idleCPUs, _activeThreads, _maxThreads);
+    if (limit < _maxThreads) {
+        APPTRC(L_INFO,
+               "untried levels: at most " << limit << " threads: " << _idleCPUs << " of "
+                                          << _cpuBudget << " CPUs idle",
+               SPL_PE_DBG);
+    }
+    return limit;
+}
+
 void ScheduledQueue::threadElasticity(double& throughput)
 {
     _threadPerfInfo[_activeThreads] = throughput;
@@ -601,7 +762,7 @@ void ScheduledQueue::threadElasticity(double& throughput)
     _prevThreadLevel = _activeThreads;
     if (unsuspendable == 0 && runnable) {
         uint32_t old = _activeThreads;
-        uint32_t threads = _adapter.calculateThreads(throughput, loadChanged);
+        uint32_t threads = _adapter.calculateThreads(throughput, loadChanged, threadLimit());
         if (threads < _activeThreads) {
             suspendThreads(_activeThreads - threads);
         } else if (threads > _activeThreads) {
@@ -698,7 +859,7 @@ void ScheduledQueue::turnOnScheduledPort(std::vector<uint32_t>& operators, std::
 {
     unsigned int toChange = 0;
     for (int i = p.first; i < p.second; ++i) {
-        std::tr1::unordered_map<int32_t, std::vector<ProcessSignal*> >::iterator it =
+        std::unordered_map<int32_t, std::vector<ProcessSignal*>>::iterator it =
           operatorSigMap.find(operators[i]);
         if (it != operatorSigMap.end()) {
             for (unsigned int j = 0; j < it->second.size(); ++j) {
@@ -715,7 +876,7 @@ void ScheduledQueue::turnOnScheduledPort(std::vector<uint32_t>& operators, std::
         double timeStart = getTimeOfDay();
         while (true) {
             for (int i = p.first; i < p.second; ++i) {
-                std::tr1::unordered_map<int32_t, std::vector<ProcessSignal*> >::iterator it =
+                std::unordered_map<int32_t, std::vector<ProcessSignal*>>::iterator it =
                   operatorSigMap.find(operators[i]);
                 if (it != operatorSigMap.end()) {
                     for (unsigned int j = 0; j < it->second.size(); ++j) {
@@ -744,7 +905,7 @@ void ScheduledQueue::turnOnScheduledPort(std::vector<uint32_t>& operators, std::
 
         // mark the port as nonchangeable
         for (int i = p.first; i < p.second; ++i) {
-            std::tr1::unordered_map<int32_t, std::vector<ProcessSignal*> >::iterator it =
+            std::unordered_map<int32_t, std::vector<ProcessSignal*>>::iterator it =
               operatorSigMap.find(operators[i]);
             if (it != operatorSigMap.end()) {
                 for (unsigned int j = 0; j < it->second.size(); ++j) {
@@ -760,6 +921,8 @@ void ScheduledQueue::turnOnScheduledPort(std::vector<uint32_t>& operators, std::
                "turn on " << changed << " scheduled ports, found " << toChange - changed
                           << " non changable ports",
                SPL_PE_DBG);
+        // Idle threads ignored these ports' queues while the ports were called directly.
+        wakeAllIdleThreads();
     }
     _adaptCount = 0;
 }
@@ -768,7 +931,7 @@ void ScheduledQueue::turnOffScheduledPort(std::vector<uint32_t>& operators, std:
 {
     unsigned int toChange = 0;
     for (int i = p.first; i < p.second; ++i) {
-        std::tr1::unordered_map<int32_t, std::vector<ProcessSignal*> >::iterator it =
+        std::unordered_map<int32_t, std::vector<ProcessSignal*>>::iterator it =
           operatorSigMap.find(operators[i]);
         if (it != operatorSigMap.end()) {
             for (unsigned int j = 0; j < it->second.size(); ++j) {
@@ -785,7 +948,7 @@ void ScheduledQueue::turnOffScheduledPort(std::vector<uint32_t>& operators, std:
         double timeStart = getTimeOfDay();
         while (true) {
             for (int i = p.first; i < p.second; ++i) {
-                std::tr1::unordered_map<int32_t, std::vector<ProcessSignal*> >::iterator it =
+                std::unordered_map<int32_t, std::vector<ProcessSignal*>>::iterator it =
                   operatorSigMap.find(operators[i]);
                 if (it != operatorSigMap.end()) {
                     for (unsigned int j = 0; j < it->second.size(); ++j) {
@@ -815,7 +978,7 @@ void ScheduledQueue::turnOffScheduledPort(std::vector<uint32_t>& operators, std:
 
         // mark the port as nonchangeable
         for (int i = p.first; i < p.second; ++i) {
-            std::tr1::unordered_map<int32_t, std::vector<ProcessSignal*> >::iterator it =
+            std::unordered_map<int32_t, std::vector<ProcessSignal*>>::iterator it =
               operatorSigMap.find(operators[i]);
             if (it != operatorSigMap.end()) {
                 for (unsigned int j = 0; j < it->second.size(); ++j) {
@@ -831,6 +994,8 @@ void ScheduledQueue::turnOffScheduledPort(std::vector<uint32_t>& operators, std:
                "turn off " << changed << " scheduled ports, found " << toChange - changed
                            << " non changable ports",
                SPL_PE_DBG);
+        // The queues of these ports must be drained (schedule()).
+        wakeAllIdleThreads();
     }
 
     _adaptCount = 0;
@@ -841,7 +1006,7 @@ void ScheduledQueue::turnOffScheduledPort(std::set<uint32_t>& operators)
 {
     unsigned int toChange = 0;
     for (std::set<uint32_t>::iterator ij = operators.begin(); ij != operators.end(); ij++) {
-        std::tr1::unordered_map<int32_t, std::vector<ProcessSignal*> >::iterator it =
+        std::unordered_map<int32_t, std::vector<ProcessSignal*>>::iterator it =
           operatorSigMap.find(*ij);
         if (it != operatorSigMap.end()) {
             for (unsigned int j = 0; j < it->second.size(); ++j) {
@@ -857,7 +1022,7 @@ void ScheduledQueue::turnOffScheduledPort(std::set<uint32_t>& operators)
         double timeStart = getTimeOfDay();
         while (true) {
             for (std::set<uint32_t>::iterator ij = operators.begin(); ij != operators.end(); ij++) {
-                std::tr1::unordered_map<int32_t, std::vector<ProcessSignal*> >::iterator it =
+                std::unordered_map<int32_t, std::vector<ProcessSignal*>>::iterator it =
                   operatorSigMap.find(*ij);
                 if (it != operatorSigMap.end()) {
                     for (unsigned int j = 0; j < it->second.size(); ++j) {
@@ -887,7 +1052,7 @@ void ScheduledQueue::turnOffScheduledPort(std::set<uint32_t>& operators)
 
         // mark the port as nonchangeable
         for (std::set<uint32_t>::iterator ij = operators.begin(); ij != operators.end(); ij++) {
-            std::tr1::unordered_map<int32_t, std::vector<ProcessSignal*> >::iterator it =
+            std::unordered_map<int32_t, std::vector<ProcessSignal*>>::iterator it =
               operatorSigMap.find(*ij);
             if (it != operatorSigMap.end()) {
                 for (unsigned int j = 0; j < it->second.size(); ++j) {
@@ -903,6 +1068,8 @@ void ScheduledQueue::turnOffScheduledPort(std::set<uint32_t>& operators)
                "turn off " << changed << " scheduled ports, found " << toChange - changed
                            << " non changable ports",
                SPL_PE_DBG);
+        // The queues of these ports must be drained (schedule()).
+        wakeAllIdleThreads();
     }
 
     _adaptCount = 0;

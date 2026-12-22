@@ -451,7 +451,7 @@ void Document::genTypedefs(ofstream& ostr,
                            bool isSkeleton) const
 {
     const TypeList& typeList = SAXHandler::instance().typeList();
-    std::tr1::unordered_set<string> typesFound;
+    std::unordered_set<string> typesFound;
     StringList typedefs;
 
     // For each trigger, scan the set of types and see if they are within the trigger hierarchy
@@ -462,8 +462,7 @@ void Document::genTypedefs(ofstream& ostr,
             const ElementType& type = *typeList[j];
             if (type.triggeredBy(trigger)) {
                 typedefFound = true;
-                std::tr1::unordered_set<string>::const_iterator it =
-                  typesFound.find(type.typeName());
+                std::unordered_set<string>::const_iterator it = typesFound.find(type.typeName());
                 if (it == typesFound.end()) {
                     typesFound.insert(type.typeName());
                     string tdef = type.genTypedef(flattenAttributes, flattenElements);
@@ -1144,7 +1143,7 @@ int SchemaFromXML::run(const vector<string>& remains)
     if (!parent.empty()) {
         Utility::createDirectory(parent, true);
     }
-    std::auto_ptr<ofstream> fh(new ofstream(_outfile.c_str()));
+    std::unique_ptr<ofstream> fh(new ofstream(_outfile.c_str()));
     if (!*fh) {
         if (bf::exists(outfile)) {
             Utility::removeFile(outfile, false);

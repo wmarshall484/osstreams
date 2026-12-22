@@ -24,7 +24,7 @@ include_directories(
 file(GLOB SOURCES RELATIVE ${CMAKE_CURRENT_SOURCE_DIR} *.cpp *.h)
 
 add_format_target(k8s_format SOURCES)
-add_lint_target(k8s_lint c++11 SOURCES)
+add_lint_target(k8s_lint gnu++17 SOURCES)
 
 set(CMAKE_CXX_FLAGS "${CMAKE_CXX_FLAGS} -Wno-deprecated")
 
@@ -33,5 +33,5 @@ add_dependencies(k8s schema_xsd streams_messages)
 target_compile_features(k8s PRIVATE cxx_range_for)
 
 install(
-  PROGRAMS streams-k8s-bootstrap
+  PROGRAMS streams-k8s-bootstrap streams-k8s-bundle-pull streams-k8s-bundle-fetch
   DESTINATION system/impl/bin)

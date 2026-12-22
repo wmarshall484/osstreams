@@ -53,7 +53,7 @@ void SyslogLogger::writeMessage(int level,
 
     // Doing syslog logging.
     openlog(Distillery::debug::cmd.c_str(), LOG_ODELAY, LOG_USER);
-    syslog(syslogLevel, formatedMsg.c_str());
+    syslog(syslogLevel, "%s", formatedMsg.c_str());
     closelog();
 }
 

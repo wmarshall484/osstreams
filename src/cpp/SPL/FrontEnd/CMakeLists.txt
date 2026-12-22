@@ -20,7 +20,7 @@ set(CMAKE_POSITION_INDEPENDENT_CODE 1)
 file(GLOB SOURCES RELATIVE ${CMAKE_CURRENT_SOURCE_DIR} *.cpp *.h)
 
 add_format_target(spl_frontend_format SOURCES)
-add_lint_target(spl_frontend_lint gnu++03 SOURCES)
+add_lint_target(spl_frontend_lint gnu++17 SOURCES)
 
 XSLTPROC(AstNode        XSLT_SOURCES)
 XSLTPROC(SPLAnnotations XSLT_SOURCES)

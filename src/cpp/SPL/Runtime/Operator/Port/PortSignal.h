@@ -28,7 +28,7 @@
 #include <stdint.h>
 #include <typeinfo>
 
-#include <boost/shared_ptr.hpp>
+#include <memory>
 
 using namespace std;
 
@@ -106,6 +106,13 @@ class PortSignal
   protected:
     uint64_t getLogTimeInMicrosecs();
 
+    // The threaded ports' submits, out of line so that the direct submit, the path of
+    // fused operators, needs no stack protector for the queue items these keep on the stack.
+    __attribute__((noinline)) DLL_HIDDEN void submitToActiveQueue(Tuple& tuple);
+    __attribute__((noinline)) DLL_HIDDEN void submitToScheduledPort(Tuple& tuple);
+    __attribute__((noinline)) DLL_HIDDEN void submitToActiveQueue(Punctuation& punct);
+    __attribute__((noinline)) DLL_HIDDEN void submitToScheduledPort(Punctuation& punct);
+
     OperatorImpl& oper_; //!< operator hosting the port
     Kind kind_;          //!< operator kind
     uint32_t index_;     //!< index of the port
@@ -160,7 +167,7 @@ class DirectPortSignal : public PortSignal
         if (UNLIKELY(debug_)) {
             // if we are in debug mode then dont bother with buffers and create a tuple instead
             // since performance is not a concern.
-            auto_ptr<Tuple> tuple = createTuple();
+            unique_ptr<Tuple> tuple = createTuple();
             tuple->deserialize(buffer);
             submitDebug(*tuple.get());
         } else {
@@ -191,9 +198,7 @@ class DirectPortSignal : public PortSignal
     /// @param handler hook itseld
     /// @param callFirst if the hook is to be installed as a call-first hook
     /// @return true if the registration succeeds
-    bool registerHook(uint32_t hookId,
-                      boost::shared_ptr<DebugHook> handler,
-                      bool callFirst = false);
+    bool registerHook(uint32_t hookId, std::shared_ptr<DebugHook> handler, bool callFirst = false);
 
     /// Unregister a debug hook on this port
     /// @return true if the unregistration succeeds
@@ -201,7 +206,7 @@ class DirectPortSignal : public PortSignal
 
     /// Create a tuple from this port
     /// @return tuple that is created, memory is owned by the caller
-    virtual std::auto_ptr<Tuple> createTuple() const = 0;
+    virtual std::unique_ptr<Tuple> createTuple() const = 0;
 
     /// Get the type id for the tuple type
     /// @return type id for the tuple type
@@ -255,10 +260,10 @@ class DirectPortSignal : public PortSignal
     bool visualize_; //!< are we visualizing this stream?
     bool debug_;     //!< are we debugging
 
-    std::auto_ptr<PortSignalHookRegistery> hooks_;
+    std::unique_ptr<PortSignalHookRegistery> hooks_;
 
     // Visualizer
-    std::auto_ptr<TupleVisualizer> visualizer_;
+    std::unique_ptr<TupleVisualizer> visualizer_;
 };
 };
 

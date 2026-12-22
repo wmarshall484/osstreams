@@ -31,8 +31,6 @@
 #include <SPL/Runtime/Type/String.h>
 #include <algorithm>
 #include <assert.h>
-#include <boost/scoped_array.hpp>
-#include <boost/scoped_ptr.hpp>
 #include <exception>
 #include <limits>
 #include <memory>
@@ -128,7 +126,7 @@ DataStoreByteBuffer::DataStoreByteBuffer(DataStoreEntryImpl* entry,
                                << " : buffer cannot be used in READ mode and within a batch");
         }
         // get chunk header
-        boost::scoped_ptr<DataStoreChunkHeader> header(NULL);
+        std::unique_ptr<DataStoreChunkHeader> header;
         try {
             header.reset(DataStoreChunking::getChunkHeader(key, entry));
             if (!header) {
@@ -189,7 +187,7 @@ DataStoreByteBuffer::DataStoreByteBuffer(DataStoreEntryImpl* entry,
                                << " : buffer cannot be used in APPEND mode and within a batch");
         }
         // get chunk header
-        boost::scoped_ptr<DataStoreChunkHeader> header(NULL);
+        std::unique_ptr<DataStoreChunkHeader> header;
         try {
             header.reset(DataStoreChunking::getChunkHeader(key, entry));
             if (!header) {
@@ -343,7 +341,7 @@ char* DataStoreByteBuffer::getNTStr()
             delete[] result;
         }
         THROW_NESTED(DataStore, "getNTStr() failed", e);
-    } catch (std::exception const e) {
+    } catch (std::exception const& e) {
         if (result) {
             delete[] result;
         }
@@ -366,7 +364,7 @@ std::string DataStoreByteBuffer::getSTLString()
     ASSERT_READ_MODE(getSTLString);
     try {
         uint32_t stlen = deserializeLength();
-        boost::scoped_array<char> p(new char[stlen]);
+        std::unique_ptr<char[]> p(new char[stlen]);
         getInternal(p.get(), stlen);
         return std::string(p.get(), stlen);
     } catch (DataStoreEOFException const& e) {
@@ -383,7 +381,7 @@ void DataStoreByteBuffer::getSTLString(std::string& str)
     ASSERT_READ_MODE(getSTLString);
     try {
         uint32_t stlen = deserializeLength();
-        boost::scoped_array<char> p(new char[stlen]);
+        std::unique_ptr<char[]> p(new char[stlen]);
         getInternal(p.get(), stlen);
         str.assign(p.get(), stlen);
     } catch (DataStoreEOFException const& e) {
@@ -411,7 +409,7 @@ DataStoreByteBuffer::getSPLString()
     ASSERT_READ_MODE(getSPLString);
     try {
         uint32_t stlen = deserializeLength();
-        boost::scoped_array<char> p(new char[stlen]);
+        std::unique_ptr<char[]> p(new char[stlen]);
         getInternal(p.get(), stlen);
         return RSTRING_BB_TYPE(p.get(), stlen);
     } catch (DataStoreEOFException const& e) {
@@ -428,7 +426,7 @@ void DataStoreByteBuffer::getSPLString(RSTRING_BB_TYPE& str)
     ASSERT_READ_MODE(getSPLString);
     try {
         uint32_t stlen = deserializeLength();
-        boost::scoped_array<char> p(new char[stlen]);
+        std::unique_ptr<char[]> p(new char[stlen]);
         getInternal(p.get(), stlen);
         str.assign(p.get(), stlen);
     } catch (DataStoreEOFException const& e) {
@@ -446,7 +444,7 @@ void DataStoreByteBuffer::addUnicodeString(USTRING_BB_TYPE const& ustr)
     uint32_t stlen = ustr.length();
     serializeLength(stlen);
     if (stlen > 0) {
-        const uint16_t* ptr = ustr.getBuffer();
+        const UChar* ptr = ustr.getBuffer();
         addInternal(reinterpret_cast<const char*>(ptr), stlen * sizeof(uint16_t));
     }
 }
@@ -457,7 +455,7 @@ DataStoreByteBuffer::getUnicodeString()
     ASSERT_READ_MODE(getUnicodeString);
     try {
         uint32_t stlen = deserializeLength();
-        boost::scoped_array<uint16_t> uch(new uint16_t[stlen]);
+        std::unique_ptr<UChar[]> uch(new UChar[stlen]);
         getInternal(reinterpret_cast<char*>(uch.get()), stlen * sizeof(uint16_t));
         USTRING_BB_TYPE retStr(uch.get(), stlen);
         return retStr;
@@ -989,7 +987,7 @@ void DataStoreByteBuffer::resize(const uint32_t extra)
 
 void DataStoreByteBuffer::truncate()
 {
-    boost::scoped_ptr<DataStoreChunkHeader> header(NULL);
+    std::unique_ptr<DataStoreChunkHeader> header;
     if (batch_ == NULL) { // not in a batch
         try {
             header.reset(DataStoreChunking::getChunkHeader(key_, storeEntry_));

@@ -1,0 +1,110 @@
+{
+  "schema": "osstreams-bench/1",
+  "label": "dw2-tdf-A",
+  "env": {
+    "streams_install": "/home/user/wt/dwkA/build/install/Streams/6.0.0.0",
+    "streams_product": "Version=6.0.0.0 ProductName=Streams Build=20261213095146 Architecture=x86_64 OS=Unsupported OS: deb24 OS.VERSION=Unsupported OS: deb24 OS.PATCH=Unsupported OS: deb24 Edition=Open-source EditionName=Streams Open-source Edition",
+    "streams_version": "",
+    "runtime_lib_sha256": "43e67b2f56408396fe91cdf5f8a54239fffdda194a9b702e8f07c7209b6fa3ba",
+    "cxx": "g++ (Ubuntu 13.3.0-6ubuntu2~24.04.1) 13.3.0",
+    "java": "openjdk version \"17.0.21.1\" 2026-11-17",
+    "glibc": "ldd (Ubuntu GLIBC 2.39-0ubuntu8.12) 2.39",
+    "os": "Ubuntu 24.04.5 LTS",
+    "kernel": "6.18.44-fc-v1607",
+    "cpu_model": "Intel(R) Xeon(R) Processor @ 2.30GHz",
+    "nproc": "4",
+    "cpus_allowed": "0-3",
+    "scaling_governor": "",
+    "loadavg_inner_start": "0.30 0.94 1.23",
+    "taskset_cpus": "1-3",
+    "profile": "default",
+    "scale": "1",
+    "reps": "10",
+    "extra_sc_flags": "",
+    "xsd_shim": "no",
+    "selected_benchmarks": "threaded_dynamic",
+    "generated_cxx_std": "-std=gnu++17",
+    "loadavg_inner_end": "2.05 1.33 1.35",
+    "label": "dw2-tdf-A",
+    "date_utc": "2026-12-13T13:46:10Z",
+    "hostname": "vm",
+    "harness_commit": "cc27daf41beb1b3535446ff8c0da4bcbca04c00d",
+    "harness_branch": "modernization",
+    "harness_dirty": "no",
+    "install_commit": "227b0fa",
+    "image": "openstreams/streams-builder-modern:7.x86_64",
+    "image_id": "sha256:382dc7e2ee122d4de201c7b36648edbff42ad6e40797b0cb36527435fa640459",
+    "image_digest": "openstreams/streams-builder-modern@sha256:382dc7e2ee122d4de201c7b36648edbff42ad6e40797b0cb36527435fa640459",
+    "streams_install_arg": "/home/user/wt/dwkA/build/install/Streams/6.0.0.0",
+    "host_cpu_model": "Intel(R) Xeon(R) Processor @ 2.30GHz",
+    "host_nproc": "4",
+    "host_kernel": "6.18.44-fc-v1607",
+    "loadavg_start": "0.30 0.94 1.23",
+    "load_high_at_start": "0",
+    "max_load": "0.5",
+    "command": "benchmarks/run.sh --image openstreams/streams-builder-modern:7.x86_64 --cpus 1-3 --reps 10 --bench threaded_dynamic --streams-install /home/user/wt/dwkA/build/install/Streams/6.0.0.0 --install-commit 227b0fa --label dw2-tdf-A --out /home/user/osstreams/benchmarks/results/dw2-tdf-A --skip-build",
+    "loadavg_end": "2.05 1.33 1.35"
+  },
+  "benchmarks": {
+    "threaded_dynamic": {
+      "kind": "throughput",
+      "runs": 10,
+      "errors": 0,
+      "error_messages": [],
+      "workload": {
+        "count": 10000000,
+        "warmup": 1000000
+      },
+      "metrics": {
+        "tuples_per_sec": {
+          "n": 10,
+          "values": [
+            1824037.0,
+            1787390.0,
+            1582023.0,
+            1380858.0,
+            1460316.0,
+            1486067.0,
+            1924638.0,
+            2161143.0,
+            2232805.0,
+            1816304.0
+          ],
+          "median": 1801847.0,
+          "min": 1380858.0,
+          "max": 2232805.0,
+          "mean": 1765558.1,
+          "stdev": 290507.67205109133,
+          "cv": 0.16454155320693853,
+          "unit": "tuples/s",
+          "better": "higher",
+          "gated": true
+        },
+        "cpu_ns_per_tuple": {
+          "n": 10,
+          "values": [
+            1510.7432655555556,
+            1464.4020932222222,
+            1708.9850503333332,
+            1915.9630607777779,
+            1842.0750907777779,
+            1813.007199,
+            1377.951817111111,
+            1241.3317802222223,
+            1230.7920347777779,
+            1486.8763544444444
+          ],
+          "median": 1498.80981,
+          "min": 1230.7920347777779,
+          "max": 1915.9630607777779,
+          "mean": 1559.2127746222222,
+          "stdev": 247.75887941690198,
+          "cv": 0.15889998045772225,
+          "unit": "ns",
+          "better": "lower",
+          "gated": false
+        }
+      }
+    }
+  }
+}

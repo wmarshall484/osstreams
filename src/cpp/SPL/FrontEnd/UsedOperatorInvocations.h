@@ -54,7 +54,7 @@ class UsedOperatorInvocations : public Singleton<UsedOperatorInvocations>
   private:
     // table to hold all the operators
     Operators _map;
-    std::tr1::unordered_map<std::string, PrimitiveOperatorInstance*> _lookup;
+    std::unordered_map<std::string, PrimitiveOperatorInstance*> _lookup;
 };
 };
 

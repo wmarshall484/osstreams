@@ -53,7 +53,6 @@
 #define HDR_GUARD "SPL_FUNCTION_"
 
 using namespace std;
-using namespace std::tr1;
 using namespace SPL;
 
 namespace SPL {

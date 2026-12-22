@@ -43,6 +43,9 @@ class CountDeltaSlidingWindowImpl
 
     virtual ~CountDeltaSlidingWindowImpl() {}
 
+    // Keep the base class's insert(Punctuation const&) visible.
+    using SlidingWindowImpl<T, G, D, S>::insert;
+
     void insert(TupleType const& tuple, PartitionType const& partition)
     {
         // Perform any actions necessary before inserting a tuple

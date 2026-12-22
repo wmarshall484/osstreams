@@ -1,0 +1,26 @@
+#!/bin/sh
+# SPDX-License-Identifier: Apache-2.0
+#
+# Fetches the bundle of a processing element from the bundle repository
+# over TLS: the bootstrap of the PE runs it when TLS is on
+# (STREAMS_TLS_CA_FILE). redis-cli checks that the repository's certificate
+# chains to the CA but not that it names the host; this client, the
+# controller's (Java), checks both. The password comes from REDISCLI_AUTH,
+# never from an argument. See
+# com.ibm.streams.controller.bundle.RepositoryFetch for the arguments.
+#
+# A short-lived JVM: the serial collector, the client compiler only, no
+# performance data file, and a quarter of the container's memory at most for
+# the heap (the bundle goes to the file as it comes).
+#
+
+STREAMS_INSTALL=${STREAMS_INSTALL:-/usr/local/streams}
+JAVA=${JAVA_HOME:+${JAVA_HOME}/bin/}java
+
+exec "${JAVA}" \
+    -XX:+UseSerialGC \
+    -XX:TieredStopAtLevel=1 \
+    -XX:-UsePerfData \
+    -XX:MaxRAMPercentage=25 \
+    -cp "${STREAMS_INSTALL}/system/impl/lib/com.ibm.streams.controller.jar" \
+    com.ibm.streams.controller.bundle.RepositoryFetch "$@"

@@ -164,8 +164,7 @@ OperatorContextImpl::OperatorContextImpl(uint32_t index, PEImpl& pe, OperatorImp
 
 OperatorContextImpl::~OperatorContextImpl()
 {
-    for (std::tr1::unordered_map<std::string, OptionalContext*>::iterator it =
-           optContextMap_.begin();
+    for (std::unordered_map<std::string, OptionalContext*>::iterator it = optContextMap_.begin();
          it != optContextMap_.end(); ++it) {
         delete it->second;
     }
@@ -173,7 +172,7 @@ OperatorContextImpl::~OperatorContextImpl()
 
 CheckpointContextImpl* OperatorContextImpl::getCheckpointContextImpl()
 {
-    std::tr1::unordered_map<std::string, OptionalContext*>::iterator iter =
+    std::unordered_map<std::string, OptionalContext*>::iterator iter =
       optContextMap_.find(CHECKPOINT);
     if (iter != optContextMap_.end()) {
         CheckpointContext* checkpointContext = static_cast<CheckpointContext*>(iter->second);
@@ -191,7 +190,7 @@ CheckpointContextImpl* OperatorContextImpl::getCheckpointContextImpl()
 
 void OperatorContextImpl::getRuntimeConstantValue(ValueHandle& val, string const& name)
 {
-    std::tr1::unordered_map<std::string, std::string>::const_iterator it;
+    std::unordered_map<std::string, std::string>::const_iterator it;
     it = runtimeConstants_.find(name);
     assert(it != runtimeConstants_.end());
     std::stringstream ostr(it->second);
@@ -216,12 +215,12 @@ void OperatorContextImpl::setSubscriptionExpression(uint32_t opIIdx,
                  << " (PE's iportid: " << getPeIPortId(opIIdx) << ")...",
                SPL_OPER_DBG);
         ADL::importedStreamsType subscription;
-        auto_ptr<ADL::propertyBasedImportType> import(new ADL::propertyBasedImportType());
+        unique_ptr<ADL::propertyBasedImportType> import(new ADL::propertyBasedImportType());
         import->subscription(subExpr.toString());
         import->importOperName(name_);
         import->index(0); // the index is only really meaningful in the ADL itself, so we just use
                           // 0; see defect 31902
-        subscription.propertyBasedImport().set(import);
+        subscription.propertyBasedImport().set(std::move(import));
         try {
             pe_.getPlatform().setSubscription(getPeIPortId(opIIdx), subscription);
         } catch (DistilleryException const& e) {
@@ -311,7 +310,7 @@ void OperatorContextImpl::registerStateHandler(StateHandler& handler)
         return;
     }
     stateHandler_ = &handler;
-    std::tr1::unordered_map<std::string, OptionalContext*>::iterator iter =
+    std::unordered_map<std::string, OptionalContext*>::iterator iter =
       optContextMap_.find(CONSISTENT_REGION);
     if (iter != optContextMap_.end()) {
         ConsistentRegionContextImpl* crContext =
@@ -370,10 +369,10 @@ void OperatorContextImpl::getStreamProperties(uint32_t opOIdx,
         propertyNames.scope(SAM_INTERFACE::streamPropertyNamesScopingType::listed);
         vector<string>::const_iterator it;
         for (it = names.begin(); it != names.end(); ++it) {
-            auto_ptr<SAM_INTERFACE::streamPropertyNameType> name(
+            unique_ptr<SAM_INTERFACE::streamPropertyNameType> name(
               new SAM_INTERFACE::streamPropertyNameType());
             name->name(*it);
-            propertyNames.name().push_back(name);
+            propertyNames.name().push_back(std::move(name));
         }
         ADL::streamPropertiesType properties;
         try {
@@ -396,7 +395,7 @@ void OperatorContextImpl::setStreamProperties(uint32_t opOIdx,
                                               << " (PE's oportid: " << getPeOPortId(opOIdx)
                                               << ")...",
                SPL_OPER_DBG);
-        auto_ptr<ADL::streamPropertiesType> sspc = toXML(spc);
+        unique_ptr<ADL::streamPropertiesType> sspc = toXML(spc);
         try {
             pe_.getPlatform().setStreamProperties(getPeOPortId(opOIdx), *sspc);
         } catch (DistilleryException const& e) {
@@ -416,7 +415,7 @@ void OperatorContextImpl::addStreamProperties(uint32_t opOIdx,
                                              << " (PE's oportid: " << getPeOPortId(opOIdx)
                                              << ")...",
                SPL_OPER_DBG);
-        auto_ptr<ADL::streamPropertiesType> sspc = toXML(spc);
+        unique_ptr<ADL::streamPropertiesType> sspc = toXML(spc);
         try {
             pe_.getPlatform().addStreamProperties(getPeOPortId(opOIdx), *sspc);
         } catch (DistilleryException const& e) {
@@ -431,18 +430,18 @@ void OperatorContextImpl::removeStreamProperties(uint32_t opOIdx, vector<string>
         APPTRC(L_DEBUG, "Running in standalone mode -- this call is ignored", SPL_OPER_DBG);
     } else {
         APPTRC(L_DEBUG,
-               "Removing properties [" << join(spc, ",") << "]"
-                                       << " for operator's output port #" << opOIdx
-                                       << " (PE's oportid: " << getPeOPortId(opOIdx) << ")...",
+               "Removing properties [" << join(spc, ",") << "]" << " for operator's output port #"
+                                       << opOIdx << " (PE's oportid: " << getPeOPortId(opOIdx)
+                                       << ")...",
                SPL_OPER_DBG);
         SAM_INTERFACE::streamPropertyNamesType names;
         names.scope(SAM_INTERFACE::streamPropertyNamesScopingType::listed);
         vector<string>::const_iterator it;
         for (it = spc.begin(); it != spc.end(); ++it) {
-            auto_ptr<SAM_INTERFACE::streamPropertyNameType> name(
+            unique_ptr<SAM_INTERFACE::streamPropertyNameType> name(
               new SAM_INTERFACE::streamPropertyNameType());
             name->name(*it);
-            names.name().push_back(name);
+            names.name().push_back(std::move(name));
         }
         try {
             pe_.getPlatform().removeStreamProperties(getPeOPortId(opOIdx), names);
@@ -507,7 +506,7 @@ void OperatorContextImpl::setStreamProperty(uint32_t opOIdx, StreamProperty cons
                "Setting property '" << sp.getName() << "' for operator's output port #" << opOIdx
                                     << " (PE's oportid: " << getPeOPortId(opOIdx) << ")...",
                SPL_OPER_DBG);
-        auto_ptr<ADL::streamPropertyType> property = toXML(sp);
+        unique_ptr<ADL::streamPropertyType> property = toXML(sp);
         try {
             pe_.getPlatform().setStreamProperty(getPeOPortId(opOIdx), *property);
         } catch (DistilleryException const& e) {
@@ -525,7 +524,7 @@ void OperatorContextImpl::addStreamProperty(uint32_t opOIdx, StreamProperty cons
                "Adding property '" << sp.getName() << "' for operator's output port #" << opOIdx
                                    << " (PE's oportid: " << getPeOPortId(opOIdx) << ")...",
                SPL_OPER_DBG);
-        auto_ptr<ADL::streamPropertyType> property = toXML(sp);
+        unique_ptr<ADL::streamPropertyType> property = toXML(sp);
         try {
             pe_.getPlatform().addStreamProperty(getPeOPortId(opOIdx), *property);
         } catch (DistilleryException const& e) {

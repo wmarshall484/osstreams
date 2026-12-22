@@ -25,7 +25,7 @@
 
 #ifndef DOXYGEN_SKIP_FOR_USERS
 #include <boost/variant/variant.hpp>
-#include <tr1/memory>
+#include <memory>
 #include <SPL/Runtime/Type/Meta/Type.h>
 #endif /*DOXYGEN_SKIP_FOR_USERS*/
 
@@ -33,7 +33,7 @@ namespace SPL
 {
     class FilterExpression;
 
-    typedef std::tr1::shared_ptr<FilterExpression> FilterExpressionPtr;
+    typedef std::shared_ptr<FilterExpression> FilterExpressionPtr;
 #ifndef DOXYGEN_SKIP_FOR_USERS
     class TupleTyp;
 #endif
@@ -647,6 +647,7 @@ namespace SPL
     std::ostream & operator<<(std::ostream & ostr, FilterExpression::Op v);
     std::ostream & operator<<(std::ostream & ostr, const FilterExpression::Literal& v);
     std::ostream & operator<<(std::ostream & ostr, FilterExpression::ArithmeticOp v);
+    std::ostream & operator<<(std::ostream & ostr, FilterExpression::Literal::Kind v);
 };
 
 #endif /* FILTER_EXPRESSION_H */

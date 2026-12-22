@@ -45,14 +45,14 @@ private:
     typedef <%=$rkey2CppType%> Replacement2KeyType;
     typedef <%=$ekey1CppType%> MatchKeyType;
 
-    typedef std::tr1::unordered_map<Replacement1KeyType, IPort0Type*> Replacement1Table;
-    typedef std::tr1::unordered_map<Replacement2KeyType, IPort1Type*> Replacement2Table;
+    typedef std::unordered_map<Replacement1KeyType, IPort0Type*> Replacement1Table;
+    typedef std::unordered_map<Replacement2KeyType, IPort1Type*> Replacement2Table;
 
     Replacement1Table _replacement1Table;
     Replacement2Table _replacement2Table;
 
-    typedef std::tr1::unordered_map<MatchKeyType, std::tr1::unordered_set<Replacement1KeyType>*> Match1Index;
-    typedef std::tr1::unordered_map<MatchKeyType, std::tr1::unordered_set<Replacement2KeyType>*> Match2Index;
+    typedef std::unordered_map<MatchKeyType, std::unordered_set<Replacement1KeyType>*> Match1Index;
+    typedef std::unordered_map<MatchKeyType, std::unordered_set<Replacement2KeyType>*> Match2Index;
 
     Match1Index _match1Index;
     Match2Index _match2Index;

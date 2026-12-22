@@ -15,7 +15,7 @@
  */
 
 #include <ostream>
-#include <tr1/unordered_set>
+#include <unordered_set>
 #include <vector>
 
 #include <UTILS/UTILSTypes.h>
@@ -25,7 +25,6 @@
 
 UTILS_NAMESPACE_USE
 using namespace std;
-using namespace std::tr1;
 
 // Constructor(n1,n2) - constructs an empty bipartite graph.
 // with n1 elements on the lhs, and n2 on the rhs
@@ -124,7 +123,7 @@ ostream& BipartiteGraph::print(ostream& str) const
 // returns graph structure.
 // depending on parameter, returns the vector on lhs(0) or rhs(1)
 // defaults to lhs
-const vector<unordered_set<int> >& BipartiteGraph::getGraph(int side) const
+const vector<unordered_set<int>>& BipartiteGraph::getGraph(int side) const
 {
 
     switch (side) {

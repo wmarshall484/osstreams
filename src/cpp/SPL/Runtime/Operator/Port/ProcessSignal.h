@@ -27,7 +27,7 @@
 #include <SPL/Runtime/Type/Meta/BaseType.h>
 #include <SPL/Runtime/Type/Tuple.h>
 
-#include <boost/atomic/atomic.hpp>
+#include <atomic>
 
 #include <typeinfo>
 
@@ -70,7 +70,7 @@ class ProcessSignal : public DirectPortSignal
     {
         OperatorTracker::setCurrentOperator(operIndex_);
 
-        if (UNLIKELY(portClosed_.load(boost::memory_order_acquire))) {
+        if (UNLIKELY(portClosed_.load(std::memory_order_acquire))) {
             return; // all final markers received
         }
 
@@ -89,7 +89,7 @@ class ProcessSignal : public DirectPortSignal
     {
         OperatorTracker::setCurrentOperator(operIndex_);
 
-        if (UNLIKELY(portClosed_.load(boost::memory_order_acquire))) {
+        if (UNLIKELY(portClosed_.load(std::memory_order_acquire))) {
             return; // all final markers received
         }
 
@@ -108,7 +108,7 @@ class ProcessSignal : public DirectPortSignal
     {
         OperatorTracker::setCurrentOperator(operIndex_);
 
-        if (UNLIKELY(portClosed_.load(boost::memory_order_acquire))) {
+        if (UNLIKELY(portClosed_.load(std::memory_order_acquire))) {
             return; // all final markers received
         }
 
@@ -154,14 +154,14 @@ class ProcessSignal : public DirectPortSignal
 
     inline void setSkipScheduledPort()
     {
-        drainingState.store(Q_UNDRAINED, boost::memory_order_release);
-        skipScheduledPort.store(true, boost::memory_order_release);
+        drainingState.store(Q_UNDRAINED, std::memory_order_release);
+        skipScheduledPort.store(true, std::memory_order_release);
         flagSet = true;
     }
 
     inline void resetSkipScheduledPort()
     {
-        skipScheduledPort.store(false, boost::memory_order_release);
+        skipScheduledPort.store(false, std::memory_order_release);
         flagSet = true;
     }
 
@@ -175,26 +175,26 @@ class ProcessSignal : public DirectPortSignal
 
     inline bool shouldSkipScheduledPort()
     {
-        return skipScheduledPort.load(boost::memory_order_acquire);
+        return skipScheduledPort.load(std::memory_order_acquire);
     }
 
     inline bool tryDrain()
     {
         DrainingState expected = Q_UNDRAINED;
         return drainingState.compare_exchange_strong(expected, Q_DRAINING,
-                                                     boost::memory_order_acquire);
+                                                     std::memory_order_acquire);
     }
 
-    inline void completeDrain() { drainingState.store(Q_DRAINED, boost::memory_order_release); }
+    inline void completeDrain() { drainingState.store(Q_DRAINED, std::memory_order_release); }
 
     inline bool hasDrained()
     {
-        return (drainingState.load(boost::memory_order_acquire) == Q_DRAINED);
+        return (drainingState.load(std::memory_order_acquire) == Q_DRAINED);
     }
 
     inline void waitUntilDrained()
     {
-        while (drainingState.load(boost::memory_order_acquire) != Q_DRAINED) {
+        while (drainingState.load(std::memory_order_acquire) != Q_DRAINED) {
             ;
         }
     }
@@ -231,8 +231,8 @@ class ProcessSignal : public DirectPortSignal
 
     void doLog(const Tuple* tuple, const Punctuation* punct, const NativeByteBuffer* buffer);
 
-    std::auto_ptr<Tuple> tuple_;
-    boost::atomic<uint32_t> unresolvedFinalPuncts_;
+    std::unique_ptr<Tuple> tuple_;
+    std::atomic<uint32_t> unresolvedFinalPuncts_;
     bool hasImportPort_;
     // Counting DrainMarkers on input port
     uint32_t unresolvedDrainPuncts_;
@@ -243,7 +243,7 @@ class ProcessSignal : public DirectPortSignal
     int32_t resetAttempt_;
 
   private:
-    boost::atomic<bool> portClosed_;
+    std::atomic<bool> portClosed_;
     uint32_t operIndex_;
     OpInputPortDelegate<Tuple&> mtcall_;
     OpInputPortDelegate<Tuple const&> ctcall_;
@@ -252,14 +252,14 @@ class ProcessSignal : public DirectPortSignal
     OperatorMetricsImpl& operMetric_;
     uint32_t numStaticConnections_;
     Distillery::Mutex consistentMutex_;
-    boost::atomic<bool> skipScheduledPort;
+    std::atomic<bool> skipScheduledPort;
     enum DrainingState
     {
         Q_UNDRAINED,
         Q_DRAINING,
         Q_DRAINED
     };
-    boost::atomic<DrainingState> drainingState;
+    std::atomic<DrainingState> drainingState;
     uint32_t queueIndex_;
     bool flagSet;
     bool nonChangable;
@@ -278,7 +278,7 @@ class TypedProcessSignal : public ProcessSignal
       : ProcessSignal(oper, index, mutating)
       , typeName_(name)
     {
-        std::auto_ptr<Tuple> tuple(createTuple());
+        std::unique_ptr<Tuple> tuple(createTuple());
         facade_ = tuple->isFacade();
         tupleType_ = &Meta::BaseType::makeType(*tuple);
     }
@@ -288,9 +288,9 @@ class TypedProcessSignal : public ProcessSignal
 
     /// Create a tuple from this port
     /// @return tuple that is created, memory is owned by the caller
-    std::auto_ptr<Tuple> createTuple() const
+    std::unique_ptr<Tuple> createTuple() const
     {
-        std::auto_ptr<Tuple> tuple(Tuple::instanceOf(typeName_));
+        std::unique_ptr<Tuple> tuple(Tuple::instanceOf(typeName_));
         tuple->clear();
         return tuple;
     }
@@ -299,7 +299,7 @@ class TypedProcessSignal : public ProcessSignal
     /// @return type id for the tuple type
     std::type_info const& getTypeId() const
     {
-        std::auto_ptr<Tuple> tuple(createTuple());
+        std::unique_ptr<Tuple> tuple(createTuple());
         return typeid(*tuple);
     }
 

@@ -26,12 +26,12 @@
 #define BOOST_SPIRIT_DEBUG_OUT std::cerr
 #endif
 #include <boost/algorithm/string/trim.hpp>
-#include <boost/bind.hpp>
 #include <boost/lexical_cast.hpp>
 #include <boost/spirit/include/classic.hpp>
 #include <boost/variant/get.hpp>
 #include <boost/variant/static_visitor.hpp>
 
+#include <cmath>
 #include <limits>
 
 using namespace std;
@@ -363,6 +363,14 @@ class LiteralCast : public boost::static_visitor<FilterExpression::Literal>
     const FilterExpression::Literal operator()(float64 const& value,
                                                float32 const& matchValue) const
     {
+        // Beyond the range of float32 the conversion gives infinity, which
+        // prints as "inf", and that does not parse.
+        const float64 maxValue = std::numeric_limits<float32>::max();
+        if (value > maxValue || value < -maxValue) {
+            APPTRCMSGANDTHROW(SPLRuntimeFilterValidationFailed, L_ERROR,
+                              SPL_RUNTIME_FILTER_VALUE_OUT_OF_RANGE(value, -maxValue, maxValue),
+                              SPL_FUNC_DBG);
+        }
         return FilterExpression::Literal(static_cast<float32>(value));
     }
 
@@ -1242,7 +1250,8 @@ FilterExpression::Literal const& FilterExpression::getModuloDivisor() const
     if (_kind == Predicate) {
 
         if (!_item->_arithmeticOperations.empty()) {
-            ArithmeticOperation operation = _item->_arithmeticOperations.back();
+            // A reference: the operand is returned by reference.
+            ArithmeticOperation const& operation = _item->_arithmeticOperations.back();
             Literal const& operand = operation.getOperand();
 
             if (operation.getOperator() != Mod || operand.equalsZero()) {
@@ -1320,8 +1329,14 @@ ostream& FilterExpression::print(ostream& s) const
                      operation != _item->_arithmeticOperations.rend(); ++operation) {
                     ArithmeticOp op = operation->getOperator();
                     if (op == BNot) {
-                        // Special case for bit not: prefix unary operator
+                        // Special case for bit not: prefix unary operator.
+                        // "~~a" does not parse: write "~(~a)".
                         s << op;
+                        ArithmeticOperationsVector::reverse_iterator inner = operation + 1;
+                        if (inner != _item->_arithmeticOperations.rend() &&
+                            inner->getOperator() == BNot) {
+                            s << "(";
+                        }
                     } else {
                         // Everything else is infix binary
                         s << "(";
@@ -1336,8 +1351,12 @@ ostream& FilterExpression::print(ostream& s) const
                      operation != _item->_arithmeticOperations.end(); ++operation) {
                     ArithmeticOp op = operation->getOperator();
                     if (op == BNot) {
-                        // Special case for bit not: prefix unary operator .
-                        // Nothing needed here.
+                        // Special case for bit not: prefix unary operator.
+                        // Close the parenthesis around an inner bit not.
+                        if (operation != _item->_arithmeticOperations.begin() &&
+                            (operation - 1)->getOperator() == BNot) {
+                            s << ")";
+                        }
                     } else {
                         // Everything else is infix binary
                         s << " " << operation->getOperator() << " " << operation->getOperand()
@@ -1518,7 +1537,6 @@ ostream& SPL::operator<<(ostream& ostr, FilterExpression::Literal::Kind v)
 }
 
 using namespace boost::spirit;
-using namespace std::tr1;
 
 struct TupleValidator : FilterExpression::NameValidator
 {
@@ -1561,6 +1579,10 @@ struct FilterParserState
     void clear()
     {
         expressions.clear();
+        // A failed parse can leave a symbol behind, which the next parse
+        // would take for the subject of a literal predicate ("5").
+        currentSymbol.clear();
+        currentLiteral = FilterExpression::Literal();
         currentOperator = FilterExpression::None;
         currentArithmeticOperator = FilterExpression::NoArithmeticOp;
         arithmeticOperations.clear();
@@ -1610,6 +1632,13 @@ struct FilterParserState
     void do_real(double v)
     {
         APPTRC(L_DEBUG, "do_real(" << v << ")", SPL_FUNC_DBG);
+        // A literal beyond the range of float64 reads as infinity, which
+        // prints as "inf", and that does not parse.
+        if (!std::isfinite(v)) {
+            const double max = std::numeric_limits<double>::max();
+            APPTRCMSGANDTHROW(SPLRuntimeFilterInvalidLiteral, L_ERROR,
+                              SPL_RUNTIME_FILTER_VALUE_OUT_OF_RANGE(v, -max, max), SPL_FUNC_DBG);
+        }
         currentLiteral = FilterExpression::Literal(v);
         APPTRC(L_DEBUG, "currentLiteral: " << currentLiteral, SPL_FUNC_DBG);
     }
@@ -1617,7 +1646,18 @@ struct FilterParserState
     void do_string(const char* f, const char* l)
     {
         APPTRC(L_DEBUG, "do_string(\"" << std::string(f, l) << "\")", SPL_FUNC_DBG);
-        currentLiteral = FilterExpression::Literal(interpretRStringLiteral(string(f, l)));
+        rstring value;
+        try {
+            value = interpretRStringLiteral(string(f, l));
+            // An escaped byte ("\\" and a byte) is taken as it is, unchecked;
+            // the value must be UTF-8 too, or its printed form does not parse.
+            makeRStringLiteral(value, false, true);
+        } catch (const SPLRuntimeInvalidArgumentException& e) {
+            // Not UTF-8, or an escape that rstring literals do not have.
+            APPTRCMSGANDTHROW(SPLRuntimeFilterInvalidLiteral, L_ERROR, e.getExplanation(),
+                              SPL_FUNC_DBG);
+        }
+        currentLiteral = FilterExpression::Literal(value);
         APPTRC(L_DEBUG, "currentLiteral: " << currentLiteral, SPL_FUNC_DBG);
     }
 
@@ -1668,7 +1708,11 @@ struct FilterParserState
         // on by the bit not operator. Otherwise, it is a boolean symbol
         // to be evaluated on its own.
         if (!bitNotStack.empty() && bitNotStack.back()) {
-            handle_bit_not();
+            // The bit not belongs to the enclosing prefix expression, as in
+            // "~(a)".  Apply it here and mark it as applied: the enclosing
+            // prefix expression still pops its own entry when it completes.
+            bitNotStack.back() = false;
+            push_bit_not_operation();
         } else {
             currentLiteral = FilterExpression::Literal(static_cast<boolean>(true));
             currentOperator = FilterExpression::None;
@@ -1718,7 +1762,9 @@ struct FilterParserState
         currentSymbol.clear();
         hasSubscript = false;
         hasNot = false;
-        bitNotStack.clear();
+        // Do not clear bitNotStack here.  Its entries belong to prefix
+        // expressions that are still open, as in "(a > 1) && (b < 2)", and
+        // each one pops its own entry when it completes.
         currentOperator = FilterExpression::None;
         currentArithmeticOperator = FilterExpression::NoArithmeticOp;
         arithmeticOperations.clear();
@@ -1734,9 +1780,18 @@ struct FilterParserState
         currentSymbol.clear();
     }
 
+    // An operand of && or || that is not a predicate, as in "5 && a > 1",
+    // pushed no expression: reject the filter.
+    void checkOperands()
+    {
+        if (expressions.size() < 2) {
+            THROW(SPLRuntimeFilterValidationFailed, "An operand of && or || is not a predicate");
+        }
+    }
+
     void do_and(const char* b, const char* e)
     {
-        assert(expressions.size() >= 2);
+        checkOperands();
         FilterExpressionPtr r = expressions.back();
         expressions.pop_back();
         FilterExpressionPtr l = expressions.back();
@@ -1754,7 +1809,7 @@ struct FilterParserState
 
     void do_or(const char* b, const char* e)
     {
-        assert(expressions.size() >= 2);
+        checkOperands();
         FilterExpressionPtr r = expressions.back();
         expressions.pop_back();
         FilterExpressionPtr l = expressions.back();
@@ -1787,15 +1842,26 @@ struct FilterParserState
 
     void handle_bit_not()
     {
+        // Every prefix expression pushes exactly one entry before parsing
+        // its primary expression, so the stack is not empty here.  Guard
+        // anyway: back() on an empty vector reads before its buffer.
+        if (bitNotStack.empty()) {
+            return;
+        }
         bool hasBitNot = bitNotStack.back();
         bitNotStack.pop_back();
         if (hasBitNot) {
-            // This is a unary operation.  We put it into the
-            // operations vector with a dummy operand.
-            FilterExpression::ArithmeticOperation operation = FilterExpression::ArithmeticOperation(
-              FilterExpression::BNot, FilterExpression::Literal());
-            arithmeticOperations.push_back(operation);
+            push_bit_not_operation();
         }
+    }
+
+    void push_bit_not_operation()
+    {
+        // This is a unary operation.  We put it into the
+        // operations vector with a dummy operand.
+        FilterExpression::ArithmeticOperation operation = FilterExpression::ArithmeticOperation(
+          FilterExpression::BNot, FilterExpression::Literal());
+        arithmeticOperations.push_back(operation);
     }
 
     void do_recurse(const char)
@@ -1974,9 +2040,15 @@ struct FilterParserState
     std::vector<bool> bitNotStack;
 };
 
-#define BIND0(x) boost::bind(&FilterParserState::x, &const_cast<filterExpn&>(self).state)
-#define BIND1(x) boost::bind(&FilterParserState::x, &const_cast<filterExpn&>(self).state, _1)
-#define BIND2(x) boost::bind(&FilterParserState::x, &const_cast<filterExpn&>(self).state, _1, _2)
+// Semantic actions. Spirit calls an action with the parsed value, or with the
+// first and last iterators of the matched text; the action passes on as many
+// arguments as the member function takes and ignores the rest.
+#define BIND0(x) ([st = &const_cast<filterExpn&>(self).state](auto&&...) { st->x(); })
+#define BIND1(x) ([st = &const_cast<filterExpn&>(self).state](auto&& a1, auto&&...) { st->x(a1); })
+#define BIND2(x)                                                                                   \
+    ([st = &const_cast<filterExpn&>(self).state](auto&& a1, auto&& a2, auto&&...) {                \
+        st->x(a1, a2);                                                                             \
+    })
 
 struct filterExpn : public grammar<filterExpn>
 {
@@ -1999,18 +2071,26 @@ struct filterExpn : public grammar<filterExpn>
             BOOST_SPIRIT_DEBUG_TRACE_NODE(predicate, debugFlags);
             predicate = bitOrExpression[BIND2(do_predicate)];
 
+            // As for the other arithmetic operators, the right operand of a
+            // bitwise operator is an integer literal: an arithmetic operation
+            // is an operator and a constant (do_arithmetic), applied to the
+            // attribute. A right operand that is an expression ran its own
+            // actions first, so "f & f > 8" built a predicate with the
+            // operation in the wrong place.
             BOOST_SPIRIT_DEBUG_TRACE_NODE(bitOrExpression, debugFlags);
-            bitOrExpression = bitXorExpression >> *(((str_p("|") - "||")[BIND2(do_arithmetic_op)] >>
-                                                     bitXorExpression)[BIND2(do_arithmetic)]);
+            bitOrExpression =
+              bitXorExpression >>
+              *(((str_p("|") - "||")[BIND2(do_arithmetic_op)] >> integer)[BIND2(do_arithmetic)]);
 
             BOOST_SPIRIT_DEBUG_TRACE_NODE(bitXorExpression, debugFlags);
             bitXorExpression =
               bitAndExpression >>
-              *((str_p("^")[BIND2(do_arithmetic_op)] >> bitAndExpression[BIND2(do_arithmetic)]));
+              *((str_p("^")[BIND2(do_arithmetic_op)] >> integer)[BIND2(do_arithmetic)]);
 
             BOOST_SPIRIT_DEBUG_TRACE_NODE(bitAndExpression, debugFlags);
-            bitAndExpression = inExpression >> *(((str_p("&") - "&&")[BIND2(do_arithmetic_op)] >>
-                                                  inExpression)[BIND2(do_arithmetic)]);
+            bitAndExpression =
+              inExpression >>
+              *(((str_p("&") - "&&")[BIND2(do_arithmetic_op)] >> integer)[BIND2(do_arithmetic)]);
 
             BOOST_SPIRIT_DEBUG_TRACE_NODE(inExpression, debugFlags);
             inExpression = literal >> ("in" >> relExpression)[BIND2(do_in)] | relExpression;
@@ -2122,7 +2202,7 @@ struct filterExpn : public grammar<filterExpn>
 
 static Distillery::Mutex parserMutex_;
 static __thread filterExpn* parser_ = NULL;
-static vector<boost::shared_ptr<filterExpn> > parsers_;
+static vector<std::shared_ptr<filterExpn>> parsers_;
 static void allocateParser()
 {
 #ifdef BOOST_SPIRIT_DEBUG
@@ -2133,9 +2213,51 @@ static void allocateParser()
     parser_ = new filterExpn();
     BOOST_SPIRIT_DEBUG_TRACE_NODE_NAME(*parser_, "filterExpn", debugFlags);
     Distillery::AutoMutex am(parserMutex_);
-    parsers_.push_back(boost::shared_ptr<filterExpn>(parser_));
+    parsers_.push_back(std::shared_ptr<filterExpn>(parser_));
 }
 } // end nameless namespace
+
+// Parse s with the per-thread parser. A filter that does not validate
+// yields null; one that does not parse throws SPLRuntimeFilterParseFailed.
+static FilterExpressionPtr parseFilter(const FilterExpression::NameValidator& validator,
+                                       const string& s)
+{
+    if (!parser_) {
+        allocateParser();
+    }
+    // The parser state outlives this parse: reset it however the parse ends,
+    // or the next parse on this thread starts with this one's leftovers.
+    struct StateReset
+    {
+        FilterParserState& state;
+        ~StateReset() { state.clear(); }
+    } reset = { parser_->state };
+    reset.state.setValidator(validator);
+
+    parse_info<> info;
+    try {
+        info = parse(s.c_str(), *parser_, space_p);
+    } catch (const SPLRuntimeFilterException& rfe) {
+        APPTRC(L_ERROR, rfe.what(), SPL_FUNC_DBG);
+        return FilterExpressionPtr(); // empty == failure
+    }
+
+    if (!info.full) {
+        if (info.hit) {
+            APPTRCMSGANDTHROW(SPLRuntimeFilterParseFailed, L_ERROR,
+                              SPL_RUNTIME_FILTER_PARSE_FAILED_AT(s, info.stop), SPL_FUNC_DBG);
+        } else {
+            APPTRCMSGANDTHROW(SPLRuntimeFilterParseFailed, L_ERROR,
+                              SPL_RUNTIME_FILTER_PARSE_FAILED(s), SPL_FUNC_DBG);
+        }
+    }
+    // Text that parses but is no predicate, as "5", leaves no expression.
+    if (reset.state.expressions.size() != 1) {
+        APPTRCMSGANDTHROW(SPLRuntimeFilterParseFailed, L_ERROR, SPL_RUNTIME_FILTER_PARSE_FAILED(s),
+                          SPL_FUNC_DBG);
+    }
+    return reset.state.expressions[0];
+}
 
 FilterExpressionPtr FilterExpression::fromString(const Tuple& oTuple, const string& str)
 {
@@ -2150,37 +2272,8 @@ FilterExpressionPtr FilterExpression::fromString(const Tuple& oTuple, const stri
         return p;
     }
 
-    if (!parser_) {
-        allocateParser();
-    }
-
     TupleValidator validator(oTuple);
-    parser_->state.setValidator(validator);
-    FilterExpressionPtr result;
-    parse_info<> info;
-    try {
-        info = parse(s.c_str(), *parser_, space_p);
-    } catch (const SPLRuntimeFilterException& rfe) {
-        APPTRC(L_ERROR, rfe.what(), SPL_FUNC_DBG);
-        parser_->state.clear();
-        return result; // empty == failure
-    }
-
-    if (info.full) { // worked
-        assert(parser_->state.expressions.size() == 1);
-        result = parser_->state.expressions[0];
-    } else {
-        if (info.hit) {
-            APPTRCMSGANDTHROW(SPLRuntimeFilterParseFailed, L_ERROR,
-                              SPL_RUNTIME_FILTER_PARSE_FAILED_AT(s, info.stop), SPL_FUNC_DBG);
-        } else {
-            APPTRCMSGANDTHROW(SPLRuntimeFilterParseFailed, L_ERROR,
-                              SPL_RUNTIME_FILTER_PARSE_FAILED(s), SPL_FUNC_DBG);
-        }
-    }
-
-    parser_->state.clear();
-    return result;
+    return parseFilter(validator, s);
 }
 
 FilterExpressionPtr FilterExpression::fromString(const NameValidator& validator, const string& str)
@@ -2195,33 +2288,7 @@ FilterExpressionPtr FilterExpression::fromString(const NameValidator& validator,
         return p;
     }
 
-    if (!parser_) {
-        allocateParser();
-    }
-    FilterExpressionPtr result;
-    parser_->state.setValidator(validator);
-    parse_info<> info;
-    try {
-        info = parse(s.c_str(), *parser_, space_p);
-    } catch (const SPLRuntimeFilterException& rfe) {
-        APPTRC(L_ERROR, rfe.what(), SPL_FUNC_DBG);
-        parser_->state.clear();
-        return result; // empty == failure
-    }
-    if (info.full) { // worked
-        assert(parser_->state.expressions.size() == 1);
-        result = parser_->state.expressions[0];
-    } else {
-        if (info.hit) {
-            APPTRCMSGANDTHROW(SPLRuntimeFilterParseFailed, L_ERROR,
-                              SPL_RUNTIME_FILTER_PARSE_FAILED_AT(s, info.stop), SPL_FUNC_DBG);
-        } else {
-            APPTRCMSGANDTHROW(SPLRuntimeFilterParseFailed, L_ERROR,
-                              SPL_RUNTIME_FILTER_PARSE_FAILED(s), SPL_FUNC_DBG);
-        }
-    }
-    parser_->state.clear();
-    return result;
+    return parseFilter(validator, s);
 }
 
 FilterExpression::ArithmeticOperationsVector::size_type

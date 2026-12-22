@@ -35,7 +35,7 @@ class WindowTest3 : public WindowTestBase
   private:
     void runTests()
     {
-        Operator& oper = *((Operator*)NULL);
+        Operator& oper = BaseWindow::noOperator();
 
         // Window policies
         // punctuation based
@@ -67,7 +67,7 @@ class WindowTest3 : public WindowTestBase
         TumblingWindow<TType> win(oper, 0, evict);
 #else
         TumblingWindow<TType, int32_t, SPL::IncrDeque<TType>,
-                       SPL::IncrUnorderedMap<int32_t, SPL::IncrDeque<TType> > >
+                       SPL::IncrUnorderedMap<int32_t, SPL::IncrDeque<TType>>>
           win(oper, 0, evict);
 #endif
         TumblingPunctHandler handler(n / 2);
@@ -119,7 +119,7 @@ class WindowTest3 : public WindowTestBase
         TumblingWindow<TType> win(oper, 0, evict);
 #else
         TumblingWindow<TType, int32_t, SPL::IncrDeque<TType>,
-                       SPL::IncrUnorderedMap<int32_t, SPL::IncrDeque<TType> > >
+                       SPL::IncrUnorderedMap<int32_t, SPL::IncrDeque<TType>>>
           win(oper, 0, evict);
 #endif
         TumblingPunctHandler handler(n / 2);
@@ -184,7 +184,7 @@ class WindowTest3 : public WindowTestBase
         TumblingWindow<TType> win(oper, 0, evict);
 #else
         TumblingWindow<TType, int32_t, SPL::IncrDeque<TType>,
-                       SPL::IncrUnorderedMap<int32_t, SPL::IncrDeque<TType> > >
+                       SPL::IncrUnorderedMap<int32_t, SPL::IncrDeque<TType>>>
           win(oper, 0, evict);
 #endif
         TumblingPunctSumHandler handler(n / 2);
@@ -229,7 +229,7 @@ class WindowTest3 : public WindowTestBase
         TumblingWindow<TType> win(oper, 0, evict);
 #else
         TumblingWindow<TType, int32_t, SPL::IncrDeque<TType>,
-                       SPL::IncrUnorderedMap<int32_t, SPL::IncrDeque<TType> > >
+                       SPL::IncrUnorderedMap<int32_t, SPL::IncrDeque<TType>>>
           win(oper, 0, evict);
 #endif
         TumblingPunctSumHandler handler(n / 2);
@@ -269,10 +269,9 @@ class WindowTest3 : public WindowTestBase
         TumblingWindow<TType>& twindow = dynamic_cast<TumblingWindow<TType>&>(win);
 #else
         TumblingWindow<TType, int32_t, SPL::IncrDeque<TType>,
-                       SPL::IncrUnorderedMap<int32_t, SPL::IncrDeque<TType> > >& twindow =
+                       SPL::IncrUnorderedMap<int32_t, SPL::IncrDeque<TType>>>& twindow =
           dynamic_cast<TumblingWindow<TType, int32_t, SPL::IncrDeque<TType>,
-                                      SPL::IncrUnorderedMap<int32_t, SPL::IncrDeque<TType> > >&>(
-            win);
+                                      SPL::IncrUnorderedMap<int32_t, SPL::IncrDeque<TType>>>&>(win);
 #endif
         TumblingWindowSummarizer<TType>* summarizer = twindow.getSummarizer();
         TumblingSummarizer* mySummarizer = dynamic_cast<TumblingSummarizer*>(summarizer);

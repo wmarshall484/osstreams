@@ -21,7 +21,7 @@
 #include <SPL/Runtime/Type/SPLType.h>
 #include <SPL/Runtime/Utility/Visibility.h>
 #include <UTILS/Mutex.h>
-#include <boost/shared_ptr.hpp>
+#include <memory>
 
 namespace SPL {
 namespace Meta {
@@ -31,8 +31,8 @@ class BaseTypeImpl;
 class DLL_PUBLIC BaseTypeFactory
 {
   public:
-    typedef boost::shared_ptr<BaseTypeImpl> P;
-    typedef std::tr1::unordered_map<std::string, P> TypeMap;
+    typedef std::shared_ptr<BaseTypeImpl> P;
+    typedef std::unordered_map<std::string, P> TypeMap;
 
     /// Construct a meta-type from an spl type
     ///
@@ -377,7 +377,7 @@ class EnumTypeImpl
     static std::string makeName(Values*);
 
   private:
-    std::auto_ptr<Values> values_;
+    std::unique_ptr<Values> values_;
     friend class BaseTypeImpl;
 };
 
@@ -561,8 +561,8 @@ class TupleTypeImpl
   , public CompositeTypeImpl
 {
   public:
-    typedef std::vector<std::pair<std::string, BaseTypeImpl const*> > Attributes;
-    typedef std::tr1::unordered_map<std::string, uint32_t> Name2Index;
+    typedef std::vector<std::pair<std::string, BaseTypeImpl const*>> Attributes;
+    typedef std::unordered_map<std::string, uint32_t> Name2Index;
     TupleTypeImpl(Name2Index*, Attributes*);
     uint32_t getNumberOfAttributes() const { return attrs_->size(); }
     const std::string& getAttributeName(uint32_t index) const
@@ -581,8 +581,8 @@ class TupleTypeImpl
     static std::string makeName(Attributes*);
 
   private:
-    std::auto_ptr<Name2Index> name2index_;
-    std::auto_ptr<Attributes> attrs_;
+    std::unique_ptr<Name2Index> name2index_;
+    std::unique_ptr<Attributes> attrs_;
     friend class BaseTypeImpl;
 };
 };

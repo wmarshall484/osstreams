@@ -1,0 +1,96 @@
+// SPDX-License-Identifier: Apache-2.0
+namespace e2e.consistent;
+
+// Application of the consistent region end-to-end test
+// (tests/e2e/consistent.sh). Two consistent regions, every operator in a
+// processing element of its own (partitionExlocation, and the job's legacy
+// fusion), so that every stream crosses the transport between two pods:
+//
+//  - Numbers -> Summed -> Sink, a periodic region (a consistent state every
+//    2 seconds). The Beacon is replayable: it checkpoints its iteration
+//    count, and replays from it after a reset. Summed keeps the running sum
+//    of the sequence numbers, the sink the number of tuples it received:
+//    state that the region checkpoints and resets with the source. In a
+//    consistent state, sum = seq * (seq + 1) / 2 and count = seq + 1 for
+//    every tuple the sink prints, whatever failed and was reset before.
+//  - Driven -> DrivenSink, an operator-driven region: the Beacon makes the
+//    region consistent every 100 tuples (triggerCount); the sink counts as
+//    above, count = seq + 1.
+//  - Plain -> PlainSink, in no region. Plain runs in the processing element of
+//    Numbers (partitionColocation), which so has two output ports: one inside
+//    the periodic region (to Summed), whose sender drops what it sends after a
+//    reconnection until a reset, and one outside any region (to PlainSink),
+//    which sends again.
+composite Main {
+  graph
+    @consistent(trigger = periodic, period = 2.0)
+    stream<uint64 seq> Numbers = Beacon() {
+      param
+        period : 0.02;
+      output
+        Numbers : seq = IterationCount();
+      config
+        placement : partitionExlocation("cr"), partitionColocation("numbers");
+    }
+
+    stream<uint64 seq> Plain = Beacon() {
+      param
+        period : 0.02;
+      output
+        Plain : seq = IterationCount();
+      config
+        placement : partitionColocation("numbers");
+    }
+
+    () as PlainSink = Custom(Plain) {
+      logic
+        onTuple Plain : printStringLn("PLAIN received seq=" + (rstring)seq);
+      config
+        placement : partitionExlocation("cr");
+    }
+
+    stream<uint64 seq, uint64 sum> Summed = Custom(Numbers) {
+      logic
+        state : mutable uint64 total = 0ul;
+        onTuple Numbers : {
+          total += seq;
+          submit({ seq = seq, sum = total }, Summed);
+        }
+      config
+        placement : partitionExlocation("cr");
+    }
+
+    () as Sink = Custom(Summed) {
+      logic
+        state : mutable uint64 count = 0ul;
+        onTuple Summed : {
+          count++;
+          printStringLn("CR received seq=" + (rstring)seq + " sum=" + (rstring)sum
+            + " count=" + (rstring)count);
+        }
+      config
+        placement : partitionExlocation("cr");
+    }
+
+    @consistent(trigger = operatorDriven)
+    stream<uint64 seq> Driven = Beacon() {
+      param
+        period : 0.02;
+        triggerCount : 100u;
+      output
+        Driven : seq = IterationCount();
+      config
+        placement : partitionExlocation("cr");
+    }
+
+    () as DrivenSink = Custom(Driven) {
+      logic
+        state : mutable uint64 count = 0ul;
+        onTuple Driven : {
+          count++;
+          printStringLn("CRD received seq=" + (rstring)seq + " count=" + (rstring)count);
+        }
+      config
+        placement : partitionExlocation("cr");
+    }
+}
