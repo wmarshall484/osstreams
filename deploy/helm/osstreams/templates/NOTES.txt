@@ -8,10 +8,10 @@ namespace. Their processing elements run {{ include "osstreams.image" (dict "roo
 
 2. Put an application bundle in the repository (or give its URL in the job's
    spec.bundle.url). The repository wants the password of the secret
-   {{ include "osstreams.repositorySecretName" . }}; redis-cli in its container has it:
+   {{ include "osstreams.repositorySecretName" . }}{{ if .Values.tls.enabled }}, and TLS{{ end }}; redis-cli in its container has {{ if .Values.tls.enabled }}both{{ else }}it{{ end }}:
 
    kubectl -n {{ .Release.Namespace }} exec -i deployment/{{ include "osstreams.fullname" . }} -c repository -- \
-     redis-cli -x HSET apps MyApp.sab < output/MyApp.sab
+     redis-cli {{ if .Values.tls.enabled }}--tls --cacert /etc/streams/tls/ca.crt {{ end }}-x HSET apps MyApp.sab < output/MyApp.sab
 
 3. Submit it:
 
@@ -29,5 +29,15 @@ namespace. Their processing elements run {{ include "osstreams.image" (dict "roo
 The REST API (service streams-api, port 10000), which the processing elements
 use, wants the token of the secret {{ include "osstreams.apiSecretName" . }} with every request
 (Authorization: Bearer <token>).
+{{- if .Values.tls.enabled }}
+The API and the repository use TLS only: their certificate is in the secret
+{{ include "osstreams.tlsSecretName" . }} (ca.crt, the CA's certificate, is the one to trust)
+{{- if not (or .Values.tls.existingSecret .Values.tls.certManager.issuerRef.name) }}, and a helm upgrade
+renews it when it expires within {{ .Values.tls.generated.renewBeforeDays }} days: run one at least every
+{{ sub .Values.tls.generated.certDays .Values.tls.generated.renewBeforeDays }} days{{ end }}.
+{{- else }}
+TLS is off (tls.enabled=false): the token, the repository's password and the
+bundles cross the pod network in clear.
+{{- end }}
 
 See docs/modernization/KUBERNETES.md in the OSStreams sources.

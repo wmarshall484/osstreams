@@ -80,3 +80,35 @@ app.kubernetes.io/component: controller
 {{- define "osstreams.apiSecretName" -}}
 {{- default (printf "%s-api" (include "osstreams.fullname" .)) .Values.api.auth.existingSecret -}}
 {{- end -}}
+
+{{/*
+The TLS secret of the REST APIs and the bundle repository (keys tls.crt,
+tls.key and ca.crt): the user's, cert-manager's or the chart's.
+*/}}
+{{- define "osstreams.tlsSecretName" -}}
+{{- default (printf "%s-tls" (include "osstreams.fullname" .)) .Values.tls.existingSecret -}}
+{{- end -}}
+
+{{/* The secret of the chart's own CA: its certificate and key, which no pod mounts. */}}
+{{- define "osstreams.tlsCASecretName" -}}
+{{- printf "%s-tls-ca" (include "osstreams.fullname" .) -}}
+{{- end -}}
+
+{{/*
+The DNS names of the server certificate, one per line: what the clients
+dial. The processing elements and the controller reach the controller's API
+and the bundle repository as streams-api.<namespace>; the processing
+elements reach the API of a job's consistent region operator as
+streams-<job>-consistentregion-api.<namespace>.svc, which the wildcard
+covers (a wildcard is one label: it covers no other name of the list).
+*/}}
+{{- define "osstreams.tlsDnsNames" -}}
+{{- $ns := .Release.Namespace -}}
+{{- $domain := .Values.tls.clusterDomain -}}
+streams-api
+streams-api.{{ $ns }}
+streams-api.{{ $ns }}.svc
+streams-api.{{ $ns }}.svc.{{ $domain }}
+*.{{ $ns }}.svc
+*.{{ $ns }}.svc.{{ $domain }}
+{{- end -}}

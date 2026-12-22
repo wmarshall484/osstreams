@@ -95,6 +95,21 @@ spec:
                 secretKeyRef:
                   name: {{ include "osstreams.apiSecretName" . }}
                   key: token
+            {{- if .Values.tls.enabled }}
+            # TLS: the certificate and key of the REST API, the CA that the
+            # bundle repository's certificate (the same) chains to, and the
+            # secret that the pods the controller creates mount: the PEs its
+            # ca.crt alone, the consistent region operators tls.crt and
+            # tls.key.
+            - name: STREAMS_TLS_SECRET
+              value: {{ include "osstreams.tlsSecretName" . | quote }}
+            - name: STREAMS_TLS_CERT_FILE
+              value: /etc/streams/tls/tls.crt
+            - name: STREAMS_TLS_KEY_FILE
+              value: /etc/streams/tls/tls.key
+            - name: STREAMS_TLS_CA_FILE
+              value: /etc/streams/tls/ca.crt
+            {{- end }}
             {{- with .Values.controller.checkpointHostPath }}
             - name: STREAMS_CHECKPOINT_PATH
               value: {{ . | quote }}
@@ -147,7 +162,7 @@ spec:
             - name: api
               containerPort: 10000
               protocol: TCP
-          # TCP probes: they need no token.
+          # TCP probes: they need no token, and no TLS.
           startupProbe:
             tcpSocket:
               port: api
@@ -176,6 +191,11 @@ spec:
               mountPath: /etc/streams/registry-ca
               readOnly: true
             {{- end }}
+            {{- if .Values.tls.enabled }}
+            - name: tls
+              mountPath: /etc/streams/tls
+              readOnly: true
+            {{- end }}
         # The bundle repository; see `repository` in values.yaml.
         - name: repository
           image: {{ include "osstreams.image" (dict "root" . "override" .Values.repository.image) | quote }}
@@ -198,8 +218,23 @@ spec:
               EOF
             - redis-server
           args:
+            {{- if .Values.tls.enabled }}
+            # TLS only: no plain port. The controller has redis-server read
+            # a renewed certificate (CONFIG SET of the same files).
+            - --port
+            - "0"
+            - --tls-port
+            - "6379"
+            - --tls-cert-file
+            - /etc/streams/tls/tls.crt
+            - --tls-key-file
+            - /etc/streams/tls/tls.key
+            - --tls-auth-clients
+            - "no"
+            {{- else }}
             - --port
             - "6379"
+            {{- end }}
             - --protected-mode
             - "no"
             - --dir
@@ -210,7 +245,8 @@ spec:
             - {{ ternary "yes" "no" .Values.repository.persistence.enabled | quote }}
           env:
             # The password, for redis-server and for every redis-cli in this
-            # container: the probe's, and those of `kubectl exec`.
+            # container: the probe's, and those of `kubectl exec` (with TLS:
+            # redis-cli --tls --cacert /etc/streams/tls/ca.crt ...).
             - name: REDISCLI_AUTH
               valueFrom:
                 secretKeyRef:
@@ -222,7 +258,11 @@ spec:
               protocol: TCP
           readinessProbe:
             exec:
+              {{- if .Values.tls.enabled }}
+              command: ["redis-cli", "--tls", "--cacert", "/etc/streams/tls/ca.crt", "ping"]
+              {{- else }}
               command: ["redis-cli", "ping"]
+              {{- end }}
             periodSeconds: 10
           livenessProbe:
             tcpSocket:
@@ -235,6 +275,12 @@ spec:
           volumeMounts:
             - name: repository
               mountPath: /data
+            {{- if .Values.tls.enabled }}
+            # The same volume as the controller's, at the same path.
+            - name: tls
+              mountPath: /etc/streams/tls
+              readOnly: true
+            {{- end }}
       volumes:
         - name: tmp
           emptyDir: {}
@@ -254,6 +300,21 @@ spec:
               - key: {{ .key }}
                 path: ca.crt
         {{- end }}
+        {{- end }}
+        {{- if .Values.tls.enabled }}
+        # The server certificate, its key and the CA's certificate, readable
+        # by the pod's group only. Never the CA's key: these items only.
+        - name: tls
+          secret:
+            secretName: {{ include "osstreams.tlsSecretName" . }}
+            defaultMode: 0440
+            items:
+              - key: tls.crt
+                path: tls.crt
+              - key: tls.key
+                path: tls.key
+              - key: ca.crt
+                path: ca.crt
         {{- end }}
         - name: repository
           {{- if .Values.repository.persistence.enabled }}
