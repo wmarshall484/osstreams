@@ -254,6 +254,11 @@ pe_metric_sum() {
   echo "$sum"
 }
 
+# True once the PEs' input ports have processed a tuple.
+tuples_crossed() {
+  [ "$(pe_metric_sum pe_input_n_tuples_processed)" -gt 0 ]
+}
+
 run_job() {
   log "Submitting job $JOB"
   kn apply -f "$ROOT/tests/e2e/manifests/job.yaml"
@@ -268,7 +273,11 @@ run_job() {
   wait_for "$MIN_TUPLES tuples" "$TIMEOUT" tuples_printed
   kn logs -l "$PE_SELECTOR" -c pe --tail=-1 | grep '^E2E received tuple' | tail -n 5
 
+  # The PEs refresh their metrics every 5 seconds (K8SMetricsThread), and
+  # the sink can print its tuples sooner: wait for the counter.
   local submitted processed
+  wait_for "the PE metrics to count a tuple that crossed from one PE to the other" \
+    "$TIMEOUT" tuples_crossed
   submitted=$(pe_metric_sum pe_output_n_tuples_submitted)
   processed=$(pe_metric_sum pe_input_n_tuples_processed)
   echo "PE metrics: pe_output_n_tuples_submitted=$submitted pe_input_n_tuples_processed=$processed"
