@@ -232,6 +232,7 @@ public class MockResource extends MockResourceBase {
     env.setCheckpointPath(checkpointPath);
     env.setRelaunchBackoff(relaunchBackoff);
     env.setTlsSecret(tlsSecret);
+    env.setTelemetry(telemetry);
     env.setJobApiTokens(jobApiTokens);
     env.setDataPlaneTls(dataPlaneTls);
     if (dataTlsDurations != null) {
@@ -344,12 +345,25 @@ public class MockResource extends MockResourceBase {
     }
   }
 
+  /*
+   * The telemetry settings that the consistent region operators get (TelemetryPodConfig) of the
+   * controller that runs and of those that start later: none unless set.
+   */
+  public void setTelemetry(com.ibm.streams.controller.telemetry.TelemetryPodConfig config) {
+    telemetry = config;
+    if (env != null) {
+      env.setTelemetry(config);
+    }
+  }
+
   /* Tests: secrets of the installation by name, for the controller that runs. */
   public void setProtectedSecrets(java.util.Set<String> names) {
     env.setProtectedSecrets(names);
   }
 
   private volatile String tlsSecret;
+  private volatile com.ibm.streams.controller.telemetry.TelemetryPodConfig telemetry =
+      com.ibm.streams.controller.telemetry.TelemetryPodConfig.none();
 
   /*
    * STREAMS_API_JOB_TOKENS of the controller that runs and of those that start later: on unless

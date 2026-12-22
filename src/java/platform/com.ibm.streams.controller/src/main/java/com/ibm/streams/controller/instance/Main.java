@@ -240,10 +240,14 @@ public class Main {
    * operators get: none if the pod cannot be read (they then run without telemetry).
    */
   private static TelemetryPodConfig getTelemetryPodConfig(
-      KubernetesClient client, String ns, String name) {
+      KubernetesClient client,
+      String ns,
+      String name,
+      java.util.function.Predicate<String> protectedSecret) {
     try {
       var config =
-          TelemetryPodConfig.of(client.pods().inNamespace(ns).withName(name).get(), "controller");
+          TelemetryPodConfig.of(
+              client.pods().inNamespace(ns).withName(name).get(), "controller", protectedSecret);
       LOGGER.info("The consistent region operators get the telemetry settings: {}", config);
       return config;
     } catch (KubernetesClientException e) {
@@ -313,7 +317,8 @@ public class Main {
       var token = getApiToken(env);
       var tls = getServerTls(env);
       if (Telemetry.get().enabled()) {
-        env.setTelemetry(getTelemetryPodConfig(client, myNs, myName));
+        env.setTelemetry(
+            getTelemetryPodConfig(client, myNs, myName, env.getProtectedSecrets()::contains));
       }
       /*
        * Update the loggers.
