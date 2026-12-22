@@ -319,13 +319,13 @@ is the `scenarios` job's matrix:
 | Shard | Scenarios |
 |---|---|
 | 1 | `tls` |
-| 2 | `autoscale`, `placement` |
+| 2 | `autoscale`, `placement`, `otel` |
 | 3 | `restart`, `importexport`, `consistent` |
 | 4 | `current`, `oldest`, `oci`, `parallel`, `oci-pin` |
 
 Each scenario step runs in the shard whose `scenarios` name it, and is
 skipped in the others; a scenario whose bundle another one compiled
-(`SAB`) compiles it itself when that one ran in another shard.
+(`SAB`, `CR_SAB`) compiles it itself when that one ran in another shard.
 Each shard uploads `e2e-kind-<shard>` (`build/ci-logs`, `build/e2e`: logs,
 diagnostics, summaries) and `e2e-results-<shard>` (the outcome of every
 scenario step). `summary` fails unless every scenario ran in exactly one
