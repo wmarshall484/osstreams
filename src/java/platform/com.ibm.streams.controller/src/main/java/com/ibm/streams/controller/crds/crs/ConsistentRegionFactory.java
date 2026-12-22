@@ -59,6 +59,14 @@ public class ConsistentRegionFactory {
     this.context = CustomResourceContexts.lookup(client, STREAMS_CR_CRD_NAME);
   }
 
+  /*
+   * A factory that writes nowhere by itself: for tests, which override what they use.
+   */
+  protected ConsistentRegionFactory() {
+    this.client = null;
+    this.context = null;
+  }
+
   public CustomResourceDefinitionContext getContext() {
     return context;
   }
@@ -138,7 +146,7 @@ public class ConsistentRegionFactory {
     addConsistentRegion(meta, spec);
   }
 
-  private void addConsistentRegion(ObjectMeta meta, ConsistentRegionSpec spec) {
+  private ConsistentRegion addConsistentRegion(ObjectMeta meta, ConsistentRegionSpec spec) {
     /*
      * Build the consistent region custom resource.
      */
@@ -146,9 +154,9 @@ public class ConsistentRegionFactory {
     cr.setMetadata(meta);
     cr.setSpec(spec);
     /*
-     * Create the consistent region.
+     * Create the consistent region, or write its new state.
      */
-    client
+    return client
         .resources(ConsistentRegion.class, ConsistentRegionList.class)
         .inNamespace(meta.getNamespace())
         .resource(cr)
@@ -168,9 +176,10 @@ public class ConsistentRegionFactory {
 
   /*
    * Update ConsistentRegion, called from the ConsistentRegion controller and the ConsistentRegion state machine.
+   * Returns the resource as the API server has it then.
    */
 
-  public void addConsistentRegion(ConsistentRegion cr, ConsistentRegionSpec spec) {
+  public ConsistentRegion addConsistentRegion(ConsistentRegion cr, ConsistentRegionSpec spec) {
     /*
      * Build owner reference.
      */
@@ -200,7 +209,7 @@ public class ConsistentRegionFactory {
     meta.setNamespace(cr.getMetadata().getNamespace());
     meta.setOwnerReferences(Collections.singletonList(or));
     meta.setLabels(labels);
-    addConsistentRegion(meta, spec);
+    return addConsistentRegion(meta, spec);
   }
 
   public void updateConsistentRegion(

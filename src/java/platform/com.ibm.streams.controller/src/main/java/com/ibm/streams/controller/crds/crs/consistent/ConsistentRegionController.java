@@ -211,6 +211,9 @@ public class ConsistentRegionController extends GenericEventQueueConsumer<Consis
   }
 
   private void updateMetric(ConsistentRegionSpec spec) {
+    if (crMetrics == null) {
+      return;
+    }
     Integer regionIndex = spec.getRegionIndex();
     crMetrics.updateMetric(regionIndex, EMetric.STATE, Long.valueOf(spec.getState().ordinal()));
     crMetrics.updateMetric(regionIndex, EMetric.AVERAGE_DRAIN_TIME, spec.getAvgDrainTimeMetric());
