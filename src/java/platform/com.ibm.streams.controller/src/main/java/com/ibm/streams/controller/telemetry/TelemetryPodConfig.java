@@ -10,6 +10,7 @@ import io.fabric8.kubernetes.api.model.Pod;
 import io.fabric8.kubernetes.api.model.Volume;
 import io.fabric8.kubernetes.api.model.VolumeBuilder;
 import io.fabric8.kubernetes.api.model.VolumeMount;
+import io.fabric8.kubernetes.api.model.VolumeProjection;
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
@@ -36,13 +37,16 @@ import java.util.stream.Collectors;
  *  - the variables their values refer to ($(NAME)), only if they come from a field of the pod
  *    (metadata.name, metadata.namespace, metadata.uid, spec.nodeName, status.hostIP, status.podIP
  *    and their lists) or from a secret: nothing else of the controller's environment;
- *  - its volumes named telemetry-* with their mounts (the collector's CA, a client certificate).
+ *  - its volumes named telemetry-* with their mounts (the collector's CA, a client certificate):
+ *    secrets, config maps, or projections of them only.
  *
  * Refused (and left out): a reference to a protected secret of the installation (the repository's
- * password, the API's token, the TLS secrets...), a resource field of the controller's container, a
- * variable that refers to one left out or to one the controller's container does not have (it
- * would take the operator's value). The operator's own variables win: a forwarded variable of one
- * of their names is left out, and so is one that refers to it.
+ * password, the API's token, the TLS secrets, those with the chart's label or of a protected type:
+ * CommonEnvironment.secretRefusal), in a variable or a volume; any other kind of volume (a CSI
+ * driver's, a projected service account token...); a resource field of the controller's
+ * container; a variable that refers to one left out or to one the controller's container does not
+ * have (it would take the operator's value). The operator's own variables win: a forwarded
+ * variable of one of their names is left out, and so is one that refers to it.
  *
  * The references to secrets and config maps, in variables and volumes, are optional in the
  * operators' pods: an operator still starts after the secret or config map is deleted (telemetry
@@ -54,6 +58,9 @@ import java.util.stream.Collectors;
  * (the chart's telemetry.resourceAttributes) follow.
  */
 public final class TelemetryPodConfig {
+
+  private static final org.slf4j.Logger LOGGER =
+      org.slf4j.LoggerFactory.getLogger(TelemetryPodConfig.class);
 
   public static final String VOLUME_PREFIX = "telemetry-";
   public static final String RESOURCE_ATTRIBUTES_ENV = "STREAMS_TELEMETRY_RESOURCE_ATTRIBUTES";
@@ -244,10 +251,9 @@ public final class TelemetryPodConfig {
           .filter(v -> v.getName() != null && v.getName().startsWith(VOLUME_PREFIX))
           .filter(
               v -> {
-                var secret = v.getSecret() == null ? null : v.getSecret().getSecretName();
-                if (secret != null && protectedSecret.test(secret)) {
-                  refused.add(
-                      "volume " + v.getName() + " (a protected secret of the installation)");
+                var why = volumeRefusal(v, protectedSecret);
+                if (why != null) {
+                  refused.add("volume " + v.getName() + " (" + why + ")");
                   return false;
                 }
                 return true;
@@ -263,6 +269,83 @@ public final class TelemetryPodConfig {
           .forEach(mounts::add);
     }
     return new TelemetryPodConfig(env, volumes, mounts, refused);
+  }
+
+  /*
+   * Why a telemetry-* volume may not reach the operators, if it may not: only a secret, a config
+   * map, or a projected volume of secrets and config maps, none of them a protected secret.
+   */
+  private static String volumeRefusal(Volume v, Predicate<String> protectedSecret) {
+    if (v.getSecret() != null) {
+      return protectedSecret.test(v.getSecret().getSecretName())
+          ? "a protected secret of the installation"
+          : null;
+    }
+    if (v.getConfigMap() != null) {
+      return null;
+    }
+    if (v.getProjected() != null) {
+      var sources = v.getProjected().getSources();
+      for (var source : sources == null ? List.<VolumeProjection>of() : sources) {
+        if (source.getSecret() != null) {
+          if (protectedSecret.test(source.getSecret().getName())) {
+            return "it projects a protected secret of the installation";
+          }
+        } else if (source.getConfigMap() == null) {
+          return "it projects more than secrets and config maps";
+        }
+      }
+      return null;
+    }
+    return "not a secret, a config map or a projection of them";
+  }
+
+  /*
+   * The settings of the controller's own pod, read with pod (a GET of the pod), tried again after
+   * a failure (an error of the API server, an exception of protectedSecret, which may read secrets,
+   * or no pod) after 1, 2, 4... times firstDelay, attempts times in all. Never none() for a failed
+   * read: its stamp is "off", and the controller would replace the deployment of every operator
+   * whose telemetry is on (each region resets once), and again at its next start.
+   *
+   * @throws IllegalStateException if the last attempt fails too
+   */
+  public static TelemetryPodConfig read(
+      java.util.function.Supplier<Pod> pod,
+      String container,
+      Predicate<String> protectedSecret,
+      int attempts,
+      java.time.Duration firstDelay)
+      throws InterruptedException {
+    var delay = firstDelay;
+    String why = null;
+    for (int attempt = 1; attempt <= attempts; attempt++) {
+      try {
+        var found = pod.get();
+        if (found != null) {
+          return of(found, container, protectedSecret);
+        }
+        why = "the pod is not found";
+      } catch (RuntimeException e) {
+        /* Its class and message: a failure to read names the pod or a secret, not a value. */
+        why = e.getClass().getSimpleName() + ": " + e.getMessage();
+      }
+      if (attempt < attempts) {
+        LOGGER.warn(
+            "Cannot read the controller's pod for its telemetry settings (attempt {} of {}), again"
+                + " in {} ms: {}",
+            attempt,
+            attempts,
+            delay.toMillis(),
+            why);
+        Thread.sleep(delay.toMillis());
+        delay = delay.multipliedBy(2);
+      }
+    }
+    throw new IllegalStateException(
+        "cannot read the controller's pod for its telemetry settings after "
+            + attempts
+            + " attempts: "
+            + why);
   }
 
   /* A copy whose reference to a secret or a config map is optional. */
@@ -286,14 +369,31 @@ public final class TelemetryPodConfig {
     if (copy.getConfigMap() != null) {
       copy.getConfigMap().setOptional(true);
     }
+    if (copy.getProjected() != null && copy.getProjected().getSources() != null) {
+      for (var source : copy.getProjected().getSources()) {
+        if (source.getSecret() != null) {
+          source.getSecret().setOptional(true);
+        }
+        if (source.getConfigMap() != null) {
+          source.getConfigMap().setOptional(true);
+        }
+      }
+    }
     return copy;
   }
 
-  /* The settings in short: what they are, not their values (some name secrets). */
+  /*
+   * The settings in short: what they are, not their values (some name secrets). Independent of the
+   * order of the variables and volumes (a chart that only reorders them replaces no operator), but
+   * for what the order means: Kubernetes expands $(NAME) only from a variable defined before, so
+   * each reference says whether its variable comes before (+) or not (-).
+   */
   private static String digest(
       Collection<EnvVar> env, Collection<Volume> volumes, Collection<VolumeMount> mounts) {
-    var text = new StringBuilder();
+    var lines = new ArrayList<String>();
+    var before = new HashSet<String>();
     for (var e : env) {
+      var text = new StringBuilder();
       text.append("env ").append(e.getName()).append('=');
       var from = e.getValueFrom();
       if (from == null) {
@@ -311,9 +411,16 @@ public final class TelemetryPodConfig {
       } else if (from.getFieldRef() != null) {
         text.append("field:").append(from.getFieldRef().getFieldPath());
       }
-      text.append('\n');
+      var refs = new java.util.TreeSet<>(references(e));
+      if (!refs.isEmpty()) {
+        text.append(" refs:");
+        refs.forEach(r -> text.append(r).append(before.contains(r) ? '+' : '-').append(','));
+      }
+      before.add(e.getName());
+      lines.add(text.toString());
     }
     for (var v : volumes) {
+      var text = new StringBuilder();
       text.append("volume ").append(v.getName()).append('=');
       if (v.getSecret() != null) {
         text.append("secret:").append(v.getSecret().getSecretName()).append(':');
@@ -321,16 +428,32 @@ public final class TelemetryPodConfig {
       } else if (v.getConfigMap() != null) {
         text.append("configMap:").append(v.getConfigMap().getName()).append(':');
         items(text, v.getConfigMap().getItems());
+      } else if (v.getProjected() != null && v.getProjected().getSources() != null) {
+        var sources = new ArrayList<String>();
+        for (var source : v.getProjected().getSources()) {
+          var one = new StringBuilder();
+          if (source.getSecret() != null) {
+            one.append("secret:").append(source.getSecret().getName()).append(':');
+            items(one, source.getSecret().getItems());
+          } else if (source.getConfigMap() != null) {
+            one.append("configMap:").append(source.getConfigMap().getName()).append(':');
+            items(one, source.getConfigMap().getItems());
+          }
+          sources.add(one.toString());
+        }
+        /* In their order: a later source's file wins over an earlier one's. */
+        text.append("projected:").append(sources);
       }
-      text.append('\n');
+      lines.add(text.toString());
     }
     for (var m : mounts) {
-      text.append("mount ").append(m.getName()).append('=').append(m.getMountPath()).append('\n');
+      lines.add("mount " + m.getName() + "=" + m.getMountPath());
     }
+    Collections.sort(lines);
     try {
       var hash =
           MessageDigest.getInstance("SHA-256")
-              .digest(text.toString().getBytes(StandardCharsets.UTF_8));
+              .digest(String.join("\n", lines).getBytes(StandardCharsets.UTF_8));
       var hex = new StringBuilder();
       for (int i = 0; i < 8; i++) {
         hex.append(String.format("%02x", hash[i]));

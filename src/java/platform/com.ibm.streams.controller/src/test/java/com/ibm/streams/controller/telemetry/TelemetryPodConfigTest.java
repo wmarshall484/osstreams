@@ -333,6 +333,151 @@ public class TelemetryPodConfigTest {
     assertEquals(stamp, of(controller(value("STREAMS_LOG_LEVEL", "DEBUG"))).stamp());
     assertEquals(TelemetryPodConfig.OFF, TelemetryPodConfig.none().stamp());
     assertFalse(of(controller()).toString().contains("collector-auth/headers"));
+    /*
+     * Reordered variables and volumes: the same stamp (a chart that only reorders them replaces no
+     * operator), unless a variable moves before one it refers to (Kubernetes no longer expands it).
+     */
+    var reordered = controller();
+    java.util.Collections.reverse(reordered.getSpec().getVolumes());
+    var env = reordered.getSpec().getContainers().get(0).getEnv();
+    var endpoint = env.remove(6);
+    var headers = env.remove(6);
+    env.add(headers);
+    env.add(endpoint);
+    java.util.Collections.swap(env, 4, 5);
+    assertEquals(stamp, of(reordered).stamp());
+    var before = controller();
+    var moved = before.getSpec().getContainers().get(0).getEnv();
+    var nodeIp = moved.remove(1);
+    moved.add(nodeIp);
+    assertNotEquals(stamp, of(before).stamp());
+  }
+
+  /*
+   * The telemetry-* volumes: a secret, a config map, or a projection of them only, none a
+   * protected secret; all optional.
+   */
+  @Test
+  public void volumes() {
+    var pod = controller();
+    var volumes = pod.getSpec().getVolumes();
+    volumes.add(
+        new io.fabric8.kubernetes.api.model.VolumeBuilder()
+            .withName("telemetry-projected")
+            .withNewProjected()
+            .addNewSource()
+            .withNewSecret()
+            .withName("collector-client")
+            .endSecret()
+            .endSource()
+            .addNewSource()
+            .withNewConfigMap()
+            .withName("collector-ca")
+            .endConfigMap()
+            .endSource()
+            .endProjected()
+            .build());
+    volumes.add(
+        new io.fabric8.kubernetes.api.model.VolumeBuilder()
+            .withName("telemetry-protected")
+            .withNewProjected()
+            .addNewSource()
+            .withNewSecret()
+            .withName(API_SECRET)
+            .endSecret()
+            .endSource()
+            .endProjected()
+            .build());
+    volumes.add(
+        new io.fabric8.kubernetes.api.model.VolumeBuilder()
+            .withName("telemetry-token")
+            .withNewProjected()
+            .addNewSource()
+            .withNewServiceAccountToken()
+            .withPath("token")
+            .endServiceAccountToken()
+            .endSource()
+            .endProjected()
+            .build());
+    volumes.add(
+        new io.fabric8.kubernetes.api.model.VolumeBuilder()
+            .withName("telemetry-csi")
+            .withNewCsi()
+            .withDriver("secrets-store.csi.k8s.io")
+            .endCsi()
+            .build());
+    var mounts = pod.getSpec().getContainers().get(0).getVolumeMounts();
+    for (var name :
+        List.of("telemetry-projected", "telemetry-protected", "telemetry-token", "telemetry-csi")) {
+      mounts.add(
+          new io.fabric8.kubernetes.api.model.VolumeMountBuilder()
+              .withName(name)
+              .withMountPath("/etc/streams/" + name)
+              .build());
+    }
+    var config = of(pod);
+    assertEquals(
+        List.of("telemetry-ca", "telemetry-client", "telemetry-projected"),
+        config.volumes().stream().map(v -> v.getName()).collect(Collectors.toList()));
+    assertEquals(
+        List.of("telemetry-ca", "telemetry-client", "telemetry-projected"),
+        config.mounts().stream().map(m -> m.getName()).collect(Collectors.toList()));
+    var projected = config.volumes().get(2).getProjected().getSources();
+    assertEquals(Boolean.TRUE, projected.get(0).getSecret().getOptional());
+    assertEquals(Boolean.TRUE, projected.get(1).getConfigMap().getOptional());
+    for (var refused : List.of("telemetry-protected", "telemetry-token", "telemetry-csi")) {
+      assertTrue(
+          refused + " " + config.refused(),
+          config.refused().stream().anyMatch(r -> r.startsWith("volume " + refused + " (")));
+    }
+    assertFalse(config.toString(), config.toString().contains(API_SECRET));
+  }
+
+  /*
+   * The controller's pod, read again after a failure; never "no telemetry" because of a failure
+   * (its stamp would replace every operator): after the last attempt, an exception.
+   */
+  @Test
+  public void readAgainAfterAFailure() throws Exception {
+    var calls = new java.util.concurrent.atomic.AtomicInteger();
+    var config =
+        TelemetryPodConfig.read(
+            () -> {
+              switch (calls.incrementAndGet()) {
+                case 1:
+                  throw new io.fabric8.kubernetes.client.KubernetesClientException("unavailable");
+                case 2:
+                  return null;
+                default:
+                  return controller();
+              }
+            },
+            "controller",
+            s -> false,
+            4,
+            java.time.Duration.ofMillis(1));
+    assertEquals(3, calls.get());
+    assertEquals(of(controller()).stamp(), config.stamp());
+    /* A protected-secret check that fails (it reads secrets) is a failed read too. */
+    var checks = new java.util.concurrent.atomic.AtomicInteger();
+    TelemetryPodConfig.read(
+        TelemetryPodConfigTest::controller,
+        "controller",
+        secret -> {
+          if (checks.incrementAndGet() == 1) {
+            throw new io.fabric8.kubernetes.client.KubernetesClientException("unavailable");
+          }
+          return false;
+        },
+        2,
+        java.time.Duration.ofMillis(1));
+    try {
+      TelemetryPodConfig.read(
+          () -> null, "controller", s -> false, 3, java.time.Duration.ofMillis(1));
+      org.junit.Assert.fail("read a pod that is not found");
+    } catch (IllegalStateException e) {
+      assertTrue(e.getMessage(), e.getMessage().contains("after 3 attempts"));
+    }
   }
 
   @Test
