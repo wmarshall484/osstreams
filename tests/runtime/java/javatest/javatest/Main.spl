@@ -1,0 +1,47 @@
+namespace javatest;
+
+use javatest.functions::*;
+
+// Every way a PE, sc and spl-make-toolkit start a JVM or call into one
+// (tests/runtime/java/test.sh):
+//  - JavaOp with the Java operator API's PassThrough sample: every tuple
+//    into the JVM and back through JNI;
+//  - Draw, an annotated Java primitive operator of this toolkit, which
+//    spl-make-toolkit indexes and sc checks in their JVMs: it draws with AWT
+//    (headless: libawt), writes PNG (java.util.zip, zlib) and a file (NIO);
+//  - Java functions (javatest.functions, Functions.java), which the C++ code
+//    calls through JNI;
+//  - Probe.h: the shared library of Out exports a JNI_OnLoad that aborts.
+//    The PE loads operator libraries with RTLD_GLOBAL, so it is in the
+//    process's global scope; the JVM must not take it for one of its own
+//    libraries. allocator() names the heap allocator of the PE.
+type T = int64 id, float64 v, int32 k, rstring s, list<int32> li;
+
+composite Main {
+  graph
+    stream<T> Src = Beacon() {
+      param iterations : 2000u;
+      output Src : id = (int64)IterationCount(), v = (float64)IterationCount() * 0.5,
+                   k = (int32)IterationCount(), s = "java-" + (rstring)IterationCount(),
+                   li = [(int32)IterationCount(), 7, -3];
+    }
+
+    stream<T> Pass = JavaOp(Src) {
+      param className : "com.ibm.streams.operator.samples.operators.PassThrough";
+            classLibrary : getEnvironmentVariable("STREAMS_INSTALL") + "/lib/com.ibm.streams.operator.samples.jar";
+    }
+
+    stream<int64 id, rstring digest> Drawn = Draw(Pass) {}
+
+    () as Out = Custom(Pass; Drawn) {
+      logic state : int32 probe = jniOnLoadProbe();
+            onTuple Pass : {
+              if (Pass.id == 0l) {
+                printStringLn("C " + (rstring)probe);
+                printStringLn("allocator " + allocator());
+              }
+              printStringLn("P " + (rstring)Pass + " " + joinRepeated(Pass.s, Pass.k % 3 + 1) + " " + (rstring)sumValues(Pass.li));
+            }
+            onTuple Drawn : printStringLn("D " + (rstring)Drawn);
+    }
+}

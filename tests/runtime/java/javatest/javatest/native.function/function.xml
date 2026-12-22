@@ -1,0 +1,29 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<functionModel
+       xmlns="http://www.ibm.com/xmlns/prod/streams/spl/function"
+       xmlns:cmn="http://www.ibm.com/xmlns/prod/streams/spl/common"
+       xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+       xsi:schemaLocation="http://www.ibm.com/xmlns/prod/streams/spl/function functionModel.xsd">
+  <functionSet>
+    <headerFileName>Probe.h</headerFileName>
+    <cppNamespaceName>javatest</cppNamespaceName>
+    <functions>
+      <function>
+        <description>1 when the JNI_OnLoad of Probe.h is in the global scope of the process.</description>
+        <prototype><![CDATA[ public int32 jniOnLoadProbe() ]]></prototype>
+      </function>
+      <function>
+        <description>The heap allocator of the process: mimalloc or glibc.</description>
+        <prototype><![CDATA[ public rstring allocator() ]]></prototype>
+      </function>
+    </functions>
+    <dependencies>
+      <library>
+        <cmn:description>Probe.h</cmn:description>
+        <cmn:managedLibrary>
+          <cmn:includePath>../../impl/include</cmn:includePath>
+        </cmn:managedLibrary>
+      </library>
+    </dependencies>
+  </functionSet>
+</functionModel>
