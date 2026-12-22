@@ -43,7 +43,15 @@
 #         changes, never submitted again; served without a restart and
 #         trusted throughout when the certificates or the CA change; then
 #         the data plane's TLS turned on, its certificate renewed and its CA
-#         rotated in place (tls.dataPlane.caRotation), and turned off again). The current Kubernetes
+#         rotated in place (tls.dataPlane.caRotation), and turned off again),
+#         and telemetry (tests/e2e/otel.sh: the
+#         chart's telemetry on, an OpenTelemetry Collector with TLS and a
+#         bearer token from a secret receives the trace of a job's
+#         submission with its ID, the PEs' launches and their requests to
+#         the controller joined to them, the controller's and the PEs'
+#         metrics, the pods' logs and a consistent region operator's
+#         checkpoints, and nothing it receives holds a token, a password, a
+#         key or the job's values). The current Kubernetes
 #         and the controller restarts run with the chart's default (the PEs
 #         talk in clear); every other scenario but tls.sh with data-plane TLS
 #         (tls.dataPlane.enabled): the PEs of each job have its certificate
@@ -299,7 +307,7 @@ jobs:
           - shard: 1
             scenarios: tls
           - shard: 2
-            scenarios: autoscale placement
+            scenarios: autoscale placement otel
           - shard: 3
             scenarios: restart importexport consistent
           - shard: 4
@@ -491,6 +499,23 @@ jobs:
         run: |
           [ -f "$SAB" ] || unset SAB
           tests/e2e/tls.sh
+
+      - name: End-to-end test, telemetry (OpenTelemetry)
+        id: e2e-otel
+        if: ${{ !cancelled() && steps.tools.outcome == 'success' && contains(env.SCENARIOS, ' otel ') }}
+        timeout-minutes: 30
+        env:
+          KIND_NODE_IMAGE: ${{ env.NODE_IMAGE_CURRENT }}
+          CLUSTER: e2e-otel
+          ARTIFACTS: build/e2e/otel
+          # The bundles the current Kubernetes and the consistent region test
+          # compiled, in their shards.
+          SAB: build/e2e/app/output/e2e.Main.sab
+          CR_SAB: build/e2e/consistent-app/output/e2e.consistent.Main.sab
+        run: |
+          [ -f "$SAB" ] || unset SAB
+          [ -f "$CR_SAB" ] || unset CR_SAB
+          tests/e2e/otel.sh
 
       # The outcome of every scenario step (skipped where another shard runs
       # it), for the summary job.

@@ -22,6 +22,7 @@ import com.ibm.streams.controller.bundle.oci.OciBundleLoader;
 import com.ibm.streams.controller.bundle.oci.RegistryHttp;
 import com.ibm.streams.controller.instance.rest.ApiToken;
 import com.ibm.streams.controller.k8s.pods.pes.RelaunchBackoff;
+import com.ibm.streams.controller.telemetry.TelemetryPodConfig;
 import com.ibm.streams.controller.tls.ClusterTls;
 import java.util.Optional;
 
@@ -31,6 +32,20 @@ public abstract class CommonEnvironment {
   public static final String REPOSITORY_SECRET_ENV = "STREAMS_REPOSITORY_SECRET";
 
   public static final String REPOSITORY_SECRET_KEY = "password";
+
+  /*
+   * The controller's telemetry settings that its consistent region operators get (read from its
+   * pod when telemetry is on); none otherwise.
+   */
+  private volatile TelemetryPodConfig telemetry = TelemetryPodConfig.none();
+
+  public TelemetryPodConfig getTelemetry() {
+    return telemetry;
+  }
+
+  public void setTelemetry(TelemetryPodConfig telemetry) {
+    this.telemetry = telemetry;
+  }
 
   public String getRegistry() {
     return Optional.ofNullable(System.getenv("DOCKER_REGISTRY")).orElse("docker.io");

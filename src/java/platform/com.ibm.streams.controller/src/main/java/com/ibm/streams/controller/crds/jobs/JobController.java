@@ -27,6 +27,8 @@ import com.ibm.streams.controller.instance.jobs.JobLauncher;
 import com.ibm.streams.controller.instance.jobs.JobRecovery;
 import com.ibm.streams.controller.instance.jobs.JobTokens;
 import com.ibm.streams.controller.k8s.utils.EventUtils;
+import com.ibm.streams.controller.telemetry.JobTraces;
+import com.ibm.streams.controller.telemetry.Telemetry;
 import com.ibm.streams.controller.tls.DataPlaneTls;
 import com.ibm.streams.controller.utils.CommonEnvironment;
 import io.fabric8.kubernetes.client.KubernetesClient;
@@ -121,11 +123,21 @@ public class JobController extends GenericEventQueueConsumer<Job> {
      * every ID given in the namespace (JobIds, written before the job gets it): a job never gets
      * the checkpoint directory of another.
      */
-    try {
+    /*
+     * The span of the job's submission (telemetry on): until its status is Submitted; the work done
+     * meanwhile on its behalf is its child.
+     */
+    var traces = Telemetry.get().jobs();
+    var jobName = job.getMetadata().getName();
+    var jobUid = job.getMetadata().getUid();
+    traces.start(JobTraces.SUBMIT, jobName, jobUid, ns, null, 0);
+    try (var scope = traces.makeCurrent(jobName)) {
       var jobId = jobIds.reserve(currentJobId.max(checkpointCleanup.nextJobId()));
       currentJobId = jobId.add(BigInteger.ONE);
+      traces.jobId(jobName, jobId);
       jobLauncher.launch(job, jobId);
     } catch (Exception e) {
+      traces.failed(jobName, jobUid, e);
       /*
        * Print the stack trace.
        */
@@ -151,7 +163,9 @@ public class JobController extends GenericEventQueueConsumer<Job> {
      */
     if (JobStatusTransitions.gainedId(pre, cur)
         || JobStatusTransitions.revertedToSubmitting(pre, cur)) {
-      jobLauncher.addResources(cur);
+      try (var scope = Telemetry.get().jobs().makeCurrent(cur.getMetadata().getName())) {
+        jobLauncher.addResources(cur);
+      }
     }
     /*
      * With its ID, the job has a checkpoint directory: record it, to delete it once the job is
@@ -164,6 +178,7 @@ public class JobController extends GenericEventQueueConsumer<Job> {
      * Send a notification if the status of the job has become subnitted.
      */
     if (JobStatusTransitions.becameSubmitted(pre, cur)) {
+      Telemetry.get().jobs().submitted(cur.getMetadata().getName(), cur.getMetadata().getUid());
       var context = jobLauncher.removeJobFromTransitionalContext(cur.getMetadata().getName());
       /*
        * Report the widths of the parallel regions, and apply those asked for meanwhile.
@@ -199,6 +214,7 @@ public class JobController extends GenericEventQueueConsumer<Job> {
      * forget the job. Its checkpoints are deleted once its pods are gone.
      */
     Job job = event.getResource();
+    Telemetry.get().jobs().deleted(job.getMetadata().getName(), job.getMetadata().getUid());
     jobLauncher.deleteResources(job);
     jobLauncher.forget(job.getMetadata().getName());
     prReconciler.forget(job.getMetadata().getName());

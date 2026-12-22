@@ -17,6 +17,7 @@
 #include <K8S/K8SRestAuth.h>
 #include <K8S/K8SRestClient.h>
 #include <K8S/K8SRestTls.h>
+#include <K8S/K8SRestTrace.h>
 #include <curl/curl.h>
 
 DEBUG_NAMESPACE_USE;
@@ -27,6 +28,7 @@ K8SRestClient::K8SRestClient(std::string const& ns,
                              std::string const& jobName,
                              const uint64_t peId)
   : m_svc()
+  , m_request(cls == "state" ? RestRequest::Connectivity : RestRequest::ImportExport)
 {
     std::ostringstream svc;
     svc << restScheme() << "streams-api." << ns << ":" << 10000;
@@ -38,6 +40,7 @@ K8SRestClient::K8SRestClient(std::string const& service,
                              std::string const& ns,
                              std::string const& cls)
   : m_svc()
+  , m_request(RestRequest::ConsistentRegion)
 {
     /*
      * <service><namespace>.svc: the name that the wildcard of the API's certificate,
@@ -59,9 +62,9 @@ long K8SRestClient::del(std::string const& path)
     std::string url = m_svc + path;
     SPCDBG(L_TRACE, "DELETE " << url, K8S_GENERAL);
     /*
-     * Set the token of the REST API.
+     * Set the token of the REST API (and the trace context of the PE's launch: headers()).
      */
-    struct curl_slist* hs = appendRestAuthorization(NULL);
+    struct curl_slist* hs = headers(NULL);
     curl_easy_setopt(curl, CURLOPT_HTTPHEADER, hs);
     /*
      * Set CURL options.
@@ -102,10 +105,10 @@ long K8SRestClient::del(std::string const& path,
     std::string url = m_svc + path;
     SPCDBG(L_TRACE, "DELETE " << url, K8S_GENERAL);
     /*
-     * Set the content type and the token of the REST API.
+     * Set the content type and the token of the REST API (and the trace context: headers()).
      */
     struct curl_slist* hs = curl_slist_append(NULL, ("Content-Type: " + type).c_str());
-    hs = appendRestAuthorization(hs);
+    hs = headers(hs);
     curl_easy_setopt(curl, CURLOPT_HTTPHEADER, hs);
     /*
      * Set CURL options.
@@ -146,9 +149,9 @@ long K8SRestClient::get(std::string const& path, std::ostream& response)
     std::string url = m_svc + path;
     SPCDBG(L_TRACE, "GET " << url, K8S_GENERAL);
     /*
-     * Set the token of the REST API.
+     * Set the token of the REST API (and the trace context of the PE's launch: headers()).
      */
-    struct curl_slist* hs = appendRestAuthorization(NULL);
+    struct curl_slist* hs = headers(NULL);
     curl_easy_setopt(curl, CURLOPT_HTTPHEADER, hs);
     /*
      * Set CURL options.
@@ -190,10 +193,10 @@ long K8SRestClient::patch(std::string const& path,
     std::string url = m_svc + path;
     SPCDBG(L_TRACE, "PATCH " << url, K8S_GENERAL);
     /*
-     * Set the content type and the token of the REST API.
+     * Set the content type and the token of the REST API (and the trace context: headers()).
      */
     struct curl_slist* hs = curl_slist_append(NULL, ("Content-Type: " + type).c_str());
-    hs = appendRestAuthorization(hs);
+    hs = headers(hs);
     curl_easy_setopt(curl, CURLOPT_HTTPHEADER, hs);
     /*
      * Set CURL options.
@@ -237,10 +240,10 @@ long K8SRestClient::post(std::string const& path,
     std::string url = m_svc + path;
     SPCDBG(L_TRACE, "POST " << url, K8S_GENERAL);
     /*
-     * Set the content type and the token of the REST API.
+     * Set the content type and the token of the REST API (and the trace context: headers()).
      */
     struct curl_slist* hs = curl_slist_append(NULL, ("Content-Type: " + type).c_str());
-    hs = appendRestAuthorization(hs);
+    hs = headers(hs);
     curl_easy_setopt(curl, CURLOPT_HTTPHEADER, hs);
     /*
      * Set CURL options.
@@ -285,10 +288,10 @@ long K8SRestClient::put(std::string const& path,
     std::string url = m_svc + path;
     SPCDBG(L_TRACE, "PUT " << url, K8S_GENERAL);
     /*
-     * Set the content type and the token of the REST API.
+     * Set the content type and the token of the REST API (and the trace context: headers()).
      */
     struct curl_slist* hs = curl_slist_append(NULL, ("Content-Type: " + type).c_str());
-    hs = appendRestAuthorization(hs);
+    hs = headers(hs);
     curl_easy_setopt(curl, CURLOPT_HTTPHEADER, hs);
     /*
      * Set CURL options.
@@ -317,6 +320,11 @@ long K8SRestClient::put(std::string const& path,
         THROW(K8SIOServiceUnreachable, "PUT " << url << " failed");
     }
     return status;
+}
+
+struct curl_slist* K8SRestClient::headers(struct curl_slist* hs) const
+{
+    return appendRestTraceContext(appendRestAuthorization(hs), m_request);
 }
 
 size_t K8SRestClient::onWrite(void* content, size_t size, size_t nmemb, void* userp)

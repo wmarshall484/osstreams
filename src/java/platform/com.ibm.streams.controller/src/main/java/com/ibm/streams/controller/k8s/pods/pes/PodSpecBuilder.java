@@ -70,6 +70,7 @@ import java.util.Arrays;
 import java.util.Collections;
 import java.util.LinkedList;
 import java.util.List;
+import java.util.Map;
 import java.util.Optional;
 import java.util.stream.Collectors;
 import org.apache.commons.validator.routines.InetAddressValidator;
@@ -119,6 +120,8 @@ public class PodSpecBuilder {
   private Optional<String> apiTokenSecret = Optional.empty();
   /* The secret of the job's data-plane TLS certificate (DataPlaneTls), with data-plane TLS on. */
   private Optional<String> dataTlsSecret = Optional.empty();
+  /* The trace context of the PE's launch (PeTraces.env): none with telemetry off. */
+  private Map<String, String> traceContext = Map.of();
   /* Why a secret that the job names is not mounted (ProtectedSecrets): the pod is not created. */
   private final List<String> refusals = new ArrayList<>();
   private final VolumeMountBinder peConfigVolume;
@@ -336,6 +339,15 @@ public class PodSpecBuilder {
     return this;
   }
 
+  /*
+   * The trace context of the PE's launch (TRACEPARENT, TRACESTATE: PeTraces.env), which the PE sends
+   * with its requests to the controller's REST API; none when telemetry is off.
+   */
+  public PodSpecBuilder withTraceContext(Map<String, String> context) {
+    this.traceContext = Map.copyOf(context);
+    return this;
+  }
+
   private boolean allowed(String field, String secret) {
     var why = env.secretRefusal(peMeta.getNamespace(), secret);
     if (why.isPresent()) {
@@ -483,6 +495,11 @@ public class PodSpecBuilder {
     if (env.getTlsSecret().isPresent()) {
       result.add(TlsVolumes.caEnv());
     }
+    /*
+     * The trace context of the launch (telemetry on): the W3C environment carrier, which the PE's
+     * requests to the controller carry (traceparent), so that they join the launch's trace.
+     */
+    traceContext.forEach((name, value) -> result.add(new EnvVar(name, value, null)));
     /*
      * Check if we need to append the trace level override. By default, the runtime:
      * 1. Uses the trace update in the AADL. If not present,
