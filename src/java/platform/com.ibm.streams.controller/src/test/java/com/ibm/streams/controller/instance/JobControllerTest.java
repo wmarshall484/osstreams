@@ -335,6 +335,45 @@ public class JobControllerTest {
     mock.assertPodSize(0);
   }
 
+  /*
+   * A job may not name a secret named as the token of a job, whether it exists or not: the names
+   * are predictable (the job's name and UID), and a PE waiting for a missing secret would mount the
+   * token of another job once the controller creates it. The submission fails, says why, and
+   * creates nothing; a PE of a job accepted earlier does not mount it either.
+   */
+  @Test
+  public void jobNamingATokenSecretIsRefused() {
+    var victim = JobUtils.makeJob("victim", JobUtils.parallelSab, 1);
+    mock.getJobClient().resource(victim).createOr(NonDeletingOperation::update);
+    mock.assertJobSubmitted("victim", DELAY_IN_SEC);
+    var uid = mock.getJobClient().withName("victim").get().getMetadata().getUid();
+    var existing = "victim-api-token-" + uid.substring(0, 8);
+    var missing = "gone-api-token-0123abcd";
+    var cases =
+        Map.<String, java.util.function.Consumer<Job>>of(
+            "token-app",
+            j -> j.getSpec().getProcessingElement().setAppPropertiesSecret(existing),
+            "token-restricted",
+            j -> j.getSpec().getProcessingElement().setRestrictedPropertiesSecret(missing),
+            "token-bundle",
+            j -> j.getSpec().getBundle().setSecret(missing));
+    cases.forEach(
+        (name, edit) -> {
+          var job = JobUtils.makeJob(name, JobUtils.parallelSab, 1);
+          edit.accept(job);
+          mock.getJobClient().resource(job).createOr(NonDeletingOperation::update);
+        });
+    for (var name : cases.keySet()) {
+      Probe.watchUntil(
+          "SubmissionFailed of " + name,
+          DELAY_IN_SEC,
+          () -> refused(name, "which a job may not use: it is named as the token of a job"),
+          true);
+      assertNull(mock.getJobClient().withName(name).get().getSpec().getId());
+    }
+    mock.assertPodSize(1);
+  }
+
   /* A secret with the chart's label is one of the installation (cert-manager's, the CA's). */
   @Test
   public void secretsWithTheChartsLabelAreProtected() {

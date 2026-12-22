@@ -606,6 +606,11 @@ public class MockResource extends MockResourceBase {
     return this.instance.getProcessingElementStore();
   }
 
+  /* Requests that the API server refuses (method, path) -> status, or null: none. */
+  public void setApiRefusal(java.util.function.BiFunction<String, String, Integer> refusal) {
+    server.setRefusal(refusal);
+  }
+
   /* The controller that runs. */
   public StreamsInstance getInstance() {
     assertNotNull(this.instance);

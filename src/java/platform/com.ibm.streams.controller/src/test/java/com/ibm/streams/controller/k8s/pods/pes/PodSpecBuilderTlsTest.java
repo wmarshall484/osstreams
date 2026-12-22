@@ -171,14 +171,19 @@ public class PodSpecBuilderTlsTest {
   }
 
   /*
-   * A secret of the installation (the repository's password, the API's token, a TLS secret) is
-   * never mounted into a PE, even for a job that an earlier controller accepted; another is.
+   * A secret of the installation (the repository's password, the API's token, a TLS secret), or
+   * one named as a job's token (existing or not), is never mounted into a PE, even for a job that
+   * an earlier controller accepted; another is.
    */
   @Test
   public void noSecretOfTheInstallation() {
     var env = env(TLS_SECRET);
     for (var secret :
-        List.of(MockEnvironment.REPOSITORY_SECRET, MockEnvironment.API_SECRET, TLS_SECRET)) {
+        List.of(
+            MockEnvironment.REPOSITORY_SECRET,
+            MockEnvironment.API_SECRET,
+            TLS_SECRET,
+            "other-api-token-0123abcd")) {
       var pod =
           build(
               job(null),

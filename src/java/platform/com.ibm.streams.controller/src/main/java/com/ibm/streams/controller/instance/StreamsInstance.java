@@ -385,6 +385,11 @@ public class StreamsInstance implements IStreamsInstance {
     this.serviceController =
         new ServiceController(client, serviceStore, serviceFactory, jobStore, ns);
     /*
+     * A job whose token could not be had at first (JobTokens) has it now: its operator, then its
+     * PEs, get it (they had the instance's meanwhile).
+     */
+    this.jobTokens.setOnToken((name, uid) -> tokenIssued(client, ns, name, uid));
+    /*
      * Register the job state machine listener.
      */
     this.configMapController.addGenericListener(jobStateMachine);
@@ -418,6 +423,38 @@ public class StreamsInstance implements IStreamsInstance {
     this.parallelRegionController.addListener(parallelRegionCoordinator);
     this.processingElementController.addListener(processingElementCoordinator);
     this.serviceController.addListener(serviceCoordinator);
+  }
+
+  private void tokenIssued(KubernetesClient client, String ns, String name, String uid) {
+    try {
+      var cro =
+          client
+              .resources(
+                  com.ibm.streams.controller.crds.cros.ConsistentRegionOperator.class,
+                  com.ibm.streams.controller.crds.cros.ConsistentRegionOperatorList.class)
+              .inNamespace(ns)
+              .withName(name + "-consistent-region-operator")
+              .get();
+      if (cro != null
+          && cro.getMetadata().getDeletionTimestamp() == null
+          && deploymentFactory.hasDeployment(cro)) {
+        var mismatch = deploymentFactory.mismatch(cro);
+        if (mismatch.isPresent()) {
+          LOGGER.info(
+              "Replacing the deployment of {}: {}", cro.getMetadata().getName(), mismatch.get());
+          deploymentFactory.replaceDeployment(cro);
+        }
+      }
+      var job = jobStore.getJobWithName(name).filter(j -> uid.equals(j.getMetadata().getUid()));
+      /* A job being submitted: once it is (JobController). */
+      if (job.isPresent()
+          && job.get().getSpec().getStatus()
+              != com.ibm.streams.controller.crds.jobs.EJobSubmissionStatus.Submitting) {
+        jobRecovery.relaunchPesOfOtherSettings(job.get());
+      }
+    } catch (RuntimeException e) {
+      LOGGER.error("Job {}: cannot launch its PEs again with its token", name, e);
+    }
   }
 
   /*

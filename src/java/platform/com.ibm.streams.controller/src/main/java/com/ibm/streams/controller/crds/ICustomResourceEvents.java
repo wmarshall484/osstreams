@@ -35,6 +35,12 @@ public interface ICustomResourceEvents {
    * job tokens, or a job given a new token).
    */
   String PE_API_TOKEN_RELAUNCH = "ApiTokenRelaunch";
+  /*
+   * The token of a job for the REST APIs cannot be had (the API server refuses its secret, a secret
+   * of its name that is not its token): tried again; and once it is had.
+   */
+  String JOB_API_TOKEN_FAILURE = "ApiTokenFailed";
+  String JOB_API_TOKEN_ISSUED = "ApiTokenIssued";
   String BUNDLE_PIN_IGNORED = "BundlePinIgnored";
 
   /*

@@ -114,6 +114,8 @@ public class PodSpecBuilder {
   private final CommonEnvironment env;
   private final String jobName;
   private final String jobUid;
+  /* The instance's token instead of the job's: the job's cannot be had yet (JobTokens). */
+  private boolean instanceApiToken;
   private final VolumeMountBinder peConfigVolume;
   private final VolumeMountBinder jobConfigVolume;
   private final String redisConfig;
@@ -158,7 +160,8 @@ public class PodSpecBuilder {
     this.registrySecret =
         Optional.ofNullable(job.getSpec().getBundle())
             .map(b -> b.getSecret())
-            .filter(s -> !s.isEmpty());
+            .filter(s -> !s.isEmpty())
+            .filter(s -> allowed("spec.bundle.secret", s));
     /*
      * Redis configuration. Can be null.
      */
@@ -303,6 +306,15 @@ public class PodSpecBuilder {
    * A secret of the installation (ProtectedSecrets) is never mounted into a PE: the submission
    * refuses jobs that name one; a job of an earlier controller gets no such volume, and an error.
    */
+  /*
+   * Give the PE the instance's token instead of its job's, which cannot be had yet (JobTokens): as
+   * the PEs of the job that run have it, until the job has its token and they are launched again.
+   */
+  public PodSpecBuilder useInstanceApiToken() {
+    this.instanceApiToken = true;
+    return this;
+  }
+
   private boolean allowed(String field, String secret) {
     var why = env.secretRefusal(peMeta.getNamespace(), secret);
     if (why.isPresent()) {
@@ -426,7 +438,7 @@ public class PodSpecBuilder {
      * reaches its own job only, or with job tokens off the instance's. A reference to the secret,
      * never the value. The bootstrap keeps it, so the application can read it too.
      */
-    JobTokens.peEnv(env, jobName, jobUid).ifPresent(result::add);
+    JobTokens.peEnv(env, jobName, jobUid, instanceApiToken).ifPresent(result::add);
     /*
      * The heap allocator of the PE, when the chart names one (processingElements.allocator); the
      * bootstrap preloads it (streams-allocator). Without, the image's default.
