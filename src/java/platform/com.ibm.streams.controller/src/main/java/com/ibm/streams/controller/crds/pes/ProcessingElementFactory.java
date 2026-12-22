@@ -169,6 +169,10 @@ public class ProcessingElementFactory {
    * Update PEs, called by the PE coordinator.
    */
 
+  /*
+   * Launch the PE again: its new launch has no connection yet, until its pod reports them (the
+   * consistent region operator sees the region of the PE unhealthy until then, and resets it).
+   */
   public void updatePe(ProcessingElement pe, int launchCount) {
     /*
      * Duplicate the PE.
@@ -180,6 +184,7 @@ public class ProcessingElementFactory {
                * Update the spec.
                */
               target.getSpec().setLaunchCount(launchCount);
+              target.getSpec().setConnectivity(Connectivity.None);
               /*
                * Patch the PE.
                */

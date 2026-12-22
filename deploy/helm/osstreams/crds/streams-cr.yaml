@@ -31,6 +31,23 @@ spec:
             spec:
               type: object
               x-kubernetes-preserve-unknown-fields: true
+      additionalPrinterColumns:
+        - name: Trigger
+          type: string
+          description: What makes the region consistent (periodic, operator driven)
+          jsonPath: .spec.trigger
+        - name: State
+          type: string
+          description: The state of the region
+          jsonPath: .spec.state
+        - name: Checkpoint
+          type: integer
+          description: The sequence ID of the last completed checkpoint (consistent state)
+          jsonPath: .spec.lastCompletedSeqID
+        - name: Resets
+          type: integer
+          description: Reset attempts since the last completed checkpoint
+          jsonPath: .spec.currentResetAttempt
   names:
     kind: ConsistentRegion
     singular: streamscr
