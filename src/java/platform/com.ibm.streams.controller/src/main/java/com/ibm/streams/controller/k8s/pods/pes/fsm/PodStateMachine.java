@@ -18,6 +18,7 @@ package com.ibm.streams.controller.k8s.pods.pes.fsm;
 
 import static com.ibm.streams.controller.crds.ICustomResourceCommons.STREAMS_GENERATION_LABEL_KEY;
 import static com.ibm.streams.controller.crds.ICustomResourceCommons.STREAMS_JOB_LABEL_KEY;
+import static com.ibm.streams.controller.crds.ICustomResourceCommons.STREAMS_LAUNCH_COUNT_LABEL_KEY;
 import static com.ibm.streams.controller.crds.ICustomResourceCommons.STREAMS_PE_LABEL_KEY;
 import static com.ibm.streams.controller.crds.ICustomResourceCommons.STREAMS_SVC_LABEL_KEY;
 
@@ -40,9 +41,11 @@ import com.ibm.streams.controller.utils.CommonEnvironment;
 import com.ibm.streams.controller.utils.OperationInProgressException;
 import io.fabric8.kubernetes.api.model.ConfigMap;
 import io.fabric8.kubernetes.api.model.HasMetadata;
+import io.fabric8.kubernetes.api.model.Pod;
 import io.fabric8.kubernetes.client.KubernetesClient;
 import java.text.MessageFormat;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.LinkedBlockingQueue;
@@ -91,6 +94,10 @@ public class PodStateMachine implements Runnable, IEventConsumerDelegate<HasMeta
     @Getter @Setter private long hostPoolCount;
     private final Set<String> hostPools;
     @Getter private Map<String, PodDependencies> podDependencies;
+    /*
+     * PE ID -> the launch of the PE (see launchOf) whose pod was created.
+     */
+    private final Map<String, String> launched;
 
     JobDependencies(String name, String generationId) {
       this.name = name;
@@ -98,6 +105,7 @@ public class PodStateMachine implements Runnable, IEventConsumerDelegate<HasMeta
       this.hostPoolCount = -1;
       this.hostPools = ConcurrentHashMap.newKeySet();
       this.podDependencies = new ConcurrentHashMap<>();
+      this.launched = new ConcurrentHashMap<>();
     }
 
     /*
@@ -123,7 +131,10 @@ public class PodStateMachine implements Runnable, IEventConsumerDelegate<HasMeta
   }
 
   private Map<String, JobDependencies> states;
-  private LinkedBlockingQueue<HasMetadata> eventQueue;
+  /*
+   * Resources to handle, and tasks (Runnable) to run on the state machine's thread.
+   */
+  private LinkedBlockingQueue<Object> eventQueue;
   private AtomicBoolean keepRunning;
 
   private final KubernetesClient client;
@@ -168,7 +179,9 @@ public class PodStateMachine implements Runnable, IEventConsumerDelegate<HasMeta
         if (resource == null) {
           continue;
         }
-        if (resource instanceof Job) {
+        if (resource instanceof Runnable) {
+          ((Runnable) resource).run();
+        } else if (resource instanceof Job) {
           handle((Job) resource);
         } else if (resource instanceof HostPool) {
           handle((HostPool) resource);
@@ -192,32 +205,70 @@ public class PodStateMachine implements Runnable, IEventConsumerDelegate<HasMeta
     keepRunning.set(false);
   }
 
-  private void handle(Job job) throws OperationInProgressException {
+  private static String getGenerationId(HasMetadata resource) {
+    var labels = resource.getMetadata().getLabels();
+    return labels == null ? null : labels.get(STREAMS_GENERATION_LABEL_KEY);
+  }
+
+  /*
+   * The state of a job's pods, made from the job if the state machine does not know it yet: after
+   * a restart, the config maps, host pools and PEs of a job can be reported before the job itself.
+   * Null if the job is not known.
+   */
+  private JobDependencies getJobDependencies(String jobName) {
+    var state = states.get(jobName);
+    if (state != null) {
+      return state;
+    }
+    var job = jobStore.getJobWithName(jobName);
+    if (!job.isPresent() || job.get().getSpec().getId() == null) {
+      LOGGER.debug("Job {} is not known", jobName);
+      return null;
+    }
+    return register(job.get());
+  }
+
+  /*
+   * Register a job, or its new generation. The state of a generation already known is kept: the
+   * resources reported so far count.
+   */
+  private JobDependencies register(Job job) {
     var jobName = job.getMetadata().getName();
-    var jobGenerationId = job.getMetadata().getLabels().get(STREAMS_GENERATION_LABEL_KEY);
-    /*
-     * Create a new entry for the Job when we see an event for it. This applies for
-     * both the first time we see this job, and when we see updates on it.
-     */
-    states.put(jobName, new JobDependencies(jobName, jobGenerationId));
-    LOGGER.debug("Job {} has generation ID {}", jobName, jobGenerationId);
+    var jobGenerationId = getGenerationId(job);
+    var state = states.get(jobName);
+    if (state == null || !Objects.equals(state.getGenerationId(), jobGenerationId)) {
+      state = new JobDependencies(jobName, jobGenerationId);
+      states.put(jobName, state);
+      LOGGER.debug("Job {} has generation ID {}", jobName, jobGenerationId);
+    }
     /*
      * Set the HostPool count for the job. We compare this count against the number of
      * HostPool events we see.
      */
-    var hostPoolCount = job.getSpec().getStatistics().getHostPoolCount();
-    states.get(jobName).setHostPoolCount(hostPoolCount);
-    process(jobName, jobGenerationId);
+    state.setHostPoolCount(job.getSpec().getStatistics().getHostPoolCount());
+    return state;
+  }
+
+  private void handle(Job job) throws OperationInProgressException {
+    /*
+     * Create a new entry for the Job when we see a new job or a new generation of it.
+     */
+    register(job);
+    process(job.getMetadata().getName(), getGenerationId(job));
   }
 
   private void handle(HostPool hp) throws OperationInProgressException {
     var jobName = hp.getMetadata().getLabels().get(STREAMS_JOB_LABEL_KEY);
     var jobGenerationId = hp.getMetadata().getLabels().get(STREAMS_GENERATION_LABEL_KEY);
+    var state = getJobDependencies(jobName);
+    if (state == null) {
+      return;
+    }
     /*
      * Handle a HostPool, which adds it to the job's set of HostPools. The size of this set
      * must eventually equal the hostPoolCount set in the Job case.
      */
-    states.get(jobName).addHostPool(hp.getMetadata().getName());
+    state.addHostPool(hp.getMetadata().getName());
     process(jobName, jobGenerationId);
   }
 
@@ -225,11 +276,15 @@ public class PodStateMachine implements Runnable, IEventConsumerDelegate<HasMeta
     var jobName = cm.getMetadata().getLabels().get(STREAMS_JOB_LABEL_KEY);
     var jobGenerationId = cm.getMetadata().getLabels().get(STREAMS_GENERATION_LABEL_KEY);
     var peId = cm.getMetadata().getLabels().get(STREAMS_PE_LABEL_KEY);
+    var state = getJobDependencies(jobName);
+    if (state == null) {
+      return;
+    }
     /*
      * Handle the ProcessingElement and sets its state to ready.
      */
     LOGGER.debug("ProcessingElement {} sets that it has its ConfigMap", peId);
-    states.get(jobName).getPodDependenciesForPeWithId(peId).setConfigMapReady(true);
+    state.getPodDependenciesForPeWithId(peId).setConfigMapReady(true);
     process(jobName, jobGenerationId, peId);
   }
 
@@ -237,12 +292,122 @@ public class PodStateMachine implements Runnable, IEventConsumerDelegate<HasMeta
     var jobName = pe.getMetadata().getLabels().get(STREAMS_JOB_LABEL_KEY);
     var jobGenerationId = pe.getMetadata().getLabels().get(STREAMS_GENERATION_LABEL_KEY);
     var peId = pe.getMetadata().getLabels().get(STREAMS_PE_LABEL_KEY);
+    var state = getJobDependencies(jobName);
+    if (state == null) {
+      return;
+    }
     /*
      * Handle the ProcessingElement and sets its state to ready.
      */
     LOGGER.debug("ProcessingElement {} is set to ready", peId);
-    states.get(jobName).getPodDependenciesForPeWithId(peId).setPeReady(true);
+    state.getPodDependenciesForPeWithId(peId).setPeReady(true);
     process(jobName, jobGenerationId, peId);
+  }
+
+  /*
+   * A launch of a PE: its pod is created once.
+   */
+  private static String launchOf(ProcessingElement pe) {
+    return pe.getMetadata().getUid()
+        + "/"
+        + pe.getSpec().getLaunchCount()
+        + "/"
+        + pe.getSpec().getContentId();
+  }
+
+  private boolean hasPod(JobDependencies state, String peId, ProcessingElement pe) {
+    if (launchOf(pe).equals(state.launched.get(peId))) {
+      return true;
+    }
+    return podStore
+        .getPodWithJobNameAndId(
+            state.name,
+            pe.getSpec().getId(),
+            pe.getSpec().getLaunchCount(),
+            pe.getMetadata().getUid())
+        .isPresent();
+  }
+
+  /*
+   * Learn a job that the controller found when it started, from the stores, which hold the first
+   * list of every resource, and create the pods that its PEs miss: those whose pod was not created
+   * yet when the previous controller stopped. A PE whose pod exists keeps it. A PE that was never
+   * launched (launch count 0) is launched by the PE controller.
+   */
+  public void recover(String jobName) {
+    enqueue((Runnable) () -> recoverJob(jobName));
+  }
+
+  private void recoverJob(String jobName) {
+    var job = jobStore.getJobWithName(jobName);
+    if (!job.isPresent() || job.get().getSpec().getId() == null) {
+      LOGGER.debug("Job {} not found", jobName);
+      return;
+    }
+    var state = register(job.get());
+    var jobGenerationId = getGenerationId(job.get());
+    hpStore.values().stream()
+        .filter(hp -> jobName.equals(hp.getMetadata().getLabels().get(STREAMS_JOB_LABEL_KEY)))
+        .filter(hp -> Objects.equals(jobGenerationId, getGenerationId(hp)))
+        .forEach(hp -> state.addHostPool(hp.getMetadata().getName()));
+    for (var pe : peStore.getPesWithJob(job.get()).values()) {
+      var peId = pe.getSpec().getId().toString();
+      var podState = state.getPodDependenciesForPeWithId(peId);
+      if (cmStore.getConfigMapForProcessingElement(pe).isPresent()) {
+        podState.setConfigMapReady(true);
+      }
+      if (pe.getSpec().getLaunchCount() == 0 || launchOf(pe).equals(state.launched.get(peId))) {
+        continue;
+      }
+      var pods = podStore.getPodsWithJobNameAndPeId(jobName, peId);
+      var current = pods.stream().filter(pod -> isPodOfLaunch(pod, pe)).findFirst();
+      if (current.isPresent()) {
+        state.launched.put(peId, launchOf(pe));
+        /*
+         * A pod whose PE moved to the job's generation before the previous controller stopped,
+         * and that was not moved with it.
+         */
+        if (!Objects.equals(jobGenerationId, getGenerationId(current.get()))) {
+          LOGGER.info(
+              "Moving pod {} to generation {}",
+              current.get().getMetadata().getName(),
+              jobGenerationId);
+          podFactory.updatePodGenerationId(pe, current.get());
+        }
+        continue;
+      }
+      /*
+       * The pods of earlier launches go, as when the PE is launched again (see
+       * onModification).
+       */
+      pods.forEach(pod -> deletePod(pe, pod));
+      LOGGER.info(
+          "PE {} has no pod for its launch {}",
+          pe.getMetadata().getName(),
+          pe.getSpec().getLaunchCount());
+      podState.setPeReady(true);
+    }
+    process(jobName, jobGenerationId);
+  }
+
+  private static boolean isPodOfLaunch(Pod pod, ProcessingElement pe) {
+    var refs = pod.getMetadata().getOwnerReferences();
+    return refs != null
+        && !refs.isEmpty()
+        && pe.getMetadata().getUid().equals(refs.get(0).getUid())
+        && Integer.toString(pe.getSpec().getLaunchCount())
+            .equals(pod.getMetadata().getLabels().get(STREAMS_LAUNCH_COUNT_LABEL_KEY));
+  }
+
+  private void deletePod(ProcessingElement pe, Pod pod) {
+    var phase = pod.getStatus() == null ? null : pod.getStatus().getPhase();
+    if (phase != null
+        && EPodPhase.valueOf(phase) == EPodPhase.Failed
+        && !pe.getSpec().isDeleteFailedPod()) {
+      podFactory.markFailedPodAsZombie(pe, pod);
+    } else {
+      client.pods().delete(pod);
+    }
   }
 
   /*
@@ -259,10 +424,14 @@ public class PodStateMachine implements Runnable, IEventConsumerDelegate<HasMeta
   }
 
   private void process(String jobName, String jobGenerationId) {
+    var state = states.get(jobName);
+    if (state == null) {
+      return;
+    }
     /*
      * Evaluate every pod: one that still waits must not keep the others from progressing.
      */
-    for (String peId : states.get(jobName).getPodDependencies().keySet()) {
+    for (String peId : state.getPodDependencies().keySet()) {
       try {
         process(jobName, jobGenerationId, peId);
       } catch (OperationInProgressException ignored) {
@@ -273,7 +442,10 @@ public class PodStateMachine implements Runnable, IEventConsumerDelegate<HasMeta
   private void process(String jobName, String jobGenerationId, String peId)
       throws OperationInProgressException {
     var jobState = states.get(jobName);
-    var podState = states.get(jobName).getPodDependencies().get(peId);
+    if (jobState == null || !jobState.getPodDependencies().containsKey(peId)) {
+      return;
+    }
+    var podState = jobState.getPodDependencies().get(peId);
     var state = podState.getProgress().getState();
     var header = MessageFormat.format("({0}, {1}, {2})", jobName, peId, jobGenerationId);
     LOGGER.debug("{} - Pod in state: {}", header, state);
@@ -300,6 +472,14 @@ public class PodStateMachine implements Runnable, IEventConsumerDelegate<HasMeta
         String peName = JobUtils.getProcessingElementName(jobName, peId);
         var pe = peStore.getPeWithNameAndGenerationId(peName, jobGenerationId);
         if (!pe.isPresent()) {
+          break;
+        }
+        /*
+         * One pod per launch of the PE: an event that comes once its pod is created (a HostPool
+         * or a ConfigMap reported again) must not create another.
+         */
+        if (hasPod(jobState, peId, pe.get())) {
+          LOGGER.debug("{} - Pod of launch {} exists", header, pe.get().getSpec().getLaunchCount());
           break;
         }
         /*
@@ -338,6 +518,7 @@ public class PodStateMachine implements Runnable, IEventConsumerDelegate<HasMeta
         var builder = new PodSpecBuilder(client, job.get(), pe.get(), cm.get(), hp, env);
         executor.execute(
             EExecutionCommand.ADD_POD, () -> podFactory.addPod(pe.get(), builder.build()));
+        jobState.launched.put(peId, launchOf(pe.get()));
         break;
     }
   }
@@ -355,7 +536,7 @@ public class PodStateMachine implements Runnable, IEventConsumerDelegate<HasMeta
         || !states.get(jobName).getPodDependencies().containsKey(peId);
   }
 
-  private void enqueue(HasMetadata resource) {
+  private void enqueue(Object resource) {
     try {
       eventQueue.put(resource);
     } catch (InterruptedException e) {
@@ -374,6 +555,17 @@ public class PodStateMachine implements Runnable, IEventConsumerDelegate<HasMeta
       onAddition((ConfigMap) resource);
     } else if (resource instanceof HostPool) {
       onAddition((HostPool) resource);
+    } else if (resource instanceof Job) {
+      onAddition((Job) resource);
+    }
+  }
+
+  /*
+   * A job is added with an ID when the controller starts and finds it: register it.
+   */
+  private void onAddition(Job job) {
+    if (job.getSpec().getId() != null && getGenerationId(job) != null) {
+      enqueue(job);
     }
   }
 
@@ -421,6 +613,12 @@ public class PodStateMachine implements Runnable, IEventConsumerDelegate<HasMeta
 
   private void onModification(ProcessingElement pre, ProcessingElement cur) {
     /*
+     * A PE being deleted (one of the previous generation, or of a job being deleted) needs no pod.
+     */
+    if (cur.getMetadata().getDeletionTimestamp() != null) {
+      return;
+    }
+    /*
      * Grab the job name and check that it still exists.
      */
     var jobName = cur.getMetadata().getLabels().get(STREAMS_JOB_LABEL_KEY);
@@ -460,18 +658,7 @@ public class PodStateMachine implements Runnable, IEventConsumerDelegate<HasMeta
      * Check if the previous pod needs to be deleted. We also check here if the pod needs
      * to be marked as zombie.
      */
-    podStore
-        .getPodForProcessingElement(pre)
-        .ifPresent(
-            pod -> {
-              var phase = pod.getStatus().getPhase();
-              if (EPodPhase.valueOf(phase) == EPodPhase.Failed
-                  && !pre.getSpec().isDeleteFailedPod()) {
-                podFactory.markFailedPodAsZombie(pre, pod);
-              } else {
-                client.pods().delete(pod);
-              }
-            });
+    podStore.getPodForProcessingElement(pre).ifPresent(pod -> deletePod(pre, pod));
     /*
      * Request to create new pod.
      */
@@ -526,10 +713,14 @@ public class PodStateMachine implements Runnable, IEventConsumerDelegate<HasMeta
      * The deletion of a HostPool _always_ triggers a reset as there is no control
      * path in the controller where such a deletion is acceptable.
      */
+    var state = states.get(jobName);
+    if (state == null) {
+      return;
+    }
     LOGGER.debug(
         "Reset progress for {} Job because of HostPool {} has been deleted", jobName, name);
-    states.get(jobName).removeHostPool(name);
-    states.get(jobName).getPodDependencies().values().forEach(v -> v.getProgress().reset());
+    state.removeHostPool(name);
+    state.getPodDependencies().values().forEach(v -> v.getProgress().reset());
   }
 
   private void onDeletion(ConfigMap cm) {
@@ -549,13 +740,18 @@ public class PodStateMachine implements Runnable, IEventConsumerDelegate<HasMeta
         .getJobWithNameAndGenerationId(jobName, cmGenerationId)
         .ifPresent(
             job -> {
+              var state = states.get(jobName);
+              var podState = state == null ? null : state.getPodDependencies().get(peId);
+              if (podState == null) {
+                return;
+              }
               LOGGER.debug(
                   "Reset progress for PE {}-{} because of a deleted ConfigMap {}",
                   jobName,
                   peId,
                   name);
-              states.get(jobName).getPodDependencies().get(peId).setConfigMapReady(false);
-              states.get(jobName).getPodDependencies().get(peId).getProgress().reset();
+              podState.setConfigMapReady(false);
+              podState.getProgress().reset();
             });
   }
 
@@ -570,8 +766,14 @@ public class PodStateMachine implements Runnable, IEventConsumerDelegate<HasMeta
     /*
      * Check that the job exists.
      */
+    var state = states.get(jobName);
+    var podState = state == null ? null : state.getPodDependencies().get(peId);
+    if (podState == null) {
+      return;
+    }
     LOGGER.debug("Reset progress for PE {}-{} because it has been deleted", jobName, peId);
-    states.get(jobName).getPodDependencies().get(peId).setPeReady(false);
-    states.get(jobName).getPodDependencies().get(peId).getProgress().reset();
+    podState.setPeReady(false);
+    podState.getProgress().reset();
+    state.launched.remove(peId);
   }
 }

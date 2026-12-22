@@ -59,6 +59,22 @@ public class ConsistentRegionOperatorFactory {
     return context;
   }
 
+  private static String getName(Job job) {
+    return job.getMetadata().getName() + "-consistent-region-operator";
+  }
+
+  /*
+   * True if the job has its consistent region operator.
+   */
+  public boolean hasConsistentRegionOperator(Job job) {
+    return client
+            .resources(ConsistentRegionOperator.class, ConsistentRegionOperatorList.class)
+            .inNamespace(job.getMetadata().getNamespace())
+            .withName(getName(job))
+            .get()
+        != null;
+  }
+
   public void addConsistentRegionOperator(Job job, Integer numRegions, CommonEnvironment env) {
     /*
      * Build owner reference.
@@ -101,7 +117,7 @@ public class ConsistentRegionOperatorFactory {
      * Build the metadata.
      */
     var meta = new ObjectMeta();
-    meta.setName(job.getMetadata().getName() + "-consistent-region-operator");
+    meta.setName(getName(job));
     meta.setNamespace(job.getMetadata().getNamespace());
     meta.setOwnerReferences(Collections.singletonList(or));
     meta.setLabels(labels);

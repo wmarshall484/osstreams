@@ -24,11 +24,13 @@ import io.fabric8.kubernetes.api.model.KubernetesResourceList;
 import io.fabric8.kubernetes.client.KubernetesClientException; // for javadoc only
 import io.fabric8.kubernetes.client.dsl.Listable;
 import io.fabric8.kubernetes.client.dsl.Watchable;
+import java.beans.PropertyChangeEvent;
 import java.io.Closeable;
 import java.io.IOException;
 import java.time.Duration;
 import java.util.Map;
 import java.util.Objects;
+import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.Future;
 import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.TimeUnit;
@@ -116,6 +118,18 @@ public class Controller<T extends HasMetadata> implements Closeable {
 
   private final EventQueueCollection.SynchronizationAwaitingPropertyChangeListener
       synchronizationAwaiter;
+
+  /*
+   * Modified for OSStreams: counted down once the Consumer supplied at construction time has
+   * processed every resource of the first list, which the EventQueueCollection synchronization
+   * does not wait for (see awaitInitialConsumption()).
+   */
+  private final CountDownLatch initialConsumption;
+
+  /*
+   * True once the consumer thread took the last EventQueue of the first list.
+   */
+  private volatile boolean lastInitialEventQueueTaken;
 
   /**
    * A {@link Consumer} of {@link EventQueue}s that processes {@link Event}s produced, ultimately,
@@ -335,6 +349,8 @@ public class Controller<T extends HasMetadata> implements Closeable {
     this.synchronizationAwaiter =
         new EventQueueCollection.SynchronizationAwaitingPropertyChangeListener();
     this.eventQueueCollection.addPropertyChangeListener(this.synchronizationAwaiter);
+    this.initialConsumption = new CountDownLatch(1);
+    this.eventQueueCollection.addPropertyChangeListener(this::trackInitialPopulation);
     this.reflector =
         new ControllerReflector(
             operation, synchronizationExecutorService, synchronizationInterval, errorHandler);
@@ -390,6 +406,55 @@ public class Controller<T extends HasMetadata> implements Closeable {
   }
 
   /**
+   * Blocks until the {@link Consumer} supplied at construction time has processed the resources of
+   * the first list (its known objects then hold all of them), or the amount of time has elapsed.
+   *
+   * <p>Modified for OSStreams: the {@link EventQueueCollection} is {@linkplain
+   * EventQueueCollection#isSynchronized() synchronized} as soon as the last of these resources is
+   * taken from it, before the {@link Consumer} processes it.
+   *
+   * @param timeout the amount of time to wait
+   * @param timeUnit the {@link TimeUnit} of {@code timeout}; must not be {@code null}
+   * @return {@code false} if the waiting time elapsed first; {@code true} otherwise
+   * @exception InterruptedException if the current {@link Thread} was interrupted
+   */
+  public final boolean awaitInitialConsumption(final long timeout, final TimeUnit timeUnit)
+      throws InterruptedException {
+    return this.initialConsumption.await(timeout, timeUnit);
+  }
+
+  /*
+   * The EventQueueCollection fires "initialPopulationCount" and "synchronized" from replace() when
+   * the first list is empty (no event then: 0 -> 0), and from take() on the consumer thread when it
+   * takes the last EventQueue of the first list (1 -> 0), right before the consumer processes it.
+   */
+  private void trackInitialPopulation(final PropertyChangeEvent event) {
+    if ("initialPopulationCount".equals(event.getPropertyName())) {
+      this.lastInitialEventQueueTaken =
+          Integer.valueOf(1).equals(event.getOldValue())
+              && Integer.valueOf(0).equals(event.getNewValue());
+    } else if ("synchronized".equals(event.getPropertyName())
+        && Boolean.TRUE.equals(event.getNewValue())
+        && !this.lastInitialEventQueueTaken) {
+      this.initialConsumption.countDown();
+    }
+  }
+
+  /*
+   * Processes an EventQueue with the Consumer supplied at construction time: the one that the
+   * consumer thread processes right after taking the last of the first list completes it.
+   */
+  private void consume(final EventQueue<? extends T> eventQueue) {
+    try {
+      this.eventQueueConsumer.accept(eventQueue);
+    } finally {
+      if (this.lastInitialEventQueueTaken) {
+        this.initialConsumption.countDown();
+      }
+    }
+  }
+
+  /**
    * {@linkplain EventQueueCollection#start(Consumer) Starts the embedded
    * <code>EventQueueCollection</code> consumption machinery} and then {@linkplain Reflector#start()
    * starts the embedded <code>Reflector</code>}.
@@ -412,8 +477,7 @@ public class Controller<T extends HasMetadata> implements Closeable {
     if (this.logger.isLoggable(Level.INFO)) {
       this.logger.logp(Level.INFO, cn, mn, "Starting {0}", this.eventQueueConsumer);
     }
-    final Future<?> eventQueueConsumerTask =
-        this.eventQueueCollection.start(this.eventQueueConsumer);
+    final Future<?> eventQueueConsumerTask = this.eventQueueCollection.start(this::consume);
     assert eventQueueConsumerTask != null;
 
     // Start the Reflector--the machinery that is going to connect to
