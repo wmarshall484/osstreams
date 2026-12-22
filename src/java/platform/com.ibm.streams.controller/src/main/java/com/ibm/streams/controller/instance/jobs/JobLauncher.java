@@ -121,6 +121,10 @@ public class JobLauncher {
   private final IExecutor executor;
   private final Map<String, JobModelContext> transitionalContexts;
   private final Map<String, Map<String, BigInteger>> appliedWidths;
+  /*
+   * Jobs that the controller found when it started and has not resumed yet (JobRecovery).
+   */
+  private final Set<String> resuming;
   private final CommonEnvironment env;
 
   private KeyPairGenerator keygen;
@@ -173,6 +177,7 @@ public class JobLauncher {
     this.executor = executor;
     this.transitionalContexts = new ConcurrentHashMap<>();
     this.appliedWidths = new ConcurrentHashMap<>();
+    this.resuming = ConcurrentHashMap.newKeySet();
     /*
      * Grab settings from our environment. Our environment object knows if we are in test or not.
      */
@@ -702,10 +707,22 @@ public class JobLauncher {
 
   /*
    * True while a generation of the job is being submitted: from launch() or updateParallelWidth()
-   * until the job's status is Submitted.
+   * until the job's status is Submitted, and while a job found when the controller started waits
+   * to be resumed.
    */
   public boolean isSubmitting(String jobName) {
-    return transitionalContexts.containsKey(jobName);
+    return transitionalContexts.containsKey(jobName) || resuming.contains(jobName);
+  }
+
+  /*
+   * Mark a job found when the controller started as waiting to be resumed, or as resumed.
+   */
+  public void setResuming(String jobName, boolean value) {
+    if (value) {
+      resuming.add(jobName);
+    } else {
+      resuming.remove(jobName);
+    }
   }
 
   /*
@@ -974,6 +991,7 @@ public class JobLauncher {
   public void forget(String jobName) {
     transitionalContexts.remove(jobName);
     appliedWidths.remove(jobName);
+    resuming.remove(jobName);
   }
 
   public void close() {

@@ -89,12 +89,13 @@ public class JobController extends GenericEventQueueConsumer<Job> {
   public void onAddition(AbstractEvent<? extends Job> event) {
     var job = event.getResource();
     /*
-     * A job with an ID was launched by an earlier controller: this one finds it when it starts.
-     * Catch up with the job ID, and resume the job once the controllers have their first list of
-     * the resources: it may be running, being submitted or being deleted.
+     * A job of the first list that has an ID was launched by an earlier controller. Catch up with
+     * the job ID, and resume the job once the controllers have their first list of the resources:
+     * it may be running, being submitted or being deleted. A job created since then is launched,
+     * with an ID of this controller's.
      */
     var id = job.getSpec().getId();
-    if (id != null) {
+    if (id != null && !hasInitialList()) {
       currentJobId = currentJobId.compareTo(id) <= 0 ? id.add(BigInteger.ONE) : currentJobId;
       jobRecovery.recover(job.getMetadata().getName());
       return;

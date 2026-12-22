@@ -120,12 +120,17 @@ public class ProcessingElementCoordinator
     private final String jobName;
     private final String jobGenerationId;
     private final String peName;
+    /*
+     * The launch count to increment, or null for the PE's launch count when the command runs.
+     */
+    private final Integer launchCount;
 
-    IncrementLaunchCountCommand(ProcessingElement pe) {
+    IncrementLaunchCountCommand(ProcessingElement pe, Integer launchCount) {
       super(ProcessingElementCommandStatus.Unknown);
       this.jobName = pe.getMetadata().getLabels().get(STREAMS_JOB_LABEL_KEY);
       this.jobGenerationId = pe.getMetadata().getLabels().get(STREAMS_GENERATION_LABEL_KEY);
       this.peName = pe.getMetadata().getName();
+      this.launchCount = launchCount;
     }
 
     @Override
@@ -146,6 +151,14 @@ public class ProcessingElementCoordinator
       if (!pe.isPresent()) {
         LOGGER.debug("PE {} not found", peName);
         set(ProcessingElementCommandStatus.ProcessingElementNotFound);
+        return Action.Remove;
+      }
+      /*
+       * A launch is launched again once.
+       */
+      if (launchCount != null && pe.get().getSpec().getLaunchCount() != launchCount) {
+        LOGGER.debug("PE {} was launched again already", peName);
+        set(ProcessingElementCommandStatus.NoChangeNeeded);
         return Action.Remove;
       }
       /*
@@ -317,8 +330,12 @@ public class ProcessingElementCoordinator
    */
   @Override
   public void incrementPeLaunchCount(ProcessingElement pe) {
-    var cmd = new IncrementLaunchCountCommand(pe);
-    apply(pe, cmd);
+    apply(pe, new IncrementLaunchCountCommand(pe, null));
+  }
+
+  @Override
+  public void relaunchPe(ProcessingElement pe, int launchCount) {
+    apply(pe, new IncrementLaunchCountCommand(pe, launchCount));
   }
 
   @Override

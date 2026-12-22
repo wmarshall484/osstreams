@@ -202,7 +202,8 @@ public class ParallelRegionReconciler {
       return;
     }
     if (job.get().getSpec().getStatus() != Submitted || jobLauncher.isSubmitting(jobName)) {
-      LOGGER.info("Job {} is being submitted: width changes wait for its submission", jobName);
+      LOGGER.info(
+          "Job {} is being submitted or resumed: width changes wait for its submission", jobName);
       return;
     }
     var prs = prStore.getParallelRegionsWithJobName(jobName);
