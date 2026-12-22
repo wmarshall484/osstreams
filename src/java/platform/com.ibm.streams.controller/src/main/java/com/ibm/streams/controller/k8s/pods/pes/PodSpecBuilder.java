@@ -31,7 +31,7 @@ import com.ibm.streams.controller.crds.pes.CheckpointDataStoreSpec;
 import com.ibm.streams.controller.crds.pes.ProcessingElement;
 import com.ibm.streams.controller.crds.pes.ProcessingElementSpec;
 import com.ibm.streams.controller.instance.jobs.JobLauncher;
-import com.ibm.streams.controller.instance.rest.ApiToken;
+import com.ibm.streams.controller.instance.jobs.JobTokens;
 import com.ibm.streams.controller.k8s.pods.ConfigMapVolumeBinder;
 import com.ibm.streams.controller.k8s.pods.HostPathVolumeBinder;
 import com.ibm.streams.controller.k8s.pods.KubernetesLabels;
@@ -113,6 +113,7 @@ public class PodSpecBuilder {
   private final ObjectMeta peMeta;
   private final CommonEnvironment env;
   private final String jobName;
+  private final String jobUid;
   private final VolumeMountBinder peConfigVolume;
   private final VolumeMountBinder jobConfigVolume;
   private final String redisConfig;
@@ -140,6 +141,7 @@ public class PodSpecBuilder {
     this.peMeta = pe.getMetadata();
     this.env = env;
     this.jobName = peMeta.getLabels().get(STREAMS_JOB_LABEL_KEY);
+    this.jobUid = job.getMetadata().getUid();
     this.peConfigVolume =
         new ConfigMapVolumeBinder("pe-config-volume", cm.getMetadata().getName())
             .addMount("/etc/config/pe");
@@ -420,12 +422,11 @@ public class PodSpecBuilder {
     }
     /*
      * The token of the REST API, which the PE sends with every request to the controller and to
-     * the consistent region operator, from the start to the end: a reference to its secret, never
-     * the value. The bootstrap keeps it, so the application can read it too.
+     * the consistent region operator, from the start to the end: its job's (JobTokens), which
+     * reaches its own job only, or with job tokens off the instance's. A reference to the secret,
+     * never the value. The bootstrap keeps it, so the application can read it too.
      */
-    env.getApiSecret()
-        .ifPresent(
-            secret -> result.add(SecretEnvVars.of(ApiToken.ENV, secret, ApiToken.SECRET_KEY)));
+    JobTokens.peEnv(env, jobName, jobUid).ifPresent(result::add);
     /*
      * The heap allocator of the PE, when the chart names one (processingElements.allocator); the
      * bootstrap preloads it (streams-allocator). Without, the image's default.

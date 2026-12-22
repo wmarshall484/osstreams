@@ -172,27 +172,47 @@ public class ConsistentRegionsTest {
   }
 
   /*
-   * The consistent region operator checks the token of the REST API, which the PEs send to its API
-   * too: it gets it from the API's secret, a reference to the secret, never the value.
+   * The consistent region operator checks the tokens of the REST API: the instance's, from the
+   * API's secret (STREAMS_API_TOKEN), and its job's, which the job's PEs send to it, from the job's
+   * token secret (STREAMS_JOB_API_TOKEN). References to the secrets, never the values.
    */
   @Test
   public void operatorApiToken() {
     Job job = consistentJob("crtoken");
     mock.getJobClient().resource(job).createOr(NonDeletingOperation::update);
     mock.assertJobSubmitted("crtoken", 600);
+    var uid = mock.getJobClient().withName("crtoken").get().getMetadata().getUid();
     var deployment = mock.getDeployment("crtoken-consistent-region-operator");
     assertNotNull(deployment);
     var containers = deployment.getSpec().getTemplate().getSpec().getContainers();
     assertEquals(1, containers.size());
-    var token =
-        containers.get(0).getEnv().stream()
-            .filter(e -> e.getName().equals("STREAMS_API_TOKEN"))
-            .collect(Collectors.toList());
-    assertEquals(1, token.size());
-    assertNull(token.get(0).getValue());
-    var ref = token.get(0).getValueFrom().getSecretKeyRef();
-    assertEquals(MockEnvironment.API_SECRET, ref.getName());
-    assertEquals("token", ref.getKey());
+    for (var expected :
+        java.util.Map.of(
+                "STREAMS_API_TOKEN",
+                MockEnvironment.API_SECRET,
+                "STREAMS_JOB_API_TOKEN",
+                "crtoken-api-token-" + uid.substring(0, 8))
+            .entrySet()) {
+      var token =
+          containers.get(0).getEnv().stream()
+              .filter(e -> e.getName().equals(expected.getKey()))
+              .collect(Collectors.toList());
+      assertEquals(expected.getKey(), 1, token.size());
+      assertNull(token.get(0).getValue());
+      var ref = token.get(0).getValueFrom().getSecretKeyRef();
+      assertEquals(expected.getValue(), ref.getName());
+      assertEquals("token", ref.getKey());
+    }
+    assertEquals(
+        "job:"
+            + mock.getClient()
+                .secrets()
+                .inNamespace(com.ibm.streams.mock.MockResourceBase.KUBE_NAMESPACE)
+                .withName("crtoken-api-token-" + uid.substring(0, 8))
+                .get()
+                .getMetadata()
+                .getUid(),
+        deployment.getMetadata().getAnnotations().get("streams.ibm.com/api-token"));
   }
 
   /*
@@ -305,5 +325,69 @@ public class ConsistentRegionsTest {
         true);
     var pod = mock.getDeployment(name).getSpec().getTemplate().getSpec();
     assertTrue(pod.getVolumes() == null || pod.getVolumes().isEmpty());
+  }
+
+  private static String apiTokenStamp(io.fabric8.kubernetes.api.model.apps.Deployment d) {
+    return d.getMetadata().getAnnotations().get("streams.ibm.com/api-token");
+  }
+
+  private static Optional<String> secretRef(
+      io.fabric8.kubernetes.api.model.apps.Deployment d, String name) {
+    return d.getSpec().getTemplate().getSpec().getContainers().get(0).getEnv().stream()
+        .filter(e -> e.getName().equals(name))
+        .map(e -> e.getValueFrom().getSecretKeyRef().getName())
+        .findFirst();
+  }
+
+  /*
+   * An upgrade to job tokens: the operator of a job submitted without them has the instance's token
+   * only, and would refuse the job's PEs launched again with their job's token. The new controller
+   * replaces its deployment by one that also gets the job's token (stamp job:<secret UID>); back
+   * without job tokens, by one that does not.
+   */
+  @Test
+  public void operatorReplacedForJobTokens() {
+    mock.setJobApiTokens(false);
+    var name = "crtokens-consistent-region-operator";
+    try {
+      Job job = consistentJob("crtokens");
+      mock.getJobClient().resource(job).createOr(NonDeletingOperation::update);
+      mock.assertJobSubmitted("crtokens", 600);
+      var before = mock.getDeployment(name);
+      assertEquals("instance", apiTokenStamp(before));
+      assertTrue(secretRef(before, "STREAMS_JOB_API_TOKEN").isEmpty());
+      assertEquals(Optional.of(MockEnvironment.API_SECRET), secretRef(before, "STREAMS_API_TOKEN"));
+    } finally {
+      mock.setJobApiTokens(true);
+    }
+    mock.restartController();
+    var uid = mock.getJobClient().withName("crtokens").get().getMetadata().getUid();
+    var secret = "crtokens-api-token-" + uid.substring(0, 8);
+    Probe.watchUntil(
+        "Replaced", 60, () -> apiTokenStamp(mock.getDeployment(name)).startsWith("job:"), true);
+    var after = mock.getDeployment(name);
+    assertEquals(Optional.of(secret), secretRef(after, "STREAMS_JOB_API_TOKEN"));
+    assertEquals(Optional.of(MockEnvironment.API_SECRET), secretRef(after, "STREAMS_API_TOKEN"));
+    /* A controller with the same settings keeps it. */
+    var version = after.getMetadata().getResourceVersion();
+    mock.restartController();
+    try {
+      java.util.concurrent.TimeUnit.SECONDS.sleep(5);
+    } catch (InterruptedException e) {
+      Thread.currentThread().interrupt();
+    }
+    assertEquals(version, mock.getDeployment(name).getMetadata().getResourceVersion());
+    mock.setJobApiTokens(false);
+    try {
+      mock.restartController();
+      Probe.watchUntil(
+          "Replaced again",
+          60,
+          () -> "instance".equals(apiTokenStamp(mock.getDeployment(name))),
+          true);
+      assertTrue(secretRef(mock.getDeployment(name), "STREAMS_JOB_API_TOKEN").isEmpty());
+    } finally {
+      mock.setJobApiTokens(true);
+    }
   }
 }

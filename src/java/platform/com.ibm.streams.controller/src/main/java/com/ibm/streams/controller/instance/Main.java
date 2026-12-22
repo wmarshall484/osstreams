@@ -306,9 +306,13 @@ public class Main {
        */
       env.publishCaBundle();
       /*
-       * Create the Streams instance.
+       * Create the Streams instance, and start the Job FSM and the controllers: once start()
+       * returns, the instance has read the job IDs, the checkpoint records and the tokens of the
+       * jobs, and the REST API accepts the PEs of every job from its first request.
        */
       var instance = new StreamsInstance(client, loadExecutor(client, myNs), myNs, env, cTime);
+      lock.lock();
+      instance.start();
       /*
        * Create the REST HTTP server.
        */
@@ -340,11 +344,6 @@ public class Main {
                 + " reached without TLS",
             port);
       }
-      /*
-       * Start the Job FSM and the controllers
-       */
-      lock.lock();
-      instance.start();
       terminated.await();
       lock.unlock();
       /*

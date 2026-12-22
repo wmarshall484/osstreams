@@ -31,6 +31,7 @@ import com.ibm.streams.controller.crds.pes.ProcessingElementStore;
 import com.ibm.streams.controller.events.IEventConsumerDelegate;
 import com.ibm.streams.controller.executor.EExecutionCommand;
 import com.ibm.streams.controller.executor.IExecutor;
+import com.ibm.streams.controller.instance.jobs.JobTokens;
 import com.ibm.streams.controller.instance.jobs.JobUtils;
 import com.ibm.streams.controller.k8s.configmaps.ConfigMapStore;
 import com.ibm.streams.controller.k8s.pods.EPodPhase;
@@ -148,6 +149,7 @@ public class PodStateMachine implements Runnable, IEventConsumerDelegate<HasMeta
   private final PodFactory podFactory;
   private final IExecutor executor;
   private final CommonEnvironment env;
+  private final JobTokens jobTokens;
 
   public PodStateMachine(
       KubernetesClient client,
@@ -158,7 +160,8 @@ public class PodStateMachine implements Runnable, IEventConsumerDelegate<HasMeta
       PodStore podStore,
       PodFactory podFactory,
       IExecutor executor,
-      CommonEnvironment env) {
+      CommonEnvironment env,
+      JobTokens jobTokens) {
     states = new ConcurrentHashMap<>();
     eventQueue = new LinkedBlockingQueue<>();
     keepRunning = new AtomicBoolean(true);
@@ -171,6 +174,7 @@ public class PodStateMachine implements Runnable, IEventConsumerDelegate<HasMeta
     this.podFactory = podFactory;
     this.executor = executor;
     this.env = env;
+    this.jobTokens = jobTokens;
   }
 
   @Override
@@ -568,8 +572,10 @@ public class PodStateMachine implements Runnable, IEventConsumerDelegate<HasMeta
          * Build the pod.
          */
         var builder = new PodSpecBuilder(client, job.get(), pe.get(), cm.get(), hp, env);
+        var apiTokenStamp = jobTokens.stamp(job.get());
         executor.execute(
-            EExecutionCommand.ADD_POD, () -> podFactory.addPod(pe.get(), builder.build()));
+            EExecutionCommand.ADD_POD,
+            () -> podFactory.addPod(pe.get(), builder.build(), apiTokenStamp));
         jobState.launched.put(peId, launchOf(pe.get()));
         break;
     }

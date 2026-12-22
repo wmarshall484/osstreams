@@ -27,6 +27,7 @@ import com.ibm.streams.controller.crds.imports.ImportSpec;
 import com.ibm.streams.controller.crds.imports.ImportStore;
 import com.ibm.streams.controller.crds.jobs.Job;
 import com.ibm.streams.controller.crds.jobs.JobStore;
+import com.ibm.streams.controller.instance.rest.JobScope;
 import com.ibm.streams.controller.state.subscription.SubscriptionBoard;
 import com.ibm.streams.controller.state.subscription.Subscriptions;
 import com.ibm.streams.instance.sam.SamUtilFunctions;
@@ -95,6 +96,7 @@ public class SubscriptionsService {
    * Get the subscriptions for a given PE.
    */
 
+  @JobScope(JobScope.Access.OWN_JOB)
   @GET
   @Path("/job/{jobName}/pe/{peId}")
   @Produces(MediaType.APPLICATION_JSON)
@@ -110,6 +112,7 @@ public class SubscriptionsService {
    * Get the specs for exports and imports.
    */
 
+  @JobScope(JobScope.Access.OWN_JOB)
   @GET
   @Path("/job/{jobName}/pe/{peId}/export/{portId}")
   @Produces(MediaType.APPLICATION_JSON)
@@ -122,6 +125,7 @@ public class SubscriptionsService {
     return getExport(job, peId, portId).getSpec();
   }
 
+  @JobScope(JobScope.Access.OWN_JOB)
   @GET
   @Path("/job/{jobName}/pe/{peId}/import/{portId}")
   @Produces(MediaType.APPLICATION_JSON)
@@ -138,6 +142,7 @@ public class SubscriptionsService {
    * Export properties manipulation.
    */
 
+  @JobScope(JobScope.Access.OWN_JOB)
   @PUT
   @Path("/job/{jobName}/pe/{peId}/export/{portId}/properties")
   @Consumes(MediaType.APPLICATION_XML)
@@ -152,6 +157,7 @@ public class SubscriptionsService {
     exportCoordinator.addExportProperties(exp, properties);
   }
 
+  @JobScope(JobScope.Access.OWN_JOB)
   @PUT
   @Path("/job/{jobName}/pe/{peId}/export/{portId}/property/{pName}")
   @Consumes(MediaType.APPLICATION_XML)
@@ -167,6 +173,7 @@ public class SubscriptionsService {
     exportCoordinator.addExportProperty(exp, property);
   }
 
+  @JobScope(JobScope.Access.OWN_JOB)
   @PATCH
   @Path("/job/{jobName}/pe/{peId}/export/{portId}/properties")
   @Consumes(MediaType.APPLICATION_XML)
@@ -181,6 +188,7 @@ public class SubscriptionsService {
     exportCoordinator.setExportProperties(exp, properties);
   }
 
+  @JobScope(JobScope.Access.OWN_JOB)
   @PATCH
   @Path("/job/{jobName}/pe/{peId}/export/{portId}/property/{pName}")
   @Consumes(MediaType.APPLICATION_XML)
@@ -196,6 +204,7 @@ public class SubscriptionsService {
     exportCoordinator.setExportProperty(exp, property);
   }
 
+  @JobScope(JobScope.Access.OWN_JOB)
   @POST
   @Path("/job/{jobName}/pe/{peId}/export/{portId}/properties")
   @Consumes(MediaType.APPLICATION_XML)
@@ -248,6 +257,7 @@ public class SubscriptionsService {
     return SamUtilFunctions.getStreamPropertiesTypeFromStreamProperty(values);
   }
 
+  @JobScope(JobScope.Access.OWN_JOB)
   @GET
   @Path("/job/{jobName}/pe/{peId}/export/{portId}/property/{pName}")
   @Produces(MediaType.APPLICATION_XML)
@@ -280,6 +290,7 @@ public class SubscriptionsService {
         .toXml();
   }
 
+  @JobScope(JobScope.Access.OWN_JOB)
   @DELETE
   @Path("/job/{jobName}/pe/{peId}/export/{portId}/properties")
   @Consumes(MediaType.APPLICATION_XML)
@@ -294,6 +305,7 @@ public class SubscriptionsService {
     exportCoordinator.removeExportProperties(exp, names);
   }
 
+  @JobScope(JobScope.Access.OWN_JOB)
   @DELETE
   @Path("/job/{jobName}/pe/{peId}/export/{portId}/property/{pName}")
   @Consumes(MediaType.APPLICATION_XML)
@@ -312,6 +324,7 @@ public class SubscriptionsService {
    * Import fields manipulations.
    */
 
+  @JobScope(JobScope.Access.OWN_JOB)
   @PUT
   @Path("/job/{jobName}/pe/{peId}/import/{portId}/filter")
   @Consumes(MediaType.TEXT_PLAIN)
@@ -326,6 +339,7 @@ public class SubscriptionsService {
     importCoordinator.setImportFilter(imp, filter);
   }
 
+  @JobScope(JobScope.Access.OWN_JOB)
   @GET
   @Path("/job/{jobName}/pe/{peId}/import/{portId}/filter")
   @Produces(MediaType.TEXT_PLAIN)
@@ -340,6 +354,7 @@ public class SubscriptionsService {
         .orElseThrow(NotFoundException::new);
   }
 
+  @JobScope(JobScope.Access.OWN_JOB)
   @PUT
   @Path("/job/{jobName}/pe/{peId}/import/{portId}/streams")
   @Consumes(MediaType.APPLICATION_XML)
@@ -354,6 +369,7 @@ public class SubscriptionsService {
     importCoordinator.setImportImportedStreams(imp, streams);
   }
 
+  @JobScope(JobScope.Access.OWN_JOB)
   @GET
   @Path("/job/{jobName}/pe/{peId}/import/{portId}/streams")
   @Produces(MediaType.APPLICATION_XML)

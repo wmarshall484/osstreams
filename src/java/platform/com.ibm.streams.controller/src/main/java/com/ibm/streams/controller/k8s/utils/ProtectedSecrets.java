@@ -20,9 +20,10 @@ import java.util.Optional;
  *
  * <p>They are those the controller's settings name ({@link CommonEnvironment#getProtectedSecrets}),
  * any secret with the chart's label {@link #PART_OF_LABEL}={@link #PART_OF_VALUE} (the chart's own,
- * cert-manager's secrets of the chart's certificates), and the secrets of the {@link
- * #PROTECTED_TYPES}: Helm's release secrets hold the rendered chart, the keys it generated
- * included, and service account tokens are credentials to the cluster.
+ * cert-manager's secrets of the chart's certificates, the jobs' tokens), and the secrets of the
+ * {@link #PROTECTED_TYPES}: Helm's release secrets hold the rendered chart, the keys it generated
+ * included, service account tokens are credentials to the cluster, and a job that named another
+ * job's token (JobTokens) would act for that job.
  */
 public final class ProtectedSecrets {
 
@@ -31,7 +32,10 @@ public final class ProtectedSecrets {
 
   /** The types of secrets no job may name, whatever their name and labels. */
   public static final java.util.Set<String> PROTECTED_TYPES =
-      java.util.Set.of("helm.sh/release.v1", "kubernetes.io/service-account-token");
+      java.util.Set.of(
+          "helm.sh/release.v1",
+          "kubernetes.io/service-account-token",
+          com.ibm.streams.controller.instance.jobs.JobTokens.SECRET_TYPE);
 
   private ProtectedSecrets() {}
 
@@ -104,7 +108,7 @@ public final class ProtectedSecrets {
                 + e.getValue()
                 + ", which a job may not use: "
                 + why.get()
-                + " (the bundle repository's password, the REST API's token, a TLS key)");
+                + " (the bundle repository's password, a token of the REST API, a TLS key)");
       }
     }
   }

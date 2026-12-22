@@ -14,8 +14,9 @@ K8S_NAMESPACE_BEGIN
 /*
  * The REST APIs of the controller (streams-api.<namespace>:10000) and of the consistent region
  * operators want "Authorization: Bearer <token>" with every request. The token is
- * STREAMS_API_TOKEN, which the controller gives the PE pod from the API's secret; the bootstrap
- * keeps it. Header-only: the name service of libstreams-runtime uses it too.
+ * STREAMS_API_TOKEN, which the controller gives the PE pod from its job's token secret (the job's
+ * own token, which the APIs accept for this job's resources only); the bootstrap keeps it.
+ * Header-only: the name service of libstreams-runtime uses it too.
  */
 
 /*
