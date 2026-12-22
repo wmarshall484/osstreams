@@ -330,4 +330,24 @@ public class ClusterTlsTest {
     var e = assertThrows(IllegalArgumentException.class, () -> ClusterTls.client(missing));
     assertTrue(e.getMessage(), e.getMessage().contains("missing.crt"));
   }
+
+  /* The names that clients dial, against the names of a certificate (as the controller warns). */
+  @Test
+  public void missingNames() throws Exception {
+    var server =
+        TestCertificates.server(
+            ca, "streams-api", "streams-api.ns", "STREAMS-API.ns.svc", "*.ns.svc");
+    assertEquals(
+        List.of(),
+        ClusterTls.missingNames(
+            server.certificate,
+            List.of(
+                "streams-api.ns", "streams-x-consistentregion-api.ns.svc", "streams-api.NS.svc")));
+    assertEquals(
+        List.of("streams-x-consistentregion-api.ns", "a.b.ns.svc", "ns.svc", "streams-api.other"),
+        ClusterTls.missingNames(
+            server.certificate,
+            List.of(
+                "streams-x-consistentregion-api.ns", "a.b.ns.svc", "ns.svc", "streams-api.other")));
+  }
 }

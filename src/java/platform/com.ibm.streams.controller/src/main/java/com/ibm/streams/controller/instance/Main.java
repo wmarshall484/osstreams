@@ -23,6 +23,7 @@ import com.ibm.streams.controller.instance.rest.ApiToken;
 import com.ibm.streams.controller.instance.rest.StreamsResourceConfig;
 import com.ibm.streams.controller.k8s.utils.TimeUtils;
 import com.ibm.streams.controller.tls.ClusterTls;
+import com.ibm.streams.controller.tls.Pem;
 import com.ibm.streams.controller.utils.CommonEnvironment;
 import com.ibm.streams.controller.utils.KubernetesEnvironment;
 import io.fabric8.kubernetes.api.model.ConfigMap;
@@ -30,7 +31,10 @@ import io.fabric8.kubernetes.client.KubernetesClient;
 import io.fabric8.kubernetes.client.KubernetesClientBuilder;
 import io.fabric8.kubernetes.client.KubernetesClientException;
 import java.io.IOException;
+import java.nio.file.Files;
+import java.nio.file.Path;
 import java.time.Instant;
+import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import java.util.Properties;
@@ -194,6 +198,32 @@ public class Main {
     }
   }
 
+  /*
+   * Warns if the certificate lacks a name that clients dial: streams-api.<namespace> (the PEs and
+   * the controller), and the operators' services under the wildcard *.<namespace>.svc (the PEs).
+   * Such a certificate comes from tls.existingSecret or a cert-manager issuer that dropped names.
+   */
+  private static void checkTlsNames(String ns) {
+    try {
+      var file = Path.of(System.getenv(ClusterTls.CERT_FILE_ENV).trim());
+      var certificate = Pem.certificates(Files.readAllBytes(file)).get(0);
+      LOGGER.info("TLS certificate: {}", ClusterTls.describe(certificate));
+      var missing =
+          ClusterTls.missingNames(
+              certificate,
+              List.of("streams-api." + ns, "streams-job-consistentregion-api." + ns + ".svc"));
+      if (!missing.isEmpty()) {
+        LOGGER.warn(
+            "The TLS certificate does not have the names {} (the second for the consistent region"
+                + " operators: *.{}.svc): clients that dial them will refuse it",
+            missing,
+            ns);
+      }
+    } catch (Exception e) {
+      LOGGER.warn("Cannot read the TLS certificate: {}", e.getMessage());
+    }
+  }
+
   public static void main(String[] args) {
     /*
      * Register a shutdown hook.
@@ -273,6 +303,7 @@ public class Main {
         var baseUri = UriBuilder.fromUri("https://0.0.0.0/").port(port).build();
         JdkHttpServerFactory.createHttpServer(baseUri, config, tls.get(), true);
         LOGGER.info("The REST API serves HTTPS on port {}", port);
+        checkTlsNames(myNs);
         /*
          * The bundle repository reads its certificate when it starts: when the files change (a
          * renewal), have it read them again.
