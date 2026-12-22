@@ -3,7 +3,7 @@
 #
 # End-to-end test of consistent regions on Kubernetes. The application of
 # tests/e2e/consistent has two consistent regions, every operator in a
-# processing element of its own (legacy fusion):
+# processing element of its own (legacy fusion) but Plain:
 #
 #  - a periodic region (a consistent state every 2 seconds): a Beacon,
 #    replayable (it checkpoints its iteration count and replays from it), a
@@ -12,7 +12,10 @@
 #    ("CR received seq=<n> sum=<sum> count=<count>");
 #  - an operator-driven region: a Beacon that makes the region consistent
 #    every 100 tuples, and a sink that counts and prints the same way
-#    ("CRD received seq=<n> count=<count>").
+#    ("CRD received seq=<n> count=<count>");
+#  - in no region, a Beacon (Plain) in the PE of the periodic region's Beacon,
+#    and its sink (PlainSink, "PLAIN received seq=<n>"): that PE has two
+#    output ports, one inside the periodic region and one in none.
 #
 # The job (tests/e2e/manifests/consistent-job.yaml) keeps the checkpoints on
 # a persistent volume claim that the test creates (cr-checkpoints, the
@@ -23,9 +26,15 @@
 # streams-cr-consistentregion-api, whose REST API the PEs call with their
 # job's token).
 #
-#  1. The job runs: 5 PE pods, the operator's deployment available, both
+#  1. The job runs: 6 PE pods, the operator's deployment available, both
 #     regions PROCESSING, a completed checkpoint in each (spec.lastCompletedSeqID
-#     of the ConsistentRegion > 0), checkpoint files on the volume.
+#     of the ConsistentRegion > 0), checkpoint files on the volume. Each
+#     output port of the two-port PE has its own behaviour after a
+#     reconnection, as its sender says at its start: the port to Summed,
+#     inside the periodic region, drops what it sends until a reset; the port
+#     to PlainSink, in no region, sends again. PlainSink's pod is deleted: its
+#     PE is launched again and prints tuples again (the region may reset from
+#     a checkpoint meanwhile: the two-port PE's connectivity drops).
 #  2. The operator's REST API refuses requests without the token, or with a
 #     wrong one, whatever the path (401, Bearer challenge), the kill of the
 #     operator and a PE's checkpoint report included, which change nothing;
@@ -71,7 +80,14 @@
 # least once delivery, and exactly once state. A reset that replays tuples
 # makes the sink print them again; each replay must start after 0 (from a
 # checkpoint, not from the start) and at most one past the highest number
-# printed before (no gap). The summary of the steps is in
+# printed before (no gap). The start of the job must reset no region: a drain
+# that the operator-driven region's Beacon asks for before the consistent
+# region operator sees the region healthy is held, not answered with a reset.
+# Only a failure before a region's first checkpoint (a PE of the region
+# launched again, or the operator restarted, its container or its pod, by the
+# time the region checkpointed in step 1) resets it to its initial state: then, and only
+# before any replay from a checkpoint, its sink may replay from 0 (the summary
+# says so). The summary of the steps is in
 # $ARTIFACTS/consistent-summary.txt, the sinks' output in
 # $ARTIFACTS/sink-*.txt, the logs of the consistent region operator and of
 # the controllers in $ARTIFACTS/*.log, those of every PE pod, failed ones
@@ -117,8 +133,11 @@ export CHART_SET="${CHART_SET:+$CHART_SET }repository.persistence.enabled=true"
 # shellcheck source=tests/e2e/kind.sh
 source "$ROOT/tests/e2e/kind.sh"
 
+# The test's standard error, for the failures of wait_for's conditions.
+exec {TEST_STDERR}>&2
+
 PVC=cr-checkpoints
-PES=5
+PES=6
 CRO=$JOB-consistent-region-operator
 CR_API=streams-$JOB-consistentregion-api
 JOB_SELECTOR="streams.ibm.com/job=$JOB"
@@ -134,6 +153,9 @@ CONTROLLERS=0
 # The ConsistentRegion resources of the periodic and operator-driven regions.
 REGION_P=
 REGION_D=
+# The sinks whose region had a failure before its first checkpoint (see
+# initial_reset_allowed): blank-separated, with a blank on each side.
+INITIAL_RESETS=" "
 
 # The ID of the PE that runs operator $1.
 # shellcheck disable=SC2016
@@ -213,12 +235,28 @@ regions_line() {
   done
 }
 
+# The records that a sink printed, from the log of its PE on the standard
+# input: "CR received seq=<n> sum=<sum> count=<count>" or "CRD received
+# seq=<n> count=<count>". The sink and the PE's trace share the PE's output,
+# each line written in two parts (its text, then its newline), so the text of
+# a record may come after the text of a trace line, or before one, ahead of
+# either newline (two runs on kind saw "...pendCkpt=0CR received seq=1719 ..."
+# and "...count=272216 Dec 2026 07:00:31.076+0000 [51] INFO ..."): the log is
+# cut before every record and every trace line ("<day> <Mon> <year>
+# <time>+0000 ["), and a record taken at the start of a piece. Fails if there
+# is none.
+sink_records() {
+  sed -E -e 's/CRD? received seq=/\n&/g' \
+    -e 's/[0-9]{2} [A-Z][a-z]{2} [0-9]{4} [0-9]{2}:[0-9]{2}:[0-9]{2}\.[0-9]+\+[0-9]{4} \[/\n&/g' \
+    | grep -oE '^CRD? received seq=[0-9]+( sum=[0-9]+)? count=[0-9]+'
+}
+
 # The output of sink $1 ("Sink" or "DrivenSink"): its PE pod is never deleted.
 sink_output() {
   local pod
   pod=$(pe_pod "$(pe_of "$1")")
   [ -n "$pod" ] || return 1
-  kn logs "$pod" -c pe --tail=-1 2> /dev/null | grep -E "$SINK_PATTERN"
+  kn logs "$pod" -c pe --tail=-1 2> /dev/null | sink_records
 }
 
 # Check the output of sink $1 and print "<lines> <highest seq> <replays>
@@ -226,14 +264,17 @@ sink_output() {
 # state (count = seq + 1; sum = seq * (seq + 1) / 2 where there is a sum),
 # the first number 0, no gap (every number at most one past the highest
 # before it), and every replay (a number that is not one past the previous)
-# after 0, from a checkpoint. Fails on the first violation.
+# after 0, from a checkpoint; from 0 only if the sink is in INITIAL_RESETS,
+# and then only before the first replay from a checkpoint. Fails on the first
+# violation.
 sink_check() {
-  local out result
+  local out result initial=0
   out=$(sink_output "$1") || {
     echo "no output from $1" >&2
     return 1
   }
-  result=$(awk '
+  [[ "$INITIAL_RESETS" == *" $1 "* ]] && initial=1
+  result=$(awk -v initial="$initial" '
     {
       split("", v)
       for (i = 3; i <= NF; i++) { split($i, kv, "="); v[kv[1]] = kv[2] }
@@ -248,7 +289,12 @@ sink_check() {
       }
       if (seq > max + 1) { printf "line %d: gap: seq %s after %s\n", NR, seq, max; bad = 1; exit }
       if (seq != prev + 1) {
-        if (seq == 0) { printf "line %d: replay from 0, not from a checkpoint\n", NR; bad = 1; exit }
+        # From 0: a reset to the initial state, which only a failure before
+        # the first checkpoint allows, before any replay from a checkpoint.
+        if (seq == 0 && !(initial && fromckpt == 0)) {
+          printf "line %d: replay from 0, not from a checkpoint\n", NR; bad = 1; exit
+        }
+        if (seq > 0) fromckpt++
         replays++; starts = starts sep seq; sep = ","
       }
       if (seq <= max) dups++
@@ -276,9 +322,19 @@ sink_max() {
   awk '{ print $2 }' <<< "$stats"
 }
 
-# Sink $1 printed a sequence number above $2.
+# Sink $1 printed a sequence number above $2. Output that breaks sink_check's
+# rules fails the test at once, with the reason (wait_for discards the
+# standard error of its condition: the reason goes to the test's).
 sink_beyond() {
-  [ "$(sink_max "$1")" -gt "$2" ]
+  local stats
+  if ! stats=$(sink_check "$1" 2>&1); then
+    case $stats in
+      "no output from "* | *": no tuples") return 1 ;;
+    esac
+    sink_output "$1" > "$ARTIFACTS/sink-$1.txt" 2>&1 || true
+    fail "$stats (see $ARTIFACTS/sink-$1.txt)" 2>&"$TEST_STDERR"
+  fi
+  [ "$(awk '{ print $2 }' <<< "$stats")" -gt "$2" ]
 }
 
 # Save the output of sink $1 and check it (sink_check): SINK_RESULT says
@@ -401,6 +457,102 @@ refused_pe_requests() {
   grep -E "Refused [A-Z]+ /api/[^ ]*/pe/[0-9]+" | grep -v -e "/pe/$NO_PE" -e "/job/e2e-intruder/" || true
 }
 
+# Whether the consistent region operator restarted since the job started:
+# its container restarted in place, or its pod was replaced (an operator that
+# finds that the job's operator started before, spec.hasStarted of the
+# ConsistentRegionOperator, logs "consistent region restarted"; the first one
+# logs "consistent region fresh start"). Prints how.
+operator_restarted() {
+  local pod restarts
+  pod=$(cro_pod)
+  [ -n "$pod" ] || return 0
+  restarts=$(cro_restarts)
+  if [ "${restarts:-0}" -gt 0 ]; then
+    echo "the operator's container restarted $restarts times"
+  elif grep -q "consistent region restarted" < <(kn logs "$pod" 2> /dev/null); then
+    echo "the operator's pod was replaced"
+  fi
+}
+
+# The failure that region $1 had, if any: a PE of the region launched more
+# than once, or the operator restarted. Prints it.
+region_failure() {
+  local pe count
+  for pe in $(cr_field "$1" 'pesInRegion[*]'); do
+    count=$(launch_count "$pe")
+    if [ "$count" -gt 1 ]; then
+      echo "PE $pe launched $count times"
+      return
+    fi
+  done
+  operator_restarted
+}
+
+# Region $1, whose sink is $2, has just checkpointed for the first time: if it
+# had a failure by then, it may have reset to its initial state before, and
+# its sink replayed from 0 (sink_check accepts it). Otherwise no reset at 0 is
+# allowed: the start of a job must not reset a region.
+initial_reset_allowed() {
+  local cause
+  cause=$(region_failure "$1")
+  if [ -n "$cause" ]; then
+    INITIAL_RESETS+="$2 "
+    report "1. region $1 had a failure before its first checkpoint ($cause): $2 may replay from 0"
+  fi
+}
+
+# The PE of Numbers has two output ports (Plain runs in it): to Summed,
+# inside the periodic region, and to PlainSink, in no region. Each port's
+# sender says at its start what it does after a reconnection
+# (PETransportOPortCollection::open, from PEImpl::configureAutoRetryAfterReconnect):
+# the first drops what it sends until a ResetMarker passes, the second sends
+# again. Every port had port 0's before.
+check_port_retry() {
+  local id pod logs summed plain
+  id=$(pe_of Numbers)
+  pod=$(pe_pod "$id")
+  summed=$(pe_of Summed)
+  plain=$(pe_of PlainSink)
+  logs=$(kn logs "$pod" -c pe --tail=-1 2> /dev/null) || true
+  grep -qE "PE output port [0-9]+ to '$summed\.[0-9]+@[0-9]+': drops until a reset after a reconnection" <<< "$logs" \
+    || fail "the port of PE $id inside the periodic region (to PE $summed) does not drop until a reset after a reconnection"
+  grep -qE "PE output port [0-9]+ to '$plain\.[0-9]+@[0-9]+': sends again after a reconnection" <<< "$logs" \
+    || fail "the port of PE $id in no region (to PE $plain) does not send again after a reconnection"
+}
+
+# The tuples that the running pod of PlainSink printed.
+plain_tuples() {
+  local pod
+  pod=$(pe_pod "$(pe_of PlainSink)")
+  [ -n "$pod" ] || {
+    echo 0
+    return
+  }
+  { kn logs "$pod" -c pe --tail=-1 2> /dev/null || true; } | { grep -c "PLAIN received seq=" || true; }
+}
+
+# PE $1 (PlainSink) runs launch $2 and printed MIN_TUPLES tuples.
+plain_sink_prints() {
+  pe_launched "$1" "$2" && [ "$(plain_tuples)" -ge "$MIN_TUPLES" ]
+}
+
+# 1. The port of the two-port PE that leaves the regions sends again once its
+# connection comes back: PlainSink's pod is deleted, its PE launched again,
+# and it prints tuples again (with every port on port 0's behaviour, that
+# port dropped everything after the reconnection, for good: no ResetMarker
+# passes it).
+check_port_after_reconnect() {
+  local id pod launches
+  id=$(pe_of PlainSink)
+  pod=$(pe_pod "$id")
+  launches=$(launch_count "$id")
+  log "1. Deleting the pod $pod of PE $id (PlainSink, in no region): the port of PE $(pe_of Numbers) to it must send again"
+  kn delete pod "$pod" --wait=false
+  wait_for "PE $id to run again and print $MIN_TUPLES tuples" "$TIMEOUT" plain_sink_prints "$id" $((launches + 1))
+  wait_for_checkpoints
+  report "1. the ports of PE $(pe_of Numbers) (Numbers, Plain) after a reconnection: to Summed (periodic region) drops until a reset, to PlainSink (no region) sends again; PlainSink's PE launched again (launch $((launches + 1))) printed $(plain_tuples) tuples; $(regions_line)"
+}
+
 # 1. Submit the job; wait for both regions to checkpoint.
 run_job() {
   local files
@@ -436,12 +588,15 @@ YAML
 
   log "Waiting for both regions to checkpoint"
   wait_for "region $REGION_P to checkpoint" "$TIMEOUT" region_checkpointed "$REGION_P" 1
+  initial_reset_allowed "$REGION_P" Sink
   wait_for "region $REGION_D to checkpoint" "$TIMEOUT" region_checkpointed "$REGION_D" 1
+  initial_reset_allowed "$REGION_D" DrivenSink
   wait_for "the sink of $REGION_P to print $MIN_TUPLES tuples" "$TIMEOUT" sink_beyond Sink "$MIN_TUPLES"
   wait_for "the sink of $REGION_D to print $MIN_TUPLES tuples" "$TIMEOUT" sink_beyond DrivenSink "$MIN_TUPLES"
   files=$(kn exec "$(pe_pod "$(pe_of Summed)")" -c pe -- find /checkpoint -type f | wc -l)
   [ "$files" -gt 0 ] || fail "no checkpoint file on the volume $PVC"
   wait_for "every PE to report full connectivity" "$TIMEOUT" pes_fully_connected
+  check_port_retry
   report "1. job $JOB runs: $PES PE pods, operator $CRO available, $files checkpoint files on $PVC; $(regions_line)"
   check_sink Sink
   report "1. $SINK_RESULT"
@@ -847,6 +1002,7 @@ main() {
   upload_bundle
   start_log_collector
   run_job
+  check_port_after_reconnect
   check_operator_api
   kill_source
   restart_controller

@@ -48,6 +48,12 @@ target_link_libraries(transport-tls-test ${OPENSSL_LIBRARIES})
 set_property(TEST transport-tls-test-test PROPERTY TIMEOUT 600)
 
 #
+# What a sender of a consistent region drops after its connection breaks and
+# comes back (until a ResetMarker): a sender and two receivers per case.
+#
+set_property(TEST transport-reconnect-test-test PROPERTY TIMEOUT 120)
+
+#
 # The checkpoint store adapters: the redis adapter with a redis-server of its
 # own when there is one, and the whole test once more with mimalloc preloaded
 # (system/impl/bin/streams-allocator) where it is installed, except in
