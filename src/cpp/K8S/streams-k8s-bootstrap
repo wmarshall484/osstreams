@@ -31,12 +31,26 @@ then
         echo "The bundle ${SAB} is missing: the init container did not pull it"
         exit 1
     fi
+elif [ -n "${STREAMS_TLS_CA_FILE:-}" ]
+then
+    # Fetch the SAB from the repository over TLS: the repository's
+    # certificate must chain to the CA of STREAMS_TLS_CA_FILE and name
+    # streams-api.<namespace>, which redis-cli does not check. The client
+    # authenticates with the password in REDISCLI_AUTH, never on a command
+    # line, tries again for 30 seconds while the repository cannot be
+    # reached, and fails at once, saying why, otherwise.
+    #
+    SAB=/tmp/${STREAMS_SAB_NAME}
+    /usr/local/streams/system/impl/bin/streams-k8s-bundle-fetch \
+        --host streams-api.${STREAMS_INSTANCE_ID} \
+        --name "${STREAMS_SAB_NAME}" \
+        --output "${SAB}"
 else
-    # Fetch the SAB from the repository. redis-cli authenticates with the
-    # password in REDISCLI_AUTH (from the repository's secret), which never
-    # appears on a command line. It exits with 0 when Redis answers with an
-    # error (NOAUTH, WRONGPASS...), and writes the error where the bundle
-    # would be.
+    # TLS is off: fetch the SAB from the repository with redis-cli. It
+    # authenticates with the password in REDISCLI_AUTH (from the repository's
+    # secret), which never appears on a command line. It exits with 0 when
+    # Redis answers with an error (NOAUTH, WRONGPASS...), and writes the
+    # error where the bundle would be.
     #
     REPOSITORY_URL=streams-api.${STREAMS_INSTANCE_ID}
     SAB=/tmp/${STREAMS_SAB_NAME}
@@ -80,6 +94,8 @@ unset REDISCLI_AUTH
 # STREAMS_API_TOKEN, the token of the REST API, stays: the PE sends it with
 # every request to the controller and to the consistent region operator for
 # as long as it runs. Never name it in this script: set -x would print it.
+# So does STREAMS_TLS_CA_FILE, the CA (a certificate, no key) of the REST
+# APIs' certificate: the PE trusts it, and it only, for HTTPS.
 
 # Unpack the SAB, a zip archive: with unzip where the image has it (the
 # modern runtime image has a JRE, without jar), else with jar.
