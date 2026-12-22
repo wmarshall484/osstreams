@@ -50,6 +50,12 @@ public class ConsistentRegionSpec implements KubernetesResource {
   @Getter @Setter private long toRetireSeqID;
   @Getter @Setter private boolean isMustReset;
   @Getter @Setter private boolean isHealthyFirstTime;
+  /*
+   * The trigger operator asked for a drain of currentSeqID before the region was healthy for the
+   * first time (STARTED): the drain is held, with the completions that the PEs report for it, until
+   * then.
+   */
+  @Getter @Setter private boolean isDrainHeld;
   @Getter @Setter private Map<BigInteger, EPeStatus> peToCompletion;
   @Getter @Setter private Integer currentTimerSeqId;
 
@@ -77,6 +83,7 @@ public class ConsistentRegionSpec implements KubernetesResource {
     this.toRetireSeqID = 0;
     this.isMustReset = false;
     this.isHealthyFirstTime = false;
+    this.isDrainHeld = false;
     this.peToCompletion = new HashMap<>();
     this.currentTimerSeqId = 0;
     this.avgDrainTime = new MovingAverage(10);
@@ -112,6 +119,7 @@ public class ConsistentRegionSpec implements KubernetesResource {
     this.toRetireSeqID = spec.toRetireSeqID;
     this.isMustReset = spec.isMustReset;
     this.isHealthyFirstTime = spec.isHealthyFirstTime;
+    this.isDrainHeld = spec.isDrainHeld;
     this.peToCompletion = new HashMap<>(spec.peToCompletion);
     this.currentTimerSeqId = spec.currentTimerSeqId;
     this.avgDrainTime = new MovingAverage(spec.avgDrainTime);
