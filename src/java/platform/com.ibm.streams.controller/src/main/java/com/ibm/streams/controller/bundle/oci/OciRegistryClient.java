@@ -42,9 +42,11 @@ import org.slf4j.LoggerFactory;
  * <p>HTTPS, except for the registries the controller is told are plain HTTP. Anonymous at first; on
  * 401 it answers the challenge: Basic with the credentials, or Bearer with a token from the
  * challenge's realm (the token authentication of Docker Hub, GHCR, distribution...), requested with
- * the credentials if there are any. Redirects (blobs often move to object storage) are followed
- * without the Authorization header when they leave the registry, and never from HTTPS to plain
- * HTTP. Manifests and blobs are checked against their digests.
+ * the credentials if there are any. The credentials go to the registry and to the token realm its
+ * challenge names, which may be another host (Docker Hub's is auth.docker.io), over HTTPS, or plain
+ * HTTP to an insecure registry. Redirects (blobs often move to object storage) are followed without
+ * the Authorization header when they leave the origin, and never from HTTPS to plain HTTP.
+ * Manifests and blobs are checked against their digests.
  */
 public class OciRegistryClient {
 
@@ -218,6 +220,86 @@ public class OciRegistryClient {
         // The error that matters is the download's.
       }
       throw e;
+    }
+  }
+
+  /**
+   * True if the registry still has the blob (HEAD /v2/&lt;name&gt;/blobs/&lt;digest&gt;; a redirect
+   * counts), false if it answers 404: a registry may garbage-collect what no tag names any more.
+   *
+   * @throws BundleLoadException if the registry cannot be asked, or answers anything else
+   */
+  public boolean hasBlob(Digest digest) {
+    return exists(repositoryUri().resolve("blobs/" + digest), "*/*", "bundle " + digest);
+  }
+
+  /**
+   * True if the registry still has the manifest of that digest, false if it answers 404.
+   *
+   * @throws BundleLoadException if the registry cannot be asked, or answers anything else
+   */
+  public boolean hasManifest(Digest digest) {
+    return exists(
+        repositoryUri().resolve("manifests/" + digest),
+        String.join(", ", OciManifest.ACCEPT),
+        "manifest " + digest);
+  }
+
+  private boolean exists(URI uri, String accept, String what) {
+    var response = head(uri, accept, authorization);
+    if (response.statusCode() == 401) {
+      var challenges = AuthChallenge.parse(response.headers().allValues("WWW-Authenticate"));
+      authorization = authenticate(challenges);
+      response = head(uri, accept, authorization);
+    }
+    var status = response.statusCode();
+    if (status == 200 || (status >= 300 && status < 400)) {
+      return true;
+    }
+    if (status == 404) {
+      return false;
+    }
+    LOGGER.error("HEAD {}: HTTP {}", uri, status);
+    throw new BundleLoadException(
+        "cannot check the "
+            + what
+            + " of "
+            + ref
+            + ": "
+            + (status == 401 || status == 403
+                ? "access denied" + (credentials.isEmpty() ? " (no credentials)" : "")
+                : "HTTP " + status)
+            + " (HEAD "
+            + uri
+            + ")");
+  }
+
+  /* HEAD, without following redirects (a presigned URL of a redirect may be for GET only). */
+  private HttpResponse<Void> head(URI uri, String accept, String auth) {
+    checkScheme(uri);
+    var builder =
+        HttpRequest.newBuilder(uri)
+            .method("HEAD", HttpRequest.BodyPublishers.noBody())
+            .header("Accept", accept);
+    if (auth != null) {
+      builder.header("Authorization", auth);
+    }
+    LOGGER.debug("HEAD {}", uri);
+    var future = http.sendAsync(builder.build(), HttpResponse.BodyHandlers.discarding());
+    try {
+      return future.get(timeout.toMillis(), TimeUnit.MILLISECONDS);
+    } catch (TimeoutException e) {
+      future.cancel(true);
+      throw new BundleLoadException(
+          "HEAD " + uri + " for " + ref + " timed out after " + timeout.toSeconds() + " s");
+    } catch (InterruptedException e) {
+      future.cancel(true);
+      Thread.currentThread().interrupt();
+      throw new BundleLoadException("HEAD " + uri + " for " + ref + " interrupted");
+    } catch (ExecutionException e) {
+      var cause = e.getCause() != null ? e.getCause() : e;
+      var message = cause.getMessage() != null ? cause.getMessage() : cause.toString();
+      throw new BundleLoadException("HEAD " + uri + " for " + ref + " failed: " + message, cause);
     }
   }
 

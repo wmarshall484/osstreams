@@ -12,6 +12,7 @@ import com.ibm.streams.controller.bundle.IBundleRepository;
 import java.io.IOException;
 import java.net.http.HttpClient;
 import java.time.Duration;
+import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Locale;
 import java.util.Optional;
@@ -49,16 +50,12 @@ public class OciBundleLoader {
   /** The variable with the registries reached with plain HTTP: host[:port], comma-separated. */
   public static final String INSECURE_REGISTRIES_ENV = "STREAMS_INSECURE_REGISTRIES";
 
-  private static final Duration CONNECT_TIMEOUT = Duration.ofSeconds(10);
   private static final Duration TIMEOUT = Duration.ofSeconds(60);
   private static final Duration BLOB_TIMEOUT = Duration.ofMinutes(10);
 
+  /* The client of the registries: CA certificates and proxy of the environment (RegistryHttp). */
   private static final class Shared {
-    static final HttpClient HTTP =
-        HttpClient.newBuilder()
-            .connectTimeout(CONNECT_TIMEOUT)
-            .followRedirects(HttpClient.Redirect.NEVER)
-            .build();
+    static final HttpClient HTTP = RegistryHttp.client(System.getenv());
   }
 
   private final HttpClient http;
@@ -66,7 +63,10 @@ public class OciBundleLoader {
   private final Duration timeout;
   private final Duration blobTimeout;
 
-  /** A loader with the shared HTTP client and the insecure registries of the environment. */
+  /**
+   * A loader with the shared HTTP client (the registries' CA certificates and proxy of the
+   * environment, see {@link RegistryHttp}) and the insecure registries of the environment.
+   */
   public static OciBundleLoader fromEnvironment() {
     return new OciBundleLoader(
         Shared.HTTP,
@@ -133,20 +133,29 @@ public class OciBundleLoader {
       Optional<RegistryCredentials> credentials,
       IBundleRepository repository) {
     var cached = repository.get(name);
+    var client = client(ref, credentials);
     if (pullPolicy != EBundlePullPolicy.Always && cached.isPresent()) {
       var source = repository.getSource(name).flatMap(OciBundleLoader::parseSource);
       if (source.isPresent() && source.get().isUnchangedPull(ref, cached.get())) {
-        LOGGER.info("Bundle {} of {} already present in the repository", name, ref);
-        return new Loaded(
-            cached.get(),
-            new BundlePin(ref, source.get().manifest, source.get().blob, cached.get().length));
+        /*
+         * The job is pinned to it, and its PEs pull it: only if the registry still has it (a
+         * registry may garbage-collect what no tag names any more).
+         */
+        var pin = new BundlePin(ref, source.get().manifest, source.get().blob, cached.get().length);
+        if (inRegistry(client, pin)) {
+          LOGGER.info("Bundle {} of {} already present in the repository", name, ref);
+          return new Loaded(cached.get(), pin);
+        }
+        LOGGER.warn(
+            "Bundle {} in the repository is {}, which the registry no longer has: pulling {}",
+            name,
+            pin,
+            ref);
       }
     }
     if (insecureRegistries.contains(ref.registry())) {
       LOGGER.warn("Pulling {} over plain HTTP (insecure registry)", ref);
     }
-    var client =
-        new OciRegistryClient(http, ref, credentials, insecureRegistries, timeout, blobTimeout);
     var manifest = client.getManifest();
     OciManifest.Descriptor layer;
     try {
@@ -172,7 +181,8 @@ public class OciBundleLoader {
    * The pinned bundle: the content the repository holds under {@code name} if it is the pinned one,
    * else the blob of the pin from the registry, by its digest (no manifest is asked for, so a tag
    * that moved does not matter). What the registry gives is not stored in the repository, whose
-   * entry for the name follows the submissions.
+   * entry for the name follows the submissions. With {@code checkRegistry} (the PEs pull the
+   * bundle), a bundle of the repository is used only if the registry still has it.
    *
    * @throws BundleLoadException with the reason if it cannot be loaded
    */
@@ -180,57 +190,92 @@ public class OciBundleLoader {
       String name,
       BundlePin pin,
       Optional<RegistryCredentials> credentials,
-      IBundleRepository repository) {
+      IBundleRepository repository,
+      boolean checkRegistry) {
+    var ref = pin.pinnedReference();
+    var client = client(ref, credentials);
+    Optional<byte[]> cached = Optional.empty();
     try {
-      var cached = repository.get(name);
-      if (cached.isPresent() && pin.matches(cached.get())) {
-        LOGGER.info("Bundle {} in the repository is the pinned {}", name, pin.blob());
-        return cached.get();
-      }
+      cached = repository.get(name);
     } catch (BundleLoadException e) {
       /*
        * The repository is only a cache here.
        */
       LOGGER.warn("Bundle {}: {}; pulling {} from its registry", name, e.getMessage(), pin);
     }
-    var ref = pin.pinnedReference();
+    if (cached.isPresent() && pin.matches(cached.get())) {
+      /*
+       * The PEs that this load is for pull the bundle from the registry: it must still be there.
+       */
+      if (checkRegistry && !client.hasBlob(pin.blob())) {
+        throw new BundleLoadException(
+            "the registry no longer has the bundle the job is pinned to ("
+                + pin
+                + "), which its processing elements pull: submit the job again");
+      }
+      LOGGER.info("Bundle {} in the repository is the pinned {}", name, pin.blob());
+      return cached.get();
+    }
     if (insecureRegistries.contains(ref.registry())) {
       LOGGER.warn("Pulling {} over plain HTTP (insecure registry)", ref);
     }
-    var client =
-        new OciRegistryClient(http, ref, credentials, insecureRegistries, timeout, blobTimeout);
     var content = client.getBlob(pin.descriptor());
     LOGGER.info("Bundle {} pulled as pinned: {}", name, pin);
     return content;
   }
 
+  private OciRegistryClient client(OciReference ref, Optional<RegistryCredentials> credentials) {
+    return new OciRegistryClient(http, ref, credentials, insecureRegistries, timeout, blobTimeout);
+  }
+
+  /* True if the registry still has the pinned manifest and bundle. */
+  private static boolean inRegistry(OciRegistryClient client, BundlePin pin) {
+    return client.hasManifest(pin.manifest()) && client.hasBlob(pin.blob());
+  }
+
   /**
-   * What the reference of a job that was not pinned yet (submitted by an earlier controller) is
-   * pinned to: the bundle that the repository holds under {@code name} if the controller pulled it
-   * from that reference and it is unchanged since (what the job's PEs fetched), else what the
-   * reference names in the registry now (its manifest; the bundle is not pulled).
+   * What a job that has no pin (an earlier controller submitted it) is pinned to, if there is
+   * positive evidence that it is the bundle its PEs run (the evidence decides on the content: the
+   * build ID of the job's AADLs). The candidates, in order: the bundle that the repository holds
+   * under {@code name} if the controller pulled it from that reference and the registry still has
+   * it; then what the reference names in the registry now (its bundle is pulled, not stored).
+   * Without evidence the job is not pinned, and the resolution says why.
    *
-   * @throws BundleLoadException with the reason if the registry cannot be asked
+   * @throws BundleLoadException if the registry cannot be asked: try again later
    */
-  public BundlePin resolvePin(
+  public PinResolution resolvePin(
       String name,
       OciReference ref,
       Optional<RegistryCredentials> credentials,
-      IBundleRepository repository) {
+      IBundleRepository repository,
+      PinResolution.Evidence evidence) {
+    var client = client(ref, credentials);
+    var reasons = new ArrayList<String>();
+    Optional<byte[]> cached = Optional.empty();
     try {
-      var cached = repository.get(name);
-      if (cached.isPresent()) {
-        var source = repository.getSource(name).flatMap(OciBundleLoader::parseSource);
-        if (source.isPresent() && source.get().isUnchangedPull(ref, cached.get())) {
-          LOGGER.info("Bundle {} of {} in the repository pins it", name, ref);
-          return new BundlePin(ref, source.get().manifest, source.get().blob, cached.get().length);
-        }
-      }
+      cached = repository.get(name);
     } catch (BundleLoadException e) {
       LOGGER.warn("Bundle {}: {}; asking the registry of {}", name, e.getMessage(), ref);
     }
-    var client =
-        new OciRegistryClient(http, ref, credentials, insecureRegistries, timeout, blobTimeout);
+    if (cached.isPresent()) {
+      var source = repository.getSource(name).flatMap(OciBundleLoader::parseSource);
+      if (source.isPresent() && source.get().isUnchangedPull(ref, cached.get())) {
+        var pin = new BundlePin(ref, source.get().manifest, source.get().blob, cached.get().length);
+        var mismatch = evidence.mismatch(cached.get());
+        if (mismatch.isPresent()) {
+          reasons.add("the bundle repository's " + pin.blob() + " " + mismatch.get());
+        } else if (!inRegistry(client, pin)) {
+          reasons.add("the bundle repository's " + pin.blob() + " is no longer in the registry");
+        } else {
+          LOGGER.info("Bundle {} of {} in the repository pins it", name, ref);
+          return PinResolution.pinned(pin);
+        }
+      } else {
+        reasons.add("the bundle repository's " + name + " was not pulled from " + ref);
+      }
+    } else {
+      reasons.add("the bundle repository has no " + name);
+    }
     var manifest = client.getManifest();
     OciManifest.Descriptor layer;
     try {
@@ -238,12 +283,15 @@ public class OciBundleLoader {
     } catch (IllegalArgumentException e) {
       throw new BundleLoadException(ref + " is not a bundle: " + e.getMessage());
     }
-    if (layer.size() > OciRegistryClient.MAX_BLOB_SIZE) {
-      throw new BundleLoadException(
-          "the bundle of " + ref + " is too large: " + layer.size() + " bytes");
+    var content = client.getBlob(layer);
+    var mismatch = evidence.mismatch(content);
+    if (mismatch.isPresent()) {
+      reasons.add("what " + ref + " names now, " + layer.digest() + ", " + mismatch.get());
+      return PinResolution.notPinned(String.join("; ", reasons));
     }
-    LOGGER.info("Bundle {} is {}, manifest {}", ref, layer, manifest.digest());
-    return new BundlePin(ref, manifest.digest(), layer.digest(), layer.size());
+    LOGGER.info("Bundle {} is {}, manifest {}: the job runs it", ref, layer, manifest.digest());
+    return PinResolution.pinned(
+        new BundlePin(ref, manifest.digest(), layer.digest(), layer.size()));
   }
 
   /** Where a bundle came from. */

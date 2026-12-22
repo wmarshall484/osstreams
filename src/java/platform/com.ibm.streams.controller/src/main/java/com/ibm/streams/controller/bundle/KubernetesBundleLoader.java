@@ -19,6 +19,7 @@ package com.ibm.streams.controller.bundle;
 import com.ibm.streams.controller.bundle.oci.BundlePin;
 import com.ibm.streams.controller.bundle.oci.OciBundleLoader;
 import com.ibm.streams.controller.bundle.oci.OciReference;
+import com.ibm.streams.controller.bundle.oci.PinResolution;
 import com.ibm.streams.controller.bundle.oci.RegistryCredentials;
 import com.ibm.streams.controller.crds.jobs.BundleSpec;
 import io.fabric8.kubernetes.api.model.Secret;
@@ -38,6 +39,8 @@ public class KubernetesBundleLoader implements IBundleLoader {
   private final KubernetesClient client;
   private final OciBundleLoader oci;
   private final Function<String, IBundleRepository> repositories;
+  /* The PE pods pull the bundles of pinned jobs: the registry must still have them. */
+  private final boolean pesPull;
 
   /**
    * @param client to read secrets
@@ -48,9 +51,19 @@ public class KubernetesBundleLoader implements IBundleLoader {
       KubernetesClient client,
       OciBundleLoader oci,
       Function<String, IBundleRepository> repositories) {
+    this(client, oci, repositories, true);
+  }
+
+  /** @param pesPull true if the PE pods of pinned jobs pull their bundle from the registry */
+  public KubernetesBundleLoader(
+      KubernetesClient client,
+      OciBundleLoader oci,
+      Function<String, IBundleRepository> repositories,
+      boolean pesPull) {
     this.client = client;
     this.oci = oci;
     this.repositories = repositories;
+    this.pesPull = pesPull;
   }
 
   private static OciReference parseUrl(BundleSpec spec) {
@@ -97,7 +110,8 @@ public class KubernetesBundleLoader implements IBundleLoader {
             name,
             pin,
             credentials(spec, namespace, pin.reference()),
-            repositories.apply(namespace));
+            repositories.apply(namespace),
+            pesPull);
     return new Bundle(name, content, pin);
   }
 
@@ -108,17 +122,18 @@ public class KubernetesBundleLoader implements IBundleLoader {
   }
 
   @Override
-  public Optional<BundlePin> resolvePin(BundleSpec spec, String namespace) {
+  public PinResolution resolvePin(
+      BundleSpec spec, String namespace, PinResolution.Evidence evidence) {
     if (!OciReference.isOci(spec.getUrl())) {
-      return Optional.empty();
+      return PinResolution.notPinned("the bundle does not come from an OCI registry");
     }
     var ref = parseUrl(spec);
-    return Optional.of(
-        oci.resolvePin(
-            spec.effectiveName(),
-            ref,
-            credentials(spec, namespace, ref),
-            repositories.apply(namespace)));
+    return oci.resolvePin(
+        spec.effectiveName(),
+        ref,
+        credentials(spec, namespace, ref),
+        repositories.apply(namespace),
+        evidence);
   }
 
   /* The credentials for the reference's registry in a kubernetes.io/dockerconfigjson secret. */

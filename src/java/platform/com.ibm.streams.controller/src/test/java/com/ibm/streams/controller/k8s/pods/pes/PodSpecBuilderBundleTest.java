@@ -72,6 +72,10 @@ public class PodSpecBuilderBundleTest {
   }
 
   private static PodSpec build(Job job, MockEnvironment env) {
+    return build(job, env, null);
+  }
+
+  private static PodSpec build(Job job, MockEnvironment env, String peImage) {
     var pe = new ProcessingElement();
     pe.setMetadata(
         new ObjectMetaBuilder()
@@ -83,6 +87,7 @@ public class PodSpecBuilderBundleTest {
     spec.setId(BigInteger.ZERO);
     spec.setLaunchCount(1);
     spec.setBundleName("app-1.0-12345678.sab");
+    spec.setImage(peImage);
     spec.setResources(
         new ResourceRequirements(
             List.of(), Map.of("memory", new Quantity("1Gi")), Map.of("cpu", new Quantity("1"))));
@@ -118,8 +123,9 @@ public class PodSpecBuilderBundleTest {
     var init = pod.getInitContainers().get(0);
     var pe = pod.getContainers().get(0);
     assertEquals(PodSpecBuilder.BUNDLE_INIT_CONTAINER, init.getName());
-    assertEquals(pe.getImage(), init.getImage());
-    assertEquals(pe.getImagePullPolicy(), init.getImagePullPolicy());
+    /* The controller's image (its bundle puller), the instance's pull policy. */
+    assertEquals(env.getControllerImage(), init.getImage());
+    assertEquals("IfNotPresent", init.getImagePullPolicy());
     assertTrue(init.getCommand() == null || init.getCommand().isEmpty());
     assertEquals(
         List.of(
@@ -196,6 +202,111 @@ public class PodSpecBuilderBundleTest {
       }
     }
     assertTrue(pe.getEnvFrom() == null || pe.getEnvFrom().isEmpty());
+  }
+
+  /*
+   * A job with its own PE image (an older runtime, say): the init container still runs the
+   * controller's image, whose bundle puller is the controller's version.
+   */
+  @Test
+  public void initContainerRunsTheControllersImage() {
+    var env = env();
+    env.setControllerImage("registry.example.com/osstreams/streams-runtime:7.new");
+    var pod = build(job(PIN, SECRET), env, "registry.example.com/team/old-runtime:6");
+    assertEquals("registry.example.com/team/old-runtime:6", pod.getContainers().get(0).getImage());
+    assertEquals(
+        "registry.example.com/osstreams/streams-runtime:7.new",
+        pod.getInitContainers().get(0).getImage());
+  }
+
+  /*
+   * The registries' CA certificates and proxy of the controller: the CA's volume (the config map's
+   * key alone, optional) mounted into the init container only, the variables in its environment.
+   */
+  @Test
+  public void registryCaAndProxy() {
+    var env = env();
+    env.setRegistryCa("registry-ca", null);
+    env.setRegistryProxy("http://proxy.example.com:3128", ".cluster.local,10.0.0.1");
+    var pod = build(job(PIN, SECRET), env);
+    var init = pod.getInitContainers().get(0);
+    var vars = env(init);
+    assertEquals(
+        "/etc/streams/registry-ca/ca.crt", vars.get("STREAMS_REGISTRY_CA_FILE").getValue());
+    assertEquals(
+        "http://proxy.example.com:3128", vars.get("STREAMS_REGISTRY_HTTPS_PROXY").getValue());
+    assertEquals(".cluster.local,10.0.0.1", vars.get("STREAMS_REGISTRY_NO_PROXY").getValue());
+    var ca = mounts(init).get(PodSpecBuilder.REGISTRY_CA_VOLUME);
+    assertEquals("/etc/streams/registry-ca", ca.getMountPath());
+    assertEquals(Boolean.TRUE, ca.getReadOnly());
+    var volume = volumes(pod).get(PodSpecBuilder.REGISTRY_CA_VOLUME).getConfigMap();
+    assertEquals("registry-ca", volume.getName());
+    assertEquals(Boolean.TRUE, volume.getOptional());
+    assertEquals("ca.crt", volume.getItems().get(0).getKey());
+    assertEquals("ca.crt", volume.getItems().get(0).getPath());
+    assertFalse(mounts(pod.getContainers().get(0)).containsKey(PodSpecBuilder.REGISTRY_CA_VOLUME));
+    assertFalse(env(pod.getContainers().get(0)).containsKey("STREAMS_REGISTRY_CA_FILE"));
+    /* A secret instead of a config map. */
+    env.setRegistryCa(null, "registry-ca-secret");
+    pod = build(job(PIN, SECRET), env);
+    assertEquals(
+        "registry-ca-secret",
+        volumes(pod).get(PodSpecBuilder.REGISTRY_CA_VOLUME).getSecret().getSecretName());
+  }
+
+  /*
+   * PE pulls turned off (processingElements.pullBundles=false): the PEs of a pinned job fetch the
+   * bundle from the repository.
+   */
+  @Test
+  public void pesPullTurnedOff() {
+    var env = env();
+    env.setPesPullBundles(false);
+    var pod = build(job(PIN, SECRET), env);
+    assertTrue(pod.getInitContainers().isEmpty());
+    assertEquals(
+        MockEnvironment.REPOSITORY_SECRET,
+        env(pod.getContainers().get(0))
+            .get("REDISCLI_AUTH")
+            .getValueFrom()
+            .getSecretKeyRef()
+            .getName());
+    assertFalse(volumes(pod).containsKey(PodSpecBuilder.REGISTRY_CREDENTIALS_VOLUME));
+  }
+
+  /*
+   * A pin that does not belong to the job's spec.bundle (another repository, another tag, another
+   * digest, not an oci:// URL) is never used.
+   */
+  @Test
+  public void pinOfAnotherReferenceIsIgnored() {
+    for (var url :
+        List.of(
+            "oci://registry.example.com:5000/team/other:1.0",
+            "oci://other.example.com:5000/team/app:1.0",
+            "oci://registry.example.com:5000/team/app:2.0",
+            "oci://registry.example.com:5000/team/app:1.0@" + PIN.blob(),
+            "https://api.github.com/repos/team/app/contents/app.sab")) {
+      var job = job(PIN, SECRET);
+      job.getSpec().getBundle().setUrl(url);
+      assertTrue(url, build(job, env()).getInitContainers().isEmpty());
+    }
+    var job = job(PIN, SECRET);
+    job.getSpec().getBundle().setUrl(null);
+    assertTrue(build(job, env()).getInitContainers().isEmpty());
+    /* The pin's own digest in the URL: used. */
+    job = job(PIN, SECRET);
+    job.getSpec()
+        .getBundle()
+        .setUrl("oci://registry.example.com:5000/team/app:1.0@" + PIN.manifest());
+    var pin =
+        new BundlePin(
+            OciReference.parse(job.getSpec().getBundle().getUrl()),
+            PIN.manifest(),
+            PIN.blob(),
+            PIN.size());
+    job.getMetadata().getAnnotations().put(STREAMS_BUNDLE_ANNOTATION_KEY, pin.toJson());
+    assertEquals(1, build(job, env()).getInitContainers().size());
   }
 
   @Test

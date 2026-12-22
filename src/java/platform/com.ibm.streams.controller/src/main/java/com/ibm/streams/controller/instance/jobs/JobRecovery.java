@@ -17,10 +17,12 @@
 package com.ibm.streams.controller.instance.jobs;
 
 import static com.ibm.streams.controller.crds.ICustomResourceCommons.STREAMS_LAUNCH_COUNT_LABEL_KEY;
+import static com.ibm.streams.controller.crds.ICustomResourceEvents.BUNDLE_NOT_PINNED;
 import static com.ibm.streams.controller.crds.ICustomResourceEvents.BUNDLE_PIN_FAILURE;
 import static com.ibm.streams.controller.crds.ICustomResourceEvents.JOB_SUBMISSION_FAILURE;
 import static com.ibm.streams.controller.crds.jobs.EJobSubmissionStatus.Submitting;
 
+import com.ibm.streams.controller.bundle.oci.PinResolution;
 import com.ibm.streams.controller.crds.jobs.Job;
 import com.ibm.streams.controller.crds.jobs.JobStore;
 import com.ibm.streams.controller.crds.jobs.fsm.JobStateMachine;
@@ -65,7 +67,8 @@ import org.slf4j.LoggerFactory;
  *  - the pod state machine learns the job and creates the pods its PEs miss; running pods are left
  *    alone;
  *  - a running job whose bundle comes from an OCI registry and that an earlier controller did not
- *    pin is pinned (JobLauncher.pinBundle): its PE pods pull that bundle by digest from then on;
+ *    pin is pinned first, given evidence that the bundle is the one its PEs run
+ *    (JobLauncher.pinBundle): its PE pods pull that bundle by digest from then on;
  *  - a PE whose pod ended while no controller ran is launched again, as the pod controller would
  *    have done (at once, or after its backoff: ProcessingElementRelauncher); a PE that waited to be
  *    launched again is launched at the time the previous controller set;
@@ -87,6 +90,10 @@ public class JobRecovery {
    */
   private static final long RETRY_DELAY_SECONDS = 10;
   private static final long MAX_RETRY_DELAY_SECONDS = 60;
+  /*
+   * How long a pin may take to reach the job store before the job's pods are created.
+   */
+  private static final long PIN_WAIT_SECONDS = 10;
 
   private final KubernetesClient client;
   private final String ns;
@@ -230,6 +237,14 @@ public class JobRecovery {
       return;
     }
     /*
+     * A running job that has no pin is pinned first, if it can be: the pods of the PEs launched
+     * below then pull the pinned bundle. (A job being submitted is pinned by its resumed
+     * submission.) While the job is resuming, no width change loads its bundle.
+     */
+    if (job.getSpec().getStatus() != Submitting) {
+      pinBundle(job, 1);
+    }
+    /*
      * Before the submission is resumed: only PEs of the first list (their coordinator queues exist)
      * are launched here, those that the resumed submission creates are launched by the PE
      * controller.
@@ -285,28 +300,35 @@ public class JobRecovery {
         LOGGER.warn("Cannot report the widths of the parallel regions of job {}", jobName, e);
       }
     }
-    /*
-     * While the job is resuming: no width change loads its bundle meanwhile.
-     */
-    pinBundle(job);
     jobLauncher.setResuming(jobName, false);
     prReconciler.jobSubmitted(job, context);
   }
 
   /*
-   * Pin the bundle of a running job that an earlier controller submitted without pinning it. A
-   * failure (the registry cannot be reached) does not stop the recovery: the job's PE pods fetch
-   * the bundle from the bundle repository, as they did, until its next load pins it.
+   * Pin the bundle of a running job that has no pin (an earlier controller submitted it), if there
+   * is positive evidence that it is the bundle its PEs run (JobLauncher.pinBundle); wait until the
+   * stores have the pin, so that the pods created next pull it. Without evidence the job runs on
+   * unpinned, its PEs fetch the bundle from the bundle repository as before, and a warning event
+   * says what to do. If the registry cannot be asked, the recovery goes on (unpinned meanwhile) and
+   * the pin is tried again later, after 10 seconds, then less and less often, at least once a
+   * minute, as resumed submissions are.
    */
-  private void pinBundle(Job job) {
+  private void pinBundle(Job job, int attempt) {
+    var jobName = job.getMetadata().getName();
+    Optional<PinResolution> resolution;
     try {
-      jobLauncher.pinBundle(job);
+      resolution = jobLauncher.pinBundle(job);
     } catch (RuntimeException e) {
+      if (executor.isShutdown()) {
+        return;
+      }
+      var delay = Math.min(RETRY_DELAY_SECONDS * attempt, MAX_RETRY_DELAY_SECONDS);
       LOGGER.warn(
-          "Job {}: cannot pin its bundle ({}); its PEs fetch it from the bundle repository until"
-              + " it is loaded again",
-          job.getMetadata().getName(),
-          e.getMessage());
+          "Job {}: cannot pin its bundle ({}), trying again in {} s; its PEs fetch it from the"
+              + " bundle repository meanwhile",
+          jobName,
+          e.getMessage(),
+          delay);
       EventUtils.sendEvent(
           client,
           COMPONENT_NAME,
@@ -314,10 +336,53 @@ public class JobRecovery {
           job,
           BUNDLE_PIN_FAILURE,
           "Warning",
-          "Cannot pin the bundle of the job: "
+          "Cannot pin the bundle of the job yet: "
               + e.getMessage()
-              + "; its PEs fetch it from the bundle repository until it is loaded again");
+              + "; its PEs fetch it from the bundle repository meanwhile. Trying again in "
+              + delay
+              + " s.");
+      executor.schedule(() -> retryPin(jobName, attempt + 1), delay, TimeUnit.SECONDS);
+      return;
     }
+    if (resolution.isEmpty()) {
+      return;
+    }
+    if (resolution.get().pin().isPresent()) {
+      awaitPin(jobName);
+      return;
+    }
+    var message = JobLauncher.notPinnedMessage(resolution.get().reason());
+    LOGGER.warn("Job {}: {}", jobName, message);
+    EventUtils.sendEvent(client, COMPONENT_NAME, ns, job, BUNDLE_NOT_PINNED, "Warning", message);
+  }
+
+  private void retryPin(String jobName, int attempt) {
+    var job = jobStore.getJobWithName(jobName);
+    if (job.isEmpty() || job.get().getMetadata().getDeletionTimestamp() != null) {
+      return;
+    }
+    pinBundle(job.get(), attempt);
+  }
+
+  /*
+   * Wait (at most PIN_WAIT_SECONDS) until the job store has the job's pin: the pod state machine
+   * builds the PE pods from the job of the store.
+   */
+  private void awaitPin(String jobName) {
+    var end = System.nanoTime() + TimeUnit.SECONDS.toNanos(PIN_WAIT_SECONDS);
+    while (System.nanoTime() < end) {
+      var job = jobStore.getJobWithName(jobName);
+      if (job.isEmpty() || JobLauncher.getBundlePin(job.get()).isPresent()) {
+        return;
+      }
+      try {
+        TimeUnit.MILLISECONDS.sleep(100);
+      } catch (InterruptedException e) {
+        Thread.currentThread().interrupt();
+        return;
+      }
+    }
+    LOGGER.warn("Job {}: the job store does not have its bundle pin yet", jobName);
   }
 
   /*

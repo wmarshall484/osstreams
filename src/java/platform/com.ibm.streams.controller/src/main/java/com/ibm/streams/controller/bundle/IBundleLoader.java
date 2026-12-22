@@ -17,6 +17,7 @@
 package com.ibm.streams.controller.bundle;
 
 import com.ibm.streams.controller.bundle.oci.BundlePin;
+import com.ibm.streams.controller.bundle.oci.PinResolution;
 import com.ibm.streams.controller.crds.jobs.BundleSpec;
 import java.util.Optional;
 
@@ -31,10 +32,12 @@ public interface IBundleLoader {
 
   /**
    * The pin of the bundle of a job from an OCI registry that was not pinned when it was submitted
-   * (an earlier controller submitted it): see {@link
-   * com.ibm.streams.controller.bundle.oci.OciBundleLoader#resolvePin}. Empty for other bundles.
+   * (an earlier controller submitted it), given positive evidence that it is the bundle the job's
+   * PEs run: see {@link com.ibm.streams.controller.bundle.oci.OciBundleLoader#resolvePin}. Not
+   * pinned for other bundles.
    */
-  default Optional<BundlePin> resolvePin(BundleSpec bundleSpec, String namespace) {
-    return Optional.empty();
+  default PinResolution resolvePin(
+      BundleSpec bundleSpec, String namespace, PinResolution.Evidence evidence) {
+    return PinResolution.notPinned("the bundle does not come from an OCI registry");
   }
 }

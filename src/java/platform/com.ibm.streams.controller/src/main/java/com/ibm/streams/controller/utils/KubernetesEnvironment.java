@@ -102,8 +102,8 @@ public class KubernetesEnvironment extends CommonEnvironment {
         client,
         OciBundleLoader.fromEnvironment(),
         ns ->
-            repositories.computeIfAbsent(
-                ns, n -> new RedisBundleRepository(n, repositoryPassword)));
+            repositories.computeIfAbsent(ns, n -> new RedisBundleRepository(n, repositoryPassword)),
+        pesPullBundles());
   }
 
   @Override

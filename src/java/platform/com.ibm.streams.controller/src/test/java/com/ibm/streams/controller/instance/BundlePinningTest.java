@@ -22,6 +22,7 @@ import com.ibm.streams.controller.bundle.oci.OciBundleLoader;
 import com.ibm.streams.controller.bundle.oci.OciReference;
 import com.ibm.streams.controller.crds.ICustomResourceEvents;
 import com.ibm.streams.controller.crds.jobs.Job;
+import com.ibm.streams.controller.crds.jobs.JobFactory;
 import com.ibm.streams.controller.crds.prs.ParallelRegion;
 import com.ibm.streams.controller.executor.EExecutionCommand;
 import com.ibm.streams.controller.instance.jobs.JobLauncher;
@@ -88,15 +89,27 @@ public class BundlePinningTest {
   private byte[] v1;
   private byte[] v2;
   private String manifest1;
+  /* The build ID of V2. */
+  static final String BUILD_2 = "0123456789abcdef0123456789abcdef0123456789abcdef01234567";
 
-  /* The bundle with one more file: another bundle of the same application. */
-  private static byte[] withExtraFile(byte[] sab) throws IOException {
+  /*
+   * The bundle built again with other code: another build ID (bundleInfo.xml, the SHA-224 of its
+   * bundle.tar), and one more file.
+   */
+  private static byte[] rebuilt(byte[] sab) throws IOException {
     var out = new ByteArrayOutputStream();
     try (var in = new ZipInputStream(new ByteArrayInputStream(sab));
         var zip = new ZipOutputStream(out)) {
       for (ZipEntry e; (e = in.getNextEntry()) != null; ) {
         zip.putNextEntry(new ZipEntry(e.getName()));
-        in.transferTo(zip);
+        if (e.getName().equals("bundleInfo.xml")) {
+          var xml = new String(in.readAllBytes(), StandardCharsets.UTF_8);
+          zip.write(
+              xml.replaceFirst("buildId=\"[0-9a-f]+\"", "buildId=\"" + BUILD_2 + "\"")
+                  .getBytes(StandardCharsets.UTF_8));
+        } else {
+          in.transferTo(zip);
+        }
         zip.closeEntry();
       }
       zip.putNextEntry(new ZipEntry("extra.txt"));
@@ -111,7 +124,7 @@ public class BundlePinningTest {
     registry = new FakeRegistry();
     repository = new MemoryBundleRepository();
     v1 = Files.readAllBytes(Path.of(MockResourceBase.APPS_PATH, JobUtils.parallelSab));
-    v2 = withExtraFile(v1);
+    v2 = rebuilt(v1);
     manifest1 = registry.push(REPOSITORY, "1.0", v1, SAB_MEDIA_TYPE);
     var http =
         HttpClient.newBuilder()
@@ -252,12 +265,19 @@ public class BundlePinningTest {
     mock.assertPeLaunchCount(peName, before + 1, TIMEOUT);
   }
 
-  private boolean pinFailureReported(String jobName) {
+  private boolean reported(String jobName, String reason) {
     return mock.getEventClient().list().getItems().stream()
         .anyMatch(
-            e ->
-                jobName.equals(e.getInvolvedObject().getName())
-                    && ICustomResourceEvents.BUNDLE_PIN_FAILURE.equals(e.getReason()));
+            e -> jobName.equals(e.getInvolvedObject().getName()) && reason.equals(e.getReason()));
+  }
+
+  private String message(String jobName, String reason) {
+    return mock.getEventClient().list().getItems().stream()
+        .filter(
+            e -> jobName.equals(e.getInvolvedObject().getName()) && reason.equals(e.getReason()))
+        .map(e -> e.getMessage())
+        .findFirst()
+        .orElse("");
   }
 
   @Test
@@ -366,35 +386,101 @@ public class BundlePinningTest {
   }
 
   /*
-   * The same with the repository emptied and the registry down when the controller starts: the job
-   * runs on, a warning event says why it is not pinned, and its next load (a width change) pins it
-   * to what the tag names then.
+   * The upgrade with a moved tag: the repository is empty (a new controller pod without
+   * persistence) and the tag names another build. Nothing shows which bundle the job runs: it is not
+   * pinned, a warning event says what to do, and its PEs fetch the bundle from the repository as
+   * before; a width change, which loads what the tag names, does not pin it either.
    */
   @Test
-  public void jobOfAnEarlierControllerIsPinnedByItsNextLoad() {
-    final String jobName = "unpinned";
+  public void jobOfAnEarlierControllerIsNotPinnedToAnotherBuild() {
+    final String jobName = "moved";
     submit(jobName, 1, 1, 1);
     mock.stopController();
     forgetThePin(jobName);
     registry.push(REPOSITORY, "1.0", v2, SAB_MEDIA_TYPE);
     repository.bundles.clear();
     repository.sources.clear();
-    registry.down = true;
     mock.restartController();
-    Probe.watchUntil("PinFailed", TIMEOUT, () -> pinFailureReported(jobName), true);
+    Probe.watchUntil(
+        "NotPinned",
+        TIMEOUT,
+        () -> reported(jobName, ICustomResourceEvents.BUNDLE_NOT_PINNED),
+        true);
+    var message = message(jobName, ICustomResourceEvents.BUNDLE_NOT_PINNED);
+    assertTrue(message, message.contains("is build " + BUILD_2));
+    assertTrue(message, message.contains("submit it again, or name its bundle by digest"));
     assertFalse(JobLauncher.getBundlePin(job(jobName)).isPresent());
-    mock.assertJobSubmitted(jobName, BigInteger.ZERO, TIMEOUT);
-    registry.down = false;
+    /* A PE launched again: no init container, it reads the repository. */
+    relaunch(jobName, jobName + "-1");
+    assertPods(jobName, pes(1, 1, 1));
+    assertTrue(pulledBlobs(jobName).contains("none"));
+    assertFalse(pulledBlobs(jobName).contains(Digest.sha256(v2).toString()));
+    /* A width change loads V2 (another build): not pinned. */
     setWidth(jobName, R3, 2);
     mock.assertJobSubmitted(jobName, BigInteger.ONE, TIMEOUT);
     assertPods(jobName, pes(1, 1, 2));
-    assertPinned(jobName, v2);
-    /* The PEs launched for the new generation pull it; those that kept running keep their pods. */
+    assertFalse(JobLauncher.getBundlePin(job(jobName)).isPresent());
+    Probe.watchUntil("PulledBlobs", TIMEOUT, () -> String.join(",", pulledBlobs(jobName)), "none");
+    logs.assertNoNullPointerException();
+  }
+
+  /*
+   * The registry cannot be reached when the controller starts (and the repository is empty): the
+   * job runs on unpinned, a warning event says so, and the pin is tried again until the registry
+   * answers; the tag names the build the job runs: pinned, and PEs launched then pull it.
+   */
+  @Test
+  public void jobOfAnEarlierControllerIsPinnedByARetry() {
+    final String jobName = "retried";
+    submit(jobName, 1, 1, 1);
+    mock.stopController();
+    forgetThePin(jobName);
+    repository.bundles.clear();
+    repository.sources.clear();
+    registry.down = true;
+    mock.restartController();
     Probe.watchUntil(
-        "PulledBlobs",
+        "PinFailed",
         TIMEOUT,
-        () -> pulledBlobs(jobName).contains(Digest.sha256(v2).toString()),
+        () -> reported(jobName, ICustomResourceEvents.BUNDLE_PIN_FAILURE),
+        true);
+    assertFalse(JobLauncher.getBundlePin(job(jobName)).isPresent());
+    mock.assertJobSubmitted(jobName, BigInteger.ZERO, TIMEOUT);
+    registry.down = false;
+    Probe.watchUntil(
+        "Pinned", TIMEOUT, () -> JobLauncher.getBundlePin(job(jobName)).isPresent(), true);
+    assertPinned(jobName, v1);
+    relaunch(jobName, jobName + "-0");
+    Probe.watchUntil(
+        "Relaunched",
+        TIMEOUT,
+        () -> pulledBlobs(jobName).contains(Digest.sha256(v1).toString()),
         true);
     logs.assertNoNullPointerException();
+  }
+
+  /*
+   * The annotation of a pin is one key of a JSON patch: the job's other annotations stay, and a job
+   * without annotations gets the map.
+   */
+  @Test
+  public void annotationPatchKeepsTheOtherAnnotations() {
+    mock.stopController();
+    var job = JobUtils.makeJobLegacy("annotated", null, widths(1, 1, 1));
+    job.getSpec().setGenerationId(BigInteger.ZERO);
+    job.getMetadata().setAnnotations(null);
+    mock.getJobClient().resource(job).create();
+    var factory = new JobFactory(mock.getClient());
+    assertTrue(factory.annotate(job, "streams.ibm.com/one", "1"));
+    assertEquals(
+        Map.of("streams.ibm.com/one", "1"), job("annotated").getMetadata().getAnnotations());
+    assertTrue(factory.annotate(job, "streams.ibm.com/two", "2"));
+    assertEquals(
+        Map.of("streams.ibm.com/one", "1", "streams.ibm.com/two", "2"),
+        job("annotated").getMetadata().getAnnotations());
+    /* Another generation: not patched. */
+    job.getSpec().setGenerationId(BigInteger.ONE);
+    assertFalse(factory.annotate(job, "streams.ibm.com/three", "3"));
+    assertEquals(2, job("annotated").getMetadata().getAnnotations().size());
   }
 }
