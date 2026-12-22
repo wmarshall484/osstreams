@@ -25,10 +25,18 @@ import java.util.Optional;
 
 public class MockEnvironment extends CommonEnvironment {
 
+  /* The secret of the bundle repository's password, as the chart names it. */
+  public static final String REPOSITORY_SECRET = "osstreams-repository";
+
   private String dataPath;
 
   public MockEnvironment(String dataPath) {
     this.dataPath = dataPath;
+  }
+
+  @Override
+  public Optional<String> getRepositorySecret() {
+    return Optional.of(REPOSITORY_SECRET);
   }
 
   @Override

@@ -18,15 +18,17 @@
 
 set -xe
 
-# Fetch the SAB from the repository
+# Fetch the SAB from the repository. redis-cli authenticates with the
+# password in REDISCLI_AUTH (from the repository's secret), which never
+# appears on a command line. It exits with 0 when Redis answers with an error
+# (NOAUTH, WRONGPASS...), and writes the error where the bundle would be.
 #
 REPOSITORY_URL=streams-api.${STREAMS_INSTANCE_ID}
 FETCHED=0
 
 for i in `seq 0 29`
 do
-    redis-cli -h ${REPOSITORY_URL} --raw HGET apps ${STREAMS_SAB_NAME} > /tmp/${STREAMS_SAB_NAME}
-    if [ $? = 0 ]
+    if redis-cli -h ${REPOSITORY_URL} --raw HGET apps ${STREAMS_SAB_NAME} > /tmp/${STREAMS_SAB_NAME}
     then
         FETCHED=1
         break
@@ -39,6 +41,19 @@ then
     echo "Cannot reach redis, aborting"
     exit 1
 fi
+
+# A bundle is a zip archive. Anything else is Redis's error, or the empty
+# line of a bundle that is not in the repository.
+#
+if [ "$(head -c 2 /tmp/${STREAMS_SAB_NAME})" != "PK" ]
+then
+    echo "Cannot fetch ${STREAMS_SAB_NAME} from the repository: $(head -n 1 /tmp/${STREAMS_SAB_NAME} | head -c 200)"
+    exit 1
+fi
+
+# The PE and the application do not need the password.
+#
+unset REDISCLI_AUTH
 
 # Unpack the SAB, a zip archive: with unzip where the image has it (the
 # modern runtime image has a JRE, without jar), else with jar.
