@@ -13,8 +13,10 @@ import com.sun.net.httpserver.HttpServer;
 import io.fabric8.kubernetes.api.model.PodBuilder;
 import io.fabric8.kubernetes.client.ConfigBuilder;
 import io.fabric8.kubernetes.client.KubernetesClient;
+import io.opentelemetry.api.baggage.Baggage;
 import io.opentelemetry.api.common.AttributeKey;
 import io.opentelemetry.api.trace.SpanKind;
+import io.opentelemetry.context.Context;
 import io.opentelemetry.sdk.trace.data.SpanData;
 import java.net.InetSocketAddress;
 import java.net.URI;
@@ -179,6 +181,28 @@ public class KubernetesApiTelemetryTest {
     assertFalse(exported, exported.contains(TOKEN));
     assertFalse(exported, exported.contains("Bearer"));
     assertFalse(exported, exported.contains(SECRET_DATA));
+  }
+
+  /* A request carries the trace context of its span alone: never the baggage of the caller's. */
+  @Test
+  public void noBaggageReachesTheApiServer() {
+    telemetry = new TestTelemetry(Telemetry.K8sSpans.PARENTED);
+    client = client();
+    var parent = Telemetry.get().tracer().spanBuilder("parent").startSpan();
+    var context =
+        Context.current()
+            .with(parent)
+            .with(Baggage.builder().put("tenant", "baggage-of-a-request").build());
+    try (var scope = context.makeCurrent()) {
+      client.secrets().inNamespace("ns").withName("s").get();
+    } finally {
+      parent.end();
+    }
+    telemetry.awaitSpan("get secrets", s -> true, 5000);
+    var headers = requests.get(requests.size() - 1);
+    assertTrue(headers.toString(), headers.containsKey("Traceparent"));
+    assertFalse(headers.toString(), headers.containsKey("Baggage"));
+    assertFalse(headers.toString(), headers.toString().contains("baggage-of-a-request"));
   }
 
   @Test

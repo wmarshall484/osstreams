@@ -28,7 +28,7 @@ import com.ibm.streams.controller.crds.crs.ConsistentRegionStore;
 import com.ibm.streams.controller.crds.crs.EConsistentRegionState;
 import com.ibm.streams.controller.crds.crs.consistent.ConsistentRegionController;
 import com.ibm.streams.controller.instance.rest.JobScope;
-import com.ibm.streams.controller.telemetry.Polled;
+import com.ibm.streams.controller.telemetry.TracedOnlyWithContext;
 import java.math.BigInteger;
 import java.util.Map;
 import java.util.Optional;
@@ -63,10 +63,10 @@ public class ConsistentRegionService {
   }
 
   /*
-   * Get the message for a certain region
+   * Get the message for a certain region. Every PE polls it: a span only with a trace context
+   * (TracedOnlyWithContext).
    */
-  /* Every PE polls it: a request gets a span only if it carries a trace context (Polled). */
-  @Polled
+  @TracedOnlyWithContext
   @JobScope(JobScope.Access.OWN_JOB)
   @GET
   @Path("/pe/{peId}")
@@ -180,8 +180,10 @@ public class ConsistentRegionService {
   }
 
   /*
-   * PE checkpoint completion notifiction (checkpoint done)
+   * PE checkpoint completion notifiction (checkpoint done). Every PE at every checkpoint: a child of
+   * the region's checkpoint (TracedOnlyWithContext, ConsistentRegionResourceConfig).
    */
+  @TracedOnlyWithContext
   @JobScope(JobScope.Access.OWN_JOB)
   @PUT
   @Path("/region/{regionId}/pe/{peId}/checkpoint")
@@ -204,8 +206,10 @@ public class ConsistentRegionService {
   }
 
   /*
-   * PE checkpoint completion notifiction (block checkpoint done)
+   * PE checkpoint completion notifiction (block checkpoint done). Every PE at every checkpoint: a
+   * child of the region's checkpoint (TracedOnlyWithContext, ConsistentRegionResourceConfig).
    */
+  @TracedOnlyWithContext
   @JobScope(JobScope.Access.OWN_JOB)
   @PUT
   @Path("/region/{regionId}/pe/{peId}/blockingcheckpoint")
@@ -227,8 +231,10 @@ public class ConsistentRegionService {
   }
 
   /*
-   * PE reset completion notifiction (reset done)
+   * PE reset completion notifiction (reset done). Every PE at every reset: a child of the region's
+   * reset (TracedOnlyWithContext, ConsistentRegionResourceConfig).
    */
+  @TracedOnlyWithContext
   @JobScope(JobScope.Access.OWN_JOB)
   @PUT
   @Path("/region/{regionId}/pe/{peId}/reset")
@@ -259,8 +265,11 @@ public class ConsistentRegionService {
   }
 
   /*
-   * Operator action (drain)
+   * Operator action (drain). The trigger operator at every checkpoint, before the checkpoint's span
+   * exists: a span only with a trace context (TracedOnlyWithContext); the transition that starts
+   * the checkpoint records it (its notification).
    */
+  @TracedOnlyWithContext
   @JobScope(JobScope.Access.OWN_JOB)
   @PUT
   @Path("/region/{regionId}/drain")

@@ -122,6 +122,14 @@ public final class ConsistentRegionTraces {
     }
   }
 
+  /* The context of the region's checkpoint or reset under way, if one is. */
+  public java.util.Optional<Context> context(String jobName, long index) {
+    var cycle = cycles.get(jobName + "/" + index);
+    return cycle == null
+        ? java.util.Optional.empty()
+        : java.util.Optional.of(Context.root().with(cycle.span));
+  }
+
   /*
    * The operator moves the region: a span, current until the returned Transition closes, which the
    * caller does once the write is done (written()) or failed (close() alone).
@@ -243,9 +251,7 @@ public final class ConsistentRegionTraces {
   /* The region moved: count it, and end or open its cycle. */
   private void took(Region region, Change change, Cycle cycle, Cycle opened) {
     telemetry.regionTransitions.add(
-        1,
-        Attributes.of(
-            REGION_STATE_FROM, change.from, REGION_STATE_TO, change.to, JOB_NAME, region.jobName));
+        1, Attributes.of(REGION_STATE_FROM, change.from, REGION_STATE_TO, change.to));
     var key = region.key();
     if (opened != null) {
       var previous = cycles.put(key, opened);

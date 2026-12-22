@@ -27,6 +27,7 @@ import com.ibm.streams.controller.crds.prs.ParallelRegion;
 import com.ibm.streams.controller.crds.prs.ParallelRegionStore;
 import com.ibm.streams.controller.instance.rest.JobScope;
 import com.ibm.streams.controller.state.capture.CaptureConverter;
+import com.ibm.streams.controller.telemetry.TracedOnlyWithContext;
 import com.ibm.xmlns.prod.streams.api.state.Instance;
 import java.math.BigInteger;
 import javax.inject.Inject;
@@ -87,8 +88,10 @@ public class StateService {
 
   /*
    * The name of a job, for any job's token: the name service of a PE resolves the job of the PE
-   * that an import or export connects it to, which is another job's (K8S_NameService).
+   * that an import or export connects it to, which is another job's (K8S_NameService). Looked up
+   * again at each connection: a span only with a trace context (TracedOnlyWithContext).
    */
+  @TracedOnlyWithContext
   @JobScope(JobScope.Access.ANY_JOB)
   @GET
   @Path("/job/by-id/{jobId}/name")
