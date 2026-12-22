@@ -3,7 +3,7 @@
 #
 # End-to-end test of consistent regions on Kubernetes. The application of
 # tests/e2e/consistent has two consistent regions, every operator in a
-# processing element of its own (legacy fusion):
+# processing element of its own (legacy fusion) but Plain:
 #
 #  - a periodic region (a consistent state every 2 seconds): a Beacon,
 #    replayable (it checkpoints its iteration count and replays from it), a
@@ -12,7 +12,10 @@
 #    ("CR received seq=<n> sum=<sum> count=<count>");
 #  - an operator-driven region: a Beacon that makes the region consistent
 #    every 100 tuples, and a sink that counts and prints the same way
-#    ("CRD received seq=<n> count=<count>").
+#    ("CRD received seq=<n> count=<count>");
+#  - in no region, a Beacon (Plain) in the PE of the periodic region's Beacon,
+#    and its sink (PlainSink, "PLAIN received seq=<n>"): that PE has two
+#    output ports, one inside the periodic region and one in none.
 #
 # The job (tests/e2e/manifests/consistent-job.yaml) keeps the checkpoints on
 # a persistent volume claim that the test creates (cr-checkpoints, the
@@ -23,9 +26,15 @@
 # streams-cr-consistentregion-api, whose REST API the PEs call with their
 # job's token).
 #
-#  1. The job runs: 5 PE pods, the operator's deployment available, both
+#  1. The job runs: 6 PE pods, the operator's deployment available, both
 #     regions PROCESSING, a completed checkpoint in each (spec.lastCompletedSeqID
-#     of the ConsistentRegion > 0), checkpoint files on the volume.
+#     of the ConsistentRegion > 0), checkpoint files on the volume. Each
+#     output port of the two-port PE has its own behaviour after a
+#     reconnection, as its sender says at its start: the port to Summed,
+#     inside the periodic region, drops what it sends until a reset; the port
+#     to PlainSink, in no region, sends again. PlainSink's pod is deleted: its
+#     PE is launched again and prints tuples again (the region may reset from
+#     a checkpoint meanwhile: the two-port PE's connectivity drops).
 #  2. The operator's REST API refuses requests without the token, or with a
 #     wrong one, whatever the path (401, Bearer challenge), the kill of the
 #     operator and a PE's checkpoint report included, which change nothing;
@@ -128,7 +137,7 @@ source "$ROOT/tests/e2e/kind.sh"
 exec {TEST_STDERR}>&2
 
 PVC=cr-checkpoints
-PES=5
+PES=6
 CRO=$JOB-consistent-region-operator
 CR_API=streams-$JOB-consistentregion-api
 JOB_SELECTOR="streams.ibm.com/job=$JOB"
@@ -492,6 +501,58 @@ initial_reset_allowed() {
   fi
 }
 
+# The PE of Numbers has two output ports (Plain runs in it): to Summed,
+# inside the periodic region, and to PlainSink, in no region. Each port's
+# sender says at its start what it does after a reconnection
+# (PETransportOPortCollection::open, from PEImpl::configureAutoRetryAfterReconnect):
+# the first drops what it sends until a ResetMarker passes, the second sends
+# again. Every port had port 0's before.
+check_port_retry() {
+  local id pod logs summed plain
+  id=$(pe_of Numbers)
+  pod=$(pe_pod "$id")
+  summed=$(pe_of Summed)
+  plain=$(pe_of PlainSink)
+  logs=$(kn logs "$pod" -c pe --tail=-1 2> /dev/null) || true
+  grep -qE "PE output port [0-9]+ to '$summed\.[0-9]+@[0-9]+': drops until a reset after a reconnection" <<< "$logs" \
+    || fail "the port of PE $id inside the periodic region (to PE $summed) does not drop until a reset after a reconnection"
+  grep -qE "PE output port [0-9]+ to '$plain\.[0-9]+@[0-9]+': sends again after a reconnection" <<< "$logs" \
+    || fail "the port of PE $id in no region (to PE $plain) does not send again after a reconnection"
+}
+
+# The tuples that the running pod of PlainSink printed.
+plain_tuples() {
+  local pod
+  pod=$(pe_pod "$(pe_of PlainSink)")
+  [ -n "$pod" ] || {
+    echo 0
+    return
+  }
+  { kn logs "$pod" -c pe --tail=-1 2> /dev/null || true; } | { grep -c "PLAIN received seq=" || true; }
+}
+
+# PE $1 (PlainSink) runs launch $2 and printed MIN_TUPLES tuples.
+plain_sink_prints() {
+  pe_launched "$1" "$2" && [ "$(plain_tuples)" -ge "$MIN_TUPLES" ]
+}
+
+# 1. The port of the two-port PE that leaves the regions sends again once its
+# connection comes back: PlainSink's pod is deleted, its PE launched again,
+# and it prints tuples again (with every port on port 0's behaviour, that
+# port dropped everything after the reconnection, for good: no ResetMarker
+# passes it).
+check_port_after_reconnect() {
+  local id pod launches
+  id=$(pe_of PlainSink)
+  pod=$(pe_pod "$id")
+  launches=$(launch_count "$id")
+  log "1. Deleting the pod $pod of PE $id (PlainSink, in no region): the port of PE $(pe_of Numbers) to it must send again"
+  kn delete pod "$pod" --wait=false
+  wait_for "PE $id to run again and print $MIN_TUPLES tuples" "$TIMEOUT" plain_sink_prints "$id" $((launches + 1))
+  wait_for_checkpoints
+  report "1. the ports of PE $(pe_of Numbers) (Numbers, Plain) after a reconnection: to Summed (periodic region) drops until a reset, to PlainSink (no region) sends again; PlainSink's PE launched again (launch $((launches + 1))) printed $(plain_tuples) tuples; $(regions_line)"
+}
+
 # 1. Submit the job; wait for both regions to checkpoint.
 run_job() {
   local files
@@ -535,6 +596,7 @@ YAML
   files=$(kn exec "$(pe_pod "$(pe_of Summed)")" -c pe -- find /checkpoint -type f | wc -l)
   [ "$files" -gt 0 ] || fail "no checkpoint file on the volume $PVC"
   wait_for "every PE to report full connectivity" "$TIMEOUT" pes_fully_connected
+  check_port_retry
   report "1. job $JOB runs: $PES PE pods, operator $CRO available, $files checkpoint files on $PVC; $(regions_line)"
   check_sink Sink
   report "1. $SINK_RESULT"
@@ -940,6 +1002,7 @@ main() {
   upload_bundle
   start_log_collector
   run_job
+  check_port_after_reconnect
   check_operator_api
   kill_source
   restart_controller

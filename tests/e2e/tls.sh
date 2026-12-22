@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: Apache-2.0
 #
 # End-to-end test of TLS inside the cluster, with a running job that has
-# consistent regions (consistent.sh's: 5 PEs, a periodic and an
+# consistent regions (consistent.sh's: 6 PEs, a periodic and an
 # operator-driven region, checkpoints on a persistent volume claim, the
 # bundle repository on a persistent volume): TLS turned on and off by
 # upgrades, a renewal and a rotation of the CA, and the job keeps running
