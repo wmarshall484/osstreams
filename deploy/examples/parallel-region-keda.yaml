@@ -1,17 +1,24 @@
 # SPDX-License-Identifier: Apache-2.0
 #
 # Autoscale the width of a parallel region with KEDA's Prometheus scaler: one
-# channel per 5000 tuples per second that the region's operator processes.
+# channel per 5000 tuples per second into the region.
 #
 # For the job of parallel-region-hpa.yaml (use one or the other: KEDA makes its
 # own HorizontalPodAutoscaler). KEDA scales the ParallelRegion through its
-# scale subresource; no prometheus-adapter needed. The query sums, over the
-# channels, the rate of op_input_n_tuples_processed of the region's operator
-# (label logical_name: its name in the application, without the channel
-# number); the PEs' own label job is the Streams job (the chart's
+# scale subresource; no prometheus-adapter needed. The query is the rate of
+# the stream that feeds the region Result.Region1: the tuples that its
+# operator, Source, submits on its output port 0 (op_output_n_tuples_submitted,
+# label logical_name: the operator's name in the application, op_port: the
+# port). It is what the region is asked to handle, whether or not its channels
+# keep up. The PEs' own label job is the Streams job (the chart's
 # ServiceMonitor keeps it: honorLabels). With the default metricType
 # AverageValue the width becomes the query's value divided by the threshold,
-# rounded up.
+# rounded up: keep the threshold below what one channel can handle.
+#
+# tests/e2e/autoscale.sh runs the same with the chart's ServiceMonitor, the
+# Prometheus Operator and KEDA on kind, and shorter windows
+# (tests/e2e/manifests/autoscale-scaledobject.yaml); see
+# docs/modernization/KUBERNETES.md, Autoscaling.
 apiVersion: keda.sh/v1alpha1
 kind: ScaledObject
 metadata:
@@ -25,6 +32,9 @@ spec:
   # (and cooldownPeriod, which only applies to it, is not set).
   minReplicaCount: 1
   maxReplicaCount: 8
+  # Every width change restarts the region's channels and the PEs next to
+  # it: their tuples in flight are lost, and the rate dips for the restart
+  # and the query's range. The scale-down window must be longer than that.
   advanced:
     horizontalPodAutoscalerConfig:
       behavior:
@@ -36,7 +46,13 @@ spec:
     - type: prometheus
       metadata:
         serverAddress: http://prometheus-operated.monitoring.svc:9090
+        # A range of at least 4 scrapes (the chart's ServiceMonitor scrapes
+        # every 30s by default).
         query: >-
-          sum(rate(op_input_n_tuples_processed{namespace="streams",
-          job="apps-parallel-autoscaled", logical_name="Result.Region1"}[1m]))
+          sum(rate(op_output_n_tuples_submitted{namespace="streams",
+          job="apps-parallel-autoscaled", logical_name="Source", op_port="0"}[2m]))
         threshold: "5000"
+        # An empty result (no series: a lost target, a label that changed, no
+        # scrape yet) is an error, not 0: the autoscaler keeps the width
+        # instead of narrowing the region to minReplicaCount.
+        ignoreNullValues: "false"
