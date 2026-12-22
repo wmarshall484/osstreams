@@ -966,6 +966,8 @@ check_data_plane_tls() {
   # shellcheck disable=SC2016
   out=$(client_pod "$JOB-data-probe" '
 host=$SVC.$NS
+# The name of a headless service resolves once its pods are ready: wait for it.
+for _ in $(seq 1 30); do getent hosts "$host" > /dev/null && break; sleep 1; done
 plain=$({ exec 3<> "/dev/tcp/$host/$PORT" && printf "\xde\xad\xde\xad\x00\x00\x00\x10INJECTED-TUPLE!!" >&3 && timeout 10 head -c 64 <&3 | od -An -tx1 | tr -d " \n"; } 2>&1)
 echo "plain: [${plain}]"
 # The alert of the server, else the last error: s_client reports its own chain check too.
