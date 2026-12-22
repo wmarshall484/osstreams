@@ -5,7 +5,7 @@ on top of Kubernetes, leveraging the [operator pattern](https://kubernetes.io/do
 resources like _Jobs_ or _Processing Elements_.
 
 It builds on a current toolchain (Ubuntu 24.04, gcc 13, C++17, OpenJDK 17) and
-runs on current Kubernetes; see [docs/modernization](docs/modernization)
+runs on current Kubernetes; see [docs/modernization](docs/modernization/README.md)
 for the documentation and for what changed since release 6.0.0.0.
 
 ## Quick start
