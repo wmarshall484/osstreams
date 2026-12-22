@@ -226,7 +226,7 @@ tls:
   # docs/modernization/KUBERNETES.md). The Secret stays when this is turned
   # off and at helm uninstall: delete it then. Whoever may write the
   # namespace's Secrets controls the data plane. Durations: a number and h, m
-  # or s; caDuration must be more than certDuration + renewBefore +
+  # or s; caDuration must be at least twice certDuration + renewBefore +
   # caSwitchDelaySeconds, renewBefore less than certDuration.
   dataPlane:
     enabled: false

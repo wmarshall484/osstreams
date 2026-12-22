@@ -212,7 +212,7 @@ for path in sys.argv[1:]:
         ]
         dataplane = "dataplane" in path
         if dataplane:
-            wanted = [["create", "get", "update"]]
+            wanted = [["create", "get", "update", "watch"]]
         else:
             wanted = [["get"]] if jobs == "false" else [["create", "get"]]
         assert verbs == wanted, path + ": secrets " + str(verbs)
@@ -404,7 +404,7 @@ PY
 
 # Data-plane durations that would not work: the chart refuses them.
 echo "== data-plane durations the chart refuses"
-for bad in "renewBefore=720h" "caDuration=960h" "caDuration=57600m"; do
+for bad in "renewBefore=720h" "caDuration=960h" "caDuration=1920h" "caDuration=115200m"; do
   if out=$("$HELM" template osstreams "$CHART" --namespace streams \
       --set tls.dataPlane.enabled=true --set "tls.dataPlane.$bad" 2>&1); then
     echo "the chart accepts tls.dataPlane.$bad" >&2
@@ -413,8 +413,9 @@ for bad in "renewBefore=720h" "caDuration=960h" "caDuration=57600m"; do
   grep -q "tls.dataPlane" <<<"$out" || { echo "$out" >&2; exit 1; }
   echo "  tls.dataPlane.$bad: refused"
 done
+# Twice the sum (720h + 240h + 300 s) is enough; caOverlap 0s (an emergency rotation) too.
 "$HELM" template osstreams "$CHART" --namespace streams --set tls.dataPlane.enabled=true \
-  --set tls.dataPlane.caDuration=961h --set tls.dataPlane.caOverlap=0s >/dev/null
+  --set tls.dataPlane.caDuration=115210m --set tls.dataPlane.caOverlap=0s >/dev/null
 
 # The chart must not render anything that a supported Kubernetes no longer
 # serves (kubeconform would also reject these, this names them).
