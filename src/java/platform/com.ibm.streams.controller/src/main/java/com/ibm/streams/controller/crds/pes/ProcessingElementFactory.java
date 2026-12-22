@@ -171,9 +171,10 @@ public class ProcessingElementFactory {
 
   /*
    * Launch the PE again: its new launch has no connection yet, until its pod reports them (the
-   * consistent region operator sees the region of the PE unhealthy until then, and resets it).
+   * consistent region operator sees the region of the PE unhealthy until then, and resets it), and
+   * it waits no more (relaunch backoff).
    */
-  public void updatePe(ProcessingElement pe, int launchCount) {
+  public void updatePe(ProcessingElement pe, int launchCount, int consecutiveFailures) {
     /*
      * Duplicate the PE.
      */
@@ -185,6 +186,36 @@ public class ProcessingElementFactory {
                */
               target.getSpec().setLaunchCount(launchCount);
               target.getSpec().setConnectivity(Connectivity.None);
+              target.getSpec().setConsecutiveFailures(consecutiveFailures);
+              target.getSpec().setRelaunchTime(null);
+              /*
+               * Patch the PE.
+               */
+              LOGGER.debug("UPD {}", pe.getMetadata().getName());
+              client
+                  .resources(ProcessingElement.class, ProcessingElementList.class)
+                  .inNamespace(pe.getMetadata().getNamespace())
+                  .withName(pe.getMetadata().getName())
+                  .patch(target);
+            });
+  }
+
+  /*
+   * The relaunch backoff of the PE: its failures in a row, and when it is launched again (null: it
+   * does not wait).
+   */
+  public void updatePeRelaunch(ProcessingElement pe, int consecutiveFailures, String relaunchTime) {
+    /*
+     * Duplicate the PE.
+     */
+    ObjectUtils.deepCopy(pe, ProcessingElement.class)
+        .ifPresent(
+            target -> {
+              /*
+               * Update the spec.
+               */
+              target.getSpec().setConsecutiveFailures(consecutiveFailures);
+              target.getSpec().setRelaunchTime(relaunchTime);
               /*
                * Patch the PE.
                */
@@ -261,10 +292,13 @@ public class ProcessingElementFactory {
                   .getLabels()
                   .put(STREAMS_GENERATION_LABEL_KEY, job.getSpec().getGenerationId().toString());
               /*
-               * Update the spec.
+               * Update the spec. The new content is launched at once, and its failures count
+               * from 0.
                */
               target.getSpec().setContentId(contentId);
               target.getSpec().setLaunchCount(launchCount);
+              target.getSpec().setConsecutiveFailures(0);
+              target.getSpec().setRelaunchTime(null);
               /*
                * Patch the PE.
                */

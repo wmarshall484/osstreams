@@ -157,9 +157,13 @@ public class ProcessingElementController extends GenericEventQueueConsumer<Proce
     }
     var name = pe.getMetadata().getName();
     LOGGER.debug("Restoring PE {}", name);
+    /*
+     * The restored PE is launched at once (see onAddition), with no connection yet.
+     */
     var spec = new ProcessingElementSpec(pe.getSpec());
     spec.setConnectivity(Connectivity.None);
-    factory.addPe(job.get(), name, pe.getSpec());
+    spec.setRelaunchTime(null);
+    factory.addPe(job.get(), name, spec);
   }
 
   public void start() throws IOException {

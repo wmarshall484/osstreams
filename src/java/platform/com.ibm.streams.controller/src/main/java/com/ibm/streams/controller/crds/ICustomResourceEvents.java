@@ -21,6 +21,11 @@ public interface ICustomResourceEvents {
   String JOB_SUBMISSION_SUCCESS = "SubmissionSucceeded";
   String JOB_SUBMISSION_FAILURE = "SubmissionFailed";
 
+  /*
+   * A PE whose launches fail waits to be launched again (as the kubelet's BackOff of a container).
+   */
+  String PE_RELAUNCH_BACKOFF = "BackOff";
+
   String PARALLEL_REGION_WIDTH_CHANGE_SUCCESS = "ParallelRegionWidthChangeSuccess";
   String PARALLEL_REGION_WIDTH_CHANGE_FAILURE = "ParallelRegionWidthChangeFailure";
 

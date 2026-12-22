@@ -40,6 +40,14 @@ spec:
           type: integer
           description: How many times the processing element has been launched
           jsonPath: .spec.launchCount
+        - name: Failures
+          type: integer
+          description: Launches in a row that failed (the more, the longer the delay before the next launch)
+          jsonPath: .spec.consecutiveFailures
+        - name: Relaunch
+          type: string
+          description: When the processing element, whose launches failed, is launched again
+          jsonPath: .spec.relaunchTime
   names:
     kind: ProcessingElement
     singular: streamspe
