@@ -76,6 +76,11 @@ spec:
               value: {{ include "osstreams.image" (dict "root" . "override" .Values.controller.image) | quote }}
             - name: STREAMS_PE_PULL_BUNDLES
               value: {{ .Values.processingElements.pullBundles | quote }}
+            {{- with .Values.processingElements.allocator }}
+            # The heap allocator of the PEs (their STREAMS_ALLOCATOR).
+            - name: STREAMS_PE_ALLOCATOR
+              value: {{ . | quote }}
+            {{- end }}
             # The bundle repository's password: the controller's, and the
             # secret that the PE pods get it from.
             - name: STREAMS_REPOSITORY_SECRET

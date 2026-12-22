@@ -49,6 +49,9 @@
 #   MIN_TUPLES     tuples the sink must print (default 20)
 #   CHART_SET      extra values for the chart, blank-separated key=value
 #                  (helm --set each)
+#   PE_ALLOCATOR   heap allocator every PE must preload: mimalloc (default,
+#                  the runtime image's) or glibc (with
+#                  CHART_SET=processingElements.allocator=glibc)
 #
 # Another application (tests/e2e/consistent.sh, for one) sets, with SAB:
 #   JOB            job name, as in the manifest (default e2e)
@@ -87,6 +90,7 @@ ARTIFACTS=$(realpath -m "${ARTIFACTS:-$ROOT/build/e2e}")
 KEEP=${KEEP:-0}
 TIMEOUT=${TIMEOUT:-300}
 MIN_TUPLES=${MIN_TUPLES:-20}
+PE_ALLOCATOR=${PE_ALLOCATOR:-mimalloc}
 CHART_SET=${CHART_SET:-}
 PE_BUNDLE_SOURCE=${PE_BUNDLE_SOURCE:-repository}
 
@@ -835,6 +839,23 @@ tuples_printed() {
   [ "$(kn logs -l "$PE_SELECTOR" -c pe --tail=-1 2> /dev/null | grep -cE "$SINK_PATTERN")" -ge "$MIN_TUPLES" ]
 }
 
+# Every PE pod runs on the heap allocator PE_ALLOCATOR: its bootstrap (set -x)
+# shows the library it preloads (streams-allocator).
+check_pe_allocator() {
+  local pod out n=0
+  for pod in $(kn get pods -l "$PE_SELECTOR" -o name); do
+    # The whole log first: grep -q would stop reading it, and pipefail fail.
+    out=$(kn logs "$pod" -c pe --tail=-1 2> /dev/null) || fail "cannot read the log of $pod"
+    if grep -qE '^\+ export LD_PRELOAD=[^ ]*libmimalloc\.so\.2' <<< "$out"; then
+      [ "$PE_ALLOCATOR" = mimalloc ] || fail "$pod preloads mimalloc, expected $PE_ALLOCATOR"
+    else
+      [ "$PE_ALLOCATOR" = glibc ] || fail "$pod does not preload mimalloc"
+    fi
+    n=$((n + 1))
+  done
+  echo "PE heap allocator: $PE_ALLOCATOR in $n pods"
+}
+
 # Sum of a counter over the PE pods, read through the API server's pod proxy.
 pe_metric_sum() {
   local metric=$1 pod sum=0 v
@@ -864,6 +885,7 @@ run_job() {
   log "Waiting for the sink to print $MIN_TUPLES tuples"
   wait_for "$MIN_TUPLES tuples" "$TIMEOUT" tuples_printed
   kn logs -l "$PE_SELECTOR" -c pe --tail=-1 | grep -E "$SINK_PATTERN" | tail -n 5
+  check_pe_allocator
 
   # The PEs refresh their metrics every 5 seconds (K8SMetricsThread), and
   # the sink can print its tuples sooner: wait for the counter.
