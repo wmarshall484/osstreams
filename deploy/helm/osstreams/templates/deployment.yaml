@@ -259,7 +259,10 @@ spec:
           readinessProbe:
             exec:
               {{- if .Values.tls.enabled }}
-              command: ["redis-cli", "--tls", "--cacert", "/etc/streams/tls/ca.crt", "ping"]
+              # It checks that Redis answers, not its certificate: over the
+              # loopback interface, whatever CA its certificate has (during a
+              # CA's rotation too).
+              command: ["redis-cli", "--tls", "--insecure", "-h", "127.0.0.1", "ping"]
               {{- else }}
               command: ["redis-cli", "ping"]
               {{- end }}
