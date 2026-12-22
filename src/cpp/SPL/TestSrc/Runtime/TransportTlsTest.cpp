@@ -347,6 +347,8 @@ Result exchange(const End& rx,
     FASSERT(pipe(fds) == 0);
     std::string senderLabel = "2.3@" + std::to_string(tx.job);
     pid_t r = startReceiver(rx, port, senderLabel, fds[1], seconds, count);
+    /* The receiver alone writes: if it dies, the read below ends. */
+    close(fds[1]);
     usleep(300000); // the receiver listens and registers its label
     pid_t s = startSender(tx, port, dialJob, count, size, linger, static_cast<int>(seconds) + 2);
     Result result;
@@ -362,7 +364,6 @@ Result exchange(const End& rx,
     waitpid(r, &status, 0);
     FASSERT(WIFEXITED(status) && WEXITSTATUS(status) == 0);
     close(fds[0]);
-    close(fds[1]);
     return result;
 }
 
