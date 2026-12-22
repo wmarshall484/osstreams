@@ -49,3 +49,21 @@ composite Importer {
           printStringLn("IE received seq=" + (rstring)seq);
     }
 }
+
+// A job of two PEs that imports nothing: the data port of its sink must
+// refuse the PEs of another job, whatever their certificate.
+composite Pair {
+  graph
+    stream<uint64 seq> Counted = Beacon() {
+      param
+        period : 0.2;
+      output
+        Counted : seq = IterationCount();
+    }
+
+    () as PairSink = Custom(Counted) {
+      logic
+        onTuple Counted :
+          printStringLn("IE pair seq=" + (rstring)seq);
+    }
+}

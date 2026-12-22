@@ -27,6 +27,7 @@ import static com.ibm.streams.controller.crds.ICustomResourceCommons.STREAMS_SVC
 import com.ibm.streams.controller.crds.pes.ProcessingElement;
 import com.ibm.streams.controller.instance.jobs.JobTokens;
 import com.ibm.streams.controller.tls.ClusterTls;
+import com.ibm.streams.controller.tls.DataPlaneTls;
 import com.ibm.streams.controller.utils.CommonEnvironment;
 import io.fabric8.kubernetes.api.model.ObjectMeta;
 import io.fabric8.kubernetes.api.model.OwnerReference;
@@ -109,8 +110,12 @@ public class PodFactory {
     return stamp != null ? stamp : tlsStamp(pod.getSpec());
   }
 
-  /** @param apiTokenStamp what token of the REST API the pod gets (JobTokens.STAMP_ANNOTATION) */
-  public void addPod(ProcessingElement pe, PodSpec spec, String apiTokenStamp) {
+  /**
+   * @param apiTokenStamp what token of the REST API the pod gets (JobTokens.STAMP_ANNOTATION)
+   * @param dataTlsStamp the pod's data-plane TLS (DataPlaneTls.STAMP_ANNOTATION)
+   */
+  public void addPod(
+      ProcessingElement pe, PodSpec spec, String apiTokenStamp, String dataTlsStamp) {
     /*
      * Allocate a unique pod name.
      */
@@ -141,6 +146,12 @@ public class PodFactory {
      * another token, the controller launches again the PEs whose pod says otherwise (JobRecovery).
      */
     annotations.put(JobTokens.STAMP_ANNOTATION, apiTokenStamp);
+    /*
+     * Whether the PE's connections to other PEs use TLS, and with which secret of its job: after
+     * an upgrade that turned data-plane TLS on or off, or when its job got another secret, the
+     * controller launches again the PEs whose pod says otherwise (JobRecovery).
+     */
+    annotations.put(DataPlaneTls.STAMP_ANNOTATION, dataTlsStamp);
     /*
      * Build the labels.
      */

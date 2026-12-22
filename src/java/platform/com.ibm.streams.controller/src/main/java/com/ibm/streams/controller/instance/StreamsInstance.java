@@ -75,6 +75,7 @@ import com.ibm.streams.controller.k8s.services.ServiceFactory;
 import com.ibm.streams.controller.k8s.services.ServiceStore;
 import com.ibm.streams.controller.state.capture.CaptureConverter;
 import com.ibm.streams.controller.state.subscription.SubscriptionBoard;
+import com.ibm.streams.controller.tls.DataPlaneTls;
 import com.ibm.streams.controller.utils.CommonEnvironment;
 import io.fabric8.kubernetes.client.KubernetesClient;
 import io.fabric8.kubernetes.client.KubernetesClientException;
@@ -136,6 +137,7 @@ public class StreamsInstance implements IStreamsInstance {
   @Getter private final JobIds jobIds;
   @Getter private final JobTokenRegistry jobTokenRegistry;
   @Getter private final JobTokens jobTokens;
+  @Getter private final DataPlaneTls dataPlaneTls;
 
   @Getter private final PodStateMachine podStateMachine;
   @Getter private final ProcessingElementRelauncher processingElementRelauncher;
@@ -180,6 +182,10 @@ public class StreamsInstance implements IStreamsInstance {
      */
     this.jobTokenRegistry = new JobTokenRegistry();
     this.jobTokens = new JobTokens(client, ns, env, jobTokenRegistry);
+    /*
+     * The data-plane TLS of the jobs: their certificates, the CA.
+     */
+    this.dataPlaneTls = new DataPlaneTls(client, ns, env);
     /*
      * Create the factories.
      */
@@ -262,7 +268,8 @@ public class StreamsInstance implements IStreamsInstance {
             serviceCoordinator,
             executor,
             env,
-            jobTokens);
+            jobTokens,
+            dataPlaneTls);
 
     this.podStateMachine =
         new PodStateMachine(
@@ -275,7 +282,8 @@ public class StreamsInstance implements IStreamsInstance {
             podFactory,
             executor,
             env,
-            jobTokens);
+            jobTokens,
+            dataPlaneTls);
     this.podStateMachineThread = new Thread(podStateMachine, "pod-state-machine");
     this.processingElementRelauncher =
         new ProcessingElementRelauncher(
@@ -339,6 +347,7 @@ public class StreamsInstance implements IStreamsInstance {
             processingElementRelauncher,
             checkpointCleanup,
             jobTokens,
+            dataPlaneTls,
             env);
     this.jobController =
         new JobController(
@@ -351,6 +360,7 @@ public class StreamsInstance implements IStreamsInstance {
             checkpointCleanup,
             jobIds,
             jobTokens,
+            dataPlaneTls,
             parallelRegionReconciler,
             ns,
             env);
@@ -389,6 +399,10 @@ public class StreamsInstance implements IStreamsInstance {
      * PEs, get it (they had the instance's meanwhile), and the PEs that waited get their pods.
      */
     this.jobTokens.setOnToken((name, uid) -> tokenIssued(client, ns, name, uid));
+    /*
+     * The same for a job that waited for its data-plane TLS certificate.
+     */
+    this.dataPlaneTls.setOnReady((name, uid) -> tokenIssued(client, ns, name, uid));
     /*
      * Register the job state machine listener.
      */
@@ -477,6 +491,7 @@ public class StreamsInstance implements IStreamsInstance {
         checkpointCleanup.load();
         jobIds.load();
         jobTokens.load();
+        dataPlaneTls.load();
         return;
       } catch (KubernetesClientException e) {
         LOGGER.warn(
@@ -533,6 +548,7 @@ public class StreamsInstance implements IStreamsInstance {
    */
   public void serving() {
     jobTokens.issueMissing();
+    dataPlaneTls.start();
   }
 
   public void close() throws IOException {
@@ -568,6 +584,7 @@ public class StreamsInstance implements IStreamsInstance {
     }
     jobLauncher.close();
     jobTokens.close();
+    dataPlaneTls.close();
     /*
      * Clear all stores to help the JVM garbage-collect between test runs.
      */
@@ -584,5 +601,6 @@ public class StreamsInstance implements IStreamsInstance {
     processingElementStore.clear();
     serviceStore.clear();
     jobTokenRegistry.clear();
+    dataPlaneTls.clear();
   }
 }

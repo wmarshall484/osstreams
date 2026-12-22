@@ -748,7 +748,7 @@ one.
 
 Optional hardening: an admission policy (a `ValidatingAdmissionPolicy`)
 can restrict who may create secrets of type `streams.ibm.com/api-token` in
-the namespace to the controller's service account.
+the namespace to the controller's service account (the chart has none).
 
 **Who can use the API.** The code of an application (operators, native
 functions, Java operators) can read its PE's token and use the
@@ -773,8 +773,9 @@ region operators') and to the bundle repository uses TLS, and every client
 checks the server's certificate: that it chains to a CA the release trusts,
 is valid, and names the host the client dials. Plain HTTP and plain Redis
 get no answer. This is the chart's default (`tls.enabled: true`). The
-connections between PEs (the data plane) are not encrypted (see
-[Limitations](#limitations)).
+connections between PEs (the data plane) use TLS with
+`tls.dataPlane.enabled` (off by default: see
+[TLS between PEs](#tls-between-pes-the-data-plane)).
 
 > **GitOps (Argo CD, Flux) and `helm template`:** give the chart
 > `tls.existingSecret` or `tls.certManager`. Its own certificates need the
@@ -855,7 +856,7 @@ rights in the namespace only to whom you would give the instance.
 |---|---|---|
 | controller pod: `controller` and `repository` containers | of the controller's secret: `tls.crt`, `tls.key`, `ca.crt` (those items only, mode 0440, the pod's group) at `/etc/streams/tls`; the controller also the `ca.crt` alone of the operators' secret, at `/etc/streams/tls-operators` | the controller: `STREAMS_TLS_SECRET`, `STREAMS_TLS_CERT_FILE`, `STREAMS_TLS_KEY_FILE`, `STREAMS_TLS_CA_FILE`, `STREAMS_TLS_OPERATOR_SECRET`, `STREAMS_TLS_OPERATOR_CA_FILE`, `STREAMS_TLS_CA_SWITCH_DELAY` |
 | consistent region operator | of the operators' secret: `tls.crt`, `tls.key` (mode 0440, `fsGroup` 2015) at `/etc/streams/tls` | `STREAMS_TLS_CERT_FILE`, `STREAMS_TLS_KEY_FILE`, `STREAMS_TLS_CA_SWITCH_DELAY` |
-| PE | the config map `streams-tls-ca-bundle`, at `/etc/streams/tls-ca` | `STREAMS_TLS_CA_FILE` |
+| PE | the config map `streams-tls-ca-bundle`, at `/etc/streams/tls-ca`; with data-plane TLS, its job's secret (`tls.crt`, `tls.key`, `ca.crt`, mode 0444: the PE pods have no `fsGroup`) at `/etc/streams/data-tls`, in the PE container only | `STREAMS_TLS_CA_FILE`; `STREAMS_TRANSPORT_SECURITY_TYPE` (`TLSv1.3` or `none`), `STREAMS_DATA_TLS_DIR` |
 | init container that pulls a registry bundle, checkpoint cleanup | nothing | |
 
 The volumes are directories (no `subPath`), so that the kubelet updates them
@@ -950,6 +951,339 @@ bundles cross the pod network in clear, and whoever can read them can run
 code in the PEs. The PEs need a runtime image of this version or later for
 TLS (`processingElements.image`, a job's `spec.processingElement.image`):
 older ones call in clear.
+
+### TLS between PEs (the data plane)
+
+With `tls.dataPlane.enabled` (off by default, see below), every connection
+between PEs uses mutual TLS 1.3: the connections within a job and those of
+imports and exports between jobs. A process without a certificate of the
+installation can neither read the tuples nor send any to a PE's data port.
+
+**What each end checks.** Every PE presents the certificate of its job and
+checks the other end's: that it chains to a CA of the installation's
+data-plane CA file (`ca.crt`), is valid now, and names a job of the
+installation by the URI
+`urn:osstreams:<namespace>:job:<job ID>:<job name>:<job UID>` in its
+subject alternative names. Then:
+
+- a sender requires the job of the port it dials (the job ID of the port's
+  label), as a client of HTTPS requires the host it dials; a port whose
+  label names no job is not dialled (fail closed);
+- a receiver requires its own job, at once after the TLS handshake, unless
+  the input port imports streams: then any job of the installation (the
+  controller decides which exports connect to which imports, as before);
+  and then the job that the sender claims in its connection handshake. So a
+  PE of another job cannot send to a port that imports nothing (it is closed
+  before the receiver reads a byte of its), nor pose as another job;
+- a peer of the PE's own job ID must have its job's UID: the certificate of
+  an earlier job that had the same ID is refused;
+- a PE loads its files only if the certificate names its own job (another
+  job's secret mounted by mistake fails the PE at start, and leaves a
+  running PE with the files it had).
+
+TLS 1.3 only (AES-128-GCM first, then AES-256-GCM and ChaCha20-Poly1305),
+ECDSA P-256 keys, no session tickets, no resumption (the connections live as
+long as the PEs), writes with `MSG_NOSIGNAL` (no `SIGPIPE`). A plain
+client, a TLS client without a certificate (alert 116, certificate
+required), TLS 1.2 and a certificate of another CA (alert 48, unknown CA)
+are refused before the receiver reads a byte of theirs.
+
+**Accepting connections.** A receiver accepts its connections in a thread
+of its own, with or without TLS (the plain transport changed there too: per
+connection, not per tuple). The thread makes the TLS handshake and reads the
+connection handshake without blocking, each against an absolute deadline:
+the TLS handshake 2 s after the connection
+(`STREAMS_DATA_TLS_ACCEPT_TIMEOUT_USEC`), then the connection handshake its
+own timeout (`STREAMS_CONN_HANDSHAKE_TIMEOUT_USEC`: 1 s in clear, from the
+connection; 5 s with TLS, from the end of the TLS handshake); a connection
+handshake of 64 KiB at most. At most 64 connections not past their TLS
+handshake (in clear: not handed over) at a time, 8 of one address
+(`STREAMS_TCP_ACCEPT_MAX_PENDING`, `STREAMS_TCP_ACCEPT_MAX_PENDING_PER_ADDRESS`):
+a new connection closes the oldest of them (of its address if the address
+has its share) rather than wait, so clients that hold the slots delay a
+sender's connection by a handshake, never keep it out; a connection past
+its TLS handshake (a PE of the installation) no longer counts against
+these, but against caps of its own while it is in its connection handshake:
+64 at a time, 16 of one peer job and 8 of one address
+(`STREAMS_DATA_TLS_ACCEPT_MAX_PENDING`, `..._PER_JOB`, `..._PER_ADDRESS`),
+with the same eviction of the oldest: a PE of the installation that opens
+connections and sends nothing holds no more file descriptors than that. The
+thread hands the connections it accepts to the thread that receives the
+tuples.
+A client that connects and sends nothing, or a byte now and then, delays no
+tuple of the connections there are (`transport-tls-test` checks it, in clear
+and with TLS, and that a sender gets in while such clients hold every slot,
+that a client whose handshakes are slow but in time is kept, the caps past
+TLS, and what the acceptor counts: closed for a newer one, at the deadline,
+refused, closed when the TLS files changed). A sender
+whose connection is closed that way (it was the oldest in its handshake:
+a slow network, a flood) connects again, as after any refusal; in clear it
+learns it at its next writes, and the tuples it wrote meanwhile are lost
+until the region resets, as with any connection that ends.
+
+**The CA.** The controller makes the installation's data-plane CA (ECDSA
+P-256, valid `tls.dataPlane.caDuration`, 87600h) when it starts with
+data-plane TLS on, and keeps it in the secret `<fullname>-data-plane-ca`
+(type `streams.ibm.com/data-tls-ca`), which no pod mounts: the controller
+reads it through the API. The chart renders no CA: its key is not in Helm's
+release secrets. The controller trusts that secret only as far as it can
+check it:
+
+- at start, it decides with the jobs' secrets as it reads them (a CA's
+  secret that cannot be read is read again, and if it still cannot be, the
+  CA is decided at a later round with the same secrets, never as if no job
+  had one; the jobs wait meanwhile). It keeps the CA there only if every
+  job's secret trusts it already, and of its previous CAs only those that
+  every job's secret trusts, unexpired and within their overlap (its
+  annotations count only as far as they can be true: made no later than
+  now, previous CAs trusted no longer than the switch delay and the overlap
+  after it). Otherwise it replaces it with a new one (a Warning event
+  `DataTlsCaReplaced` on the secret), and the CAs that every job's secret
+  trusts stay trusted for the overlap: the controller never gives the jobs
+  a CA that not every job trusted already. With no job's secret, nothing
+  tells an earlier controller's CA from another one: it makes a new one (a
+  Normal event `DataTlsCaReplaced`). A secret of that name of another type
+  is never used (fail closed, below);
+- while it runs, it keeps its CA in memory: a secret changed to another CA
+  is written back with the controller's (a Warning event
+  `DataTlsCaRefused`), and the jobs never get that CA; a deleted secret is a
+  rotation (below); previous CAs whose overlap ended leave the secret;
+- a previous CA's key is never kept (an earlier version kept it as
+  `previous.key`: it is removed at start).
+
+Write access to the namespace's secrets amounts to control of the data
+plane. Whoever has it may write the jobs' secrets: the controller sees the
+change at once (it watches the data plane's secrets) and repairs it, but the
+kubelet may have given the PEs the forged files meanwhile (it updates a
+mounted secret within a minute or so, and a PE reads its files again at most
+every 10 s), so for that window a forged certificate can make new
+connections. And a CA forged together with every job's secret while the
+controller is stopped cannot be told from the controller's own at its next
+start: it keeps it. The controller's Role grants `create`, `update` and
+`watch` on every secret of the namespace (RBAC cannot limit `create` to
+names, and the jobs' secrets have random names; nor `watch` to a type). Keep
+that right to the controller: the chart does nothing to keep it from the
+namespace's other users, so give the installation a namespace of its own,
+or limit who may write secrets there. The controller's pod mounts the
+service account's token in the controller's container only
+(`automountServiceAccountToken: false` and a projected volume): the bundle
+repository's container, which the PEs reach, has none.
+
+**The jobs' certificates.** Each job gets a certificate of its own when it
+is submitted (valid `tls.dataPlane.certDuration`, 720h), in a secret that
+the job owns (deleted with it), as the jobs' tokens are (see
+[REST API](#rest-api)): an unguessable name (`<job>-data-tls-<10 random
+letters and digits>`) recorded in the job's annotation
+`streams.ibm.com/data-tls-secret`, type `streams.ibm.com/data-tls`, the
+labels `app=streams`, `svc=data-tls`, the job's name and UID and the
+chart's `part-of` label. It holds `tls.crt`, `tls.key` (PKCS#8) and
+`ca.crt` (the CAs to trust). The controller uses the secret an annotation
+names only if it has that type and label and is owned by the job (its UID),
+and only once it has checked what it holds: a certificate of its CA (or of
+the previous one during the switch delay, below) that names the job, the
+certificate's key, and the CAs to trust, no other. It writes good contents
+into a secret that has others (a Warning event `DataTlsRepaired`). The
+controller watches the data plane's secrets (two watches: the secrets of the
+jobs' type, by a field selector, and the CA's, by its name; not the
+namespace's other secrets, Helm's releases included): a job's secret that
+changes, is deleted, or is replaced by another of the same name is checked
+at once, one check queued per job however many changes come (the job gets a
+new secret, or the one there checked and repaired), and
+until then no new pod gets it; the PEs whose pod mounts another are
+launched again. Without the watch (it ended, or the controller may not
+watch secrets) the rounds (every 30 s) do the same. Only the job's PE containers mount it (not the init containers): no
+key is in a config map, a resource other than its secret, a variable, an
+argument, an event or a log; the end-to-end tests check it (secret volumes,
+projected volumes and variables of every pod). No job may name these
+secrets (see [Permissions](#permissions)). The job's config map no longer
+gets a transport key (Streams put it there, see below): the controller
+removes one it finds when it starts.
+
+**Renewal, in place.** The controller checks every 30 s, and issues a job's
+certificate again, in its secret, once it expires within
+`tls.dataPlane.renewBefore` (240h), or is not of the current CA, or does not
+name the job. The secret keeps its name and UID: the kubelet updates the PEs'
+files within a minute or two, and the runtime reads them again for its new
+connections (it checks them at most every 10 s; a set of files that cannot
+be read, a key that is not the certificate's, or a certificate of another
+job leaves it with the files it had). No PE is launched again. The
+controller must run for renewals: a certificate that expired (a controller
+stopped for more than `renewBefore`) keeps the connections that exist, and
+new connections of the job fail until the controller renews it.
+
+**No revocation.** There is no certificate revocation list: a certificate
+is good until it expires or its CA leaves `ca.crt`. A certificate that the
+controller replaced (a renewal, a repair) and a deleted job's stay valid
+until they expire (`certDuration` at most). To cut a job off:
+
+- delete the job: its PEs end, their connections with them, and its secret
+  goes with it. Only a copy of its key taken before could still be used,
+  for the connections that any job of the installation may make (to the
+  ports that import streams), until its certificate expires;
+- if a key may be out (a job's, or the CA's), rotate the CA with no overlap
+  (the emergency rotation, below): every job gets a certificate of a new
+  CA, the previous CA leaves `ca.crt`, and the PEs close the connections
+  made with its certificates.
+
+**Connections that exist.** TLS checks a certificate at the handshake. When
+a PE's TLS files change (its `ca.crt` or its certificate), it checks the
+peer of each connection it has again, with the new files, and closes the
+connections whose peer no longer verifies: expired, or of a CA no longer in
+`ca.crt`; their sender connects again, and is refused if it must be. The
+receivers check when their acceptor sees new files (it looks every second, and the files are read at most every
+10 s); a closed connection is counted (`untrusted`) and logged ("Closing the
+TLS connection of sender ..."). The senders check from their heartbeat
+thread (every 3 s; none with `STREAMS_TCP_HEARTBEAT=false`) and log
+"Closing the TLS connection to ..."; a sender's connection whose handshake
+completes after the files changed (an optional connection to an import port
+that connects for long) checks its receiver with the new files first. A
+receiver still waiting for its required senders (at the PE's start) checks
+those connected so far, and waits again for those it closed. So a rotation
+with `caOverlap` 0 cuts the connections of the previous CA's certificates
+once the PEs have the new files (the kubelet's sync, a minute or so, and
+10 s), without launching the PEs again.
+
+**Rotation of the CA.** The controller makes a new CA when its secret is
+deleted (to rotate it: delete `<fullname>-data-plane-ca`), when the chart's
+`tls.dataPlane.caRotation` has a new value (any value: each new one rotates
+the CA once, at the upgrade: the way to rotate without the right to delete
+the secret; the CA's secret records the value in its annotation
+`streams.ibm.com/data-tls-ca-rotation`), or when the CA would expire before
+a certificate it issues now. The previous CA vouches for the new one: it
+signs the new CA's certificate (`rotation.json` in the CA's secret). A
+controller that starts while a rotation is not finished (it stopped in its
+first round, or a job's secret could not be written) goes on with it: it
+keeps a CA that not every job's secret trusts yet if every job's secret
+trusts it or the CA that vouched for it (a Normal event
+`DataTlsCaRotationResumed`), instead of replacing it (a second CA, and
+Warnings that look like tampering). Only a controller that had the previous
+CA's key could have made that statement; a CA's secret with another one is
+replaced as before. The new CA is in every
+job's `ca.crt` at once, with the CAs trusted still: the current one, and
+the previous ones that have not expired and are within their overlap,
+none other. For `tls.dataPlane.caSwitchDelaySeconds` (300 s) the jobs keep
+their certificates of the previous CA, even one due for renewal (unless it
+expires within a minute), and only new jobs get certificates of the new
+CA: the kubelet updates every PE's `ca.crt` meanwhile. Then every job's
+certificate is issued again by the new CA; nothing is ever issued by a
+previous CA again, whose key is not kept. The previous CA leaves `ca.crt`
+after `tls.dataPlane.caOverlap` (24h) more. No PE is launched again;
+`tests/e2e/tls.sh` checks it. The controller warns, and uses twice the sum,
+if `caDuration` is below twice `certDuration + renewBefore +
+caSwitchDelaySeconds` (it would make new CAs too often, at every round below
+the sum); the chart refuses such values.
+
+A CA's secret held in its deletion by a finalizer: the controller sends a
+Warning event `DataTlsCaDeletionHeld`, keeps renewing the jobs'
+certificates with the CA it has in memory (it does not write the secret
+meanwhile), and makes a new CA once the secret is gone.
+
+**Emergency rotation** (a CA key, or a job's key, is out: without
+revocation, a job's key alone needs it too):
+
+1. `helm upgrade ... --set tls.dataPlane.caSwitchDelaySeconds=0 --set
+   tls.dataPlane.caOverlap=0s` (the controller is replaced; it keeps the CA,
+   which the jobs trust);
+2. `kubectl delete secret <fullname>-data-plane-ca` (or a new value of
+   `tls.dataPlane.caRotation` in the upgrade of step 1): within 30 s the
+   controller makes a new CA, every job's `ca.crt` has it alone, and every
+   job's certificate is issued again by it at once;
+3. once the kubelet has updated the PEs' files (a minute or two; until
+   then, PEs with the new files and PEs with the old ones refuse each
+   other's new connections), the PEs close the connections made before
+   with the previous CA's certificates themselves (above); to be sure, or
+   with PEs of an image older than the controller, launch them again:
+   `kubectl delete pods -l app=streams,svc=pe` (their regions reset to their
+   last checkpoint);
+4. `helm upgrade` with the delay and overlap as they were.
+
+**Fail closed.** With data-plane TLS on, no PE pod is created without its
+job's certificate (the controller refuses to build such a pod). A job whose
+certificate cannot be had (the API server refuses or fails, a CA secret of
+another type) gets a Warning event `DataTlsFailed` (at once when the API
+server refuses for good, after three attempts otherwise) and is tried again
+at the controller's rounds (every 30 s, then less and less often, at least
+every 5 minutes); its new PEs wait for their pod. Once it has it
+(`DataTlsIssued`), the pods that waited are created. A renewal that fails
+leaves the PEs with the certificate they have, and is reported the same way.
+
+**Upgrade.** A `helm upgrade` that turns `tls.dataPlane.enabled` on or off
+needs no other step. The controller pod is replaced; the new one gives the
+running jobs their certificates and launches again every PE whose pod has
+the other setting, as its spec says (`STREAMS_TRANSPORT_SECURITY_TYPE` and
+the secret its `data-tls` volume mounts: `off`, `on:<the name of its job's
+secret>`, or `legacy`, the transport security of Streams; the pod's
+annotation `streams.ibm.com/data-tls` repeats it, for people), whatever its
+restart policy (a `DataTlsRelaunch` event each; no failure counted, no
+backoff). The jobs are not submitted again: their regions reset to their
+last checkpoint, and their bundles must still be there, as for [TLS](#tls).
+Meanwhile a PE with TLS and one without refuse each other's connections (a
+TLS receiver closes a plain connection; a plain receiver a TLS one, at its
+first bytes); the senders connect again until both ends match, so the
+relaunches never deadlock: the regions reset and the tuples flow again once
+the last PE runs with the new setting. A job whose secret is replaced (its
+annotation lost) is launched again the same way.
+
+One exception: with data-plane TLS off, the PEs of a job that asks for the
+transport's security (`spec.processingElement.transportSecurityType`, from
+Streams) are not launched again in clear. Their pods keep running as they
+are (with TLS, or with Streams' transport security after an upgrade from a
+controller before this one), a PE whose pod ends gets no other, and the job
+gets a Warning event `DataTlsRequired`. A PE that still runs with Streams'
+transport security keeps the connections it has, but the controller removes
+Streams' key and certificate from the job's config map when it starts, so
+a connection of it that ends is not made again: its tuples stop. To go on:
+turn `tls.dataPlane.enabled` on (the PEs get their pods, with TLS), or
+delete the job and submit it again without `transportSecurityType`.
+
+**Settings.** The chart's `tls.dataPlane` values become the controller's
+variables:
+
+| Value | Default | Variable |
+|---|---|---|
+| `enabled` | `false` | `STREAMS_DATA_TLS` |
+| `certDuration` | `720h` | `STREAMS_DATA_TLS_CERT_DURATION` |
+| `renewBefore` | `240h` (below `certDuration`; the controller uses a third of `certDuration` otherwise) | `STREAMS_DATA_TLS_RENEW_BEFORE` |
+| `caDuration` | `87600h` (at least twice `certDuration + renewBefore + caSwitchDelaySeconds`) | `STREAMS_DATA_TLS_CA_DURATION` |
+| `caOverlap` | `24h` (`0s` for an emergency rotation) | `STREAMS_DATA_TLS_CA_OVERLAP` |
+| `caSwitchDelaySeconds` | `300` | `STREAMS_DATA_TLS_SWITCH_DELAY` |
+| `caRotation` | `""` (each new value rotates the CA once) | `STREAMS_DATA_TLS_CA_ROTATION` |
+| (the CA's secret) | `<fullname>-data-plane-ca` | `STREAMS_DATA_TLS_CA_SECRET` |
+
+The PE containers get `STREAMS_TRANSPORT_SECURITY_TYPE` (`TLSv1.3`, or
+`none`) and `STREAMS_DATA_TLS_DIR` (`/etc/streams/data-tls`). A PE told to
+use TLS without its files fails to start rather than send in clear.
+
+**Removing it.** The CA's secret stays when data-plane TLS is turned off,
+and after `helm uninstall` (the controller made it, not the chart): delete
+it then, `kubectl delete secret <fullname>-data-plane-ca`. The jobs'
+secrets go with their jobs. A controller that starts with data-plane TLS on
+again and finds no job secret trusting the CA there makes a new one anyway.
+
+**Why off by default.** The cost is on the path of every tuple between PEs:
+the transport between two PEs (`transbench`, see
+[BENCHMARKS.md](BENCHMARKS.md#result-data-plane-tls)) carries 39-45% fewer
+64-byte tuples per second with TLS, 22-27% fewer of 1 KiB, and a fifth to a
+quarter less data in 64 KiB tuples; its CPU time per tuple doubles for small
+tuples and grows by 50-60% for the others; a hop's median latency grows by 4-7 us
+(17 us in clear). Most of it is OpenSSL 3.0's work per TLS record (a record
+per tuple), not the cipher. That is far above the project's gate for
+runtime changes (5%), while the plain transport, the default, is unchanged
+per tuple (its connections are accepted as above).
+Turn it on where the pod network is not encrypted otherwise (a CNI with
+WireGuard or IPsec encrypts between nodes at a lower cost, but
+authenticates nodes, not jobs).
+
+**What Streams had (`transportSecurityType`).** A job's
+`spec.processingElement.transportSecurityType` (`TLSv1.2` and the like)
+made the controller put a self-signed 2048-bit RSA certificate and its key
+in the job's config map (keys `transport.cert` and `transport.key`), and
+the runtime's TLS accepted any client without a certificate (it could
+inject tuples), checked no identity, and offered TLS 1.2 at most. That is
+gone: the runtime's TLS is the one above, and a job that asks for
+`transportSecurityType` is refused (`SubmissionFailed`) unless data-plane
+TLS is on, rather than run in clear; with it, the job runs with TLS like
+the others. A job accepted before is held (above).
 
 ### Bundle sources
 
@@ -1346,7 +1680,12 @@ What the controller calls (fabric8 kubernetes-client 7.9, JDK HTTP client):
   events; get secrets (the one a job names in `spec.bundle.secret`: a GitHub
   token or registry credentials); get secrets, and with `api.auth.jobTokens`
   create them (the jobs' tokens, owned by their jobs: the garbage collector
-  deletes them); create and list
+  deletes them); with `tls.dataPlane.enabled`, create, update and watch them
+  (the data-plane CA's secret and the jobs' certificates, renewed in place,
+  checked at once when they change: every secret of the namespace, RBAC
+  cannot limit it to names or types; see
+  [TLS between PEs](#tls-between-pes-the-data-plane));
+  create and list
   Jobs (batch/v1) and get
   persistent volume claims, for the checkpoints of deleted jobs: the Job that
   deletes them, and the claim they are on, which must exist (see
@@ -1397,11 +1736,15 @@ What the controller calls (fabric8 kubernetes-client 7.9, JDK HTTP client):
   cert-manager's for its `Certificate`s, and the jobs' tokens), Helm's
   release secrets (type `helm.sh/release.v1`: they hold the rendered chart,
   its keys included), service account tokens, the jobs' tokens (type
-  `streams.ibm.com/api-token`: a job's PEs would act for another job), and
+  `streams.ibm.com/api-token`: a job's PEs would act for another job), the
+  data plane's secrets (types `streams.ibm.com/data-tls` and
+  `streams.ibm.com/data-tls-ca`, and the CA's secret by its name: a job's
+  PEs would have another job's key, or the CA's), and
   any secret with a name of the form of the jobs' tokens
   (`<name>-api-token-<10 letters and digits>`, what the controller names
-  them), whether it exists or not; other names with `-api-token-` in them
-  are allowed.
+  them) or of their data-plane secrets (`<name>-data-tls-<10 letters and
+  digits>`), whether it exists or not; other names with `-api-token-` or
+  `-data-tls-` in them are allowed.
   The submission fails (`SubmissionFailed`, with an
   event: `... names the secret <name>, which a job may not use: ...`). The
   controller neither mounts nor reads such a secret for a job accepted
@@ -1986,6 +2329,8 @@ Main values (all in `values.yaml`, checked by `values.schema.json`):
 | `tls.generated.caDays`, `.certDays`, `.renewBeforeDays`, `.caOverlapDays` | `3650`, `730`, `365`, `30` | the chart's own CA and certificates; a `helm upgrade` renews the certificates within `renewBeforeDays` of their expiry, and the CA when it would expire before a new certificate (the previous one trusted `caOverlapDays` more) |
 | `tls.caSwitchDelaySeconds` | `300` | how long a server keeps its certificate when it gets one of another CA |
 | `tls.clusterDomain` | `cluster.local` | the cluster's DNS domain, in the certificate's names |
+| `tls.dataPlane.enabled` | `false` | mutual TLS 1.3 between PEs; see [TLS between PEs](#tls-between-pes-the-data-plane) |
+| `tls.dataPlane.certDuration`, `.renewBefore`, `.caDuration`, `.caOverlap`, `.caSwitchDelaySeconds` | `720h`, `240h`, `87600h`, `24h`, `300` | the jobs' certificates (renewed in place), the data-plane CA the controller makes (`<fullname>-data-plane-ca`), its rotation |
 | `networkPolicy.enabled` | `false` | |
 | `metrics.serviceMonitor.enabled`, `.interval`, `.scrapeTimeout`, `.labels` | `false`, `30s`, empty, `{}` | a ServiceMonitor of the PE and operator services for the Prometheus Operator; `labels`: those the Prometheus's `serviceMonitorSelector` wants (see [Autoscaling](#autoscaling)) |
 | `metrics.grafanaDashboards.enabled` | `false` | |
@@ -2033,10 +2378,11 @@ and `restricted` forbid.
   token, which reaches that job only; the code of an application can still
   do with its own job what its PEs can (register endpoints, change the
   properties of its exports and the filters of its imports, and so which
-  jobs connect to it, as in Streams), and read the name of any job. The
-  data plane has no authentication: a PE can connect to another job's PE
-  services. A job's token rotates only with a new token secret and a
-  controller restart (or a resubmission), which launches its PEs again;
+  jobs connect to it, as in Streams), and read the name of any job.
+  Without data-plane TLS, the data plane has no authentication: a PE can
+  connect to another job's PE services (see
+  [TLS between PEs](#tls-between-pes-the-data-plane)). A job's token
+  rotates only with a new token secret and a controller restart (or a resubmission), which launches its PEs again;
   there is no rotation that keeps them running, and an edit or deletion of
   a token secret takes effect at the controller's next start only. The
   instance's token is the admin's: whoever can read the namespace's
@@ -2060,13 +2406,47 @@ and `restricted` forbid.
   into the controller pod can get the bundle repository's password, and with
   it replace a bundle, and so run code in the PEs; the same holds for the
   TLS keys (the CA's too, in its secret).
-- TLS (see [TLS](#tls)) covers the REST APIs and the bundle repository, not
-  the connections between PEs (the data plane): tuples cross the pod network
-  in clear. The runtime's transport has a TLS option
-  (`transportSecurityType`, from Streams), which the controller supports
-  with a self-signed certificate per job whose key it puts in the job's
-  config map; it is not tested on Kubernetes, and would need the key in a
-  secret, a CA the PEs trust, and the gate of the data plane's cost.
+- The connections between PEs use TLS only with `tls.dataPlane.enabled`,
+  off by default for its cost (see
+  [TLS between PEs](#tls-between-pes-the-data-plane)): otherwise tuples cross
+  the pod network in clear, and whoever reaches a PE's data port can send it
+  tuples. With it:
+  - A PE of any job of the installation may connect to an input port that
+    imports streams (as before, the controller decides which exports
+    connect, but the receiver does not check the subscription), and the
+    jobs of one installation trust one CA.
+  - There is no revocation: a job's key is valid until its certificate
+    expires (`certDuration`), also after the job is deleted: it may still
+    connect to the input ports that import streams, of any job. Keep
+    `certDuration` short where that matters, and rotate the CA (emergency
+    rotation, above) when a key is out. Job IDs are never given again
+    (the config map `streams-job-ids`), unless someone who may write the
+    namespace's config maps deletes or replaces that config map: then a new
+    job may get the ID of a deleted one. Its own PEs refuse the deleted
+    job's certificate (the URI's UID differs), but the PEs of other jobs
+    check the job ID only (they do not know the UID).
+  - Whoever may write the namespace's secrets controls the data plane (see
+    [The CA](#tls-between-pes-the-data-plane)).
+  - A connection is checked again only when its PE's TLS files change (a
+    renewal, a rotation): one whose peer's certificate expired meanwhile
+    lasts until then.
+  - A peer that is accepted (a PE of the job, or of any job on a port that
+    imports streams) can still delay its receiver: once the receive loop
+    starts to read a message, it reads it whole (a TLS record waits 10 s at
+    most).
+  - Renewals need the controller: a certificate expires if the controller
+    is stopped for longer than `renewBefore`; the connections that exist
+    keep working, new ones of that job fail until it runs again.
+  - A sender learns that a receiver refused its certificate only at its
+    next writes (TLS 1.3: the client's handshake ends before the server
+    checks its certificate), as when a plain receiver refuses a connection
+    handshake: the tuples it wrote meanwhile are lost, and it connects
+    again. During the upgrade that turns it on or off, PEs of both settings
+    refuse each other until the last PE is launched again.
+  - The key file has mode 0444 in the PE container, whose processes all run
+    as the PE's user: the PE pods have no `fsGroup`, which would change the
+    ownership of the checkpoint volumes (and fail on NFS volumes that squash
+    root).
 - The chart renews its own certificates and CA only at a `helm upgrade`: run
   one at least once a year (`tls.generated`), or use cert-manager. Its keys
   are in Helm's release secrets; GitOps tools cannot use its own

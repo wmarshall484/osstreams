@@ -21,38 +21,30 @@ UTILS_NAMESPACE_USE;
 
 Security::Type Security::parseType(const std::string& value)
 {
-    if (value == "none") {
+    if (value.empty() || value == "none") {
         return Security::None;
     }
-    if (value == "SSLv3") {
-        return Security::SSLv3;
-    }
-    if (value == "TLSv1") {
-        return Security::TLSv1;
-    }
-    if (value == "TLSv1.1") {
-        return Security::TLSv1_1;
-    }
-    if (value == "TLSv1.2") {
-        return Security::TLSv1_2;
-    }
-    return Security::None;
+    return Security::TLS;
 }
 
 std::string Security::getError()
 {
     BIO* bio = BIO_new(BIO_s_mem());
+    if (bio == NULL) {
+        ERR_clear_error();
+        return "";
+    }
     ERR_print_errors(bio);
     char* buf = NULL;
-    size_t len = BIO_get_mem_data(bio, &buf);
-    std::string result(buf, len);
+    long len = BIO_get_mem_data(bio, &buf);
+    std::string result(buf != NULL ? buf : "", len > 0 ? len : 0);
     BIO_free(bio);
     return result;
 }
 
-std::string Security::getError(SSL* ssl, int code)
+const char* Security::getErrorName(int code)
 {
-    switch (SSL_get_error(ssl, code)) {
+    switch (code) {
         case SSL_ERROR_NONE:
             return "SSL_ERROR_NONE";
         case SSL_ERROR_ZERO_RETURN:
@@ -67,15 +59,11 @@ std::string Security::getError(SSL* ssl, int code)
             return "SSL_ERROR_WANT_ACCEPT";
         case SSL_ERROR_WANT_X509_LOOKUP:
             return "SSL_ERROR_WANT_X509_LOOKUP";
-        case SSL_ERROR_SYSCALL: {
-            std::string ssl_err(ERR_error_string(ERR_peek_error(), NULL));
-            return "SSL_ERROR_SYSCALL(" + ssl_err + ")";
-        }
-        case SSL_ERROR_SSL: {
-            std::string ssl_err(ERR_error_string(ERR_peek_error(), NULL));
-            return "SSL_ERROR_SSL(" + ssl_err + ")";
-        }
+        case SSL_ERROR_SYSCALL:
+            return "SSL_ERROR_SYSCALL";
+        case SSL_ERROR_SSL:
+            return "SSL_ERROR_SSL";
         default:
-            return "UNKNOWN_ERROR";
+            return "SSL_ERROR_UNKNOWN";
     }
 }

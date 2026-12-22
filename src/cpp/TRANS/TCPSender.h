@@ -179,6 +179,10 @@ class TCPSender
     TCPSender(const std::string& address, uint16_t port, TCPInstance::shared_ptr const& instance);
 
     // Task invoked by the TCPInstance.
+    /// With TLS: check the receiver of each connection again (the TLS files changed), and make
+    /// the connections to those that no longer verify again.
+    virtual void recheckPeers();
+
     virtual void doHeartbeat(volatile bool* interruptFlag,
                              streams_time_t beforeTime,
                              streams_time_t curTime);

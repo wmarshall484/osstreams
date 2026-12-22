@@ -195,6 +195,60 @@ tls:
   caSwitchDelaySeconds: 300
   # The cluster's DNS domain, for the names of the certificates.
   clusterDomain: cluster.local
+  # The connections between PEs (the data plane): mutual TLS 1.3. Each PE
+  # presents the certificate of its job and checks the other end's: that it
+  # chains to the installation's data-plane CA and names the job it must be
+  # (the job of the port a sender dials; for an input port, the PE's own job,
+  # or any job of the installation if the port imports streams). A plain
+  # connection to a PE's data port gets nothing, and a process without a
+  # certificate of the installation can neither read the tuples nor send any.
+  #
+  # Off by default: it costs about 40% of the throughput of the transport
+  # between two PEs for small tuples, a fifth to a quarter for large ones, and
+  # 4-7 us of latency per hop (see docs/modernization/BENCHMARKS.md). Turn
+  # it on when the pod network is not encrypted otherwise. Turning it on or
+  # off at an upgrade needs no other step: the controller launches the
+  # running PEs again with the new setting (their regions reset to their last
+  # checkpoint; the bundles must still be there: repository.persistence).
+  # Except: with it off, the PEs of a job that asks for the transport's
+  # security (transportSecurityType) get no pod rather than run in clear
+  # (a DataTlsRequired event says so): turn it on, or submit the job again
+  # without that field.
+  #
+  # The controller makes the CA (ECDSA P-256, valid caDuration) and keeps it
+  # in the Secret <fullname>-data-plane-ca, which no pod mounts; each job's
+  # certificate (valid certDuration) is in a Secret the job owns, mounted by
+  # its PEs only, and issued again in place once it expires within
+  # renewBefore (no PE restarts). Deleting the CA's Secret rotates the CA:
+  # the new one is trusted at once, issues the jobs' certificates after
+  # caSwitchDelaySeconds, and the previous one stays trusted for caOverlap
+  # more (0s and caSwitchDelaySeconds 0 for an emergency rotation, see
+  # docs/modernization/KUBERNETES.md). The Secret stays when this is turned
+  # off and at helm uninstall: delete it then. Whoever may write the
+  # namespace's Secrets controls the data plane: keep that right to the
+  # controller.
+  #
+  # There is no revocation of a certificate. To cut a job off, delete it
+  # (its Secret goes with it). To cut off a key that is out, rotate the CA
+  # with caSwitchDelaySeconds 0 and caOverlap 0s: the previous CA stays
+  # trusted until the switch delay and the overlap have passed (300 s and
+  # 24h by default), and when it leaves a PE's files, the PE closes its open
+  # connections to the peers that no longer verify.
+  #
+  # caRotation: any value; each new value rotates the CA once at the next
+  # upgrade, as deleting its Secret does.
+  #
+  # Durations: a number and h, m or s; caDuration must be at least twice
+  # certDuration + renewBefore + caSwitchDelaySeconds, renewBefore less than
+  # certDuration.
+  dataPlane:
+    enabled: false
+    certDuration: 720h
+    renewBefore: 240h
+    caDuration: 87600h
+    caOverlap: 24h
+    caSwitchDelaySeconds: 300
+    caRotation: ""
 
 # Bundle repository: a redis-server container next to the controller that
 # holds the application bundles (.sab) by name. The controller stores the

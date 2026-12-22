@@ -220,8 +220,14 @@ public class ProcessingElementSpec implements KubernetesResource {
     return Optional.ofNullable(this.restartFailedPod);
   }
 
+  /*
+   * Whether the job asks for the transport's security (Streams' transportSecurityType: TLSv1.2 and
+   * the like): the installation's data-plane TLS then, or the job is refused (JobLauncher).
+   */
   public boolean hasTransportSecurity() {
-    return !this.transportSecurityType.equals("none");
+    return this.transportSecurityType != null
+        && !this.transportSecurityType.isBlank()
+        && !this.transportSecurityType.equals("none");
   }
 
   public Optional<String> buildType() {

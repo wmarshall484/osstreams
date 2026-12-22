@@ -36,6 +36,12 @@ TCPSenderDynamic::TCPSenderDynamic(const string& address,
   , connsMutex_()
 {}
 
+TCPSenderDynamic::~TCPSenderDynamic()
+{
+    // TCPInstance::remove() waits for a heartbeat that uses this sender; ~TCPSender() asks again
+    unregisterSender();
+}
+
 void TCPSenderDynamic::deleteConnection(const string& label)
 {
     AutoMutex am(connsMutex_);

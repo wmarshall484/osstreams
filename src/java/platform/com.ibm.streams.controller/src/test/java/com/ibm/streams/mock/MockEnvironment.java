@@ -151,6 +151,75 @@ public class MockEnvironment extends CommonEnvironment {
     return Optional.of(API_SECRET);
   }
 
+  /* Data-plane TLS: off unless set; its durations, the controller's unless set. */
+  private volatile boolean dataPlaneTls;
+  private volatile java.time.Duration dataTlsCertDuration;
+  private volatile java.time.Duration dataTlsRenewBefore;
+  private volatile java.time.Duration dataTlsCaDuration;
+  private volatile java.time.Duration dataTlsSwitchDelay;
+  private volatile java.time.Duration dataTlsCaOverlap;
+
+  public void setDataPlaneTls(boolean value) {
+    this.dataPlaneTls = value;
+  }
+
+  public void setDataTlsDurations(
+      java.time.Duration cert,
+      java.time.Duration renewBefore,
+      java.time.Duration ca,
+      java.time.Duration switchDelay,
+      java.time.Duration overlap) {
+    this.dataTlsCertDuration = cert;
+    this.dataTlsRenewBefore = renewBefore;
+    this.dataTlsCaDuration = ca;
+    this.dataTlsSwitchDelay = switchDelay;
+    this.dataTlsCaOverlap = overlap;
+  }
+
+  @Override
+  public boolean dataPlaneTls() {
+    return dataPlaneTls;
+  }
+
+  @Override
+  public java.time.Duration getDataTlsCertDuration() {
+    return dataTlsCertDuration != null ? dataTlsCertDuration : super.getDataTlsCertDuration();
+  }
+
+  @Override
+  public java.time.Duration getDataTlsRenewBefore() {
+    return dataTlsRenewBefore != null ? dataTlsRenewBefore : super.getDataTlsRenewBefore();
+  }
+
+  @Override
+  public java.time.Duration getDataTlsCaDuration() {
+    return dataTlsCaDuration != null ? dataTlsCaDuration : super.getDataTlsCaDuration();
+  }
+
+  @Override
+  public java.time.Duration getDataTlsSwitchDelay() {
+    return dataTlsSwitchDelay != null ? dataTlsSwitchDelay : super.getDataTlsSwitchDelay();
+  }
+
+  @Override
+  public java.time.Duration getDataTlsCaOverlap() {
+    return dataTlsCaOverlap != null ? dataTlsCaOverlap : super.getDataTlsCaOverlap();
+  }
+
+  /* The chart's value of a CA rotation: the controller's unless set. */
+  private volatile String dataTlsCaRotation;
+
+  public void setDataTlsCaRotation(String value) {
+    this.dataTlsCaRotation = value;
+  }
+
+  @Override
+  public java.util.Optional<String> getDataTlsCaRotation() {
+    return dataTlsCaRotation != null
+        ? java.util.Optional.of(dataTlsCaRotation)
+        : super.getDataTlsCaRotation();
+  }
+
   /* Whether jobs get tokens of their own (STREAMS_API_JOB_TOKENS): yes unless set. */
   private volatile boolean jobApiTokens = true;
 

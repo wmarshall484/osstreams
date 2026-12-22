@@ -39,7 +39,17 @@
 #         certificates, a rotation of the CA and TLS turned off again: its
 #         PEs and operator launched again by the controller when TLS
 #         changes, never submitted again; served without a restart and
-#         trusted throughout when the certificates or the CA change). The
+#         trusted throughout when the certificates or the CA change; then
+#         the data plane's TLS turned on, its certificate renewed and its CA
+#         rotated in place (tls.dataPlane.caRotation), and turned off again). The current Kubernetes
+#         and the controller restarts run with the chart's default (the PEs
+#         talk in clear); every other scenario but tls.sh with data-plane TLS
+#         (tls.dataPlane.enabled): the PEs of each job have its certificate
+#         alone, and a data port refuses plain clients, TLS clients without
+#         a certificate, TLS 1.2, another CA's certificate and (importexport:
+#         a third job whose sink imports nothing) the PE of another job;
+#         importexport also deletes that job, and its certificate's secret
+#         goes with it. The
 #         bundle repository and the REST APIs must
 #         refuse clients without their password and token, plain HTTP and
 #         plain Redis, and clients that trust another CA or dial a name
@@ -47,8 +57,8 @@
 #         refused; each job's PEs get a token of their own, which reaches
 #         that job only (importexport.sh: a PE's requests about the other
 #         job get 403; restart.sh: the upgrade to job tokens launches the
-#         running PEs again with their job's token); no private key and no
-#         token may leak. Diagnostics are uploaded when it fails.
+#         running PEs again with their job's token); no private key (the
+#         data plane's included) and no token may leak. Diagnostics are uploaded when it fails.
 #
 # How the e2e part runs (docs/modernization/BUILDING.md, Continuous
 # integration):
@@ -349,6 +359,10 @@ jobs:
           KIND_NODE_IMAGE: ${{ env.NODE_IMAGE_CURRENT }}
           CLUSTER: e2e-current
           ARTIFACTS: build/e2e/current
+          # The chart's default (tls.dataPlane.enabled false): the PEs talk
+          # in clear. The other scenarios run with data-plane TLS on, but
+          # the controller restarts below.
+          DATA_TLS: "false"
         run: tests/e2e/kind.sh
 
       - name: End-to-end test, oldest supported Kubernetes
@@ -421,6 +435,8 @@ jobs:
           KIND_NODE_IMAGE: ${{ env.NODE_IMAGE_CURRENT }}
           CLUSTER: e2e-restart
           ARTIFACTS: build/e2e/restart
+          # The chart's default, as the current Kubernetes above.
+          DATA_TLS: "false"
           # The bundle the parallel region step compiled, in its shard.
           SAB: build/e2e/parallel-app/output/e2e.parallel.Main.sab
         run: |
@@ -457,10 +473,10 @@ jobs:
           ARTIFACTS: build/e2e/consistent
         run: tests/e2e/consistent.sh
 
-      - name: End-to-end test, TLS upgrades, renewal and CA rotation
+      - name: End-to-end test, TLS upgrades, renewal and CA rotation, data plane included
         id: e2e-tls
         if: ${{ !cancelled() && steps.tools.outcome == 'success' && contains(env.SCENARIOS, ' tls ') }}
-        timeout-minutes: 60
+        timeout-minutes: 90
         env:
           KIND_NODE_IMAGE: ${{ env.NODE_IMAGE_CURRENT }}
           CLUSTER: e2e-tls

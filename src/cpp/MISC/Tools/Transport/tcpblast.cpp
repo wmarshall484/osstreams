@@ -136,13 +136,13 @@ class datablast : public DistilleryApplication
         unique_ptr<DataSender> data_sender;
 
         if (args.size() == 2) {
-            TCPInstance::instance()->setSecureMethod(_secure ? "TLSv1.2" : "none");
             TCPInstance::instance()->setSecurityDirectory("./");
+            TCPInstance::instance()->setSecureMethod(_secure ? "TLSv1.3" : "none");
             data_sender.reset(TCPInstance::instance()->newSender(args[0], atoi(args[1].c_str()),
                                                                  TCPInstance::Static));
         } else {
-            TCPInstance::instance()->setSecureMethod(_secure ? "TLSv1.2" : "none");
             TCPInstance::instance()->setSecurityDirectory("./");
+            TCPInstance::instance()->setSecureMethod(_secure ? "TLSv1.3" : "none");
             data_sender.reset(TCPInstance::instance()->newSender(
               DataSender::PortDescription(args[0]), TCPInstance::Static));
         }

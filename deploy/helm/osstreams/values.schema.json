@@ -129,6 +129,19 @@
           }
         },
         "caSwitchDelaySeconds": { "type": "integer", "minimum": 0 },
+        "dataPlane": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "enabled": { "type": "boolean" },
+            "certDuration": { "type": "string", "pattern": "^[1-9][0-9]*(h|m|s)$" },
+            "renewBefore": { "type": "string", "pattern": "^[1-9][0-9]*(h|m|s)$" },
+            "caDuration": { "type": "string", "pattern": "^[1-9][0-9]*(h|m|s)$" },
+            "caOverlap": { "type": "string", "pattern": "^(0|[1-9][0-9]*)(h|m|s)$" },
+            "caSwitchDelaySeconds": { "type": "integer", "minimum": 0 },
+            "caRotation": { "type": "string", "pattern": "^[A-Za-z0-9._:-]{0,63}$" }
+          }
+        },
         "clusterDomain": {
           "type": "string",
           "pattern": "^[a-z0-9]([-a-z0-9]*[a-z0-9])?(\\.[a-z0-9]([-a-z0-9]*[a-z0-9])?)*$"

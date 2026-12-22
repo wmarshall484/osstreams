@@ -89,6 +89,7 @@ class DataReceiver
           , ns_label(NULL)
           , recipients()
           , operator_ns_label(NULL)
+          , otherJobs(false)
         {}
         /// Function for processing input
         Callback* callback;
@@ -99,6 +100,10 @@ class DataReceiver
         /// Required number of senders that will connect
         std::set<std::string> recipients;
         const char* operator_ns_label;
+        /// Whether PEs of other jobs may connect (the port imports streams): with TLS, the
+        /// receiver refuses senders whose certificate is of another job than the port's
+        /// otherwise
+        bool otherJobs;
     } port_data_t;
 
   public:

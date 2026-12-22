@@ -637,6 +637,15 @@ void TCPConnection::doConnect()
     try {
         // Switch socket to be non-blocking
         socket_->setflag(O_NONBLOCK);
+        // With TLS, the server must present the certificate of the job of the port it serves:
+        // a port whose label names no job is not connected (fail closed). A connection without
+        // a label (the transport's tools and tests) takes any job of the installation.
+        if (!ns_label_.empty() && !ns_label_.isErrorJobId()) {
+            socket_->expectPeerJob(ns_label_.getJobId());
+        } else if (!ns_label_.empty() && socket_->isSecure()) {
+            THROW(CertificateValidationFailed,
+                  "TLS: the port label " << QT(label()) << " names no job to expect");
+        }
         socket_->connect(addr_, port_);
 
         if (TCPConnection::blockingWrites) {    // PERFORMANCE
@@ -711,6 +720,34 @@ void TCPConnection::close()
     setState(ConnectionState::CLOSED);
     notifyOnConnected(false); // no longer connecting; balance callbacks if necessary
     notifyOnClose();
+}
+
+namespace {
+std::atomic<uint64_t> s_untrustedClosed(0);
+}
+
+uint64_t TCPConnection::untrustedClosed()
+{
+    return s_untrustedClosed.load(std::memory_order_relaxed);
+}
+
+void TCPConnection::recheckPeer()
+{
+    AutoMutex am(mutex_);
+    if (!connConnected_ || socket_.get() == NULL || !socket_->isSecure()) {
+        return;
+    }
+    std::string why;
+    if (socket_->peerStillTrusted(why)) {
+        return;
+    }
+    SPCDBG(L_ERROR,
+           "Closing the TLS connection to " << QT(label()) << ": the receiver's certificate no "
+                                            << "longer verifies (" << why << "); connecting again",
+           CORE_TRANS_TCP);
+    // The socket stays the connection's: its next write fails, and connects again
+    ::shutdown(**socket_, SHUT_RDWR);
+    s_untrustedClosed.fetch_add(1, std::memory_order_relaxed);
 }
 
 void TCPConnection::doHeartbeat(streams_time_t beforeTime, streams_time_t curTime)

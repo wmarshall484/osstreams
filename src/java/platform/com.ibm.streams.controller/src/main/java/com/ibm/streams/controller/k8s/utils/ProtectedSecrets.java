@@ -22,8 +22,9 @@ import java.util.Optional;
  * any secret with the chart's label {@link #PART_OF_LABEL}={@link #PART_OF_VALUE} (the chart's own,
  * cert-manager's secrets of the chart's certificates, the jobs' tokens), and the secrets of the
  * {@link #PROTECTED_TYPES}: Helm's release secrets hold the rendered chart, the keys it generated
- * included, service account tokens are credentials to the cluster, and a job that named another
- * job's token (JobTokens) would act for that job.
+ * included, service account tokens are credentials to the cluster, a job that named another job's
+ * token (JobTokens) would act for that job, and one that named another job's data-plane TLS secret
+ * (DataPlaneTls) would have its key, or the CA's.
  */
 public final class ProtectedSecrets {
 
@@ -35,7 +36,9 @@ public final class ProtectedSecrets {
       java.util.Set.of(
           "helm.sh/release.v1",
           "kubernetes.io/service-account-token",
-          com.ibm.streams.controller.instance.jobs.JobTokens.SECRET_TYPE);
+          com.ibm.streams.controller.instance.jobs.JobTokens.SECRET_TYPE,
+          com.ibm.streams.controller.tls.DataPlaneTls.SECRET_TYPE,
+          com.ibm.streams.controller.tls.DataPlaneTls.CA_SECRET_TYPE);
 
   private ProtectedSecrets() {}
 
@@ -84,6 +87,12 @@ public final class ProtectedSecrets {
     if (com.ibm.streams.controller.instance.jobs.JobTokens.isTokenSecretName(secret)) {
       return Optional.of(
           "it is named as the token of a job (<name>-api-token-<10 letters and digits>)");
+    }
+    /* The same for the jobs' data-plane TLS secrets, which hold a job's key. */
+    if (com.ibm.streams.controller.tls.DataPlaneTls.isSecretName(secret)) {
+      return Optional.of(
+          "it is named as the data-plane TLS secret of a job (<name>-data-tls-<10 letters and"
+              + " digits>)");
     }
     if (client != null) {
       var found = client.secrets().inNamespace(namespace).withName(secret).get();

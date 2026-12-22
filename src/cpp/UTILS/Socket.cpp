@@ -17,15 +17,21 @@
 #include <errno.h>
 #include <netinet/tcp.h>
 #include <openssl/err.h>
+#include <poll.h>
 #include <sys/ioctl.h>
 #include <sys/un.h>
 
 #include <TRC/RuntimeTrcAspects.h>
 #include <UTILS/HostInfo.h>
+#include <UTILS/Security.h>
 #include <UTILS/Socket.h>
 #include <UTILS/SupportFunctions.h>
+#include <UTILS/TlsContext.h>
 
 #include <strings.h>
+#include <time.h>
+
+#include <algorithm>
 
 #ifdef USE_LIBC_STUB
 #include "libc_stub.h"
@@ -284,6 +290,24 @@ void InetSocket::attach(int fd)
     setTCPQuickAck();
 }
 
+void InetSocket::attachNonBlocking(int fd)
+{
+    attach(fd);
+    setflag(O_NONBLOCK);
+}
+
+ssize_t InetSocket::readNonBlocking(void* buf, size_t count)
+{
+    ssize_t ret = ::read(_fd, buf, count);
+    if (ret < 0 && errno != EAGAIN && errno != EWOULDBLOCK && errno != EINTR) {
+        return 0;
+    }
+    if (ret < 0) {
+        errno = EAGAIN;
+    }
+    return ret;
+}
+
 void InetSocket::print(ostream& strm) const
 {
     strm << "[inet " << _ip << ":" << getPort() << " fd=" << _fd << "]";
@@ -312,164 +336,200 @@ void InetSocket::setTCPQuickAck()
 
 /************************* SECURE INET SOCKET *************************/
 
-static int verify_callback(int preverify, X509_STORE_CTX* x509_ctx)
+namespace {
+
+int64_t monotonicNanos()
 {
-    return preverify;
+    struct timespec ts;
+    clock_gettime(CLOCK_MONOTONIC, &ts);
+    return static_cast<int64_t>(ts.tv_sec) * 1000000000 + ts.tv_nsec;
 }
 
-void SecureInetSocket::createContext(const Security::Type sec, const bool server)
+/* TLS 1.3 handshakes of the data plane: 5 s unless STREAMS_DATA_TLS_HANDSHAKE_TIMEOUT_USEC. */
+const long HANDSHAKE_TIMEOUT_USEC_DEFAULT = 5000000;
+
+/*
+ * The I/O of a connection: a socket BIO of OpenSSL, but that sends with MSG_NOSIGNAL (a peer
+ * gone raises no SIGPIPE, as for the plain sockets of the transport). The fd is the BIO's data;
+ * the socket closes it, never the BIO.
+ */
+int bioFd(BIO* b)
 {
-    const SSL_METHOD* method = NULL;
-    long flags = 0;
-
-    switch (sec) {
-        case Security::None: {
-            break;
-        }
-        case Security::SSLv3: {
-            // OpenSSL 1.1 and later are normally built without SSLv3 (Ubuntu's
-            // OpenSSL 3 is): reject it as an invalid method below.
-            break;
-        }
-        case Security::TLSv1: {
-            method = server ? TLSv1_server_method() : TLSv1_client_method();
-            flags = SSL_OP_NO_SSLv2 | SSL_OP_NO_SSLv3 | SSL_OP_NO_TLSv1_1 | SSL_OP_NO_TLSv1_2;
-            break;
-        }
-        case Security::TLSv1_1: {
-            method = server ? TLSv1_1_server_method() : TLSv1_1_client_method();
-            flags = SSL_OP_NO_SSLv2 | SSL_OP_NO_SSLv3 | SSL_OP_NO_TLSv1 | SSL_OP_NO_TLSv1_2;
-            break;
-        }
-        case Security::TLSv1_2: {
-            method = server ? TLSv1_2_server_method() : TLSv1_2_client_method();
-            flags = SSL_OP_NO_SSLv2 | SSL_OP_NO_SSLv3 | SSL_OP_NO_TLSv1 | SSL_OP_NO_TLSv1_1;
-            break;
-        }
-    }
-
-    if (method == NULL) {
-        SPCDBG(L_DEBUG, "Invalid secure method", CORE_TRANS_TCP_SECURE);
-        THROW(InvalidSecureMethod, "Invalid secure method");
-    }
-
-    _ctx = SSL_CTX_new(method);
-    if (_ctx == NULL) {
-        SPCDBG(L_DEBUG, "Cannot create a SSL context", CORE_TRANS_TCP_SECURE);
-        THROW(SecureResourceError, "Cannot create a SSL context");
-    }
-
-    SSL_CTX_set_verify(_ctx, SSL_VERIFY_PEER, verify_callback);
-    SSL_CTX_set_verify_depth(_ctx, 4);
-
-    SSL_CTX_set_options(_ctx, flags);
+    return static_cast<int>(reinterpret_cast<intptr_t>(BIO_get_data(b)));
 }
 
-void SecureInetSocket::setContextFiles(const std::string& cert)
+int bioWrite(BIO* b, const char* data, int len)
 {
-    int res = SSL_CTX_load_verify_locations(_ctx, cert.c_str(), NULL);
-    if (!res) {
-        SPCDBG(L_DEBUG, "SSL_CTX_load_verify_locations failed", CORE_TRANS_TCP_SECURE);
-        THROW(SecureLocationError, "Cannot verify location: " << cert);
+    errno = 0;
+    int ret = static_cast<int>(::send(bioFd(b), data, static_cast<size_t>(len), MSG_NOSIGNAL));
+    BIO_clear_retry_flags(b);
+    if (ret <= 0 && BIO_sock_should_retry(ret)) {
+        BIO_set_retry_write(b);
     }
-    SPCDBG(L_TRACE, "SSL_CTX_load_verify_locations succeeded", CORE_TRANS_TCP_SECURE);
+    return ret;
 }
 
-void SecureInetSocket::createHandle(const bool server)
+int bioRead(BIO* b, char* out, int len)
 {
-    _ssl = SSL_new(_ctx);
-    SSL_set_read_ahead(_ssl, 0);
-    /**
-     * TODO: Cipher selection must be done externally
-     */
-    const char* const PREFERRED_CIPHERS = "HIGH:!aNULL:!PSK:!SRP:!MD5:!RC4:!3DES";
-    int res = SSL_set_cipher_list(_ssl, PREFERRED_CIPHERS);
-    if (res != 1) {
-        SPCDBG(L_DEBUG, "Cannot setup cipher list", CORE_TRANS_TCP_SECURE);
-        THROW(SecureResourceError, "Cannot setup cipher list");
+    if (out == nullptr || len <= 0) {
+        return 0;
+    }
+    errno = 0;
+    int ret = static_cast<int>(::read(bioFd(b), out, static_cast<size_t>(len)));
+    BIO_clear_retry_flags(b);
+    if (ret <= 0 && BIO_sock_should_retry(ret)) {
+        BIO_set_retry_read(b);
+    }
+    return ret;
+}
+
+int bioPuts(BIO* b, const char* str)
+{
+    return bioWrite(b, str, static_cast<int>(strlen(str)));
+}
+
+long bioCtrl(BIO* b, int cmd, long num, void* ptr)
+{
+    switch (cmd) {
+        case BIO_C_SET_FD:
+            BIO_set_data(b,
+                         reinterpret_cast<void*>(static_cast<intptr_t>(*static_cast<int*>(ptr))));
+            BIO_set_shutdown(b, static_cast<int>(num));
+            BIO_set_init(b, 1);
+            return 1;
+        case BIO_C_GET_FD:
+            if (!BIO_get_init(b)) {
+                return -1;
+            }
+            if (ptr != nullptr) {
+                *static_cast<int*>(ptr) = bioFd(b);
+            }
+            return bioFd(b);
+        case BIO_CTRL_GET_CLOSE:
+            return BIO_get_shutdown(b);
+        case BIO_CTRL_SET_CLOSE:
+            BIO_set_shutdown(b, static_cast<int>(num));
+            return 1;
+        case BIO_CTRL_DUP:
+        case BIO_CTRL_FLUSH:
+            return 1;
+        default:
+            return 0;
     }
 }
 
-void SecureInetSocket::setContextFiles(const std::string& cert, const std::string& key)
+int bioCreate(BIO* b)
 {
-    if (SSL_CTX_use_certificate_file(_ctx, cert.c_str(), SSL_FILETYPE_PEM) <= 0) {
-        SPCDBG(L_DEBUG, "SSL_CTX_use_certificate_file failed", CORE_TRANS_TCP_SECURE);
-        THROW(SecureLocationError, "Cannot use certificate: " << cert);
-    }
-    SPCDBG(L_TRACE, "SSL_CTX_use_certificate_file succeeded", CORE_TRANS_TCP_SECURE);
-
-    if (SSL_CTX_use_PrivateKey_file(_ctx, key.c_str(), SSL_FILETYPE_PEM) <= 0) {
-        SPCDBG(L_DEBUG, "SSL_CTX_use_PrivateKey_file failed", CORE_TRANS_TCP_SECURE);
-        THROW(SecureLocationError, "Cannot use key: " << key);
-    }
-    SPCDBG(L_TRACE, "SSL_CTX_use_PrivateKey_file succeeded", CORE_TRANS_TCP_SECURE);
+    BIO_set_data(b, reinterpret_cast<void*>(static_cast<intptr_t>(-1)));
+    BIO_set_init(b, 0);
+    return 1;
 }
 
-SecureInetSocket::SecureInetSocket(const Security::Type sec, const std::string& cert)
+int bioDestroy(BIO* b)
+{
+    BIO_set_init(b, 0);
+    return 1;
+}
+
+BIO_METHOD* socketMethod()
+{
+    static BIO_METHOD* method = []() {
+        BIO_METHOD* m = BIO_meth_new(
+          BIO_get_new_index() | BIO_TYPE_SOURCE_SINK | BIO_TYPE_DESCRIPTOR, "data-plane socket");
+        if (m != nullptr) {
+            BIO_meth_set_write(m, bioWrite);
+            BIO_meth_set_read(m, bioRead);
+            BIO_meth_set_puts(m, bioPuts);
+            BIO_meth_set_ctrl(m, bioCtrl);
+            BIO_meth_set_create(m, bioCreate);
+            BIO_meth_set_destroy(m, bioDestroy);
+        }
+        return m;
+    }();
+    return method;
+}
+
+/*
+ * Whether the last I/O of the connection would block and must be called again: as
+ * SSL_get_error() decides it, but without looking at the thread's error queue first (an error
+ * left there by another call would make it SSL_ERROR_SSL).
+ */
+bool wouldBlock(SSL* ssl)
+{
+    BIO* rbio = SSL_get_rbio(ssl);
+    BIO* wbio = SSL_get_wbio(ssl);
+    if (SSL_want_read(ssl) && rbio != nullptr) {
+        return BIO_should_read(rbio) || BIO_should_write(rbio);
+    }
+    if (SSL_want_write(ssl) && wbio != nullptr) {
+        return BIO_should_write(wbio) || BIO_should_read(wbio);
+    }
+    return false;
+}
+
+} // namespace
+
+long SecureInetSocket::getHandshakeTimeoutUsec()
+{
+    static const long timeout = []() {
+        long value = HANDSHAKE_TIMEOUT_USEC_DEFAULT;
+        const char* env = getenv("STREAMS_DATA_TLS_HANDSHAKE_TIMEOUT_USEC");
+        if (env != NULL && *env != '\0') {
+            char* end = NULL;
+            long v = strtol(env, &end, 10);
+            if (end != NULL && *end == '\0' && v > 0) {
+                value = v;
+            }
+        }
+        return value;
+    }();
+    return timeout;
+}
+
+SecureInetSocket::SecureInetSocket(bool server)
   : InetSocket()
-  , _ctx(NULL)
-  , _ssl(NULL)
+  , _server(server)
   , _isInetConnected(false)
-  , _staticIovBuffer(new char[IOV_BUFFER_LEN])
-  , _currentIovBuffer()
-  , _iovRetry(false)
-  , _handshakeRetry(0)
+  , _handshakeDone(false)
+  , _handshakeDeadline(0)
+  , _hasExpectedJob(false)
+  , _expectedJob(0)
+  , _hasPeerJob(false)
+  , _peerJob(0)
+  , _record(server ? nullptr : new char[RECORD_LEN])
+  , _generation(0)
 {
-    createContext(sec, false);
-    setContextFiles(cert);
-    createHandle(false);
+    _ssl.reset(TlsContext::newConnection(&_generation));
 }
 
-SecureInetSocket::SecureInetSocket(const Security::Type sec,
-                                   const std::string& cert,
-                                   const std::string& key)
-  : InetSocket()
-  , _ctx(NULL)
-  , _ssl(NULL)
-  , _isInetConnected(false)
-  , _staticIovBuffer(NULL)
-  , _currentIovBuffer(NULL)
-  , _iovRetry(false)
-  , _handshakeRetry(0)
-{
-    createContext(sec, true);
-    setContextFiles(cert, key);
-    createHandle(true);
-}
+SecureInetSocket::~SecureInetSocket() {}
 
-SecureInetSocket::~SecureInetSocket()
+void SecureInetSocket::setFd(int fd)
 {
-    /**
-     * Free resources
-     */
-    if (_ssl != NULL) {
-        SSL_free(_ssl);
+    BIO_METHOD* method = socketMethod();
+    BIO* bio = method != nullptr ? BIO_new(method) : nullptr;
+    if (bio == nullptr) {
+        THROW(SecureResourceError,
+              "Cannot create the I/O of a TLS connection: " << TlsContext::lastError());
     }
-    if (_ctx != NULL) {
-        SSL_CTX_free(_ctx);
-    }
-    if (_staticIovBuffer != NULL) {
-        delete[] _staticIovBuffer;
-    }
+    BIO_set_fd(bio, fd, BIO_NOCLOSE);
+    /* One BIO for both ways: the connection owns the one reference. */
+    SSL_set_bio(_ssl.get(), bio, bio);
 }
 
 void SecureInetSocket::close()
 {
-    /**
-     * Make the connection blocking again
-     */
-    setflag(O_NONBLOCK, true);
-    /**
-     * Shutdown the SSL connection
-     */
-    SSL_shutdown(_ssl);
-    /**
-     * Reset SSL's underlying FD
-     */
-    SSL_set_fd(_ssl, -1);
-    /**
-     * Close the socket
-     */
+    if (_fd != -1 && _handshakeDone && _ssl) {
+        /*
+         * Tell the peer, without waiting for its answer (the socket may be non-blocking: a
+         * close_notify that does not fit is dropped).
+         */
+        SSL_shutdown(_ssl.get());
+        ERR_clear_error();
+    }
+    if (_ssl) {
+        setFd(-1);
+    }
     Socket::close();
 }
 
@@ -481,218 +541,313 @@ int SecureInetSocket::accept()
     return -ENOTSUP;
 }
 
+void SecureInetSocket::expectPeerJob(uint64_t jobId)
+{
+    _hasExpectedJob = true;
+    _expectedJob = jobId;
+}
+
+bool SecureInetSocket::getPeerJob(uint64_t& jobId) const
+{
+    if (_hasPeerJob) {
+        jobId = _peerJob;
+    }
+    return _hasPeerJob;
+}
+
+bool SecureInetSocket::hasPendingData() const
+{
+    return _handshakeDone && SSL_has_pending(_ssl.get()) == 1;
+}
+
+/*
+ * The peer's certificate is verified (chain, validity) by the handshake: it must also name a job
+ * of the installation, and the expected one if there is one.
+ */
+void SecureInetSocket::checkPeer()
+{
+    uint64_t jobId = 0;
+    std::string why;
+    if (!TlsContext::peerJob(_ssl.get(), jobId, why)) {
+        THROW(CertificateValidationFailed, "TLS peer refused: " << why);
+    }
+    if (_hasExpectedJob && jobId != _expectedJob) {
+        THROW(CertificateValidationFailed, "TLS peer refused: its certificate is of job "
+                                             << jobId << ", not of job " << _expectedJob);
+    }
+    _peerJob = jobId;
+    _hasPeerJob = true;
+    _peerCert.reset(SSL_get1_peer_certificate(_ssl.get()));
+}
+
+bool SecureInetSocket::peerStillTrusted(std::string& why)
+{
+    if (!_handshakeDone) {
+        return true;
+    }
+    return verifiedWithCurrentFiles(why);
+}
+
+bool SecureInetSocket::verifiedWithCurrentFiles(std::string& why)
+{
+    if (!_peerCert) {
+        return true;
+    }
+    const uint64_t generation = TlsContext::generation();
+    if (generation == _generation) {
+        return true;
+    }
+    if (!TlsContext::stillTrusted(_peerCert.get(), !_server, why)) {
+        return false;
+    }
+    _generation = generation;
+    return true;
+}
+
 void SecureInetSocket::connect(const std::string& host, uint16_t port)
 {
-    int res = 0;
-    /**
-     * Connect INET socket
-     */
     if (!_isInetConnected) {
         InetSocket::connect(host, port);
         _isInetConnected = true;
-        /**
-         * Set the underlying FD and state
-         */
-        SSL_set_fd(_ssl, _fd);
-        SSL_set_connect_state(_ssl);
+        _handshakeDeadline = monotonicNanos() + getHandshakeTimeoutUsec() * 1000;
+        setFd(_fd);
+        SSL_set_connect_state(_ssl.get());
     }
-    /**
-     * Connect secure socket
-     */
-    SPCDBG(L_TRACE, "SSL_connect", CORE_TRANS_TCP_SECURE);
-    res = SSL_connect(_ssl);
+    if (_handshakeDone) {
+        return;
+    }
+    ERR_clear_error();
+    int res = SSL_connect(_ssl.get());
     if (res != 1) {
-        int err = SSL_get_error(_ssl, res);
-        if (err == SSL_ERROR_WANT_READ) {
-            if (_handshakeRetry == HANDSHAKE_RETRY_COUNT) {
-                THROW(Socket, "SSL_connect failed: retry count limit(" << HANDSHAKE_RETRY_COUNT
-                                                                       << ") reached");
-            } else {
-                _handshakeRetry += 1;
-                THROW(SecureHandshakeWantRead, "SSL_connect want read");
+        if (wouldBlock(_ssl.get())) {
+            if (monotonicNanos() > _handshakeDeadline) {
+                THROW(Socket, "TLS handshake with " << host << ":" << port << " timed out");
             }
+            THROW(SecureHandshakeWantRead, "TLS handshake in progress");
         }
-        SPCDBG(L_DEBUG, "SSL_connect: " << Security::getError(_ssl, res), CORE_TRANS_TCP_SECURE);
-        THROW(Socket, "SSL_connect failed");
+        int err = SSL_get_error(_ssl.get(), res);
+        const long verified = SSL_get_verify_result(_ssl.get());
+        std::string why = err == SSL_ERROR_SYSCALL && ERR_peek_error() == 0
+                            ? std::string("the connection was closed (") +
+                                (errno != 0 ? strerror(errno) : "end of file") +
+                                "): is the server without TLS?"
+                            : TlsContext::lastError();
+        if (verified != X509_V_OK) {
+            why = std::string("its certificate is not trusted: ") +
+                  X509_verify_cert_error_string(verified) + " (" + why + ")";
+        }
+        ERR_clear_error();
+        SPCDBG(L_INFO, "TLS handshake with " << host << ":" << port << " failed: " << why,
+               CORE_TRANS_TCP_SECURE);
+        THROW(Socket, "TLS handshake with " << host << ":" << port << " failed: " << why);
     }
-    SPCDBG(L_TRACE, "SSL_connect succeeded", CORE_TRANS_TCP_SECURE);
+    checkPeer();
     /*
-     * Step 1: verify a server certificate was presented during the negotiation
+     * The handshake verified the receiver with the files of the context the connection was made
+     * with: a non-blocking connect may complete long after, and the files change meanwhile.
      */
-    X509* cert = SSL_get_peer_certificate(_ssl);
-    if (cert) {
-        X509_free(cert);
-    } /* Free immediately */
-    if (NULL == cert) {
-        THROW(CertificateValidationFailed, "Cannot get peer certificate");
-    };
-    /*
-     * Step 2: verify the result of chain verification, according to RFC 4158
-     */
-    res = SSL_get_verify_result(_ssl);
-    if (X509_V_OK != res) {
-        THROW(CertificateValidationFailed, "X509 verify result failed");
+    std::string stale;
+    TlsContext::refresh();
+    if (!verifiedWithCurrentFiles(stale)) {
+        THROW(CertificateValidationFailed,
+              "TLS peer refused: its certificate no longer verifies: " << stale);
     }
+    _handshakeDone = true;
+    SPCDBG(L_DEBUG,
+           "TLS connection to " << host << ":" << port << " (" << SSL_get_version(_ssl.get())
+                                << ", " << SSL_get_cipher_name(_ssl.get()) << ", job " << _peerJob
+                                << ")",
+           CORE_TRANS_TCP_SECURE);
+}
+
+void SecureInetSocket::attachNonBlocking(int fd)
+{
+    InetSocket::attach(fd);
+    /*
+     * Once accepted, the receiver reads after epoll says there is data: a read waits for the
+     * rest of a record only. A peer that stops in the middle of one loses its connection after
+     * 10 s.
+     */
+    struct timeval tv = { 10, 0 };
+    setsockopt(SOL_SOCKET, SO_RCVTIMEO, &tv, sizeof(tv));
+    setflag(O_NONBLOCK);
+    setFd(fd);
+    SSL_set_accept_state(_ssl.get());
+}
+
+InetSocket::AcceptStatus SecureInetSocket::acceptStep()
+{
+    if (_handshakeDone) {
+        return ACCEPTED;
+    }
+    ERR_clear_error();
+    int res = SSL_accept(_ssl.get());
+    if (res == 1) {
+        checkPeer();
+        _handshakeDone = true;
+        SPCDBG(L_DEBUG,
+               "TLS connection accepted on fd " << _fd << " (" << SSL_get_version(_ssl.get())
+                                                << ", " << SSL_get_cipher_name(_ssl.get())
+                                                << ", job " << _peerJob << ")",
+               CORE_TRANS_TCP_SECURE);
+        return ACCEPTED;
+    }
+    if (wouldBlock(_ssl.get())) {
+        return SSL_want_write(_ssl.get()) ? WANTS_WRITE : WANTS_READ;
+    }
+    int err = SSL_get_error(_ssl.get(), res);
+    const long verified = SSL_get_verify_result(_ssl.get());
+    std::string why = err == SSL_ERROR_SYSCALL && ERR_peek_error() == 0
+                        ? std::string("the connection was closed")
+                        : TlsContext::lastError();
+    ERR_clear_error();
+    if (verified != X509_V_OK) {
+        /* The client's certificate: expired, of another CA... */
+        THROW(CertificateValidationFailed, "TLS peer refused: its certificate is not trusted: "
+                                             << X509_verify_cert_error_string(verified));
+    }
+    THROW(Socket, "TLS handshake refused (" << why << ")");
+}
+
+void SecureInetSocket::attach(int fd)
+{
+    attachNonBlocking(fd);
+    /*
+     * The handshake, within the timeout: non-blocking, waiting with poll().
+     */
+    const int64_t deadline = monotonicNanos() + getHandshakeTimeoutUsec() * 1000;
+    for (;;) {
+        AcceptStatus status = acceptStep();
+        if (status == ACCEPTED) {
+            break;
+        }
+        int64_t left = deadline - monotonicNanos();
+        if (left <= 0) {
+            THROW(Socket, "TLS handshake of fd " << fd << " timed out");
+        }
+        struct pollfd pfd;
+        pfd.fd = fd;
+        pfd.events = status == WANTS_READ ? POLLIN : POLLOUT;
+        pfd.revents = 0;
+        int ms = static_cast<int>(left / 1000000) + 1;
+        int rc = poll(&pfd, 1, ms);
+        if (rc < 0 && errno != EINTR) {
+            THROW(Socket, "TLS handshake of fd " << fd << ": poll failed: " << strerror(errno));
+        }
+    }
+    setBlocking();
+}
+
+ssize_t SecureInetSocket::readNonBlocking(void* buf, size_t count)
+{
+    size_t got = 0;
+    if (SSL_read_ex(_ssl.get(), buf, count, &got) == 1) {
+        return static_cast<ssize_t>(got);
+    }
+    if (wouldBlock(_ssl.get())) {
+        errno = EAGAIN;
+        return -1;
+    }
+    ERR_clear_error();
+    return 0;
 }
 
 ssize_t SecureInetSocket::read(void* buf, size_t count)
 {
-#if TRANS_SSL_TRACK_INPUT_DATA
-    int avail = getAvailableBytes();
-#endif
-    /**
-     * Check if the SSL connection was shutdown
+    /*
+     * TCP_QUICKACK after the reads of the socket only (as InetSocket::read does after each
+     * read()), not after those of records that OpenSSL read ahead already: a system call per
+     * record would cost more than the record.
      */
-    if (SSL_get_shutdown(_ssl) != 0) {
-        SPCDBG(L_INFO, "SSL_read(" << _fd << ") error: connection has been shut down",
-               CORE_TRANS_TCP_SECURE);
-        return 0;
-    }
-    /**
-     * Perform the read operation
-     */
-    int ret = SSL_read(_ssl, buf, count);
-    SPCDBG(L_TRACE, "SSL_read(" << _fd << "): " << count << ", " << ret, CORE_TRANS_TCP_SECURE);
-    if (ret > 0) {
-        setTCPQuickAck();
-        return ret;
-    } else {
-        int err = SSL_get_error(_ssl, ret);
-        switch (err) {
-            case SSL_ERROR_WANT_READ:
-            case SSL_ERROR_WANT_WRITE:
-                /*
-                 * Sockets on the read side are blocking. That means that we received
-                 * a timeout on the socket and the connection has likely been lost.
-                 */
-                ret = 0;
-                break;
-            case SSL_ERROR_SYSCALL:
-                SPCDBG(L_INFO,
-                       "SSL_read(FD=" << _fd << ", count=" << count
-                                      << ") error:" << Security::getError(_ssl, ret),
-                       CORE_TRANS_TCP_SECURE);
-                SPCDBG(L_INFO,
-                       "SSL_read(FD=" << _fd << ", count=" << count
-                                      << ") errno:" << strerror(errno),
-                       CORE_TRANS_TCP_SECURE);
-#if TRANS_SSL_TRACK_INPUT_DATA
-                SPCDBG(L_INFO,
-                       "SSL_read(FD=" << _fd << ", count=" << count << ") avail:" << avail << "B",
-                       CORE_TRANS_TCP_SECURE);
-#endif
-                /*
-                 * The underlying connection has been lost.
-                 */
-                ret = 0;
-                break;
-            default:
-                SPCDBG(L_DEBUG,
-                       "SSL_read(FD=" << _fd << ", count=" << count
-                                      << ") error:" << Security::getError(_ssl, ret),
-                       CORE_TRANS_TCP_SECURE);
-                SPCDBG(L_DEBUG,
-                       "SSL_read(FD=" << _fd << ", count=" << count
-                                      << ") errno:" << strerror(errno),
-                       CORE_TRANS_TCP_SECURE);
-#if TRANS_SSL_TRACK_INPUT_DATA
-                SPCDBG(L_DEBUG,
-                       "SSL_read(FD=" << _fd << ", count=" << count << ") avail:" << avail << "B",
-                       CORE_TRANS_TCP_SECURE);
-#endif
-                break;
+    SSL* ssl = _ssl.get();
+    const bool buffered = SSL_has_pending(ssl) == 1;
+    size_t got = 0;
+    int ret = SSL_read_ex(ssl, buf, count, &got);
+    if (ret == 1) {
+        if (!buffered) {
+            setTCPQuickAck();
         }
-        return ret;
+        return static_cast<ssize_t>(got);
     }
+    /*
+     * The receiver reads a blocking socket after epoll said it has data: whatever stops the read
+     * ends the connection (its sender connects again), a read that times out too. A record that
+     * fails its integrity check (data injected or changed on the way) ends it too.
+     */
+    int saved = errno;
+    const bool blocked = wouldBlock(ssl);
+    int err = blocked ? SSL_ERROR_WANT_READ : SSL_get_error(ssl, ret);
+    if (err != SSL_ERROR_ZERO_RETURN) {
+        std::string why = TlsContext::lastError();
+        SPCDBG(L_INFO,
+               "TLS read of fd " << _fd << " ended (" << Security::getErrorName(err) << ", " << why
+                                 << ", errno " << saved << ")",
+               CORE_TRANS_TCP_SECURE);
+    }
+    ERR_clear_error();
+    return 0;
 }
 
 ssize_t SecureInetSocket::write(const void* buf, size_t count)
 {
-    /**
-     * If the payload is empty, skip it
-     */
     if (count == 0) {
         return 0;
     }
-    /**
-     * Check if the SSL connection was shutdown
-     */
-    if (SSL_get_shutdown(_ssl) != 0) {
-        SPCDBG(L_INFO, "SSL_write(" << _fd << ") error: connection has been shut down",
-               CORE_TRANS_TCP_SECURE);
+    SSL* ssl = _ssl.get();
+    size_t written = 0;
+    int ret = SSL_write_ex(ssl, buf, count, &written);
+    if (ret == 1) {
+        return static_cast<ssize_t>(written);
+    }
+    if (wouldBlock(ssl)) {
+        /* Call again with the same bytes (SSL_MODE_ACCEPT_MOVING_WRITE_BUFFER). */
+        errno = EWOULDBLOCK;
         return -1;
     }
-    /**
-     * Perform the write operation
-     */
-    int ret = SSL_write(_ssl, buf, count);
-    SPCDBG(L_TRACE, "SSL_write(" << _fd << "): " << count << ", " << ret, CORE_TRANS_TCP_SECURE);
-    if (ret > 0) {
-        return ret;
-    } else {
-        int err = SSL_get_error(_ssl, ret);
-        switch (err) {
-            case SSL_ERROR_WANT_READ:
-            case SSL_ERROR_WANT_WRITE:
-                errno = EWOULDBLOCK;
-                break;
-            default:
-                SPCDBG(L_DEBUG, "SSL_write(" << _fd << ") error:" << Security::getError(_ssl, ret),
-                       CORE_TRANS_TCP_SECURE);
-                SPCDBG(L_DEBUG, "SSL_write(" << _fd << ") errno:" << strerror(errno),
-                       CORE_TRANS_TCP_SECURE);
-                break;
-        }
-        return ret;
-    }
+    int saved = errno;
+    int err = SSL_get_error(ssl, ret);
+    SPCDBG(L_DEBUG,
+           "TLS write of fd " << _fd << " failed (" << Security::getErrorName(err) << ", "
+                              << TlsContext::lastError() << ")",
+           CORE_TRANS_TCP_SECURE);
+    ERR_clear_error();
+    errno = saved != 0 && saved != EWOULDBLOCK && saved != EAGAIN ? saved : EPIPE;
+    return -1;
 }
 
 ssize_t SecureInetSocket::send(const void* buf, size_t len, int flags)
 {
-    SPCDBG(L_TRACE, "SSL_send: " << len, CORE_TRANS_TCP_SECURE);
     return write(buf, len);
 }
 
 ssize_t SecureInetSocket::writev(const struct iovec* iov, int iovcnt)
 {
-    /**
-     * Get the total len of the iov
+    /*
+     * One buffer of a record or more: sent as it is. Otherwise the buffers are copied, up to a
+     * record, and sent as one: the caller sends the rest again (the call returns what was sent).
      */
-    ssize_t totlen = 0;
-    for (int i = 0; i < iovcnt; i += 1) {
-        totlen += iov[i].iov_len;
+    int first = 0;
+    while (first < iovcnt && iov[first].iov_len == 0) {
+        first++;
     }
-    /**
-     * Coalesce the IOV if necessary
-     */
-    if (!_iovRetry) {
-        /**
-         * Depending on the buffer size, use the local buffer or allocate a new one
-         */
-        _currentIovBuffer = totlen > IOV_BUFFER_LEN ? new char[totlen] : _staticIovBuffer;
-        /**
-         * Fill up the buffer and send it
-         */
-        size_t offset = 0;
-        for (int i = 0; i < iovcnt; i += 1) {
-            memcpy(_currentIovBuffer + offset, iov[i].iov_base, iov[i].iov_len);
-            offset += iov[i].iov_len;
-        }
+    if (first == iovcnt) {
+        return 0;
     }
-    /**
-     * Write the coalesced buffer
-     */
-    int ret = write(_currentIovBuffer, totlen);
-    SPCDBG(L_TRACE, "SSL_writev: " << totlen << ", " << ret, CORE_TRANS_TCP_SECURE);
-    if (ret < 0 && errno == EWOULDBLOCK) {
-        _iovRetry = true;
-    } else {
-        if (_currentIovBuffer != _staticIovBuffer) {
-            delete[] _currentIovBuffer;
-        }
-        _iovRetry = false;
+    int last = iovcnt - 1;
+    while (iov[last].iov_len == 0) {
+        last--;
     }
-    return ret;
+    if (first == last && iov[first].iov_len >= RECORD_LEN) {
+        return write(iov[first].iov_base, iov[first].iov_len);
+    }
+    char* record = _record.get();
+    size_t len = 0;
+    for (int i = first; i <= last && len < RECORD_LEN; i++) {
+        size_t n = std::min(iov[i].iov_len, RECORD_LEN - len);
+        memcpy(record + len, iov[i].iov_base, n);
+        len += n;
+    }
+    return write(record, len);
 }
 
 void SecureInetSocket::block(const long sec, const long usec, timeval& time)
@@ -701,43 +856,12 @@ void SecureInetSocket::block(const long sec, const long usec, timeval& time)
     do {
         time.tv_sec = sec;
         time.tv_usec = usec;
-        fd_set readset, writeset;
-        FD_ZERO(&readset);
-        FD_SET(_fd, &readset);
+        fd_set writeset;
         FD_ZERO(&writeset);
         FD_SET(_fd, &writeset);
         // Select returns the count of fds receiving events or 0 if timeout
-        ret = select(_fd + 1, &readset, &writeset, NULL, &time);
+        ret = select(_fd + 1, NULL, &writeset, NULL, &time);
     } while (ret == -1 && errno == EINTR);
-}
-
-void SecureInetSocket::attach(int fd)
-{
-    SPCDBG(L_TRACE, "InetSocket::attach", CORE_TRANS_TCP_SECURE);
-    InetSocket::attach(fd);
-    /**
-     * Enforce a 10-second timeout on the socket. We should not have to wait on a
-     * read since it is guarded by epoll(). However, it may happen that sometimes
-     * we lose the connection in the middle of an SSL_read() and we get stuck in
-     * there.
-     */
-    struct timeval tv = { 10, 0 };
-    setsockopt(SOL_SOCKET, SO_RCVTIMEO, &tv, sizeof(tv));
-    /**
-     * Set the underlying FD and state
-     */
-    SSL_set_fd(_ssl, fd);
-    SSL_set_accept_state(_ssl);
-    /**
-     * Accept the SSL connection
-     */
-    SPCDBG(L_TRACE, "SSL_accept", CORE_TRANS_TCP_SECURE);
-    int res = SSL_accept(_ssl);
-    if (res <= 0) {
-        SPCDBG(L_ERROR, "SSL_accept: " << Security::getError(_ssl, res), CORE_TRANS_TCP_SECURE);
-        SPCDBG(L_ERROR, "SSL_accept errno:" << strerror(errno), CORE_TRANS_TCP_SECURE);
-        THROW(Socket, "SSL_accept failed");
-    }
 }
 
 /************************* UNIX SOCKET *************************/

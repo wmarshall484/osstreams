@@ -582,6 +582,75 @@ public class ControllerRestartTest {
     assertNoErrorLogged();
   }
 
+  /* PE name -> the data-plane TLS stamp of its pod. */
+  private Map<String, String> dataTlsStamps(String jobName) {
+    var result = new TreeMap<String, String>();
+    for (var pod : podsOf(jobName)) {
+      result.put(
+          pod.getMetadata().getLabels().get(STREAMS_PE_LABEL_KEY),
+          pod.getMetadata().getAnnotations().get("streams.ibm.com/data-tls"));
+    }
+    return result;
+  }
+
+  /*
+   * An upgrade that turns data-plane TLS on, then one that turns it off: the new controller gives
+   * the running job its certificate and launches again every PE whose pod has the other setting,
+   * whatever its restart policy and without a failure (DataTlsRelaunch); the job runs on, the same
+   * job. A controller with the same settings changes nothing.
+   */
+  @Test
+  public void dataTlsChangeRelaunchesPes() throws InterruptedException {
+    final String jobName = "datatls";
+    submitLegacy(jobName, 2, 1, 1);
+    var uid = job(jobName).getMetadata().getUid();
+    assertTrue(dataTlsStamps(jobName).values().stream().allMatch("off"::equals));
+    var counts = launchCounts(jobName);
+    mock.setDataPlaneTls(true);
+    try {
+      mock.restartController();
+      Probe.watchUntil(
+          "Relaunched with data-plane TLS",
+          TIMEOUT,
+          () ->
+              dataTlsStamps(jobName).size() == counts.size()
+                  && dataTlsStamps(jobName).values().stream()
+                      .allMatch(s -> s != null && s.startsWith("on:") && !s.equals("on:unknown")),
+          true);
+      assertJobRuns(jobName, pes(2, 1, 1));
+      assertEquals(1, new java.util.HashSet<>(dataTlsStamps(jobName).values()).size());
+      var after = launchCounts(jobName);
+      counts.forEach((pe, count) -> assertEquals(pe, Integer.valueOf(count + 1), after.get(pe)));
+      pesOf(jobName).forEach(pe -> assertEquals(0, (int) pe.getSpec().getConsecutiveFailures()));
+      Probe.watchUntil(
+          "DataTlsRelaunch events",
+          TIMEOUT,
+          () -> events("DataTlsRelaunch", jobName) >= counts.size(),
+          true);
+      assertEquals(0, events("TlsRelaunch", jobName));
+      assertEquals(0, events("ApiTokenRelaunch", jobName));
+      /* A controller with the same settings leaves them alone. */
+      mock.restartController();
+      assertSteady(jobName, launchCounts(jobName), podUids(jobName));
+    } finally {
+      mock.setDataPlaneTls(false);
+    }
+    var on = launchCounts(jobName);
+    mock.restartController();
+    Probe.watchUntil(
+        "Relaunched without data-plane TLS",
+        TIMEOUT,
+        () ->
+            dataTlsStamps(jobName).size() == counts.size()
+                && dataTlsStamps(jobName).values().stream().allMatch("off"::equals),
+        true);
+    assertJobRuns(jobName, pes(2, 1, 1));
+    var off = launchCounts(jobName);
+    on.forEach((pe, count) -> assertEquals(pe, Integer.valueOf(count + 1), off.get(pe)));
+    assertEquals(uid, job(jobName).getMetadata().getUid());
+    assertNoErrorLogged();
+  }
+
   /* The secret of the job's token, as its annotation names it (null: none). */
   private String secretNameOf(String jobName) {
     var annotations = job(jobName).getMetadata().getAnnotations();
