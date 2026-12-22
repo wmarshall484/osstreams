@@ -447,7 +447,13 @@ public final class TelemetryPodConfig {
       lines.add(text.toString());
     }
     for (var m : mounts) {
-      lines.add("mount " + m.getName() + "=" + m.getMountPath());
+      lines.add(
+          "mount "
+              + m.getName()
+              + "="
+              + m.getMountPath()
+              + (m.getSubPath() == null ? "" : " subPath:" + m.getSubPath())
+              + (Boolean.TRUE.equals(m.getReadOnly()) ? " ro" : ""));
     }
     Collections.sort(lines);
     try {
