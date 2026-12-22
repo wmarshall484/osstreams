@@ -966,14 +966,30 @@ check_data_plane_tls() {
   # shellcheck disable=SC2016
   out=$(client_pod "$JOB-data-probe" '
 host=$SVC.$NS
-# The name of a headless service resolves once its pods are ready: wait for it.
-for _ in $(seq 1 30); do getent hosts "$host" > /dev/null && break; sleep 1; done
-plain=$({ exec 3<> "/dev/tcp/$host/$PORT" && printf "\xde\xad\xde\xad\x00\x00\x00\x10INJECTED-TUPLE!!" >&3 && timeout 10 head -c 64 <&3 | od -An -tx1 | tr -d " \n"; } 2>&1)
+# The name of a headless service resolves once its pods are ready: wait for it,
+# then use its address (openssl looks the name up again at each connection, and
+# that lookup failed now and then after getent had resolved it).
+addr=""
+for _ in $(seq 1 60); do
+  addr=$(getent hosts "$host" | cut -d " " -f 1 | head -n 1)
+  [ -n "$addr" ] && break
+  sleep 1
+done
+echo "address: [${addr}]"
+case $addr in *:*) target="[$addr]:$PORT" ;; *) target="$addr:$PORT" ;; esac
+plain=$({ exec 3<> "/dev/tcp/$addr/$PORT" && printf "\xde\xad\xde\xad\x00\x00\x00\x10INJECTED-TUPLE!!" >&3 && timeout 10 head -c 64 <&3 | od -An -tx1 | tr -d " \n"; } 2>&1)
 echo "plain: [${plain}]"
-# The alert of the server, else the last error: s_client reports its own chain check too.
+# The alert of the server, else the last error: s_client reports its own chain
+# check too. A TLS answer is final; a port not reached is tried again (never a
+# refusal into a pass: the checks below want the alert of the server).
 refusal() {
   local out
-  out=$(echo INJECTED | timeout 20 openssl s_client -connect "$host:$PORT" "$@" -quiet 2>&1)
+  for _ in 1 2 3 4 5; do
+    out=$(echo INJECTED | timeout 20 openssl s_client -connect "$target" "$@" -quiet 2>&1)
+    grep -qi "alert" <<< "$out" && break
+    grep -qiE "BIO_lookup|BIO_connect|connect:errno|Connection refused|No route to host" <<< "$out" || break
+    sleep 2
+  done
   grep -m 1 -i "alert" <<< "$out" || grep -i "error" <<< "$out" | tail -n 1
 }
 echo "no certificate: $(refusal -tls1_3)"
@@ -983,6 +999,7 @@ echo "another CA: $(refusal -tls1_3 -cert /tmp/c.pem -key /tmp/k.pem)"
 rm -f /tmp/k.pem /tmp/c.pem
 ' "SVC=$svc" "PORT=$port" "NS=$NAMESPACE" "URI=urn:osstreams:$NAMESPACE:job:$job_id:$JOB:$job_uid")
   echo "$out"
+  grep -qE '^address: \[.+\]$' <<< "$out" || fail "the probe could not resolve $svc.$NAMESPACE"
   local plain_reply
   plain_reply=$(sed -n 's/^plain: \[\(.*\)\]$/\1/p' <<< "$out")
   case $plain_reply in
@@ -991,7 +1008,7 @@ rm -f /tmp/k.pem /tmp/c.pem
   esac
   grep -q '^no certificate: .*alert certificate required' <<< "$out" \
     || fail "a TLS client without a certificate was not refused by $svc:$port"
-  grep -qE '^TLS 1\.2: .*(alert|error)' <<< "$out" || fail "a TLS 1.2 client was not refused by $svc:$port"
+  grep -q '^TLS 1\.2: .*alert protocol version' <<< "$out" || fail "a TLS 1.2 client was not refused by $svc:$port"
   grep -qE '^another CA: .*alert (unknown ca|bad certificate|certificate unknown|decrypt error)' <<< "$out" \
     || fail "a TLS client with a certificate of another CA was not refused by $svc:$port"
   ! grep -q INJECTED <<< "$(kn logs -l "$PE_SELECTOR" -c pe --tail=-1 2> /dev/null)" \

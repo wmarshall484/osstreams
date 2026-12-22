@@ -61,11 +61,12 @@
 #    a certificate, TLS 1.2 and another CA's certificate; no key leaks.
 # 8. Renewal and rotation of the data plane, in place: the job's
 #    certificate is issued again in its secret (same UID) while every PE
-#    pod stays; then the CA's secret is deleted: a new CA, trusted at once
-#    with the previous one in the job's ca.crt, issues the job's
-#    certificate after the switch delay (DATA_SWITCH_DELAY); no PE pod is
-#    replaced, the regions checkpoint, and a PE whose pod is deleted after
-#    each step connects again with the new certificate.
+#    pod stays; then an upgrade with a new tls.dataPlane.caRotation rotates
+#    the CA: a new CA, trusted at once with the previous one in the job's
+#    ca.crt, issues the job's certificate after the switch delay
+#    (DATA_SWITCH_DELAY); no PE pod is replaced, the regions checkpoint, and
+#    a PE whose pod is deleted after each step connects again with the new
+#    certificate.
 # 9. Upgrades with tls.dataPlane.enabled=false: every PE launched again
 #    (stamp "off"), the job goes on.
 # 10. Upgrades with tls.enabled=false: the controller pod is replaced, the
@@ -620,7 +621,7 @@ data_tls_checks() {
 
 # 8. Renewal and rotation of the data plane, in place.
 data_tls_renewal_rotation() {
-  local counts pods secret secret_uid serial before max_p max_d old_ca new_ca
+  local counts pods secret secret_uid serial before max_p max_d old_ca new_ca since
   counts=$(pe_launch_counts)
   pods=$(pe_pod_names)
   secret=$(data_tls_secret)
@@ -647,23 +648,27 @@ data_tls_renewal_rotation() {
   max_p=$(sink_last Sink)
   max_d=$(sink_last DrivenSink)
   old_ca=$(data_tls_ca)
-  log "8. Deleting the data-plane CA's secret $RELEASE-data-plane-ca: a new CA"
-  kn delete secret "$RELEASE-data-plane-ca"
+  log "8. Upgrading with tls.dataPlane.caRotation: a new CA"
+  # From the upgrade on: the new controller may make the CA before it is ready.
   before=$SECONDS
+  CHART_SET="$CHART_SET tls.dataPlane.caRotation=e2e-step-8" DATA_TLS=true helm_upgrade_forced
+  wait_for "the new controller pod to be ready" "$TIMEOUT" controller_ready
   wait_for "a new data-plane CA" "$TIMEOUT" data_tls_ca_changed "$old_ca"
   new_ca=$(data_tls_ca)
   wait_for "the job's secret to trust both CAs" "$TIMEOUT" data_tls_trusts 2
   data_tls_cert_of "$old_ca" || fail "the job's certificate is not of the previous CA before the switch delay"
-  report "8. rotation: a new data-plane CA $((SECONDS - before)) s after its secret was deleted; the job's ca.crt trusts it and the previous one, and its certificate is of the previous CA still"
+  report "8. rotation: a new data-plane CA $((SECONDS - before)) s after the upgrade with tls.dataPlane.caRotation; the job's ca.crt trusts it and the previous one, and its certificate is of the previous CA still"
+  # When the controller made the new CA (its clock: the nodes' and this host's).
+  since=$(kn get secret "$RELEASE-data-plane-ca" -o jsonpath='{.metadata.annotations.streams\.ibm\.com/data-tls-ca-since}')
   wait_for "the job's certificate of the new CA" $((DATA_SWITCH_DELAY + TIMEOUT)) data_tls_cert_of "$new_ca"
-  [ $((SECONDS - before)) -ge "$DATA_SWITCH_DELAY" ] \
-    || fail "the job's certificate of the new CA came $((SECONDS - before)) s after the new CA, before the delay"
+  [ $(($(date +%s) - since)) -ge "$DATA_SWITCH_DELAY" ] \
+    || fail "the job's certificate of the new CA came $(($(date +%s) - since)) s after the new CA, before the delay"
   [ "$(pe_launch_counts)" = "$counts" ] || fail "the rotation launched PEs again"
   [ "$(pe_pod_names)" = "$pods" ] || fail "the rotation replaced PE pods"
   wait_for_progress "$max_p" "$max_d"
   check_no_pe_refused
   check_no_failures
-  report "8. rotation: the job's certificate of the new CA $((SECONDS - before)) s after it (delay $DATA_SWITCH_DELAY s); no PE pod replaced, every PE connected; $(regions_line)"
+  report "8. rotation: the job's certificate of the new CA $(($(date +%s) - since)) s after it (delay $DATA_SWITCH_DELAY s); no PE pod replaced, every PE connected; $(regions_line)"
   relaunch_pe Summed "$REGION_P" Sink
   report "8. after the rotation: $RELAUNCH_RESULT"
 }

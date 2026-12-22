@@ -29,6 +29,9 @@
 # refused by the data port of ie-pair's sink, which imports no stream: the
 # port closes the connection, and its PE logs why.
 #
+# Then ie-pair is deleted, and the secret of its certificate goes with it
+# (the garbage collector): deleting a job is how it is cut off.
+#
 # Each job has a token of its own, which its PEs send. From the PE container
 # of each job, with its token: its own connectivity and subscriptions answer
 # (200), and the other job's name too (the cross-job read the name service
@@ -191,13 +194,13 @@ check_other_job_refused() {
   [ -n "$svc" ] && [ -n "$port" ] || fail "no data port of job $PAIR"
   pod=$(pe_pod_of "$EXPORTER")
   # The client, with the exporter's files: it verifies the server (-verify_return_error), then
-  # waits for the server (-brief implies -ign_eof): it ends before the timeout only if the
-  # server closes the connection.
+  # waits for the server (-ign_eof; -brief alone ends at the end of its input): it ends before
+  # the timeout only if the server closes the connection.
   # shellcheck disable=SC2016
   out=$(kn exec "$pod" -c pe -- bash -c '
 d=${STREAMS_DATA_TLS_DIR:-/etc/streams/data-tls}
 o=$(echo hello | timeout 20 openssl s_client -connect "$1" -tls1_3 \
-  -cert "$d/tls.crt" -key "$d/tls.key" -CAfile "$d/ca.crt" -verify_return_error -brief 2>&1)
+  -cert "$d/tls.crt" -key "$d/tls.key" -CAfile "$d/ca.crt" -verify_return_error -brief -ign_eof 2>&1)
 rc=$?
 echo "$o" | tail -n 12
 echo "exit: $rc"
@@ -215,7 +218,16 @@ echo "exit: $rc"
     "Refusing a TLS connection on input port .*its certificate is of job $exporter_id, and this input port of job $pair_id imports no stream"
   job_printed "$PAIR" '^IE pair seq=[0-9]+$' || fail "job $PAIR stopped"
   echo "job $PAIR: the PE of job $EXPORTER (its certificate, of the installation's CA, names job $exporter_id) made the TLS handshake with its sink's data port $svc:$port (the server's certificate verified), and the port closed the connection (it imports no stream), logging why" | tee -a "$SUMMARY"
+  # Cutting a job off: its deletion takes the secret of its certificate with it.
+  PAIR_SECRET=$(data_tls_secret "$PAIR")
+  [ -n "$PAIR_SECRET" ] || fail "job $PAIR has no data-plane TLS secret"
   kn delete streamsjob "$PAIR" --wait=true --timeout "${TIMEOUT}s"
+  wait_for "the secret of job $PAIR to be deleted (the garbage collector)" "$TIMEOUT" pair_secret_gone
+  echo "job $PAIR deleted: its data-plane TLS secret $PAIR_SECRET deleted by the garbage collector" | tee -a "$SUMMARY"
+}
+
+pair_secret_gone() {
+  [ -z "$(kn get secret "$PAIR_SECRET" -o name --ignore-not-found)" ]
 }
 
 pe_pod_of() {
