@@ -392,9 +392,10 @@ stop_log_collector() {
 }
 
 # The requests of the PEs that an API refused: the paths with /pe/<id>, but
-# the API checks' own (PE $NO_PE).
+# the API checks' own (PE $NO_PE, and kind.sh's for the job e2e-intruder,
+# which tls.sh runs).
 refused_pe_requests() {
-  grep -E "Refused [A-Z]+ /api/[^ ]*/pe/[0-9]+" | grep -v "/pe/$NO_PE" || true
+  grep -E "Refused [A-Z]+ /api/[^ ]*/pe/[0-9]+" | grep -v -e "/pe/$NO_PE" -e "/job/e2e-intruder/" || true
 }
 
 # 1. Submit the job; wait for both regions to checkpoint.
