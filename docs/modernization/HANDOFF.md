@@ -258,8 +258,7 @@ file. "Only on `modernization`" marks what concerns something cut from the stack
 - **Java dependencies: nothing is open.** The item that stood here (JUnit 4.13,
   Jersey/HK2, the Prometheus operator) is done or gone: `pom.xml` has JUnit 4.13.2, Jersey
   2.48 and HK2 2.6.1, and the 2021 Prometheus operator templates went with the Helm chart
-  ([KUBERNETES.md](KUBERNETES.md#helm-chart)). The "Remaining" section of
-  [JAVA-DEPS.md](JAVA-DEPS.md#remaining) predates the chart.
+  ([KUBERNETES.md](KUBERNETES.md#helm-chart), [JAVA-DEPS.md](JAVA-DEPS.md#remaining)).
 - **Before upstream.** The polish list of
   [STACK.md](STACK.md#before-proposing-upstream-polish-that-was-left-on-purpose): commit
   messages, the size of layer 36, the triggers, and the open items of the stack's rounds

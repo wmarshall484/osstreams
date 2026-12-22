@@ -245,7 +245,11 @@ These, and the vulnerable dependencies below, are addressed in
 
 - **fabric8 6.x**: the controller uses fabric8 4.11.1 (Kubernetes model of
   2020). Moving to 6.x is an API migration; the roadmap replaces the Java
-  controller with a Go controller anyway.
+  controller with a Go controller anyway. Since then: the controller is on
+  kubernetes-client 7.9 (see
+  [JAVA-DEPS.md](JAVA-DEPS.md#fabric8-kubernetes-client-4111-to-790)), and
+  the Go controller is dropped from the roadmap (see
+  [README.md](README.md#phase-1-kubernetes-native-control-plane)).
 - **Jersey 2.27 / HK2 2.5.0**: old but working on 17. Jersey 2.4x is the
   minimal upgrade (CVE below).
 - **Deprecated-for-removal APIs** (77 javac warnings in a clean build): 73
