@@ -387,6 +387,10 @@ public final class TelemetryPodConfig {
    * order of the variables and volumes (a chart that only reorders them replaces no operator), but
    * for what the order means: Kubernetes expands $(NAME) only from a variable defined before, so
    * each reference says whether its variable comes before (+) or not (-).
+   *
+   * Any change to what goes into the digest (a field more, another format) changes the stamp of
+   * the same settings: the first controller of a release with it replaces every consistent region
+   * operator whose telemetry is on, once, and each of their regions resets once.
    */
   private static String digest(
       Collection<EnvVar> env, Collection<Volume> volumes, Collection<VolumeMount> mounts) {
