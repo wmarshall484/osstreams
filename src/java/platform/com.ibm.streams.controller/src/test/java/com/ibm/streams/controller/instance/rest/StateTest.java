@@ -384,4 +384,38 @@ public class StateTest {
     width = response.readEntity(BigInteger.class);
     assertEquals(BigInteger.valueOf(1), width);
   }
+
+  @Test
+  public void setInvalidParallelRegionWidth() {
+    var client = ClientBuilder.newClient(new ClientConfig().register(LoggingFeature.class));
+    client.register(JacksonFeature.class);
+    var webTarget =
+        client
+            .target("http://localhost:" + httpPort + "/api")
+            .path("state")
+            .path("job")
+            .path("srcjob")
+            .path("pr")
+            .path("NestedPar.Nest.Nest")
+            .path("width");
+    var job = JobUtils.makeJob("srcjob");
+    var pr =
+        ParallelRegionUtils.makeParallelRegion(
+            job, "srcjob-0", "NestedPar.Nest.Nest", BigInteger.valueOf(5));
+    mockInstance.getJobStore().put(job);
+    mockInstance.getParallelRegionStore().put(pr);
+    /*
+     * A parallel region has at least one channel.
+     */
+    for (var invalid : new long[] {0, -1}) {
+      var response =
+          webTarget
+              .request()
+              .put(Entity.entity(BigInteger.valueOf(invalid), MediaType.APPLICATION_JSON_TYPE));
+      assertEquals(Response.Status.BAD_REQUEST.getStatusCode(), response.getStatus());
+    }
+    var response = webTarget.request().get();
+    assertEquals(Response.Status.OK.getStatusCode(), response.getStatus());
+    assertEquals(BigInteger.valueOf(5), response.readEntity(BigInteger.class));
+  }
 }

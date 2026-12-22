@@ -20,6 +20,7 @@ import static com.ibm.streams.controller.crds.ICustomResourceEvents.JOB_SUBMISSI
 import static com.ibm.streams.controller.crds.ICustomResourceEvents.JOB_SUBMISSION_SUCCESS;
 import static com.ibm.streams.controller.crds.jobs.EJobSubmissionStatus.Submitting;
 
+import com.ibm.streams.controller.crds.prs.ParallelRegionReconciler;
 import com.ibm.streams.controller.events.GenericEventQueueConsumer;
 import com.ibm.streams.controller.instance.jobs.JobLauncher;
 import com.ibm.streams.controller.k8s.utils.EventUtils;
@@ -45,6 +46,7 @@ public class JobController extends GenericEventQueueConsumer<Job> {
   private final KubernetesClient client;
   private final JobFactory jobFactory;
   private final JobLauncher jobLauncher;
+  private final ParallelRegionReconciler prReconciler;
   private final String ns;
   private final CommonEnvironment env;
   private final Controller<Job> controller;
@@ -57,6 +59,7 @@ public class JobController extends GenericEventQueueConsumer<Job> {
       JobFactory jobFactory,
       JobStore jobStore,
       JobLauncher jobLauncher,
+      ParallelRegionReconciler prReconciler,
       String ns,
       CommonEnvironment env) {
     /*
@@ -70,6 +73,7 @@ public class JobController extends GenericEventQueueConsumer<Job> {
     this.client = client;
     this.jobFactory = jobFactory;
     this.jobLauncher = jobLauncher;
+    this.prReconciler = prReconciler;
     this.ns = ns;
     this.env = env;
     /*
@@ -94,6 +98,10 @@ public class JobController extends GenericEventQueueConsumer<Job> {
        */
       var status = job.getSpec().getStatus();
       if (status == EJobSubmissionStatus.Submitted) {
+        /*
+         * Widths of its parallel regions may have been asked for while no controller ran.
+         */
+        prReconciler.reconcileLater(job.getMetadata().getName());
         return;
       }
       /*
@@ -140,7 +148,16 @@ public class JobController extends GenericEventQueueConsumer<Job> {
      * Send a notification if the status of the job has become subnitted.
      */
     if (JobStatusTransitions.becameSubmitted(pre, cur)) {
-      jobLauncher.removeJobFromTransitionalContext(cur.getMetadata().getName());
+      var context = jobLauncher.removeJobFromTransitionalContext(cur.getMetadata().getName());
+      /*
+       * Report the widths of the parallel regions, and apply those asked for meanwhile.
+       */
+      try {
+        prReconciler.jobSubmitted(cur, context);
+      } catch (RuntimeException e) {
+        LOGGER.error(
+            "Cannot update the parallel regions of job {}", cur.getMetadata().getName(), e);
+      }
       if (env.enableNotifications()) {
         var message = MessageFormat.format("Running job {0}", cur.getMetadata().getName());
         EventUtils.sendEvent(
@@ -162,6 +179,8 @@ public class JobController extends GenericEventQueueConsumer<Job> {
       jobFactory.resetJob(job);
     } else {
       jobLauncher.deleteResources(job);
+      jobLauncher.forget(job.getMetadata().getName());
+      prReconciler.forget(job.getMetadata().getName());
     }
   }
 

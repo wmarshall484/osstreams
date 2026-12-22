@@ -11,7 +11,10 @@
 #         elements must run and pass tuples to each other. Then the same
 #         on the current Kubernetes with the bundle in OCI registries
 #         (tests/e2e/oci.sh: two local registries on the kind network, one
-#         with credentials; the jobs name their bundle by an oci:// URL).
+#         with credentials; the jobs name their bundle by an oci:// URL), and
+#         the width of a parallel region changed with kubectl scale, a patch
+#         of spec.width and a HorizontalPodAutoscaler (tests/e2e/parallel.sh:
+#         PE pods and the tuples of every channel follow the width).
 #         Diagnostics are uploaded when it fails.
 #
 # How the e2e part runs (docs/modernization/BUILDING.md, Continuous
@@ -246,7 +249,7 @@ jobs:
       matrix:
         include:
           - shard: 4
-            scenarios: current oldest oci
+            scenarios: current oldest oci parallel
     env:
       BUILDER_IMAGE: docker.io/openstreams/streams-builder-modern:7.x86_64
       RUNTIME_IMAGE: docker.io/openstreams/streams-runtime:7.x86_64.release
@@ -336,6 +339,16 @@ jobs:
         run: |
           [ -f "$SAB" ] || unset SAB
           tests/e2e/oci.sh
+
+      - name: End-to-end test, parallel region widths
+        id: e2e-parallel
+        if: ${{ !cancelled() && steps.tools.outcome == 'success' && contains(env.SCENARIOS, ' parallel ') }}
+        timeout-minutes: 30
+        env:
+          KIND_NODE_IMAGE: ${{ env.NODE_IMAGE_CURRENT }}
+          CLUSTER: e2e-parallel
+          ARTIFACTS: build/e2e/parallel
+        run: tests/e2e/parallel.sh
 
       # The outcome of every scenario step (skipped where another shard runs
       # it), for the summary job.

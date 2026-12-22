@@ -32,7 +32,8 @@ import io.fabric8.kubernetes.model.annotation.Version;
 @Kind("ParallelRegion")
 @Singular("streamspr")
 @Plural("streamsprs")
-public class ParallelRegion extends CustomResource<ParallelRegionSpec, Void> implements Namespaced {
+public class ParallelRegion extends CustomResource<ParallelRegionSpec, ParallelRegionStatus>
+    implements Namespaced {
 
   @Override
   public String toString() {
@@ -43,6 +44,8 @@ public class ParallelRegion extends CustomResource<ParallelRegionSpec, Void> imp
         + getMetadata()
         + ", spec="
         + getSpec()
+        + ", status="
+        + getStatus()
         + '}';
   }
 }
