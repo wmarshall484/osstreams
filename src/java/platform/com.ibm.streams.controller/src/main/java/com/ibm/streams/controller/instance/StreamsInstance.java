@@ -48,6 +48,7 @@ import com.ibm.streams.controller.crds.prs.IParallelRegionCoordinator;
 import com.ibm.streams.controller.crds.prs.ParallelRegionController;
 import com.ibm.streams.controller.crds.prs.ParallelRegionCoordinator;
 import com.ibm.streams.controller.crds.prs.ParallelRegionFactory;
+import com.ibm.streams.controller.crds.prs.ParallelRegionReconciler;
 import com.ibm.streams.controller.crds.prs.ParallelRegionStore;
 import com.ibm.streams.controller.executor.IExecutor;
 import com.ibm.streams.controller.instance.broker.ImportExportBroker;
@@ -126,6 +127,7 @@ public class StreamsInstance implements IStreamsInstance {
   @Getter private final ImportController importController;
   @Getter private final JobController jobController;
   @Getter private final ParallelRegionController parallelRegionController;
+  @Getter private final ParallelRegionReconciler parallelRegionReconciler;
   @Getter private final PodController podController;
   @Getter private final ProcessingElementController processingElementController;
   @Getter private final ServiceController serviceController;
@@ -267,8 +269,27 @@ public class StreamsInstance implements IStreamsInstance {
     this.exportController = new ExportController(client, exportStore, exportFactory, jobStore, ns);
     this.hostPoolController = new HostPoolController(client, hostPoolStore, hostPoolFactory, ns);
     this.importController = new ImportController(client, importStore, importFactory, jobStore, ns);
+    this.parallelRegionReconciler =
+        new ParallelRegionReconciler(
+            client,
+            ns,
+            jobStore,
+            jobLauncher,
+            parallelRegionStore,
+            parallelRegionFactory,
+            configMapCache,
+            configMapStore,
+            env);
     this.jobController =
-        new JobController(creationTime, client, jobFactory, jobStore, jobLauncher, ns, env);
+        new JobController(
+            creationTime,
+            client,
+            jobFactory,
+            jobStore,
+            jobLauncher,
+            parallelRegionReconciler,
+            ns,
+            env);
     this.processingElementController =
         new ProcessingElementController(
             creationTime,
@@ -293,13 +314,10 @@ public class StreamsInstance implements IStreamsInstance {
             creationTime,
             client,
             jobStore,
-            jobLauncher,
             parallelRegionStore,
             parallelRegionFactory,
-            configMapCache,
-            configMapStore,
-            ns,
-            env);
+            parallelRegionReconciler,
+            ns);
     this.serviceController =
         new ServiceController(client, serviceStore, serviceFactory, jobStore, ns);
     /*
@@ -371,6 +389,7 @@ public class StreamsInstance implements IStreamsInstance {
     processingElementController.close();
     podController.close();
     parallelRegionController.close();
+    parallelRegionReconciler.close();
     serviceController.close();
     /*
      * Clear all stores to help the JVM garbage-collect between test runs.

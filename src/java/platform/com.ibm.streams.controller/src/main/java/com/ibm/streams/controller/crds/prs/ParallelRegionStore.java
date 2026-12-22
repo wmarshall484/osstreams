@@ -21,6 +21,8 @@ import static com.ibm.streams.controller.crds.ICustomResourceCommons.STREAMS_JOB
 
 import com.ibm.streams.controller.crds.jobs.Job;
 import java.math.BigInteger;
+import java.util.Comparator;
+import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import java.util.concurrent.ConcurrentHashMap;
@@ -66,6 +68,33 @@ public class ParallelRegionStore extends ConcurrentHashMap<Object, ParallelRegio
                     .equals(jobGenerationId))
         .filter(pr -> pr.getSpec().getAlias().equals(alias))
         .findFirst();
+  }
+
+  /*
+   * The parallel region of a job (whatever its generation, but not a leftover of an earlier job of
+   * the same name) with an alias.
+   */
+  public Optional<ParallelRegion> getParallelRegionOfJob(Job job, String alias) {
+    var jobName = job.getMetadata().getName();
+    var jobUid = job.getMetadata().getUid();
+    return values().stream()
+        .filter(pr -> jobName.equals(pr.getMetadata().getLabels().get(STREAMS_JOB_LABEL_KEY)))
+        .filter(pr -> alias.equals(pr.getSpec().getAlias()))
+        .filter(
+            pr ->
+                pr.getMetadata().getOwnerReferences().stream()
+                    .anyMatch(or -> or.getUid().equals(jobUid)))
+        .findFirst();
+  }
+
+  /*
+   * The parallel regions of a job, whatever their generation.
+   */
+  public List<ParallelRegion> getParallelRegionsWithJobName(String jobName) {
+    return values().stream()
+        .filter(pr -> jobName.equals(pr.getMetadata().getLabels().get(STREAMS_JOB_LABEL_KEY)))
+        .sorted(Comparator.comparing(pr -> pr.getMetadata().getName()))
+        .collect(Collectors.toList());
   }
 
   Optional<ParallelRegion> getParallelRegionWithName(String name) {

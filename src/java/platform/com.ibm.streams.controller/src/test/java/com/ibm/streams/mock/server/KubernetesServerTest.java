@@ -21,13 +21,19 @@ import static com.ibm.streams.controller.crds.ICustomResourceCommons.STREAMS_SVC
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertNotNull;
+import static org.junit.Assert.assertNull;
 import static org.junit.Assert.assertTrue;
 
 import com.ibm.streams.controller.crds.pes.ProcessingElement;
+import com.ibm.streams.controller.crds.prs.ParallelRegion;
+import com.ibm.streams.controller.crds.prs.ParallelRegionStatus;
 import com.ibm.streams.controller.instance.utils.JobUtils;
+import com.ibm.streams.controller.instance.utils.ParallelRegionUtils;
 import com.ibm.streams.controller.utils.ObjectUtils;
 import com.ibm.streams.mock.instance.MockResource;
+import io.fabric8.kubernetes.api.model.autoscaling.v1.ScaleBuilder;
 import io.fabric8.kubernetes.client.dsl.NonDeletingOperation;
+import java.math.BigInteger;
 import org.junit.Rule;
 import org.junit.Test;
 import org.slf4j.Logger;
@@ -112,5 +118,72 @@ public class KubernetesServerTest {
     pe = mock.getPeClient().withName("job-0").get();
     assertNotNull(pe);
     assertFalse(pe.getMetadata().getLabels().containsKey(STREAMS_SVC_LABEL_KEY));
+  }
+
+  private static ParallelRegionStatus status(int width, String selector) {
+    var status = new ParallelRegionStatus();
+    status.setWidth(BigInteger.valueOf(width));
+    status.setSelector(selector);
+    return status;
+  }
+
+  /*
+   * The CRD of ParallelRegion declares the status and scale subresources: the server serves them
+   * as an API server does.
+   */
+  @Test
+  public void statusAndScaleSubresources() {
+    var job = JobUtils.makeJob("job", JobUtils.parallelSab, 1);
+    job.getSpec().setGenerationId(BigInteger.ZERO);
+    var pr = ParallelRegionUtils.makeParallelRegion(job, "job-0", "Region", BigInteger.TWO);
+    pr.setStatus(status(5, "a=b"));
+    var client = mock.getParallelRegionClient();
+    client.resource(pr).create();
+    /*
+     * Created without its status, as generation 1.
+     */
+    ParallelRegion got = client.withName("job-0").get();
+    assertNull(got.getStatus());
+    assertEquals(Long.valueOf(1), got.getMetadata().getGeneration());
+    /*
+     * A write of the status changes nothing else.
+     */
+    got.setStatus(status(2, "a=b"));
+    got.getSpec().setWidth(BigInteger.valueOf(9));
+    client.resource(got).updateStatus();
+    got = client.withName("job-0").get();
+    assertEquals(BigInteger.TWO, got.getStatus().getWidth());
+    assertEquals(BigInteger.TWO, got.getSpec().getWidth());
+    assertEquals(Long.valueOf(1), got.getMetadata().getGeneration());
+    /*
+     * A write of the resource keeps its status; a change of its spec is a new generation, a change
+     * of its metadata is not.
+     */
+    got.getSpec().setWidth(BigInteger.valueOf(3));
+    got.setStatus(null);
+    client.resource(got).update();
+    got = client.withName("job-0").get();
+    assertEquals(BigInteger.valueOf(3), got.getSpec().getWidth());
+    assertEquals(BigInteger.TWO, got.getStatus().getWidth());
+    assertEquals(Long.valueOf(2), got.getMetadata().getGeneration());
+    got.getMetadata().getLabels().put("test", "label");
+    client.resource(got).update();
+    got = client.withName("job-0").get();
+    assertEquals("label", got.getMetadata().getLabels().get("test"));
+    assertEquals(Long.valueOf(2), got.getMetadata().getGeneration());
+    /*
+     * The scale subresource: spec.width and status.width, status.selector.
+     */
+    var scale = client.withName("job-0").scale();
+    assertEquals(Integer.valueOf(3), scale.getSpec().getReplicas());
+    assertEquals(Integer.valueOf(2), scale.getStatus().getReplicas());
+    assertEquals("a=b", scale.getStatus().getSelector());
+    client
+        .withName("job-0")
+        .scale(new ScaleBuilder(scale).editSpec().withReplicas(4).endSpec().build());
+    got = client.withName("job-0").get();
+    assertEquals(BigInteger.valueOf(4), got.getSpec().getWidth());
+    assertEquals(BigInteger.TWO, got.getStatus().getWidth());
+    assertEquals(Long.valueOf(3), got.getMetadata().getGeneration());
   }
 }

@@ -29,6 +29,7 @@ import com.ibm.streams.controller.state.capture.CaptureConverter;
 import com.ibm.xmlns.prod.streams.api.state.Instance;
 import java.math.BigInteger;
 import javax.inject.Inject;
+import javax.ws.rs.BadRequestException;
 import javax.ws.rs.Consumes;
 import javax.ws.rs.GET;
 import javax.ws.rs.NotFoundException;
@@ -144,6 +145,9 @@ public class StateService {
       @PathParam("jobName") String jobName,
       @PathParam("prAlias") String prAlias,
       BigInteger width) {
+    if (width == null || width.signum() <= 0) {
+      throw new BadRequestException("the width of a parallel region is at least 1");
+    }
     var job = getJob(jobName);
     var pr = getParallelRegion(job, prAlias);
     prCoordinator.setParallelRegionWidth(pr, width);

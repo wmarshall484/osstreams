@@ -31,6 +31,44 @@ spec:
             spec:
               type: object
               x-kubernetes-preserve-unknown-fields: true
+              properties:
+                index:
+                  type: integer
+                  description: Index of the parallel region in the application.
+                alias:
+                  type: string
+                  description: Name of the parallel region in the application.
+                width:
+                  type: integer
+                  minimum: 1
+                  description: >-
+                    Number of channels asked for. The controller resubmits the
+                    job with it; the scale subresource (kubectl scale,
+                    HorizontalPodAutoscaler, KEDA) sets it.
+            status:
+              type: object
+              properties:
+                width:
+                  type: integer
+                  description: Number of channels the running job has.
+                selector:
+                  type: string
+                  description: >-
+                    Label selector of the pods of the processing elements that
+                    run the channels.
+                observedGeneration:
+                  type: integer
+                  format: int64
+                  description: The metadata.generation whose spec.width the job runs with.
+                message:
+                  type: string
+                  description: Why the width asked for could not be applied, if it could not.
+      subresources:
+        status: {}
+        scale:
+          specReplicasPath: .spec.width
+          statusReplicasPath: .status.width
+          labelSelectorPath: .status.selector
       additionalPrinterColumns:
         - name: Alias
           type: string
@@ -38,8 +76,12 @@ spec:
           jsonPath: .spec.alias
         - name: Width
           type: integer
-          description: Current width of the parallel region
+          description: Width asked for
           jsonPath: .spec.width
+        - name: Current
+          type: integer
+          description: Width the running job has
+          jsonPath: .status.width
   names:
     kind: ParallelRegion
     singular: streamspr

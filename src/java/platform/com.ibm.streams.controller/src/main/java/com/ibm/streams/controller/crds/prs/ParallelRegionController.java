@@ -18,24 +18,17 @@ package com.ibm.streams.controller.crds.prs;
 
 import static com.ibm.streams.controller.crds.ICustomResourceCommons.STREAMS_GENERATION_LABEL_KEY;
 import static com.ibm.streams.controller.crds.ICustomResourceCommons.STREAMS_JOB_LABEL_KEY;
-import static com.ibm.streams.controller.crds.ICustomResourceCommons.STREAMS_PE_LABEL_KEY;
-import static com.ibm.streams.controller.crds.ICustomResourceEvents.PARALLEL_REGION_WIDTH_CHANGE_FAILURE;
 
 import com.ibm.streams.controller.crds.jobs.JobStore;
 import com.ibm.streams.controller.events.GenericEventQueueConsumer;
-import com.ibm.streams.controller.instance.jobs.JobLauncher;
-import com.ibm.streams.controller.instance.sam.Pipeline;
-import com.ibm.streams.controller.k8s.configmaps.ConfigMapCache;
-import com.ibm.streams.controller.k8s.configmaps.ConfigMapStore;
-import com.ibm.streams.controller.k8s.utils.EventUtils;
 import com.ibm.streams.controller.k8s.utils.ResourceUtils;
 import com.ibm.streams.controller.k8s.utils.TimeUtils;
-import com.ibm.streams.controller.utils.CommonEnvironment;
 import io.fabric8.kubernetes.client.KubernetesClient;
 import java.io.IOException;
 import java.math.BigInteger;
 import java.time.Instant;
-import java.util.stream.Collectors;
+import java.util.HashMap;
+import java.util.Objects;
 import org.microbean.kubernetes.controller.AbstractEvent;
 import org.microbean.kubernetes.controller.Controller;
 import org.slf4j.Logger;
@@ -44,46 +37,30 @@ import org.slf4j.LoggerFactory;
 public class ParallelRegionController extends GenericEventQueueConsumer<ParallelRegion> {
 
   private static final Logger LOGGER = LoggerFactory.getLogger(ParallelRegionController.class);
-  private static final String COMPONENT_NAME = "streams-parallelregion-controller";
 
   private final Instant creationTime;
-  private final KubernetesClient client;
   private final JobStore jobStore;
-  private final JobLauncher jobLauncher;
-  private final ParallelRegionStore prStore;
   private final ParallelRegionFactory prFactory;
-  private final ConfigMapCache cmCache;
-  private final ConfigMapStore cmStore;
-  private final String ns;
+  private final ParallelRegionReconciler reconciler;
   private final Controller<ParallelRegion> controller;
-  private final CommonEnvironment env;
 
   public ParallelRegionController(
       Instant creationTime,
       KubernetesClient client,
       JobStore jobStore,
-      JobLauncher jobLauncher,
       ParallelRegionStore prStore,
       ParallelRegionFactory prFactory,
-      ConfigMapCache cmCache,
-      ConfigMapStore cmStore,
-      String ns,
-      CommonEnvironment env) {
+      ParallelRegionReconciler reconciler,
+      String ns) {
     /*
      * Super constructor.
      */
     super(prStore);
 
     this.creationTime = creationTime;
-    this.client = client;
     this.jobStore = jobStore;
-    this.jobLauncher = jobLauncher;
-    this.prStore = prStore;
     this.prFactory = prFactory;
-    this.cmCache = cmCache;
-    this.cmStore = cmStore;
-    this.ns = ns;
-    this.env = env;
+    this.reconciler = reconciler;
     /*
      * Create the controller.
      */
@@ -94,16 +71,22 @@ public class ParallelRegionController extends GenericEventQueueConsumer<Parallel
 
   @Override
   public void onAddition(AbstractEvent<? extends ParallelRegion> event) {
+    var pr = event.getResource();
     /*
-     * Ignore events from before our creation.
+     * A parallel region from before our creation: a width may have been asked for while no
+     * controller ran.
      */
-    if (TimeUtils.happenedBefore(event.getResource(), this.creationTime)) {
+    if (TimeUtils.happenedBefore(pr, this.creationTime)) {
+      var jobName = pr.getMetadata().getLabels().get(STREAMS_JOB_LABEL_KEY);
+      if (jobName != null) {
+        reconciler.reconcileLater(jobName);
+      }
       return;
     }
     /*
      * Print some information.
      */
-    LOGGER.debug("ADD {}", event.getResource().getMetadata().getName());
+    LOGGER.debug("ADD {}", pr.getMetadata().getName());
   }
 
   @Override
@@ -116,80 +99,24 @@ public class ParallelRegionController extends GenericEventQueueConsumer<Parallel
     /*
      * Ignore events if there is no width change.
      */
-    if (curr.getSpec().getWidth().equals(prior.getSpec().getWidth())) {
+    if (Objects.equals(curr.getSpec().getWidth(), prior.getSpec().getWidth())) {
       return;
     }
-    LOGGER.debug("MOD {}", event.getResource().getMetadata().getName());
-    /*
-     * Check if the job is valid.
-     */
-    var jobName = curr.getMetadata().getLabels().get(STREAMS_JOB_LABEL_KEY);
-    var jobGenerationId = curr.getMetadata().getLabels().get(STREAMS_GENERATION_LABEL_KEY);
-    var job = jobStore.getJobWithName(jobName);
-    if (!job.isPresent()) {
-      LOGGER.debug(
-          "Job ({}, {}) for ParallelRegion {} not found",
-          jobName,
-          jobGenerationId,
-          curr.getMetadata().getName());
-      return;
-    }
-    /*
-     * We have a parallel width change - process it.
-     */
     LOGGER.info(
-        "Starting width change for {} ({}): {} -> {}",
+        "Width of {} ({}) set to {}, was {}",
         curr.getMetadata().getName(),
         curr.getSpec().getAlias(),
-        prior.getSpec().getWidth(),
-        curr.getSpec().getWidth());
-    try {
-      /*
-       * Get the widths for the running job (prior) and the new widths that we are going
-       * to process now (curr).
-       */
-      var priorWidths = prStore.getParallelRegionWidthsForJob(jobName);
+        curr.getSpec().getWidth(),
+        prior.getSpec().getWidth());
+    /*
+     * Apply it, now or once the job is submitted.
+     */
+    var jobName = curr.getMetadata().getLabels().get(STREAMS_JOB_LABEL_KEY);
+    var priorWidths = new HashMap<String, BigInteger>();
+    if (prior.getSpec().getWidth() != null) {
       priorWidths.put(prior.getSpec().getAlias(), prior.getSpec().getWidth());
-      var currWidths = prStore.getParallelRegionWidthsForJob(jobName);
-      /*
-       * Create a mapping of PE ID to operator names so that the update process can
-       * preserve PE IDs across the change.
-       */
-      var configMapUidToPeId =
-          cmStore.getConfigMapsForJob(job.get()).stream()
-              .collect(
-                  Collectors.toMap(
-                      cm -> cm.getMetadata().getUid(),
-                      cm -> cm.getMetadata().getLabels().get(STREAMS_PE_LABEL_KEY)));
-      var peIdToOperatorNames =
-          cmCache.entrySet().stream()
-              .filter(e -> configMapUidToPeId.containsKey(e.getKey()))
-              .collect(
-                  Collectors.toMap(
-                      e -> new BigInteger(configMapUidToPeId.get(e.getKey())),
-                      e -> Pipeline.getOperatorNames(e.getValue())));
-      /*
-       * Process the width change.
-       */
-      jobLauncher.updateParallelWidth(
-          job.get(), curr.getSpec().getAlias(), peIdToOperatorNames, priorWidths, currWidths);
-    } catch (Exception e) {
-      /*
-       * Print the stack trace.
-       */
-      e.printStackTrace();
-      /*
-       * Send a resource event.
-       */
-      EventUtils.sendEvent(
-          client,
-          COMPONENT_NAME,
-          ns,
-          job.get(),
-          PARALLEL_REGION_WIDTH_CHANGE_FAILURE,
-          "Normal",
-          e.getMessage());
     }
+    reconciler.reconcile(jobName, priorWidths);
   }
 
   @Override
@@ -224,7 +151,7 @@ public class ParallelRegionController extends GenericEventQueueConsumer<Parallel
       return;
     }
     LOGGER.debug("Restoring ParallelRegion {}", name);
-    prFactory.addParallelRegion(job.get(), name, pr.getSpec());
+    prFactory.restoreParallelRegion(job.get(), pr);
   }
 
   public void start() throws IOException {
