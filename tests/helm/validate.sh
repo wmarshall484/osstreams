@@ -402,6 +402,20 @@ for path in paths:
     print("  %s: the chart's CA and certificates for %s; %s" % (name, printed[0], printed[1]))
 PY
 
+# Data-plane durations that would not work: the chart refuses them.
+echo "== data-plane durations the chart refuses"
+for bad in "renewBefore=720h" "caDuration=960h" "caDuration=57600m"; do
+  if out=$("$HELM" template osstreams "$CHART" --namespace streams \
+      --set tls.dataPlane.enabled=true --set "tls.dataPlane.$bad" 2>&1); then
+    echo "the chart accepts tls.dataPlane.$bad" >&2
+    exit 1
+  fi
+  grep -q "tls.dataPlane" <<<"$out" || { echo "$out" >&2; exit 1; }
+  echo "  tls.dataPlane.$bad: refused"
+done
+"$HELM" template osstreams "$CHART" --namespace streams --set tls.dataPlane.enabled=true \
+  --set tls.dataPlane.caDuration=961h --set tls.dataPlane.caOverlap=0s >/dev/null
+
 # The chart must not render anything that a supported Kubernetes no longer
 # serves (kubeconform would also reject these, this names them).
 if grep -h '^apiVersion:' "$OUT"/rendered/*.yaml | grep -E 'v1beta1|v1alpha1'; then
