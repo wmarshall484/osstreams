@@ -21,6 +21,7 @@ import static com.ibm.streams.controller.crds.ICustomResourceEvents.BUNDLE_NOT_P
 import static com.ibm.streams.controller.crds.ICustomResourceEvents.BUNDLE_PIN_FAILURE;
 import static com.ibm.streams.controller.crds.ICustomResourceEvents.JOB_SUBMISSION_FAILURE;
 import static com.ibm.streams.controller.crds.ICustomResourceEvents.PE_API_TOKEN_RELAUNCH;
+import static com.ibm.streams.controller.crds.ICustomResourceEvents.PE_DATA_TLS_RELAUNCH;
 import static com.ibm.streams.controller.crds.ICustomResourceEvents.PE_TLS_RELAUNCH;
 import static com.ibm.streams.controller.crds.jobs.EJobSubmissionStatus.Submitting;
 
@@ -39,6 +40,7 @@ import com.ibm.streams.controller.k8s.pods.PodStore;
 import com.ibm.streams.controller.k8s.pods.pes.ProcessingElementRelauncher;
 import com.ibm.streams.controller.k8s.pods.pes.fsm.PodStateMachine;
 import com.ibm.streams.controller.k8s.utils.EventUtils;
+import com.ibm.streams.controller.tls.DataPlaneTls;
 import com.ibm.streams.controller.utils.CommonEnvironment;
 import io.fabric8.kubernetes.client.KubernetesClient;
 import java.math.BigInteger;
@@ -119,6 +121,7 @@ public class JobRecovery {
   private final ProcessingElementRelauncher relauncher;
   private final CheckpointCleanup checkpointCleanup;
   private final JobTokens jobTokens;
+  private final DataPlaneTls dataPlaneTls;
   private final CommonEnvironment env;
   private final CountDownLatch ready;
   private final ScheduledExecutorService executor;
@@ -138,6 +141,7 @@ public class JobRecovery {
       ProcessingElementRelauncher relauncher,
       CheckpointCleanup checkpointCleanup,
       JobTokens jobTokens,
+      DataPlaneTls dataPlaneTls,
       CommonEnvironment env) {
     this.client = client;
     this.ns = ns;
@@ -153,6 +157,7 @@ public class JobRecovery {
     this.relauncher = relauncher;
     this.checkpointCleanup = checkpointCleanup;
     this.jobTokens = jobTokens;
+    this.dataPlaneTls = dataPlaneTls;
     this.env = env;
     this.ready = new CountDownLatch(1);
     this.executor =
@@ -417,8 +422,9 @@ public class JobRecovery {
   }
 
   /*
-   * The PEs of the job whose running pod's TLS is not the controller's (PodFactory.tlsStamp), or
-   * whose token of the REST APIs is not the job's (JobTokens.stampOf): launch them again, as a
+   * The PEs of the job whose running pod's TLS is not the controller's (PodFactory.tlsStamp), whose
+   * token of the REST APIs is not the job's (JobTokens.stampOf), or whose data-plane TLS is not the
+   * job's (DataPlaneTls.stampOf: on or off, the job's secret): launch them again, as a
    * change of their spec (a new launch: the pod state machine deletes the pod and creates one with
    * the controller's settings), whatever their restart policy, and without a failure (no relaunch
    * backoff). One launch for both. Their bundle must be at hand: a pinned one is pulled from its
@@ -431,6 +437,7 @@ public class JobRecovery {
     var jobName = job.getMetadata().getName();
     var wanted = env.getPeTlsStamp();
     var wantedToken = jobTokens.stamp(job);
+    var wantedDataTls = dataPlaneTls.stamp(job);
     for (var pe : peStore.getPesWithJob(job).values()) {
       var launchCount = pe.getSpec().getLaunchCount();
       if (launchCount == 0 || ProcessingElementRelauncher.isWaiting(pe)) {
@@ -452,7 +459,9 @@ public class JobRecovery {
                 pod.getMetadata().getAnnotations(), pod.getSpec(), env.getApiSecret());
         var otherTls = !stamp.equals(wanted);
         var otherToken = JobTokens.mismatch(token, wantedToken);
-        if (!otherTls && !otherToken) {
+        var dataTls = DataPlaneTls.stampOf(pod);
+        var otherDataTls = DataPlaneTls.mismatch(dataTls, wantedDataTls);
+        if (!otherTls && !otherToken && !otherDataTls) {
           continue;
         }
         var why = new ArrayList<String>();
@@ -467,6 +476,12 @@ public class JobRecovery {
                   "the token of pod %s for the REST APIs is %s, its job's %s",
                   podName(pod), tokenName(token), tokenName(wantedToken)));
         }
+        if (otherDataTls) {
+          why.add(
+              String.format(
+                  "the data-plane TLS of pod %s is %s, its job's %s",
+                  podName(pod), dataTls, wantedDataTls));
+        }
         var message =
             String.join("; ", why) + ": launching the PE again with the controller's settings";
         message = Character.toUpperCase(message.charAt(0)) + message.substring(1);
@@ -476,7 +491,7 @@ public class JobRecovery {
             COMPONENT_NAME,
             ns,
             pe,
-            otherTls ? PE_TLS_RELAUNCH : PE_API_TOKEN_RELAUNCH,
+            otherTls ? PE_TLS_RELAUNCH : otherToken ? PE_API_TOKEN_RELAUNCH : PE_DATA_TLS_RELAUNCH,
             "Normal",
             message);
         peCoordinator.relaunchPe(pe, launchCount);

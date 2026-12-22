@@ -43,6 +43,7 @@ import com.ibm.streams.controller.k8s.pods.SecretVolumeBinder;
 import com.ibm.streams.controller.k8s.pods.VolumeMountBinder;
 import com.ibm.streams.controller.k8s.utils.SecretEnvVars;
 import com.ibm.streams.controller.k8s.utils.SecurityContexts;
+import com.ibm.streams.controller.tls.DataPlaneTls;
 import com.ibm.streams.controller.tls.TlsVolumes;
 import com.ibm.streams.controller.utils.CommonEnvironment;
 import io.fabric8.kubernetes.api.model.Affinity;
@@ -116,6 +117,8 @@ public class PodSpecBuilder {
   private final String jobUid;
   /* The secret of the job's token for the REST APIs (JobTokens), with job tokens on. */
   private Optional<String> apiTokenSecret = Optional.empty();
+  /* The secret of the job's data-plane TLS certificate (DataPlaneTls), with data-plane TLS on. */
+  private Optional<String> dataTlsSecret = Optional.empty();
   /* Why a secret that the job names is not mounted (ProtectedSecrets): the pod is not created. */
   private final List<String> refusals = new ArrayList<>();
   private final VolumeMountBinder peConfigVolume;
@@ -323,6 +326,16 @@ public class PodSpecBuilder {
     return this;
   }
 
+  /*
+   * The secret of the job's data-plane TLS certificate (DataPlaneTls): with data-plane TLS on, the
+   * PE container mounts it and its connections to other PEs use TLS; without it, they do not
+   * (the pod state machine holds a PE whose job has no certificate yet).
+   */
+  public PodSpecBuilder withDataTlsSecret(Optional<String> secret) {
+    this.dataTlsSecret = secret;
+    return this;
+  }
+
   private boolean allowed(String field, String secret) {
     var why = env.secretRefusal(peMeta.getNamespace(), secret);
     if (why.isPresent()) {
@@ -349,6 +362,13 @@ public class PodSpecBuilder {
      */
     if (env.getTlsSecret().isPresent()) {
       mounts.add(TlsVolumes.caMount());
+    }
+    /*
+     * The job's data-plane certificate, its key and the CAs to trust: the PE container only (not
+     * the init container).
+     */
+    if (dataTlsSecret.isPresent()) {
+      mounts.add(DataPlaneTls.mount());
     }
     mounts.addAll(peConfigVolume.getMounts());
     mounts.addAll(jobConfigVolume.getMounts());
@@ -387,6 +407,7 @@ public class PodSpecBuilder {
     if (env.getTlsSecret().isPresent()) {
       volumes.add(TlsVolumes.caVolume());
     }
+    dataTlsSecret.ifPresent(secret -> volumes.add(DataPlaneTls.volume(secret)));
     volumes.add(peConfigVolume.build());
     volumes.add(jobConfigVolume.build());
     dataVolume.ifPresent(v -> volumes.add(v.build()));
@@ -413,11 +434,17 @@ public class PodSpecBuilder {
                   {"STREAMS_PE_LAUNCH_COUNT", Integer.toString(peSpec.getLaunchCount())},
                   {"STREAMS_PE_NAME", peMeta.getName()},
                   {"STREAMS_PE_USE_VALGRIND", Boolean.toString(peSpec.isRunWithValgrind())},
-                  {"STREAMS_SAB_NAME", peSpec.getBundleName()},
-                  {"STREAMS_TRANSPORT_SECURITY_TYPE", peSpec.getTransportSecurityType()}
+                  {"STREAMS_SAB_NAME", peSpec.getBundleName()}
                 })
             .map(e -> new EnvVar(e[0], e[1], null))
             .collect(Collectors.toCollection(LinkedList::new));
+    /*
+     * The security of the connections to other PEs: mutual TLS 1.3 with the job's certificate
+     * (DataPlaneTls), or none. The installation's setting, not the job's transportSecurityType
+     * (whose key the controller put in the job's config map): a job that asks for it is refused
+     * when data-plane TLS is off.
+     */
+    result.addAll(DataPlaneTls.env(dataTlsSecret.isPresent()));
     if (bundlePin.isPresent()) {
       /*
        * The bundle that the init container pulled: the bootstrap needs neither the bundle
