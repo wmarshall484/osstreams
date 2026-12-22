@@ -47,7 +47,28 @@
 #    PEs stay connected, the regions checkpoint after the switch, the sinks
 #    go on; the controller's Redis client never fails. A PE whose pod is
 #    deleted after the switch fetches the bundle (the new CA) and runs.
-# 6. Upgrades with tls.enabled=false: the controller pod is replaced, the
+# 6. Upgrades with tls.dataPlane.enabled=true (the connections between
+#    PEs: until then in clear), certificates valid 20 minutes and renewed
+#    17 minutes before they expire: the controller makes the data-plane CA
+#    (its secret, which no pod mounts) and the job's certificate (a secret
+#    the job owns), and launches every PE again with it (stamp
+#    "on:<the secret's UID>", a DataTlsRelaunch event each, no failure
+#    counted). The job is the same, the regions reset and checkpoint, the
+#    sinks stay consistent: the PEs that ran in clear and those with TLS
+#    refused each other meanwhile, and connected once both ends matched.
+# 7. kind.sh's checks of the data plane: the job's secret and certificate,
+#    the mounts, a data port that refuses plain clients, TLS clients without
+#    a certificate, TLS 1.2 and another CA's certificate; no key leaks.
+# 8. Renewal and rotation of the data plane, in place: the job's
+#    certificate is issued again in its secret (same UID) while every PE
+#    pod stays; then the CA's secret is deleted: a new CA, trusted at once
+#    with the previous one in the job's ca.crt, issues the job's
+#    certificate after the switch delay (DATA_SWITCH_DELAY); no PE pod is
+#    replaced, the regions checkpoint, and a PE whose pod is deleted after
+#    each step connects again with the new certificate.
+# 9. Upgrades with tls.dataPlane.enabled=false: every PE launched again
+#    (stamp "off"), the job goes on.
+# 10. Upgrades with tls.enabled=false: the controller pod is replaced, the
 #    operator's deployment and every PE are launched again with the stamp
 #    "off", the config map of the CA bundle is deleted, the job goes on
 #    (regions checkpoint, full connectivity through plain HTTP).
@@ -72,6 +93,8 @@
 #                    server of the operators may see its new files a minute
 #                    or two before the controller publishes their CA, which
 #                    the PEs read a minute or two later)
+#   DATA_SWITCH_DELAY  tls.dataPlane.caSwitchDelaySeconds (default 150: the
+#                    kubelet updates the PEs' ca.crt within a minute or two)
 #
 
 set -euo pipefail
@@ -81,7 +104,12 @@ ROOT=$(cd "$(dirname "$0")/../.." && pwd)
 export CLUSTER=${CLUSTER:-osstreams-e2e-tls}
 export ARTIFACTS=${ARTIFACTS:-$ROOT/build/e2e/tls}
 CA_SWITCH_DELAY=${CA_SWITCH_DELAY:-300}
+DATA_SWITCH_DELAY=${DATA_SWITCH_DELAY:-150}
 export CHART_SET="${CHART_SET:+$CHART_SET }tls.caSwitchDelaySeconds=$CA_SWITCH_DELAY"
+CHART_SET+=" tls.dataPlane.certDuration=20m tls.dataPlane.renewBefore=17m"
+CHART_SET+=" tls.dataPlane.caSwitchDelaySeconds=$DATA_SWITCH_DELAY"
+# The connections between PEs in clear until step 6.
+export DATA_TLS=false
 
 # shellcheck source=tests/e2e/consistent.sh
 source "$ROOT/tests/e2e/consistent.sh"
@@ -496,7 +524,173 @@ ca_rotation() {
   report "5. $RELAUNCH_RESULT"
 }
 
-# 6. TLS turned off by an upgrade.
+# The data-plane TLS stamp of a pod (the annotation streams.ibm.com/data-tls).
+DATA_STAMP='{.metadata.annotations.streams\.ibm\.com/data-tls}'
+
+# Every PE of the job runs its current launch in a pod whose data-plane TLS
+# stamp is $1.
+pes_run_with_data_tls() {
+  local id pod
+  for id in $(kn get streamspes -l "$JOB_SELECTOR" -o jsonpath='{.items[*].spec.id}'); do
+    pe_launched "$id" "$(launch_count "$id")" || return 1
+    pod=$(pe_pod "$id")
+    [ "$(kn get pod "$pod" -o jsonpath="$DATA_STAMP")" = "$1" ] || return 1
+  done
+}
+
+has_data_tls_secret() {
+  [ -n "$(data_tls_secret)" ]
+}
+
+# The job's data-plane certificate: serial, and the file of it ($1).
+data_tls_serial() {
+  kn get secret "$(data_tls_secret)" -o jsonpath='{.data.tls\.crt}' | base64 -d | openssl x509 -noout -serial
+}
+
+data_tls_serial_changed() {
+  [ "$(data_tls_serial)" != "$1" ]
+}
+
+data_tls_ca() {
+  kn get secret "$RELEASE-data-plane-ca" -o jsonpath='{.data.ca\.crt}' 2> /dev/null || true
+}
+
+data_tls_ca_changed() {
+  local ca
+  ca=$(data_tls_ca)
+  [ -n "$ca" ] && [ "$ca" != "$1" ]
+}
+
+# The number of CA certificates the job's secret trusts.
+data_tls_trusted() {
+  kn get secret "$(data_tls_secret)" -o jsonpath='{.data.ca\.crt}' | base64 -d | grep -c "BEGIN CERTIFICATE"
+}
+
+data_tls_trusts() {
+  [ "$(data_tls_trusted)" -eq "$1" ]
+}
+
+# The job's certificate chains to the CA of base64 PEM $1.
+data_tls_cert_of() {
+  openssl verify -CAfile <(base64 -d <<< "$1") \
+    <(kn get secret "$(data_tls_secret)" -o jsonpath='{.data.tls\.crt}' | base64 -d) > /dev/null 2>&1
+}
+
+# 6. Data-plane TLS turned on by an upgrade.
+data_tls_on_step() {
+  local uid before max_p max_d events secret_uid
+  uid=$(controller_uid)
+  before=$(pe_launch_counts)
+  max_p=$(sink_last Sink)
+  max_d=$(sink_last DrivenSink)
+  wait_for "the PEs to have the data-plane TLS stamp off" "$TIMEOUT" pes_run_with_data_tls off
+  save_controller_log
+  log "6. Upgrading with tls.dataPlane.enabled=true"
+  DATA_TLS=true helm_upgrade_forced
+  data_tls_on || fail "the controller does not run with data-plane TLS"
+  wait_for "the new controller pod to be ready" "$TIMEOUT" controller_ready
+  [ "$(controller_uid)" != "$uid" ] || fail "the upgrade to data-plane TLS kept the controller pod"
+  wait_for "job $JOB to have its data-plane TLS secret" "$TIMEOUT" has_data_tls_secret
+  secret_uid=$(kn get secret "$(data_tls_secret)" -o jsonpath='{.metadata.uid}')
+  wait_for "every PE to be launched again with data-plane TLS" "$TIMEOUT" pes_run_with_data_tls "on:$secret_uid"
+  pes_launched_since "$before" || fail "not every PE was launched again: before
+$before
+after
+$(pe_launch_counts)"
+  events=$(kn get events --field-selector reason=DataTlsRelaunch -o name | wc -l)
+  [ "$events" -ge "$PES" ] || fail "$events DataTlsRelaunch events for $PES PEs"
+  check_same_job
+  check_no_failures
+  wait_for_progress "$max_p" "$max_d"
+  check_no_pe_refused
+  report "6. upgraded to data-plane TLS with no other step: the CA's secret $RELEASE-data-plane-ca and the job's $(data_tls_secret) made; controller pod replaced; the $PES PEs launched again (stamp on:$secret_uid, $events DataTlsRelaunch events, no failure counted); job $JOB the same (UID, generation 0); $(regions_line)"
+  check_sink_since_launch Sink
+  report "6. $SINK_RESULT"
+  check_sink_since_launch DrivenSink
+  report "6. $SINK_RESULT"
+}
+
+# 7. kind.sh's checks of the data plane.
+data_tls_checks() {
+  log "7. The checks of the data plane's TLS"
+  check_data_plane_tls
+  check_password_hidden
+  report "7. data plane: the job's certificate (its own secret) names it and chains to the data-plane CA; its PE containers alone mount it; no pod mounts the CA's secret; a data port refuses plain clients, TLS without a certificate, TLS 1.2 and another CA's certificate; no data-plane key in a resource, environment, arguments or log"
+}
+
+# 8. Renewal and rotation of the data plane, in place.
+data_tls_renewal_rotation() {
+  local counts pods secret secret_uid serial before max_p max_d old_ca new_ca
+  counts=$(pe_launch_counts)
+  pods=$(pe_pod_names)
+  secret=$(data_tls_secret)
+  secret_uid=$(kn get secret "$secret" -o jsonpath='{.metadata.uid}')
+  serial=$(data_tls_serial)
+  max_p=$(sink_last Sink)
+  max_d=$(sink_last DrivenSink)
+  log "8. The renewal of the job's data-plane certificate $serial (valid 20 minutes, renewed 17 minutes before)"
+  before=$SECONDS
+  wait_for "the job's certificate to be issued again" $((TIMEOUT + 600)) data_tls_serial_changed "$serial"
+  [ "$(data_tls_secret)" = "$secret" ] \
+    && [ "$(kn get secret "$secret" -o jsonpath='{.metadata.uid}')" = "$secret_uid" ] \
+    || fail "the renewal replaced the job's secret"
+  [ "$(pe_launch_counts)" = "$counts" ] || fail "the renewal launched PEs again"
+  [ "$(pe_pod_names)" = "$pods" ] || fail "the renewal replaced PE pods"
+  wait_for_progress "$max_p" "$max_d"
+  check_no_pe_refused
+  report "8. renewal: the job's certificate $serial -> $(data_tls_serial) in its secret $secret (same UID) $((SECONDS - before)) s later; no PE pod replaced, every PE connected; $(regions_line)"
+  relaunch_pe Numbers "$REGION_P" Sink
+  report "8. after the renewal: $RELAUNCH_RESULT"
+
+  counts=$(pe_launch_counts)
+  pods=$(pe_pod_names)
+  max_p=$(sink_last Sink)
+  max_d=$(sink_last DrivenSink)
+  old_ca=$(data_tls_ca)
+  log "8. Deleting the data-plane CA's secret $RELEASE-data-plane-ca: a new CA"
+  kn delete secret "$RELEASE-data-plane-ca"
+  before=$SECONDS
+  wait_for "a new data-plane CA" "$TIMEOUT" data_tls_ca_changed "$old_ca"
+  new_ca=$(data_tls_ca)
+  wait_for "the job's secret to trust both CAs" "$TIMEOUT" data_tls_trusts 2
+  data_tls_cert_of "$old_ca" || fail "the job's certificate is not of the previous CA before the switch delay"
+  report "8. rotation: a new data-plane CA $((SECONDS - before)) s after its secret was deleted; the job's ca.crt trusts it and the previous one, and its certificate is of the previous CA still"
+  wait_for "the job's certificate of the new CA" $((DATA_SWITCH_DELAY + TIMEOUT)) data_tls_cert_of "$new_ca"
+  [ $((SECONDS - before)) -ge "$DATA_SWITCH_DELAY" ] \
+    || fail "the job's certificate of the new CA came $((SECONDS - before)) s after the new CA, before the delay"
+  [ "$(pe_launch_counts)" = "$counts" ] || fail "the rotation launched PEs again"
+  [ "$(pe_pod_names)" = "$pods" ] || fail "the rotation replaced PE pods"
+  wait_for_progress "$max_p" "$max_d"
+  check_no_pe_refused
+  check_no_failures
+  report "8. rotation: the job's certificate of the new CA $((SECONDS - before)) s after it (delay $DATA_SWITCH_DELAY s); no PE pod replaced, every PE connected; $(regions_line)"
+  relaunch_pe Summed "$REGION_P" Sink
+  report "8. after the rotation: $RELAUNCH_RESULT"
+}
+
+# 9. Data-plane TLS turned off by an upgrade.
+data_tls_off_step() {
+  local before max_p max_d
+  before=$(pe_launch_counts)
+  max_p=$(sink_last Sink)
+  max_d=$(sink_last DrivenSink)
+  save_controller_log
+  log "9. Upgrading with tls.dataPlane.enabled=false"
+  DATA_TLS=false helm_upgrade_forced
+  ! data_tls_on || fail "the controller runs with data-plane TLS"
+  wait_for "the new controller pod to be ready" "$TIMEOUT" controller_ready
+  wait_for "every PE to be launched again without data-plane TLS" "$TIMEOUT" pes_run_with_data_tls off
+  pes_launched_since "$before" || fail "not every PE was launched again"
+  check_same_job
+  check_no_failures
+  wait_for_progress "$max_p" "$max_d"
+  check_no_pe_refused
+  report "9. data-plane TLS off: the $PES PEs launched again (stamp off); job $JOB the same, every PE connected; $(regions_line)"
+  check_sink_since_launch Sink
+  report "9. $SINK_RESULT"
+}
+
+# 10. TLS turned off by an upgrade.
 tls_off() {
   local uid before max_p max_d
   uid=$(controller_uid)
@@ -506,7 +700,7 @@ tls_off() {
   save_controller_log
   save_cro_log
   mv "$ARTIFACTS/cro.log" "$ARTIFACTS/cro-2.log" 2> /dev/null || true
-  log "6. Upgrading with tls.enabled=false"
+  log "10. Upgrading with tls.enabled=false"
   CHART_SET="tls.enabled=false $CHART_SET" helm_upgrade
   [ -z "$(tls_secret)" ] || fail "the controller has a TLS secret with tls.enabled=false"
   wait_for "the new controller pod to be ready" "$TIMEOUT" controller_ready
@@ -522,9 +716,9 @@ tls_off() {
   wait_for_progress "$max_p" "$max_d"
   check_no_pe_refused
   check_api_auth
-  report "6. TLS off: controller pod replaced, operator deployment and the $PES PEs launched again (stamp off), CA bundle config map and TLS secrets deleted; job $JOB the same, every PE connected through plain HTTP; $(regions_line)"
+  report "10. TLS off: controller pod replaced, operator deployment and the $PES PEs launched again (stamp off), CA bundle config map and TLS secrets deleted; job $JOB the same, every PE connected through plain HTTP; $(regions_line)"
   check_sink_since_launch Sink
-  report "6. $SINK_RESULT"
+  report "10. $SINK_RESULT"
 }
 
 main() {
@@ -547,6 +741,10 @@ main() {
   checks_with_tls
   renewal
   ca_rotation
+  data_tls_on_step
+  data_tls_checks
+  data_tls_renewal_rotation
+  data_tls_off_step
   tls_off
   save_controller_log
   save_cro_log
