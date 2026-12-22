@@ -3102,11 +3102,40 @@ and `restricted` forbid.
     imports streams (as before, the controller decides which exports
     connect, but the receiver does not check the subscription), and the
     jobs of one installation trust one CA.
-  - There is no revocation: a job's key is valid until its certificate
-    expires (`certDuration`), also after the job is deleted: it may still
-    connect to the input ports that import streams, of any job. Keep
-    `certDuration` short where that matters, and rotate the CA (emergency
-    rotation, above) when a key is out. Job IDs are never given again
+  - Revocation has limits. The controller's CRL, which every PE mounts,
+    lists a deleted job's certificate at once and one that the controller
+    replaced once the switch delay has passed, and a PE makes no connection
+    without a valid CRL (see
+    [Revocation](#tls-between-pes-the-data-plane)). But:
+    - The certificates of a previous CA cannot be revoked once a rotation
+      has replaced it (its key is not kept): one that was replaced, or of a
+      job deleted during the switch delay, stays valid until the previous
+      CA leaves `ca.crt` (`caOverlap`: `0s` when a key is out, see the
+      emergency rotation above).
+    - A job deleted while no controller runs is revoked by the next
+      controller only if the CA's secret had its certificate: the
+      controller records a certificate there soon after it issues it, not
+      in the same write.
+    - A revocation reaches a PE with its files: after the kubelet's sync (a
+      minute or so) and the PE's next look at them (at most every 10 s).
+    - The CRL needs the controller: one stopped for three quarters of
+      `crlDuration` stops new connections between PEs (none is made with a
+      CRL past its nextUpdate).
+    - The revocations must fit the CA's secret and the config map of the
+      CRLs (1 MiB each; a Warning event `DataTlsRevocationsLarge` past
+      half): at the limit the controller can no longer keep them, and
+      publishes no newer CRL.
+    - A PE of an image older than the controller checks no CRL.
+    - A PE that starts takes any valid CRL: without the admission policy,
+      whoever may write the namespace's config maps can give it an older
+      one of the CA (the controller never publishes a lower number, and
+      writes its own back within a round), until that one expires.
+  - A certificate that is not revoked (the cases above) is valid until it
+    expires (`certDuration`) or its CA leaves `ca.crt`, also after its job
+    is deleted: it may still connect to the input ports that import
+    streams, of any job. Keep `certDuration` short where that matters, and
+    rotate the CA with no overlap (emergency rotation, above) when such a
+    key is out. Job IDs are never given again
     (the config map `streams-job-ids`), unless someone who may write the
     namespace's config maps deletes or replaces that config map: then a new
     job may get the ID of a deleted one. Its own PEs refuse the deleted
@@ -3114,9 +3143,27 @@ and `restricted` forbid.
     check the job ID only (they do not know the UID).
   - Whoever may write the namespace's secrets controls the data plane (see
     [The CA](#tls-between-pes-the-data-plane)).
-  - Connections are not checked again after their handshake: one made
-    before a CA left `ca.crt` or a certificate expired lasts until one of
-    its PEs ends it.
+  - A connection is checked again only when its PE's TLS files change (its
+    `ca.crt`, its certificate or the CRL): it is closed then if the
+    certificate its peer presented at the handshake is revoked, has
+    expired, or is of a CA that left `ca.crt`, and its sender connects
+    again (see "Connections that exist" under
+    [TLS between PEs](#tls-between-pes-the-data-plane)). So:
+    - Between changes nothing is checked: a connection whose peer's
+      certificate expires lasts until the PE's files next change (the
+      controller signs the CRL again at least once in a quarter of
+      `crlDuration`).
+    - A renewal or a repair ends the job's connections once: the
+      certificate they were made with is revoked once the switch delay has
+      passed, and they are made again with the new one, as when any
+      connection ends. So does a rotation, once the previous CA leaves
+      `ca.crt`.
+    - The senders check from their heartbeat thread: with
+      `STREAMS_TCP_HEARTBEAT=false` their connections are not checked
+      again. A static sender that has shut down keeps its connections until
+      it is deleted.
+    - A CRL that is missing or out of date closes nothing: it refuses new
+      connections only.
   - A peer that is accepted (a PE of the job, or of any job on a port that
     imports streams) can still delay its receiver: once the receive loop
     starts to read a message, it reads it whole (a TLS record waits 10 s at
