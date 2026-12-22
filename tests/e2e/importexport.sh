@@ -133,7 +133,7 @@ imported() {
 
 # The Export resource of the exporter has the property its PE set.
 export_property_set() {
-  kn get streamsexports -l "streams.ibm.com/job=$EXPORTER" -o yaml | grep -q 'e2e\.numbers'
+  grep -q 'e2e\.numbers' <<< "$(kn get streamsexports -l "streams.ibm.com/job=$EXPORTER" -o yaml)"
 }
 
 run_jobs() {

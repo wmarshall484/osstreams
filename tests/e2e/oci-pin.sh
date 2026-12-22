@@ -166,7 +166,7 @@ sink_printed_more_than() {
 pod_of_pe() {
   kn get pods -l "$PE_SELECTOR,streams.ibm.com/pe=$1" --field-selector=status.phase=Running \
     -o go-template='{{range .items}}{{if not .metadata.deletionTimestamp}}{{.metadata.name}}{{"\n"}}{{end}}{{end}}' \
-    | grep -vx "${2:-}" | head -n 1 || true
+    | grep -vx "${2:-}" | sed -n 1p || true
 }
 
 pe_relaunched() {
@@ -195,7 +195,7 @@ relaunch_pe() {
 # A controller pod other than $1 runs and is ready.
 controller_pod() {
   kn get pods -l "$CONTROLLER_SELECTOR" -o go-template='{{range .items}}{{if not .metadata.deletionTimestamp}}{{.metadata.name}}{{"\n"}}{{end}}{{end}}' \
-    | head -n 1
+    | sed -n 1p
 }
 
 # redis-cli in the repository container of the controller pod that is not

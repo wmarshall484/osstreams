@@ -4,8 +4,11 @@
 #  chart  lints the Helm chart (deploy/helm/osstreams) and validates what it
 #         renders against the Kubernetes 1.29 and 1.37 schemas
 #         (tests/helm/validate.sh).
-#         It also checks, without a cluster, how consistent.sh and tls.sh read
-#         the sinks of their job (tests/e2e/sink-check-test.sh).
+#         It also checks, without a cluster, how every scenario reads the
+#         records of its sinks in the logs of its PEs (tests/e2e/lib/sink.sh,
+#         tests/e2e/sink-check-test.sh), and that no pipeline of the scripts
+#         ends in a command that can stop reading early, which pipefail turns
+#         into a failure (tests/e2e/pipefail-check.sh).
 #  e2e    builds OSStreams (Release) in the modern builder image, the runtime
 #         image (make runtime-image-build) and runs tests/e2e/kind.sh on kind
 #         clusters of the oldest supported and of a current Kubernetes: the
@@ -163,6 +166,9 @@ jobs:
       - name: Check how the end-to-end tests read the sinks
         run: tests/e2e/sink-check-test.sh
 
+      - name: Check the pipelines of the scripts under pipefail
+        run: tests/e2e/pipefail-check.sh
+
   build:
     name: Build for the end-to-end tests
     runs-on: ubuntu-24.04
@@ -292,9 +298,12 @@ jobs:
           retention-days: 14
           path: build/ci-logs/
 
-  # The scenarios in shards. Each step below runs in the shard whose scenarios
-  # name it. A scenario that reads a bundle another one compiled (SAB)
-  # compiles it itself when that one ran in another shard.
+  # The scenarios in shards, balanced by their measured times (minutes, in
+  # shards on CI): tls 11.2-12.7; autoscale 8.9, placement 1.4, otel 1.9;
+  # consistent 5.8, restart 3.8, importexport 2.9; current 1.8, oldest 1.9,
+  # oci 2.3, parallel 2.4, oci-pin 2.1. Each step below runs in the shard whose
+  # scenarios name it. A scenario that reads a bundle another one compiled
+  # (SAB, CR_SAB) compiles it itself when that one ran in another shard.
   scenarios:
     name: kind end-to-end tests ${{ matrix.shard }} (${{ matrix.scenarios }})
     needs: build
