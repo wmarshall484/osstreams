@@ -53,14 +53,16 @@
 # printed before (no gap). The summary of the steps is in
 # $ARTIFACTS/consistent-summary.txt, the sinks' output in
 # $ARTIFACTS/sink-*.txt, the logs of the consistent region operator and of
-# the controllers in $ARTIFACTS/*.log. The logs must not mention
+# the controllers in $ARTIFACTS/*.log, those of every PE pod, failed ones
+# included, in $ARTIFACTS/pe-logs. The logs must not mention
 # NullPointerException or IllegalStateException, and neither API may have
 # refused a request of a PE.
 #
 # Usage: tests/e2e/consistent.sh
 #
 # Needs what kind.sh needs, and a default StorageClass in the cluster (kind
-# has one).
+# has one): the checkpoints and the bundle repository
+# (repository.persistence.enabled=true) are on persistent volumes.
 #
 # Environment: as kind.sh (RUNTIME_IMAGE, SAB (the bundle of
 # tests/e2e/consistent), CLUSTER (default osstreams-e2e-consistent),
@@ -83,6 +85,10 @@ export SINK_PATTERN='^CRD? received seq=[0-9]+ '
 export CLUSTER=${CLUSTER:-osstreams-e2e-consistent}
 export ARTIFACTS=${ARTIFACTS:-$ROOT/build/e2e/consistent}
 export MIN_TUPLES=${MIN_TUPLES:-100}
+# The bundle repository runs in the controller pod: it keeps the bundle on a
+# persistent volume across the restart of the controller, which the PEs
+# launched after it fetch.
+export CHART_SET="${CHART_SET:+$CHART_SET }repository.persistence.enabled=true"
 
 # shellcheck source=tests/e2e/kind.sh
 source "$ROOT/tests/e2e/kind.sh"
@@ -398,6 +404,35 @@ YAML
   echo "$out"
 }
 
+# Follow the log of every PE pod that starts, into $ARTIFACTS/pe-logs: the
+# pods of failed PEs are deleted, and their logs with them.
+follow_pe_logs() {
+  local dir=$ARTIFACTS/pe-logs pod
+  mkdir -p "$dir"
+  while true; do
+    for pod in $(kn get pods -l "$PE_SELECTOR" \
+      -o jsonpath='{range .items[?(@.status.phase!="Pending")]}{.metadata.name}{" "}{end}' 2> /dev/null); do
+      if [ ! -e "$dir/$pod.log" ]; then
+        kn logs -f "$pod" -c pe > "$dir/$pod.log" 2>&1 &
+      fi
+    done
+    sleep 2
+  done
+}
+
+start_log_collector() {
+  follow_pe_logs &
+  LOG_COLLECTOR=$!
+}
+
+stop_log_collector() {
+  if [ -n "${LOG_COLLECTOR:-}" ]; then
+    pkill -P "$LOG_COLLECTOR" 2> /dev/null || true
+    kill "$LOG_COLLECTOR" 2> /dev/null || true
+    LOG_COLLECTOR=
+  fi
+}
+
 # The requests of the PEs that an API refused: the paths with /pe/<id>, but
 # the API checks' own (PE $NO_PE).
 refused_pe_requests() {
@@ -612,8 +647,10 @@ $(head -n 5 <<< "$refused")"
 
 main() {
   mkdir -p "$ARTIFACTS"
-  rm -f "$SUMMARY" "$ARTIFACTS"/controller-*.log "$ARTIFACTS"/cro.log "$ARTIFACTS"/sink-*.txt
-  trap cleanup EXIT
+  rm -rf "$SUMMARY" "$ARTIFACTS"/controller-*.log "$ARTIFACTS"/cro.log "$ARTIFACTS"/sink-*.txt \
+    "$ARTIFACTS/pe-logs"
+  # cleanup reads the exit status first.
+  trap 'rc=$?; stop_log_collector; (exit $rc); cleanup' EXIT
   for tool in docker "$KIND" "$KUBECTL" "$HELM"; do
     command -v "$tool" > /dev/null || fail "$tool not found"
   done
@@ -623,6 +660,7 @@ main() {
   create_cluster
   install_chart
   upload_bundle
+  start_log_collector
   run_job
   check_operator_api
   kill_source
