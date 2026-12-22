@@ -27,7 +27,7 @@ and Boost in place (separate migrations).
 | Generated applications | `sc` compiles generated code as `-std=gnu++17` (`--c++std` 98/11 still accepted and ignored, as before); `-O3 -DNDEBUG` unchanged; `-Wno-deprecated-declarations` for `auto_ptr` (dropped since, see [API-CHANGES.md](API-CHANGES.md)). | 5 files |
 | Perl 5.38 | Escape literal braces in two code-generator regexes. | 1 file |
 | CMake 3.28 | xsd's `.ixx` files are headers, not C++ module units. | 1 file |
-| Lint | clang-tidy runs as C++17 (37 targets asked for C++03). | 37 files |
+| Lint | clang-tidy runs as C++17 (37 targets named an earlier standard). | 37 files |
 | Docs | `doxy.pl` uses HTML Tidy where tidyp is missing; the builder image gets DITA-OT 1.5.4 (checksummed, identical to the legacy image's), which `spl-make-doc` runs on Java 17 to generate the standard toolkit's SPLDOC. | 3 files |
 | Code generation flags | Ubuntu's default hardening off, as in the legacy build. See [Decisions](#decisions). | 2 files |
 | Run paths | Link with `--disable-new-dtags` (runtime and generated code), so run paths are `DT_RPATH` as with the legacy linker, not Ubuntu's default `DT_RUNPATH`, which the PE's `dlopen()` of operators does not inherit (applications with a TCPSource stopped: `libstreams-stdtk-runtime.so.6` not found). | 2 files |
@@ -244,7 +244,4 @@ mounted directory) and the hash check pass.
 - **`-Wdangling-reference`**: turn it back on with gcc 14, which has fewer
   false positives.
 - **Runtime image**: `streams-runtime-modern` has no `kubectl`, unlike the
-  legacy image; the `runtime-image-*` and manifest targets still package a
-  legacy build. Publish the builder and runtime images.
-- **Formatting**: clang-format 18 reformats differently from 9; reformat once,
-  in its own commit.
+  legacy image. The builder and runtime images are not published yet.

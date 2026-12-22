@@ -1,44 +1,50 @@
 # Open-source Streams (6.x.x.x)
 
-Open-source, Cloud-native version of [IBM Streams](https://www.ibm.com/support/knowledgecenter/SSCRJU_4.3.0/com.ibm.streams.welcome.doc/doc/ibminfospherestreams-introduction.html). Is is designed to natively run
+Open-source, Cloud-native version of [IBM Streams](https://www.ibm.com/support/knowledgecenter/SSCRJU_4.3.0/com.ibm.streams.welcome.doc/doc/ibminfospherestreams-introduction.html). It is designed to natively run
 on top of Kubernetes, leveraging the [operator pattern](https://kubernetes.io/docs/concepts/extend-kubernetes/operator/) to manage its internal
 resources like _Jobs_ or _Processing Elements_.
 
+It builds on a current toolchain (Ubuntu 24.04, gcc 13, C++17, OpenJDK 17) and
+runs on current Kubernetes; see [docs/modernization](docs/modernization)
+for the documentation and for what changed since release 6.0.0.0.
+
+## Quick start
+
+Everything builds in a Docker image, so the host needs Docker, GNU make and
+git.
+
+```bash
+make builder                                  # the builder image (Ubuntu 24.04 toolchain)
+make platform runtime BUILD_TYPE=Release      # Java platform, SPL compiler and runtime: build/install
+make platform-test runtime-test BUILD_TYPE=Release  # optional: the unit tests
+```
+
+Compile and run an SPL application standalone, in the builder
+(`samples/hello`, five tuples printed by a Custom operator):
+
+```bash
+make shell CMD='export STREAMS_INSTALL=$(tools/build-info --installdir) && cd samples/hello && $STREAMS_INSTALL/bin/sc -M hello::Main -a && output/bin/standalone'
+```
+
+Run applications on Kubernetes with the Helm chart in `deploy/helm/osstreams`
+(controller, CRDs, bundle repository) and the runtime image:
+
+```bash
+make runtime-image-build BUILD_TYPE=Release   # openstreams/streams-runtime:7.x86_64.release
+helm install osstreams deploy/helm/osstreams -n streams --create-namespace ...
+```
+
+[KUBERNETES.md](docs/modernization/KUBERNETES.md) has the whole procedure:
+submitting jobs with bundles from the bundle repository, and the kind
+end-to-end test CI runs.
+
 ## Building Streams
 
-See [docs/modernization/BUILDING.md](docs/modernization/BUILDING.md) for the
-full list of targets and variables, non-interactive builds and proxy setup.
-
-Everything builds in a Docker image (Ubuntu 24.04, gcc 13, OpenJDK 17), so the
-host needs Docker and GNU make.
-
-### Building the builder image
-```bash
-$ make builder
-```
-### Building Streams platform and runtime
-```bash
-$ make
-```
-### (Optional) Running unit tests
-```bash
-$ make platform-test
-$ make runtime-test
-```
-### Building the runtime image
-```bash
-$ make runtime-modern-image-build
-```
-Images are built locally. To push them, set `DOCKER_REGISTRY` and
-`DOCKER_NAMESPACE` and use `make -C docker builder-modern-push` and
-`make runtime-modern-image-push`. The `runtime-image-*` and
-`runtime-manifest-*` targets still package a build of the legacy toolchain.
-
-## Running Streams
-
-The wiki contains a page about running Streams applications on Kubernetes.
-The folder `src/java/platform/com.ibm.streams.controller/examples` contains some
-job examples to get you started.
+[BUILDING.md](docs/modernization/BUILDING.md) lists the make targets and
+variables (build type, sanitizers, hardening levels, proxies,
+non-interactive builds). Images are built locally; to push them, set
+`DOCKER_REGISTRY` and `DOCKER_NAMESPACE` and use the `*-push` targets, e.g.
+`make runtime-image-push`.
 
 ## License.
 

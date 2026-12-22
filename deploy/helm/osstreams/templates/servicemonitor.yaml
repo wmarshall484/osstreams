@@ -1,0 +1,36 @@
+{{- /* SPDX-License-Identifier: Apache-2.0 */ -}}
+{{- $sm := .Values.metrics.serviceMonitor -}}
+{{- if $sm.enabled }}
+# Scrapes the services the controller creates for processing elements and
+# consistent region operators (labels app=streams, svc=...).
+apiVersion: monitoring.coreos.com/v1
+kind: ServiceMonitor
+metadata:
+  name: {{ include "osstreams.fullname" . }}
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "osstreams.labels" . | nindent 4 }}
+    {{- with $sm.labels }}
+    {{- toYaml . | nindent 4 }}
+    {{- end }}
+spec:
+  namespaceSelector:
+    matchNames:
+      - {{ .Release.Namespace }}
+  selector:
+    matchLabels:
+      app: streams
+    matchExpressions:
+      - key: svc
+        operator: In
+        values: ["pe", "consistent-region-operator"]
+  endpoints:
+    - port: sys-metrics
+      path: /metrics
+      scheme: http
+      interval: {{ $sm.interval }}
+      {{- with $sm.scrapeTimeout }}
+      scrapeTimeout: {{ . }}
+      {{- end }}
+      honorLabels: true
+{{- end }}

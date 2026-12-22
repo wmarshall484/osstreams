@@ -8,8 +8,8 @@
 #  runtime   builds the platform and the C++ runtime, checks the formatting
 #            of both, and runs the runtime's tests (ctest), the hash check
 #            and the end-to-end tests that need no cluster (hardening, build
-#            options, message sets, threading models, tuple types, Java
-#            operators).
+#            options, the hello sample, message sets, threading models, tuple
+#            types, Java operators).
 #
 # Both load the builder image (docker/images/builder-modern) from the GitHub
 # Actions cache, or build it on a miss (.github/actions/builder-image). The
@@ -311,6 +311,16 @@ jobs:
         run: |
           make shell CMD='tools/check-build-options --install $(tools/build-info --installdir)' \
             2>&1 | tee "$LOG_DIR/build-options.log"
+
+      # The quick start of README.md: compile samples/hello with sc and run
+      # it standalone; it prints five tuples.
+      - name: Run the hello sample
+        if: ${{ !cancelled() && steps.runtime.outcome == 'success' }}
+        timeout-minutes: 10
+        run: |
+          # One line: make shell runs CMD with sh -c and takes no newlines.
+          make shell CMD='export STREAMS_INSTALL=$(tools/build-info --installdir) && cd samples/hello && $STREAMS_INSTALL/bin/sc -M hello::Main -a && output/bin/standalone' 2>&1 | tee "$LOG_DIR/hello.log"
+          [ "$(grep -c '^Hello, OSStreams #' "$LOG_DIR/hello.log")" -eq 5 ]
 
       # Toolkit message sets: index tests/toolkits/messageset with the
       # install's spl-make-toolkit (spl-make-resource, ICU genrb/pkgdata)
