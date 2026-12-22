@@ -468,8 +468,9 @@ install(FILES ${PRODUCT_FILE} DESTINATION .)
 #
 # A timeout for every test that sets none of its own: ctest has no default,
 # so a test that hangs would hold its CI step until the step's timeout (60-90
-# minutes). The slowest of those tests takes about 10 s in CI; a test that
-# needs longer sets its own TIMEOUT.
+# minutes). The slowest of those tests took 8.4 s on CI (console-line-test
+# under TSan; 8.0 s without a sanitizer); the transport and data store tests
+# set longer ones.
 #
 set(TEST_TIMEOUT 300 CACHE STRING "Timeout in seconds of the tests that set none of their own")
 function(streams_default_test_timeout dir)
