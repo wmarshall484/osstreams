@@ -203,9 +203,9 @@ tls:
   # connection to a PE's data port gets nothing, and a process without a
   # certificate of the installation can neither read the tuples nor send any.
   #
-  # Off by default: it costs about a third of the throughput of the
-  # transport between two PEs for small tuples, a fifth for large ones (see
-  # docs/modernization/BENCHMARKS.md). Turn it on when the pod network is not
+  # Off by default: it costs 40-45% of the throughput of the transport
+  # between two PEs for small tuples, about a quarter for large ones, and
+  # 4-7 us of latency per hop (see docs/modernization/BENCHMARKS.md). Turn it on when the pod network is not
   # encrypted otherwise. Turning it on or off at an upgrade needs no other
   # step: the controller launches the running PEs again with the new setting
   # (their regions reset to their last checkpoint; the bundles must still be
