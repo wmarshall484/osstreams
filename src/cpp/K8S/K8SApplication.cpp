@@ -211,18 +211,13 @@ std::ostream& K8SApplication::printDescription(std::ostream& o) const
 void K8SApplication::termHandler(int sig)
 {
     /*
-     * If sig == SIGTERM, we are being terminated by Kubernetes. That happens when the job
-     * terminates, when the user deletes the pod, or when the liveness probe fails. The most
-     * likely scenario is that the job has been terminated, so we treat it as such.
+     * The signal (SIGTERM) comes from Kubernetes, which stops the pod alike when the job is
+     * deleted and when the pod alone is: deleted, evicted, drained off its node, or failing its
+     * liveness probe. The PE cannot tell them apart, so it stops as a PE, never as a job: a job's
+     * shutdown deletes the checkpoints of its operators, which the next launch of the PE needs to
+     * reset its consistent regions (or to restore its operators' state). The checkpoints of a
+     * deleted job stay in its checkpoint store.
      */
-    switch (sig) {
-        case SIGQUIT:
-            SPCDBG(L_INFO, "PE termination signal received", K8S_GENERAL);
-            m_pe->getImpl().shutdown(false);
-            break;
-        default:
-            SPCDBG(L_INFO, "Job termination signal received", K8S_GENERAL);
-            m_pe->getImpl().shutdown(true);
-            break;
-    }
+    SPCDBG(L_INFO, "PE termination signal " << sig << " received", K8S_GENERAL);
+    m_pe->getImpl().shutdown(false);
 }
