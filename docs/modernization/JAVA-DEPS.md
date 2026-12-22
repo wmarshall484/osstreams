@@ -455,9 +455,15 @@ configuration](#operator-runtime-log4j-configuration)).
 
 ## Remaining
 
-- **Prometheus operator** v0.35.0 (in the metrics templates) registers its own
-  CRDs through `apiextensions.k8s.io/v1beta1`, so it cannot start on
-  Kubernetes 1.22 or later, and its role lacks `secrets`. It needs a current
-  prometheus-operator release; out of scope here.
-- The roadmap replaces the Java controller with a Go controller; the vendored
-  microbean code goes with it.
+Nothing of this section is open any more. What became of its two items:
+
+- **Prometheus operator** v0.35.0 (in the 2021 metrics templates) registered
+  its own CRDs through `apiextensions.k8s.io/v1beta1`, so it could not start
+  on Kubernetes 1.22 or later, and its role lacked `secrets`. Those templates
+  are gone: the Helm chart has a ServiceMonitor and dashboards for a
+  monitoring stack of the user's choice instead (see
+  [KUBERNETES.md](KUBERNETES.md#helm-chart)).
+- The roadmap replaced the Java controller with a Go controller, and the
+  vendored microbean code was to go with it. That rewrite is dropped (see the
+  roadmap in [README.md](README.md#phase-1-kubernetes-native-control-plane)):
+  the Java controller and the vendored code stay.
