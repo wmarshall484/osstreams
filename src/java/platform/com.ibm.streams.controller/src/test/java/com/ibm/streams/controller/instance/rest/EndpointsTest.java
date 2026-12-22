@@ -84,7 +84,7 @@ public class EndpointsTest {
            */
           LOGGER.info("HTTP server listening on port: {}", httpPort);
           var baseUri = UriBuilder.fromUri("http://0.0.0.0/").port(httpPort).build();
-          var config = new StreamsResourceConfig(mockInstance, "test");
+          var config = new StreamsResourceConfig(mockInstance, "test", TestApiToken.TOKEN);
           config.register(
               new LoggingFeature(
                   java.util.logging.Logger.getLogger(getClass().getName()),
@@ -102,7 +102,7 @@ public class EndpointsTest {
 
   private static Client buildClient() {
     var config = new ClientConfig().register(LoggingFeature.class).register(JacksonFeature.class);
-    return ClientBuilder.newClient(config);
+    return ClientBuilder.newClient(config).register(TestApiToken.BEARER);
   }
 
   private static List<ServicePort> buildDefaultPorts() {
