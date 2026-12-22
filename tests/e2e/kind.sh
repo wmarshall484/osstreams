@@ -15,7 +15,11 @@
 # wrong one, must get 401 whatever the path; with it, 200. The PEs must reach
 # full connectivity, which they report through the API, and the controller
 # must refuse none of their requests. The token too must survive an upgrade
-# and appear in no resource or log.
+# and appear in no resource or log. Each job has a token of its own, in a
+# secret it owns, which its PE pods get instead of the instance's (and its
+# consistent region operator next to the instance's): no PE pod may refer to
+# the instance's secret, and no job's token may appear in a resource but its
+# secret, nor in a log.
 # With TLS (the chart's default), the API and the repository refuse plain
 # HTTP and plain Redis; a client that trusts another CA, or dials a name
 # that the certificate does not have, gets nothing; the PE pods mount the CA
@@ -419,7 +423,8 @@ pod_completed() {
 
 # The bash function req of the client pods (client_pod): req LABEL METHOD
 # PATH AUTH [BODY] sends a request to $HOST:$PORT and prints "LABEL: <status>
-# <challenge>| <body>". With $CA (a CA file: TLS is on), HTTPS with openssl:
+# <challenge>| <body>"; the body's type is $TYPE (default application/json).
+# With $CA (a CA file: TLS is on), HTTPS with openssl:
 # the certificate must chain to $CA and name $NAME (default $HOST), or it
 # prints "LABEL: tls-refused <why>" and sends nothing; PLAIN=1 sends plain
 # HTTP anyway. Without an HTTP answer the status is empty. (The runtime image
@@ -431,7 +436,7 @@ req() {
   {
     printf "%s %s HTTP/1.0\r\nHost: %s\r\nConnection: close\r\n" "$method" "$path" "$HOST"
     if [ -n "$auth" ]; then printf "Authorization: %s\r\n" "$auth"; fi
-    printf "Content-Type: application/json\r\nContent-Length: %s\r\n\r\n%s" "${#body}" "$body"
+    printf "Content-Type: %s\r\nContent-Length: %s\r\n\r\n%s" "${TYPE:-application/json}" "${#body}" "$body"
   } > /tmp/request
   : > /tmp/response
   if [ -n "${CA:-}" ] && [ -z "${PLAIN:-}" ]; then
@@ -469,6 +474,28 @@ req() {
   echo "$label: $status $challenge| $content"
 }
 '
+
+# Runs a bash SCRIPT of req requests (above) in the PE container of the pod
+# POD, as the PE's own process would send them: its STREAMS_API_TOKEN (the
+# job's token: the script says "Bearer $STREAMS_API_TOKEN", which the
+# container expands, so that no command line has the token) and, with TLS,
+# its CA bundle (STREAMS_TLS_CA_FILE). Prints the results.
+#   pe_requests POD SCRIPT [NAME=VALUE...]
+pe_requests() {
+  local pod=$1 script=$2 kv vars=""
+  shift 2
+  for kv in "$@"; do
+    vars+="export ${kv%%=*}='${kv#*=}'
+"
+  done
+  # shellcheck disable=SC2016
+  kn exec "$pod" -c pe -- bash -c "$vars"'
+if [ -n "${STREAMS_TLS_CA_FILE:-}" ]; then CA=$STREAMS_TLS_CA_FILE; fi
+cd /tmp
+'"$REQ_SCRIPT
+$script"'
+rm -f /tmp/request /tmp/response /tmp/tls'
+}
 
 # Runs a bash SCRIPT in a pod of the namespace that runs as the PEs do (the
 # runtime image, uid 2098, the restricted profile), and prints its output.
@@ -683,12 +710,73 @@ check_upgrade_keeps_password() {
   echo "password in secret $(repository_secret), token in secret $(api_secret)${tls:+ and certificate in secret $tls} unchanged, controller pod $uid kept"
 }
 
+# Whether each job gets a token of its own (the controller's
+# STREAMS_API_JOB_TOKENS: true unless "false").
+job_tokens_on() {
+  [ "$(kn get deployment "$RELEASE" \
+    -o jsonpath='{.spec.template.spec.containers[?(@.name=="controller")].env[?(@.name=="STREAMS_API_JOB_TOKENS")].value}')" != false ]
+}
+
+# The secret of the token of job $1, as the job's annotation names it, if it
+# is a token secret of the job (labels svc=api-token and the job's name).
+job_token_secret() {
+  local name
+  name=$(kn get streamsjob "$1" -o jsonpath='{.metadata.annotations.streams\.ibm\.com/api-token-secret}' 2> /dev/null) || true
+  [ -n "$name" ] || return 0
+  kn get secrets -l "app=streams,svc=api-token,streams.ibm.com/job=$1" \
+    -o jsonpath='{range .items[*]}{.metadata.name}{"\n"}{end}' | grep -x -- "$name" || true
+}
+
+# Every job's token, base64-encoded as in its secret, one per line.
+job_tokens_base64() {
+  kn get secrets -l "app=streams,svc=api-token" \
+    -o jsonpath='{range .items[*]}{.data.token}{"\n"}{end}'
+}
+
+# Each PE pod of PE_SELECTOR gets STREAMS_API_TOKEN from its job's token
+# secret (with job tokens; or else the instance's, $1), and never from the
+# instance's; a consistent region operator gets its job's in
+# STREAMS_JOB_API_TOKEN. Prints what it found.
+check_job_token_refs() {
+  local instance=$1 pod job ref expected n=0 jobs=""
+  while read -r pod job ref; do
+    [ -n "$pod" ] || continue
+    if job_tokens_on; then
+      expected=$(job_token_secret "$job")
+      [ -n "$expected" ] || fail "job $job has no token secret (label svc=api-token)"
+    else
+      expected=$instance
+    fi
+    [ "$ref" = "$expected" ] || fail "PE pod $pod gets STREAMS_API_TOKEN from secret ${ref:-none}, not $expected"
+    n=$((n + 1))
+    case " $jobs " in *" $job "*) ;; *) jobs="${jobs:+$jobs }$job" ;; esac
+  done < <(kn get pods -l "$PE_SELECTOR" \
+    -o go-template='{{range .items}}{{.metadata.name}} {{index .metadata.labels "streams.ibm.com/job"}} {{range (index .spec.containers 0).env}}{{if eq .name "STREAMS_API_TOKEN"}}{{.valueFrom.secretKeyRef.name}}{{end}}{{end}}{{"\n"}}{{end}}')
+  [ "$n" -gt 0 ] || fail "no PE pod to check"
+  while read -r dep job ref; do
+    [ -n "$dep" ] || continue
+    if job_tokens_on; then
+      [ "$ref" = "$(job_token_secret "$job")" ] \
+        || fail "the consistent region operator $dep gets STREAMS_JOB_API_TOKEN from ${ref:-nothing}, not its job's secret"
+    else
+      [ -z "$ref" ] || fail "the consistent region operator $dep gets a job token without job tokens"
+    fi
+  done < <(kn get deployments -l svc=consistent-region-operator \
+    -o go-template='{{range .items}}{{.metadata.name}} {{index .metadata.labels "streams.ibm.com/job"}} {{range (index .spec.template.spec.containers 0).env}}{{if eq .name "STREAMS_JOB_API_TOKEN"}}{{.valueFrom.secretKeyRef.name}}{{end}}{{end}}{{"\n"}}{{end}}')
+  if job_tokens_on; then
+    echo "the $n PE pods of $jobs get STREAMS_API_TOKEN from their job's token secret, none the instance's ($instance)"
+  else
+    echo "job tokens off: the $n PE pods of $jobs get STREAMS_API_TOKEN from the instance's secret $instance"
+  fi
+}
+
 # The PE pods get the password from the repository's secret and the token
-# from the API's, and neither appears in a resource of the namespace (but its
+# from their job's (or the API's, without job tokens), and neither the
+# password nor any token appears in a resource of the namespace (but its
 # secret) or in a log, in clear or in base64.
 check_password_hidden() {
   local secret encoded password token_secret token_encoded token refs pod c found
-  log "Checking that the bundle repository's password and the REST API's token do not leak"
+  log "Checking that the bundle repository's password and the REST API's tokens do not leak"
   secret=$(repository_secret)
   encoded=$(repository_password_base64)
   password=$(base64 -d <<< "$encoded")
@@ -706,10 +794,17 @@ check_password_hidden() {
   else
     [ "$refs" = "$secret" ] || fail "the PE pods do not get REDISCLI_AUTH from secret $secret: $refs"
   fi
-  refs=$(kn get pods -l "$PE_SELECTOR" \
-    -o jsonpath='{range .items[*]}{.spec.containers[0].env[?(@.name=="STREAMS_API_TOKEN")].valueFrom.secretKeyRef.name}{"\n"}{end}' \
-    | sort -u)
-  [ "$refs" = "$token_secret" ] || fail "the PE pods do not get STREAMS_API_TOKEN from secret $token_secret: $refs"
+  local token_refs
+  token_refs=$(check_job_token_refs "$token_secret")
+  # Every job's token, in clear and in base64.
+  local jobs_tokens=() job_encoded
+  while IFS= read -r job_encoded; do
+    [ -n "$job_encoded" ] || continue
+    jobs_tokens+=(-e "$job_encoded" -e "$(base64 -d <<< "$job_encoded")")
+  done < <(job_tokens_base64)
+  if job_tokens_on; then
+    [ "${#jobs_tokens[@]}" -ge 2 ] || fail "no job token in the namespace"
+  fi
   # The TLS keys: lines of their PEM text, and their secrets' base64.
   local keys=() tls key_secret key_encoded line
   tls=$(tls_secret)
@@ -732,14 +827,15 @@ check_password_hidden() {
         kn logs "$pod" -c "$c" --tail=-1 2>&1 || true
       done
     done
-  } | grep -cF -e "$password" -e "$encoded" -e "$token" -e "$token_encoded" -e "PRIVATE KEY-----" "${keys[@]}" || true)
-  [ "$found" -eq 0 ] || fail "the bundle repository's password, the REST API's token or a private key appears in $found lines of resources or logs"
+  } | grep -cF -e "$password" -e "$encoded" -e "$token" -e "$token_encoded" -e "PRIVATE KEY-----" "${keys[@]}" "${jobs_tokens[@]}" || true)
+  [ "$found" -eq 0 ] || fail "the bundle repository's password, a token of the REST API or a private key appears in $found lines of resources or logs"
+  echo "$token_refs"
   if [ "$PE_BUNDLE_SOURCE" = registry ]; then
-    echo "PE pods get no REDISCLI_AUTH (their bundle comes from a registry) and STREAMS_API_TOKEN" \
-      "from secret $token_secret; neither the password nor the token is in a resource or log"
+    echo "PE pods get no REDISCLI_AUTH (their bundle comes from a registry);" \
+      "neither the password, the instance's token ($token_secret) nor the $((${#jobs_tokens[@]} / 4)) job token(s) is in a resource or log"
   else
-    echo "PE pods get REDISCLI_AUTH from secret $secret and STREAMS_API_TOKEN from secret $token_secret;" \
-      "neither the password nor the token is in a resource or log"
+    echo "PE pods get REDISCLI_AUTH from secret $secret;" \
+      "neither the password, the instance's token ($token_secret) nor the $((${#jobs_tokens[@]} / 4)) job token(s) is in a resource or log"
   fi
   if [ -n "$tls" ]; then
     echo "no private key (the servers', the CA's) is in a resource but its secret, in an environment, arguments or a log"
@@ -801,12 +897,15 @@ pes_fully_connected() {
 }
 
 # The controller refused no request of a PE: their paths have /pe/<id> (each
-# refusal is logged at debug level, the level of the tests). check_api_auth's
-# own, for the job e2e-intruder, do not count.
+# refusal, 401 or 403, is logged at debug level, the level of the tests).
+# check_api_auth's own, for the job e2e-intruder, do not count, nor those
+# that match REFUSALS_EXPECTED (an extended regular expression: the requests
+# that a test makes to be refused).
 check_no_pe_refused() {
   local logs refused
   logs=$(kn logs "deployment/$RELEASE" -c controller --tail=-1 2>&1) || fail "cannot read the controller log"
-  refused=$(grep -E "Refused [A-Z]+ /api/[^ ]*/pe/[0-9]+" <<< "$logs" | grep -v "/job/e2e-intruder/" || true)
+  refused=$(grep -E "Refused [A-Z]+ /api/[^ ]*/pe/[0-9]+" <<< "$logs" | grep -v "/job/e2e-intruder/" \
+    | { if [ -n "${REFUSALS_EXPECTED:-}" ]; then grep -vE "$REFUSALS_EXPECTED"; else cat; fi; } || true)
   [ -z "$refused" ] || fail "the REST API refused requests of the PEs:
 $(head -n 5 <<< "$refused")"
 }

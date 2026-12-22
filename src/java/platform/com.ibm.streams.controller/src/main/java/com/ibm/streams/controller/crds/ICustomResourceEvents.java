@@ -30,6 +30,22 @@ public interface ICustomResourceEvents {
   String BUNDLE_NOT_PINNED = "BundleNotPinned";
   /* A PE launched again because the TLS of its pod is not the controller's (an upgrade). */
   String PE_TLS_RELAUNCH = "TlsRelaunch";
+  /*
+   * A PE launched again because its pod's token of the REST APIs is not its job's (an upgrade to
+   * job tokens, or a job given a new token).
+   */
+  String PE_API_TOKEN_RELAUNCH = "ApiTokenRelaunch";
+  /*
+   * The token of a job for the REST APIs cannot be had (the API server refuses its secret, a secret
+   * of its name that is not its token): tried again; and once it is had.
+   */
+  String JOB_API_TOKEN_FAILURE = "ApiTokenFailed";
+  String JOB_API_TOKEN_ISSUED = "ApiTokenIssued";
+  /*
+   * A PE of a job accepted earlier waits for its pod: the job names a secret that a job may not use
+   * (ProtectedSecrets), which its pod would mount.
+   */
+  String PE_SECRET_REFUSED = "SecretRefused";
   String BUNDLE_PIN_IGNORED = "BundlePinIgnored";
 
   /*

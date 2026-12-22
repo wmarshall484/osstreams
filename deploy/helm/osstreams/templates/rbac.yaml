@@ -57,10 +57,17 @@ rules:
     verbs: ["get"]
   # A job's spec.bundle.secret: the token to download its bundle, or the
   # credentials (kubernetes.io/dockerconfigjson) of the OCI registry to pull it
-  # from. Only get: the controller reads the one secret a job names.
+  # from: the controller reads the one secret a job names. And the token of
+  # each job for the REST APIs: the controller reads it back when it starts,
+  # and with api.auth.jobTokens creates its secret, owned by the job (deleted
+  # with it by the garbage collector). No list, watch, update or delete.
   - apiGroups: [""]
     resources: ["secrets"]
+    {{- if .Values.api.auth.jobTokens }}
+    verbs: ["get", "create"]
+    {{- else }}
     verbs: ["get"]
+    {{- end }}
 ---
 apiVersion: rbac.authorization.k8s.io/v1
 kind: RoleBinding

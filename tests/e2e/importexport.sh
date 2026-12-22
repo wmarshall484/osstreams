@@ -20,7 +20,15 @@
 # The importer's sink must print MIN_TUPLES tuples of the exporter, the Export
 # resource must have the property the PE set, every PE must report full
 # connectivity, and the controller must have refused no request of a PE. The
-# token must be in no resource or log.
+# tokens must be in no resource or log.
+#
+# Each job has a token of its own, which its PEs send. From the PE container
+# of each job, with its token: its own connectivity and subscriptions answer
+# (200), and the other job's name too (the cross-job read the name service
+# needs); every request about the other job is refused with 403 (its PE's
+# connectivity and subscriptions, a change of its import's filter, which
+# stays as it was), and so are the instance's state and a width change, which
+# only the instance's token may ask for.
 #
 # Usage: tests/e2e/importexport.sh
 #
@@ -132,6 +140,7 @@ run_jobs() {
   kn get streamspes -o custom-columns=NAME:.metadata.name,JOB:.spec.jobName,CONNECTIVITY:.spec.connectivity
   check_no_pe_refused
   check_password_hidden
+  check_job_scope
 
   mkdir -p "$ARTIFACTS"
   kn logs -l app=streams,svc=pe -c pe --tail=-1 --prefix > "$ARTIFACTS/pe-logs.txt" 2>&1 || true
@@ -143,6 +152,82 @@ run_jobs() {
   kn delete streamsjob "$EXPORTER" "$IMPORTER" --wait=true --timeout "${TIMEOUT}s"
   wait_for "the PE pods to be deleted" "$TIMEOUT" pes_running 0
   [ -z "$(kn get streamspes -o name)" ] || fail "processing elements left after the jobs were deleted"
+}
+
+pe_pod_of() {
+  kn get pods -l "$(job_selector "$1")" --field-selector=status.phase=Running \
+    -o jsonpath='{.items[0].metadata.name}'
+}
+
+pe_id_of() {
+  kn get streamspes -l "streams.ibm.com/job=$1" -o jsonpath='{.items[0].spec.id}'
+}
+
+# Requests from the PE of job $1 about its own job and about job $2, with the
+# token of its PE container ("Bearer $STREAMS_API_TOKEN", expanded there).
+job_scope_requests() {
+  local own=$1 other=$2 own_pe other_pe other_id
+  own_pe=$(pe_id_of "$own")
+  other_pe=$(pe_id_of "$other")
+  other_id=$(kn get streamsjob "$other" -o jsonpath='{.spec.id}')
+  # shellcheck disable=SC2016
+  pe_requests "$(pe_pod_of "$own")" "
+A='Bearer '\$STREAMS_API_TOKEN
+req own GET /api/state/job/$own/pe/$own_pe/connectivity \"\$A\"
+req own-subscriptions GET /api/subscriptions/job/$own/pe/$own_pe \"\$A\"
+req other-name GET /api/state/job/by-id/$other_id/name \"\$A\"
+req other GET /api/state/job/$other/pe/$other_pe/connectivity \"\$A\"
+req other-subscriptions GET /api/subscriptions/job/$other/pe/$other_pe \"\$A\"
+TYPE=text/plain req other-filter PUT /api/subscriptions/job/$other/pe/$other_pe/import/0/filter \"\$A\" 'seq > 10'
+req instance GET /api/state \"\$A\"
+req width PUT /api/state/job/$own/pr/none/width \"\$A\" 2
+" "HOST=streams-api.$NAMESPACE"
+}
+
+# The refusals of the PE paths that job_scope_requests asks for, from job $1
+# about job $2: exactly what the controller logs for them.
+expected_refusals() {
+  local own=$1 other=$2 pe
+  pe=$(pe_id_of "$other")
+  printf 'Refused (GET /api/state/job/%s/pe/%s/connectivity|GET /api/subscriptions/job/%s/pe/%s|PUT /api/subscriptions/job/%s/pe/%s/import/0/filter): the token of job %s, on a path of job %s' \
+    "$other" "$pe" "$other" "$pe" "$other" "$pe" "$own" "$other"
+}
+
+check_job_scope() {
+  local out line imports_before imports_after pair own other expected logs n
+  log "Each job's token reaches its own job only: requests from the PEs with their job's token"
+  job_tokens_on || fail "job tokens are off"
+  imports_before=$(kn get streamsimports -o jsonpath='{range .items[*]}{.metadata.name} {.spec.streams}{"\n"}{end}')
+  expected="($(expected_refusals "$EXPORTER" "$IMPORTER"))|($(expected_refusals "$IMPORTER" "$EXPORTER"))"
+  for pair in "$EXPORTER $IMPORTER" "$IMPORTER $EXPORTER"; do
+    read -r own other <<< "$pair"
+    out=$(job_scope_requests "$own" "$other")
+    echo "$out" | sed "s/^/$own: /"
+    grep -qE '^own: 200 .*"Full"' <<< "$out" || fail "the PE of $own could not read its own connectivity"
+    grep -qE '^own-subscriptions: 200 ' <<< "$out" || fail "the PE of $own could not read its own subscriptions"
+    grep -qE "^other-name: 200 .*$other" <<< "$out" || fail "the PE of $own could not read the name of job $other"
+    for line in other other-subscriptions other-filter instance width; do
+      grep -qE "^$line: 403 " <<< "$out" || fail "the PE of $own was not refused ($line) with 403"
+    done
+    printf '%s: its own connectivity and subscriptions 200, the name of job %s 200; job %s'"'"'s connectivity, subscriptions and import filter 403, the instance state 403, a width change 403\n' \
+      "$own" "$other" "$other" | tee -a "$SUMMARY"
+  done
+  imports_after=$(kn get streamsimports -o jsonpath='{range .items[*]}{.metadata.name} {.spec.streams}{"\n"}{end}')
+  [ "$imports_before" = "$imports_after" ] || fail "a refused request changed an import:
+$imports_before
+$imports_after"
+  # The controller logged these refusals, and they are its only refusals of
+  # PE paths: from here on, check_no_pe_refused leaves exactly these out (the
+  # check before this one had no exception).
+  logs=$(kn logs "deployment/$RELEASE" -c controller --tail=-1 2>&1) || fail "cannot read the controller log"
+  n=$(grep -cE "$expected" <<< "$logs" || true)
+  [ "$n" -eq 6 ] || fail "the controller logged $n refusals of the requests across jobs, not 6"
+  REFUSALS_EXPECTED=$expected
+  check_no_pe_refused
+  # The PEs still connect, and the importer still prints the exporter's tuples.
+  local n
+  n=$(kn logs -l "$(job_selector "$IMPORTER")" -c pe --tail=-1 | grep -cE "$SINK_PATTERN" || true)
+  MIN_TUPLES=$((n + 10)) wait_for "the importer to print more tuples" "$TIMEOUT" imported
 }
 
 main() {

@@ -232,6 +232,7 @@ public class MockResource extends MockResourceBase {
     env.setCheckpointPath(checkpointPath);
     env.setRelaunchBackoff(relaunchBackoff);
     env.setTlsSecret(tlsSecret);
+    env.setJobApiTokens(jobApiTokens);
     if (bundleLoader != null) {
       env.setBundleLoader(bundleLoader.apply(controllerClient));
     }
@@ -248,6 +249,8 @@ public class MockResource extends MockResourceBase {
     } catch (IOException e) {
       fail("Exception on instance start: " + e);
     }
+    /* As Main once the REST API serves (this one has none: tests start their own). */
+    instance.serving();
     /*
      * We sleep for one second because sometimes the JobController creation time ends up being the same.
      * The jobs that exist are resumed once the controllers have their first list.
@@ -331,7 +334,25 @@ public class MockResource extends MockResourceBase {
     }
   }
 
+  /* Tests: secrets of the installation by name, for the controller that runs. */
+  public void setProtectedSecrets(java.util.Set<String> names) {
+    env.setProtectedSecrets(names);
+  }
+
   private volatile String tlsSecret;
+
+  /*
+   * STREAMS_API_JOB_TOKENS of the controller that runs and of those that start later: on unless
+   * set.
+   */
+  public void setJobApiTokens(boolean value) {
+    jobApiTokens = value;
+    if (env != null) {
+      env.setJobApiTokens(value);
+    }
+  }
+
+  private volatile boolean jobApiTokens = true;
 
   /* STREAMS_INSECURE_REGISTRIES of the controller that runs. */
   public void setInsecureRegistries(String registries) {
@@ -590,6 +611,17 @@ public class MockResource extends MockResourceBase {
   public ProcessingElementStore getProcessingElementStore() {
     assertNotNull(this.instance.getProcessingElementStore());
     return this.instance.getProcessingElementStore();
+  }
+
+  /* Requests that the API server refuses (method, path) -> status, or null: none. */
+  public void setApiRefusal(java.util.function.BiFunction<String, String, Integer> refusal) {
+    server.setRefusal(refusal);
+  }
+
+  /* The controller that runs. */
+  public StreamsInstance getInstance() {
+    assertNotNull(this.instance);
+    return this.instance;
   }
 
   public PodStore getPodStore() {

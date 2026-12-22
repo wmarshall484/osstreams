@@ -62,6 +62,7 @@ public class PodSpecBuilderTlsTest {
         new ObjectMetaBuilder()
             .withName("app")
             .withNamespace("streams")
+            .withUid("6c0f9a8e-1b2d-4e3f-8a9b-0c1d2e3f4a5b")
             .withAnnotations(annotations)
             .build());
     job.setSpec(spec);
@@ -73,6 +74,11 @@ public class PodSpecBuilderTlsTest {
   }
 
   private static PodSpec build(
+      Job job, MockEnvironment env, java.util.function.Consumer<ProcessingElementSpec> edit) {
+    return builder(job, env, edit).build();
+  }
+
+  private static PodSpecBuilder builder(
       Job job, MockEnvironment env, java.util.function.Consumer<ProcessingElementSpec> edit) {
     var pe = new ProcessingElement();
     pe.setMetadata(
@@ -88,7 +94,7 @@ public class PodSpecBuilderTlsTest {
     edit.accept(spec);
     pe.setSpec(spec);
     var cm = new ConfigMapBuilder().withNewMetadata().withName("app-0").endMetadata().build();
-    return new PodSpecBuilder(null, job, pe, cm, null, env).build();
+    return new PodSpecBuilder(null, job, pe, cm, null, env);
   }
 
   private static MockEnvironment env(String tlsSecret) {
@@ -170,34 +176,50 @@ public class PodSpecBuilderTlsTest {
   }
 
   /*
-   * A secret of the installation (the repository's password, the API's token, a TLS secret) is
-   * never mounted into a PE, even for a job that an earlier controller accepted; another is.
+   * A secret of the installation (the repository's password, the API's token, a TLS secret), or
+   * one named as a job's token (existing or not), is never mounted into a PE, even for a job that
+   * an earlier controller accepted, and the builder says why (the pod state machine then creates
+   * no pod); another is, one with "-api-token-" in its name included.
    */
   @Test
   public void noSecretOfTheInstallation() {
     var env = env(TLS_SECRET);
     for (var secret :
-        List.of(MockEnvironment.REPOSITORY_SECRET, MockEnvironment.API_SECRET, TLS_SECRET)) {
-      var pod =
-          build(
+        List.of(
+            MockEnvironment.REPOSITORY_SECRET,
+            MockEnvironment.API_SECRET,
+            TLS_SECRET,
+            "other-api-token-0123abcdef")) {
+      var builder =
+          builder(
               job(null),
               env,
               spec -> {
                 spec.setAppPropertiesSecret(secret);
                 spec.setRestrictedPropertiesSecret(secret);
               });
+      assertEquals(secret, 2, builder.getRefusals().size());
+      assertTrue(
+          builder.getRefusals().get(0),
+          builder
+              .getRefusals()
+              .get(0)
+              .startsWith("appPropertiesSecret names the secret " + secret + ", which a job"));
+      var pod = builder.build();
       assertTrue(
           secret,
           pod.getVolumes().stream()
               .noneMatch(
                   v -> v.getSecret() != null && secret.equals(v.getSecret().getSecretName())));
     }
-    var pod = build(job(null), env, spec -> spec.setAppPropertiesSecret("app-properties"));
-    assertTrue(
-        pod.getVolumes().stream()
-            .anyMatch(
-                v ->
-                    v.getSecret() != null
-                        && "app-properties".equals(v.getSecret().getSecretName())));
+    for (var secret : List.of("app-properties", "github-api-token-ro", "x-api-token-012345678")) {
+      var builder = builder(job(null), env, spec -> spec.setAppPropertiesSecret(secret));
+      assertTrue(builder.getRefusals().isEmpty());
+      assertTrue(
+          secret,
+          builder.build().getVolumes().stream()
+              .anyMatch(
+                  v -> v.getSecret() != null && secret.equals(v.getSecret().getSecretName())));
+    }
   }
 }

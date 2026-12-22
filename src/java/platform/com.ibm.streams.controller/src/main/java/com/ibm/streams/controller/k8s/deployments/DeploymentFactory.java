@@ -28,6 +28,7 @@ import static com.ibm.streams.controller.crds.ICustomResourceCommons.STREAMS_SVC
 import static com.ibm.streams.controller.utils.CommonEnvironment.TLS_STAMP_ANNOTATION;
 
 import com.ibm.streams.controller.crds.cros.ConsistentRegionOperator;
+import com.ibm.streams.controller.instance.jobs.JobTokens;
 import com.ibm.streams.controller.instance.rest.ApiToken;
 import com.ibm.streams.controller.k8s.utils.SecretEnvVars;
 import com.ibm.streams.controller.k8s.utils.SecurityContexts;
@@ -59,10 +60,22 @@ public class DeploymentFactory {
 
   private final KubernetesClient client;
   private final CommonEnvironment env;
+  private final JobTokens jobTokens;
 
-  public DeploymentFactory(KubernetesClient client, CommonEnvironment env) {
+  /** @param jobTokens the tokens of the jobs: an operator gets its job's (with job tokens on) */
+  public DeploymentFactory(KubernetesClient client, CommonEnvironment env, JobTokens jobTokens) {
     this.client = client;
     this.env = env;
+    this.jobTokens = jobTokens;
+  }
+
+  /* The job of the operator: its name, and its UID (spec.jobId). */
+  private static String jobNameOf(ConsistentRegionOperator cro) {
+    return cro.getMetadata().getLabels().get(STREAMS_JOB_LABEL_KEY);
+  }
+
+  private String apiTokenStamp(ConsistentRegionOperator cro) {
+    return jobTokens.stamp(jobNameOf(cro), cro.getSpec().getJobId());
   }
 
   private static String getDeploymentName(ConsistentRegionOperator cro) {
@@ -93,8 +106,9 @@ public class DeploymentFactory {
 
   /*
    * Why the deployment of the operator is not what the controller's settings make, if it is not:
-   * its TLS (an upgrade turned TLS on or off, or changed the operators' secret) or its service
-   * account. Empty if it is, or if it does not exist.
+   * its TLS (an upgrade turned TLS on or off, or changed the operators' secret), its service
+   * account, or the token of its job (an upgrade to job tokens, a job given a new token: the PEs
+   * launched again with it would be refused). Empty if it is, or if it does not exist.
    */
   public Optional<String> mismatch(ConsistentRegionOperator cro) {
     var dep =
@@ -115,6 +129,15 @@ public class DeploymentFactory {
     var wanted = env.getOperatorServiceAccountName().orElse(null);
     if (!Objects.equals(account, wanted)) {
       return Optional.of("it runs as the service account " + account + ", not " + wanted);
+    }
+    var token =
+        JobTokens.stampOf(
+            dep.getMetadata().getAnnotations(),
+            dep.getSpec().getTemplate().getSpec(),
+            env.getApiSecret());
+    var wantedToken = apiTokenStamp(cro);
+    if (JobTokens.mismatch(token, wantedToken)) {
+      return Optional.of("its token of the REST API is " + token + ", the job's " + wantedToken);
     }
     return Optional.empty();
   }
@@ -190,13 +213,21 @@ public class DeploymentFactory {
                 })
             .collect(Collectors.toCollection(ArrayList::new));
     /*
-     * The token of the REST API, which the processing elements send to the operator's API too: a
-     * reference to its secret, never the value.
+     * The tokens of the operator's API: the instance's, which may do anything, and its job's (job
+     * tokens on), which the job's processing elements send. References to their secrets, never
+     * the values.
      */
     env.getApiSecret()
         .ifPresent(
             secret ->
                 containerEnv.add(SecretEnvVars.of(ApiToken.ENV, secret, ApiToken.SECRET_KEY)));
+    /*
+     * The job's token, if it can be had: the operator, platform code, runs with the instance's
+     * only until then, and is replaced once the job has it (stamp "instance" meanwhile).
+     */
+    var token = jobTokens.current(jobNameOf(cro), cro.getSpec().getJobId());
+    var tokenStamp = token.map(t -> t.getStamp()).orElse(JobTokens.INSTANCE_STAMP);
+    JobTokens.operatorEnv(env, token.map(t -> t.getSecretName())).ifPresent(containerEnv::add);
     /*
      * TLS: the operator serves its API with HTTPS, with the certificate and key of the operators'
      * TLS secret (the PEs dial streams-<job>-consistentregion-api.<namespace>.svc, which its
@@ -317,8 +348,14 @@ public class DeploymentFactory {
     meta.setNamespace(cro.getMetadata().getNamespace());
     meta.setOwnerReferences(Collections.singletonList(or));
     meta.setLabels(labels);
-    meta.setAnnotations(Map.of(TLS_STAMP_ANNOTATION, env.getOperatorTlsStamp()));
-    podTemplateMeta.setAnnotations(Map.of(TLS_STAMP_ANNOTATION, env.getOperatorTlsStamp()));
+    var stamps =
+        Map.of(
+            TLS_STAMP_ANNOTATION,
+            env.getOperatorTlsStamp(),
+            JobTokens.STAMP_ANNOTATION,
+            tokenStamp);
+    meta.setAnnotations(stamps);
+    podTemplateMeta.setAnnotations(stamps);
     /*
      * Build the deployment.
      */
