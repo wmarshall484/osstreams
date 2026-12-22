@@ -41,6 +41,8 @@ import com.ibm.streams.controller.k8s.pods.PodStore;
 import com.ibm.streams.controller.k8s.pods.pes.PodSpecBuilder;
 import com.ibm.streams.controller.k8s.pods.pes.ProcessingElementRelauncher;
 import com.ibm.streams.controller.k8s.utils.EventUtils;
+import com.ibm.streams.controller.telemetry.PeTraces;
+import com.ibm.streams.controller.telemetry.Telemetry;
 import com.ibm.streams.controller.tls.DataPlaneTls;
 import com.ibm.streams.controller.utils.CommonEnvironment;
 import com.ibm.streams.controller.utils.OperationInProgressException;
@@ -676,6 +678,21 @@ public class PodStateMachine implements Runnable, IEventConsumerDelegate<HasMeta
         var apiTokenStamp = stamp;
         var podDataTlsStamp = dataTlsStamp;
         /*
+         * The span of the launch (telemetry on): its trace context goes to the PE, and the pod's
+         * creation is its child.
+         */
+        var traces = Telemetry.get().pes();
+        var launch =
+            traces.startLaunch(
+                new PeTraces.Pe(
+                    jobName,
+                    Objects.toString(job.get().getSpec().getId(), null),
+                    pe.get().getMetadata().getNamespace(),
+                    peId,
+                    pe.get().getMetadata().getUid(),
+                    pe.get().getSpec().getLaunchCount()));
+        builder.withTraceContext(PeTraces.env(launch));
+        /*
          * The pod's spec first: a PE whose spec cannot be built (data-plane TLS turned on meanwhile)
          * is not recorded as launched, and gets its pod at a later event.
          */
@@ -683,12 +700,21 @@ public class PodStateMachine implements Runnable, IEventConsumerDelegate<HasMeta
         try {
           podSpec = builder.build();
         } catch (RuntimeException e) {
+          traces.failed(launch, e);
           LOGGER.error("{} - Gets no pod yet: {}", header, e.getMessage());
           break;
         }
-        executor.execute(
-            EExecutionCommand.ADD_POD,
-            () -> podFactory.addPod(pe.get(), podSpec, apiTokenStamp, podDataTlsStamp));
+        try (var scope = launch.makeCurrent()) {
+          executor.execute(
+              EExecutionCommand.ADD_POD,
+              () ->
+                  traces.launched(
+                      launch,
+                      podFactory.addPod(pe.get(), podSpec, apiTokenStamp, podDataTlsStamp)));
+        } catch (RuntimeException e) {
+          traces.failed(launch, e);
+          throw e;
+        }
         jobState.launched.put(peId, launchOf(pe.get()));
         break;
     }

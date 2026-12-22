@@ -32,6 +32,7 @@ import com.ibm.streams.controller.crds.jobs.JobStore;
 import com.ibm.streams.controller.instance.rest.JobScope;
 import com.ibm.streams.controller.state.subscription.SubscriptionBoard;
 import com.ibm.streams.controller.state.subscription.Subscriptions;
+import com.ibm.streams.controller.telemetry.Polled;
 import com.ibm.streams.instance.sam.SamUtilFunctions;
 import com.ibm.streams.instance.sam.model.topology.StreamProperty;
 import com.ibm.streams.platform.services.ImportedStreamsType;
@@ -113,6 +114,8 @@ public class SubscriptionsService {
    * Get the subscriptions for a given PE.
    */
 
+  /* Every PE polls it: a request gets a span only if it carries a trace context (Polled). */
+  @Polled
   @JobScope(JobScope.Access.OWN_JOB)
   @GET
   @Path("/job/{jobName}/pe/{peId}")

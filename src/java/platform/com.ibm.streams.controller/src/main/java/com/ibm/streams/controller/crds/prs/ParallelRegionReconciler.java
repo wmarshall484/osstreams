@@ -35,6 +35,8 @@ import com.ibm.streams.controller.instance.sam.Pipeline;
 import com.ibm.streams.controller.k8s.configmaps.ConfigMapCache;
 import com.ibm.streams.controller.k8s.configmaps.ConfigMapStore;
 import com.ibm.streams.controller.k8s.utils.EventUtils;
+import com.ibm.streams.controller.telemetry.JobTraces;
+import com.ibm.streams.controller.telemetry.Telemetry;
 import com.ibm.streams.controller.utils.CommonEnvironment;
 import io.fabric8.kubernetes.client.KubernetesClient;
 import java.math.BigInteger;
@@ -244,12 +246,27 @@ public class ParallelRegionReconciler {
       widths.put(alias, width);
       LOGGER.info(
           "Starting width change for {} ({}): {} -> {}", name, alias, running.get(alias), width);
-      try {
+      /*
+       * The span of the resubmission (telemetry on), until the job is Submitted again.
+       */
+      var traces = Telemetry.get().jobs();
+      var meta = job.get().getMetadata();
+      var generation = job.get().getSpec().getGenerationId();
+      traces.start(
+          JobTraces.WIDTH_CHANGE,
+          meta.getName(),
+          meta.getUid(),
+          meta.getNamespace(),
+          job.get().getSpec().getId(),
+          generation == null ? 0 : generation.longValue() + 1);
+      traces.event(meta.getName(), alias + ": width " + running.get(alias) + " -> " + width);
+      try (var scope = traces.makeCurrent(meta.getName())) {
         jobLauncher.updateParallelWidth(
             job.get(), alias, getPeIdToOperatorNames(job.get()), running, widths);
         failedWidths.remove(name);
         return;
       } catch (Exception e) {
+        traces.failed(meta.getName(), meta.getUid(), e);
         LOGGER.error("Width change for {} ({}) to {} failed", name, alias, width, e);
         failedWidths.put(name, width);
         reportFailure(job.get(), pr, running.get(alias), width, e);

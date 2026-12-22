@@ -58,6 +58,9 @@ import java.util.stream.Collectors;
 
 public class DeploymentFactory {
 
+  /* The operator's container. */
+  public static final String OPERATOR_CONTAINER = "consistent-region-operator";
+
   private final KubernetesClient client;
   private final CommonEnvironment env;
   private final JobTokens jobTokens;
@@ -241,17 +244,32 @@ public class DeploymentFactory {
           .ifPresent(d -> containerEnv.add(new EnvVar(ClusterTls.CA_SWITCH_DELAY_ENV, d, null)));
     }
     /*
+     * Telemetry: the controller's settings (a header from a secret stays a reference to the secret),
+     * and the operator's service and resource (its pod, its job). None when telemetry is off.
+     */
+    var telemetry = env.getTelemetry();
+    containerEnv.addAll(
+        telemetry.operatorEnv(
+            ns,
+            getDeploymentName(cro),
+            OPERATOR_CONTAINER,
+            cro.getSpec().getJobName(),
+            cro.getSpec().getJobId()));
+    /*
      * Build the container definition.
      */
     var c0 = new Container();
-    c0.setName("consistent-region-operator");
+    c0.setName(OPERATOR_CONTAINER);
     c0.setImage(env.getRuntimeImage(env.getBuildType()));
     c0.setImagePullPolicy(
         Optional.ofNullable(cro.getSpec().getImagePullPolicy()).orElseGet(env::getImagePullPolicy));
     c0.setEnv(containerEnv);
     c0.setSecurityContext(SecurityContexts.container());
-    if (tlsSecret.isPresent()) {
-      c0.setVolumeMounts(Collections.singletonList(TlsVolumes.serverMount()));
+    var mounts = new ArrayList<io.fabric8.kubernetes.api.model.VolumeMount>();
+    tlsSecret.ifPresent(s -> mounts.add(TlsVolumes.serverMount()));
+    mounts.addAll(telemetry.mounts());
+    if (!mounts.isEmpty()) {
+      c0.setVolumeMounts(mounts);
     }
     c0.setArgs(
         Arrays.asList(
@@ -265,10 +283,15 @@ public class DeploymentFactory {
     var spec = new PodSpec();
     spec.setContainers(Collections.singletonList(c0));
     spec.setSecurityContext(SecurityContexts.pod(false));
+    var volumes = new ArrayList<io.fabric8.kubernetes.api.model.Volume>();
     if (tlsSecret.isPresent()) {
-      spec.setVolumes(Collections.singletonList(TlsVolumes.serverVolume(tlsSecret.get())));
+      volumes.add(TlsVolumes.serverVolume(tlsSecret.get()));
       /* The key is readable by the pod's group only: the operator's. */
       spec.getSecurityContext().setFsGroup(STREAMS_DOCKER_GID);
+    }
+    volumes.addAll(telemetry.volumes());
+    if (!volumes.isEmpty()) {
+      spec.setVolumes(volumes);
     }
     /*
      * The operator watches the job's resources and writes its consistent regions: it runs as the

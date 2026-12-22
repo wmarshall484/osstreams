@@ -70,6 +70,7 @@ import java.util.Arrays;
 import java.util.Collections;
 import java.util.LinkedList;
 import java.util.List;
+import java.util.Map;
 import java.util.Optional;
 import java.util.stream.Collectors;
 import org.apache.commons.validator.routines.InetAddressValidator;
@@ -120,6 +121,8 @@ public class PodSpecBuilder {
   /* The secret of the job's data-plane TLS certificate (DataPlaneTls), with data-plane TLS on. */
   private Optional<String> dataTlsSecret = Optional.empty();
   /* Why a secret that the job names is not mounted (ProtectedSecrets): the pod is not created. */
+  private Map<String, String> traceContext = Map.of();
+
   private final List<String> refusals = new ArrayList<>();
   private final VolumeMountBinder peConfigVolume;
   private final VolumeMountBinder jobConfigVolume;
@@ -331,6 +334,15 @@ public class PodSpecBuilder {
    * PE container mounts it and its connections to other PEs use TLS; without it, they do not
    * (the pod state machine holds a PE whose job has no certificate yet).
    */
+  /*
+   * The trace context of the PE's launch (TRACEPARENT, TRACESTATE: PeTraces.env), which the PE sends
+   * with its requests to the controller's REST API; none when telemetry is off.
+   */
+  public PodSpecBuilder withTraceContext(Map<String, String> context) {
+    this.traceContext = Map.copyOf(context);
+    return this;
+  }
+
   public PodSpecBuilder withDataTlsSecret(Optional<String> secret) {
     this.dataTlsSecret = secret;
     return this;
@@ -483,6 +495,11 @@ public class PodSpecBuilder {
     if (env.getTlsSecret().isPresent()) {
       result.add(TlsVolumes.caEnv());
     }
+    /*
+     * The trace context of the launch (telemetry on): the W3C environment carrier, which the PE's
+     * requests to the controller carry (traceparent), so that they join the launch's trace.
+     */
+    traceContext.forEach((name, value) -> result.add(new EnvVar(name, value, null)));
     /*
      * Check if we need to append the trace level override. By default, the runtime:
      * 1. Uses the trace update in the AADL. If not present,
