@@ -19,8 +19,10 @@ package com.ibm.streams.controller.instance;
 import com.ibm.streams.controller.executor.DefaultExecutor;
 import com.ibm.streams.controller.executor.IExecutor;
 import com.ibm.streams.controller.executor.Utils;
+import com.ibm.streams.controller.instance.rest.ApiToken;
 import com.ibm.streams.controller.instance.rest.StreamsResourceConfig;
 import com.ibm.streams.controller.k8s.utils.TimeUtils;
+import com.ibm.streams.controller.utils.CommonEnvironment;
 import com.ibm.streams.controller.utils.KubernetesEnvironment;
 import io.fabric8.kubernetes.api.model.ConfigMap;
 import io.fabric8.kubernetes.client.KubernetesClient;
@@ -135,6 +137,27 @@ public class Main {
     }
   }
 
+  /*
+   * The token of the REST API, and the secret that the PE pods get it from: the controller does not
+   * serve its API without a token, and the PEs could not use it without the secret. Exits without
+   * them.
+   */
+  private static ApiToken getApiToken(CommonEnvironment env) {
+    try {
+      var token = ApiToken.fromEnvironment();
+      if (env.getApiSecret().isEmpty()) {
+        throw new IllegalStateException(
+            ApiToken.SECRET_ENV
+                + " is not set: the processing elements would not get the token of the REST API");
+      }
+      return token;
+    } catch (IllegalStateException e) {
+      System.err.println("The controller cannot start: " + e.getMessage());
+      System.exit(1);
+      return null;
+    }
+  }
+
   public static void main(String[] args) {
     /*
      * Register a shutdown hook.
@@ -179,6 +202,7 @@ public class Main {
        * Create the environment.
        */
       var env = new KubernetesEnvironment(client);
+      var token = getApiToken(env);
       /*
        * Update the loggers.
        */
@@ -201,7 +225,7 @@ public class Main {
        * Create the REST HTTP server.
        */
       var baseUri = UriBuilder.fromUri(host).port(port).build();
-      var config = new StreamsResourceConfig(instance, myNs);
+      var config = new StreamsResourceConfig(instance, myNs, token);
       JdkHttpServerFactory.createHttpServer(baseUri, config);
       /*
        * Start the Job FSM and the controllers

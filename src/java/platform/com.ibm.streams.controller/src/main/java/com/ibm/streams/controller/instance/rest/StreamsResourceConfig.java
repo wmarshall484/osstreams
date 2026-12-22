@@ -29,7 +29,13 @@ import org.glassfish.jersey.server.ResourceConfig;
 
 public class StreamsResourceConfig extends ResourceConfig {
 
-  public StreamsResourceConfig(IStreamsInstance instance, String ns) {
+  /**
+   * @param instance the Streams instance the API serves
+   * @param ns the namespace of the instance
+   * @param token the token that every request must carry ({@code Authorization: Bearer})
+   */
+  public StreamsResourceConfig(IStreamsInstance instance, String ns, ApiToken token) {
+    register(new ApiTokenFilter(token));
     register(JacksonFeature.class);
     register(EndpointsService.class);
     register(SubscriptionsService.class);

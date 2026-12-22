@@ -72,6 +72,23 @@ controller:
   affinity: {}
   priorityClassName: ""
 
+# REST API of the controller (the service streams-api, port 10000): the
+# processing elements call it (name resolution, connectivity, import/export
+# subscriptions), and so can users, e.g. to change the width of a parallel
+# region. It refuses every request without `Authorization: Bearer <token>`
+# (401). The token is the key `token` of a Secret: by default
+# <fullname>-api, which the chart creates with a random token on install and
+# keeps on upgrade. The controller, the processing elements and the
+# consistent region operators get it from the Secret.
+api:
+  auth:
+    # Name of an existing Secret in the release namespace with the token
+    # under the key `token`, instead: letters, digits and -._~+/ (then =
+    # signs). Use one where the chart is rendered without access to the
+    # cluster (helm template, GitOps tools): there the chart cannot read the
+    # token back and would make a new one each time.
+    existingSecret: ""
+
 # Bundle repository: a redis-server container next to the controller that
 # holds the application bundles (.sab) by name. The controller stores the
 # bundles it downloads from a job's spec.bundle.url there, and processing
@@ -141,7 +158,7 @@ rbac:
   create: true
 
 # Restrict ingress to the controller pod (REST API and bundle repository) to
-# pods of the release namespace: the REST API has no authentication. Needs a
+# pods of the release namespace, on top of their token and password. Needs a
 # network plugin that enforces NetworkPolicy.
 networkPolicy:
   enabled: false

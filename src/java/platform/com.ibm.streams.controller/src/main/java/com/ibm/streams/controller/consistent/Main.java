@@ -27,6 +27,7 @@ import com.ibm.streams.controller.crds.crs.ConsistentRegionStore;
 import com.ibm.streams.controller.crds.crs.consistent.ConsistentRegionController;
 import com.ibm.streams.controller.crds.pes.ProcessingElementStore;
 import com.ibm.streams.controller.crds.pes.consistent.ProcessingElementController;
+import com.ibm.streams.controller.instance.rest.ApiToken;
 import com.ibm.streams.controller.k8s.pods.PodStore;
 import com.ibm.streams.controller.k8s.pods.crs.PodController;
 import io.fabric8.kubernetes.client.KubernetesClient;
@@ -93,6 +94,18 @@ public class Main {
       var jobId = System.getenv("STREAMS_JOB_ID");
       var generationId = System.getenv("STREAMS_GENERATION_ID");
       var numRegions = Integer.parseInt(System.getenv("NUM_CONSISTENT_REGIONS"));
+      /*
+       * The token of the REST API, which the processing elements send here too (the controller
+       * sets it from its secret): the operator does not serve its API without it.
+       */
+      ApiToken token;
+      try {
+        token = ApiToken.fromEnvironment();
+      } catch (IllegalStateException e) {
+        System.err.println("The consistent region operator cannot start: " + e.getMessage());
+        System.exit(1);
+        return;
+      }
 
       /*
        * Grab a new Kube client.
@@ -164,7 +177,7 @@ public class Main {
       var baseUri = UriBuilder.fromUri(host).port(port).build();
       var config =
           new ConsistentRegionResourceConfig(
-              crController, crNotificationBoard, jobName, crStore, numRegions);
+              crController, crNotificationBoard, jobName, crStore, numRegions, token);
       JdkHttpServerFactory.createHttpServer(baseUri, config);
 
       /*

@@ -9,9 +9,10 @@ that proves an SPL job runs on a current Kubernetes.
 What the end-to-end tests cover: an SPL job runs on kind with Kubernetes
 1.29.14 and 1.37.0 (`tests/e2e/kind.sh`, CI workflow `e2e-kind`), with its
 bundle uploaded to the bundle repository, which wants a password, or pulled
-from an OCI registry (`tests/e2e/oci.sh`); the width of its parallel regions
-changes while it runs, through `kubectl scale`, autoscalers and the REST API
-(`tests/e2e/parallel.sh`, see [Parallel
+from an OCI registry (`tests/e2e/oci.sh`); its PEs use the controller's REST
+API, which wants a token (see [REST API](#rest-api)); the width of its
+parallel regions changes while it runs, through `kubectl scale`, autoscalers
+and the REST API (`tests/e2e/parallel.sh`, see [Parallel
 regions](#parallel-regions-width-and-autoscaling)), and it survives restarts
 of the controller in every phase (`tests/e2e/restart.sh`, see [Controller
 restarts](#controller-restarts)).
@@ -83,7 +84,10 @@ The controller is a set of watch-based controllers (vendored microbean
 custom resources, pods, services and config maps of **its own namespace**
 (`MY_POD_NAMESPACE`), a job state machine and a pod state machine, and a REST
 API (Jersey on the JDK HTTP server) on port 10000 that the PEs call for name
-resolution, import/export subscriptions and consistent region state.
+resolution, their connectivity and import/export subscriptions; it wants a
+token with every request (see [REST API](#rest-api)). Each consistent region
+operator serves a REST API of its own, for the consistent region state, with
+the same token.
 
 Names that are fixed in the code:
 
@@ -129,14 +133,15 @@ define the fields; `crds/*.yaml` in the chart):
 3. For every PE it creates a pod (restart policy `Never`; the controller
    restarts PEs itself to count launches), with the PE's AADL in a config map
    at `/etc/config/pe`, the job's configuration at `/etc/config/job`,
-   `STREAMS_*` environment variables, and `REDISCLI_AUTH`, the bundle
-   repository's password, as a reference to its secret. The pod runs as uid
-   2098, gid 2015.
+   `STREAMS_*` environment variables, `REDISCLI_AUTH`, the bundle
+   repository's password, and `STREAMS_API_TOKEN`, the REST API's token, as
+   references to their secrets. The pod runs as uid 2098, gid 2015.
 4. `streams-k8s-bootstrap` fetches the bundle from the repository with
    `redis-cli` (hash `apps`, field `STREAMS_SAB_NAME`: the bundle's name),
    which authenticates with `REDISCLI_AUTH`; anything but a zip archive (an
    error of Redis such as `NOAUTH`, a missing bundle) stops it with a message
-   that says so. It removes `REDISCLI_AUTH` from its environment, unpacks the
+   that says so. It removes `REDISCLI_AUTH` from its environment (it keeps
+   `STREAMS_API_TOKEN`, which the PE needs), unpacks the
    bundle with `unzip` (or `jar`) and `tar` into `/tmp/assets`, and execs
    `streams-k8s-pe`. The liveness probe checks `/tmp/live`, which the PE
    touches. PEs connect to each other through the services the controller
@@ -276,6 +281,98 @@ retries for 30 seconds while the repository cannot be reached or loads its
 append-only file (each failure logged as an error), then fails the load: a
 new submission fails, a resumed one is tried again later (see
 [Controller restarts](#controller-restarts)).
+
+### REST API
+
+The controller serves a REST API on port 10000 of its pod,
+`streams-api.<namespace>:10000`, and each consistent region operator one on
+port 10000 of its own, `streams-<job>-consistentregion-api.<namespace>:10000`
+(Jersey on the JDK HTTP server, plain HTTP). What calls them:
+
+| Endpoint | Called by |
+|---|---|
+| `GET /api/state` | users and tools: the instance's state (XML) |
+| `GET /api/state/job/by-id/<id>/name` | PEs, name service (`K8S_NameService`): the job of a PE that a dynamic connection (import/export) leads to |
+| `GET`, `PUT /api/state/job/<job>/pe/<pe>/connectivity` | PEs (`K8SConnectivityThread`): `PUT` when their connections change, the PE's `spec.connectivity` (`Full`, `Partial`, `None`) |
+| `GET`, `PUT /api/state/job/<job>/pr/<alias>/width` | users: the width of a parallel region (see [Parallel regions](#parallel-regions-width-and-autoscaling)) |
+| `GET /api/endpoints/job/<job>/pe/<pe>`, `GET /api/endpoints/job/<job>/endpoint/<name>`, `PUT`, `DELETE /api/endpoints/job/<job>/pe/<pe>/endpoint/<name>` | PEs, name service: the endpoints that operators register (`user$$` names) and look up |
+| `GET /api/subscriptions/job/<job>/pe/<pe>` | PEs (`K8SSubscriptionsThread`): their import/export subscriptions, when they start, every minute and when the controller signals a change (UDP) |
+| `/api/subscriptions/job/<job>/pe/<pe>/export/<port>/...`, `.../import/<port>/...` | PEs (`K8SPlatform`): the properties of their exports, the subscriptions (filters, streams) of their imports, which operators read and change at run time |
+| `/api/consistentregion/pe/<pe>`, `.../region/<region>/...` (a consistent region operator) | PEs (`K8SConsistentRegionThread`, `K8SPlatform`): notifications, checkpoint and reset progress, drain and reset requests; the region's settings for tools |
+| `PUT /api/consistentregion/internal/kill` (a consistent region operator) | tests: the operator exits |
+
+The PEs call them with libcurl. Neither the controller nor a consistent
+region operator calls the controller's API; besides the PEs, only the
+end-to-end tests do (see [End-to-end test](#end-to-end-test)).
+
+**Every request wants `Authorization: Bearer <token>`**, whatever the path: a
+`ContainerRequestFilter` (`ApiTokenFilter`) checks it before the path is
+matched, and answers anything else, an unknown path included, with `401
+Unauthorized` and `WWW-Authenticate: Bearer realm="streams"` (with
+`error="invalid_token"` when the token is wrong). It compares the SHA-256
+digests of the tokens in constant time. Refusals are logged at debug level
+(method, path, why: no token, another scheme, a wrong token), and summed up
+in at most one warning a minute; no log has the token. Nothing is open
+without the token: the controller's probes are TCP probes. There is no
+switch to turn the check off.
+
+The token is the key `token` of a secret: `<fullname>-api` (`osstreams-api`
+for a release named `osstreams`), which the chart creates with 32 random
+letters and digits when it is installed and keeps when it is upgraded, or
+the secret that `api.auth.existingSecret` names. A token is letters, digits
+and `-._~+/`, then `=` signs (a bearer token of RFC 6750: nothing that could
+break a header); white space around it is ignored. Whoever needs it gets it
+from the secret:
+
+| Client | Token |
+|---|---|
+| the controller | `STREAMS_API_TOKEN` (`secretKeyRef`); it does not start without it, nor without `STREAMS_API_SECRET`, the secret's name |
+| the consistent region operators | `STREAMS_API_TOKEN`, a `secretKeyRef` to that secret in the deployment that the controller creates; they do not start without it |
+| the PEs | `STREAMS_API_TOKEN` in the PE pod, a `secretKeyRef` to that secret; the bootstrap keeps it, and the PE sends it with every request, for as long as it runs |
+| users | the secret (below) |
+
+No pod spec, Streams resource, event or log has the token.
+
+Calls from outside the cluster go through `kubectl port-forward`; give curl
+the header on its standard input (`-H @-`), so that no command line has the
+token. To set the width of the parallel region `<alias>` of the job
+`my-app` to 4, and read it:
+
+```bash
+kubectl -n streams port-forward service/streams-api 10000:10000 &
+kubectl -n streams get secret osstreams-api -o jsonpath='{.data.token}' | base64 -d \
+  | sed 's/^/Authorization: Bearer /' \
+  | curl -sS -H @- -X PUT -H 'Content-Type: application/json' -d 4 \
+      http://127.0.0.1:10000/api/state/job/my-app/pr/<alias>/width
+kubectl -n streams get secret osstreams-api -o jsonpath='{.data.token}' | base64 -d \
+  | sed 's/^/Authorization: Bearer /' \
+  | curl -sS -H @- http://127.0.0.1:10000/api/state/job/my-app/pr/<alias>/width
+```
+
+`kubectl -n streams get streamsprs` shows the aliases (and `kubectl scale`
+needs no token: the Kubernetes API checks who you are).
+
+To change the token, change the secret (or name another one in
+`api.auth.existingSecret`) and restart the controller pod (`kubectl rollout
+restart deployment/osstreams`): containers read their environment when they
+start. PEs and consistent region operators started before keep the old
+token, and the controller refuses their requests until they restart:
+resubmit the jobs. The same holds after an upgrade from a chart without a
+token: the PEs that the previous controller started send none. Tools that
+render the chart without a cluster (`helm template`, Argo CD and other
+GitOps tools) cannot read the secret back and make a new token each time:
+give them `api.auth.existingSecret`.
+
+**Who can use the API.** The token is the same for every job of the
+namespace, and it stays in the environment of every PE: the application's
+code in a PE (operators, native functions, Java operators) can
+read it, and with it use the API for any job of the namespace (change a
+width, register endpoints, change the properties of exports...). So can
+whoever can read the namespace's secrets, create pods in it, or exec into a
+PE, consistent region operator or controller pod. The namespace is the
+boundary: run applications you do not trust in a release of their own. The
+token crosses the pod network in clear (HTTP); `networkPolicy.enabled` keeps
+pods of other namespaces away.
 
 ### Bundle sources
 
@@ -480,6 +577,8 @@ Environment variables (the chart sets them):
 | `STREAMS_INSECURE_REGISTRIES` | unset | OCI registries (`host[:port]`, comma-separated) that bundles are pulled from over plain HTTP; see [Bundle sources](#bundle-sources) |
 | `STREAMS_REPOSITORY_PASSWORD` | unset (no `AUTH`) | the bundle repository's password (the chart sets it from the repository's secret); see [Bundle repository](#bundle-repository) |
 | `STREAMS_REPOSITORY_SECRET` | unset (PE pods get no password) | the secret in the controller's namespace with the repository's password under the key `password`: PE pods get `REDISCLI_AUTH` from it |
+| `STREAMS_API_TOKEN` | required | the token that every request to the REST API must carry (the chart sets it from the API's secret); see [REST API](#rest-api) |
+| `STREAMS_API_SECRET` | required | the secret in the controller's namespace with that token under the key `token`: PE pods and consistent region operators get `STREAMS_API_TOKEN` from it |
 
 ### Permissions
 
@@ -500,12 +599,14 @@ What the controller calls (fabric8 kubernetes-client 7.9, JDK HTTP client):
   resources of its job; it runs as the controller's service account.
 - PEs never call the Kubernetes API: their pods do not mount a service
   account token.
-- The secret of the bundle repository's password needs no permission: the
-  controller gets the password from its environment, and the PE pods it
-  creates refer to the secret by name (`secretKeyRef`); the kubelet reads the
-  secret for both. Kubernetes does not check the rights of whoever creates a
-  pod on the secrets the pod refers to, so whoever may create pods in the
-  namespace may read the password: the namespace is the boundary.
+- The secrets of the bundle repository's password and of the REST API's
+  token need no permission: the controller gets them from its environment,
+  and the PE pods and consistent region operator deployments it creates refer
+  to the secrets by name (`secretKeyRef`); the kubelet reads the secrets for
+  all of them. Kubernetes does not check the rights of whoever creates a pod
+  on the secrets the pod refers to, so whoever may create pods in the
+  namespace may read the password and the token: the namespace is the
+  boundary.
 
 The chart grants exactly this: a Role and RoleBinding in the release
 namespace and a read-only ClusterRole. The 2021 templates bound a
@@ -527,7 +628,8 @@ kubectl -n streams patch streamspr my-app-0 --type merge -p '{"spec":{"width":4}
 kubectl -n streams get streamspr my-app-0 --subresource=scale -o yaml
 ```
 
-The controller's REST API sets it too: `PUT /api/state/job/<job>/pr/<alias>/width`.
+The controller's REST API sets it too, with its token: `PUT
+/api/state/job/<job>/pr/<alias>/width` (see [REST API](#rest-api)).
 
 ### What a width change does
 
@@ -663,7 +765,9 @@ followed.
   above).
 - Secret `<fullname>-repository` with the bundle repository's password
   (random when installed, kept when upgraded), unless
-  `repository.auth.existingSecret` names one.
+  `repository.auth.existingSecret` names one; secret `<fullname>-api` with
+  the REST API's token (the same), unless `api.auth.existingSecret` names
+  one.
 - Deployment with the `controller` and `repository` containers, one replica
   (`Recreate`: two controllers must never run together), non-root (2098:2015),
   read-only root file system, no capabilities, `RuntimeDefault` seccomp;
@@ -671,7 +775,8 @@ followed.
   PersistentVolumeClaim with `repository.persistence.enabled`).
 - Service `streams-api` (ports 10000 and 6379).
 - Optional: NetworkPolicy (`networkPolicy.enabled`) that admits only pods of
-  the namespace to the controller pod; ServiceMonitor
+  the namespace to the controller pod (which still want the token and the
+  password); ServiceMonitor
   (`metrics.serviceMonitor.enabled`) for the Prometheus Operator, scraping the
   PE and consistent region operator services; ConfigMap with two Grafana
   dashboards (`metrics.grafanaDashboards.enabled`) for the Grafana sidecar.
@@ -692,6 +797,7 @@ Main values (all in `values.yaml`, checked by `values.schema.json`):
 | `serviceAccount.create`, `serviceAccount.name`, `rbac.create` | `true`, generated, `true` | |
 | `repository.persistence.*` | disabled | keep bundles across controller restarts |
 | `repository.auth.existingSecret` | empty | secret with the bundle repository's password under the key `password`; empty: the chart's `<fullname>-repository`, see [Bundle repository](#bundle-repository) |
+| `api.auth.existingSecret` | empty | secret with the REST API's token under the key `token`; empty: the chart's `<fullname>-api`, see [REST API](#rest-api) |
 | `networkPolicy.enabled` | `false` | |
 | `metrics.serviceMonitor.enabled`, `metrics.grafanaDashboards.enabled` | `false` | |
 
@@ -707,8 +813,9 @@ in strict mode against the Kubernetes JSON schemas, the Prometheus Operator's
 ServiceMonitor schema, and schemas generated from the chart's CRDs (also used
 for `deploy/examples` and the test job). The CRDs themselves are checked for
 structure there and installed on a real API server by the end-to-end test. It
-also checks that the repository's password is in its secret only, and that
-the controller and repository containers refer to that secret.
+also checks that the repository's password and the REST API's token are each
+in their secret only, that the controller and repository containers refer to
+the password's secret, and the controller alone to the token's.
 
 ### Pod security
 
@@ -724,10 +831,12 @@ and `restricted` forbid.
 
 ### Limitations
 
-- The REST API has no authentication: anything that can reach
-  `streams-api:10000` can use it (for instance change the width of a parallel
-  region). Turn on `networkPolicy.enabled` where the network plugin enforces
-  it.
+- The REST API's token is one for the namespace, and every PE has it in its
+  environment: the code of any application in the namespace can use the API
+  for the other jobs of the namespace (see [REST API](#rest-api)). The token
+  crosses the pod network in clear (plain HTTP). PEs started before the token
+  changed (or before an upgrade to a chart with a token) are refused until
+  they restart.
 - The bundle repository's password crosses the pod network in clear (Redis
   without TLS). Whoever can read the secrets of the namespace, create pods in
   it or exec into the controller pod can get it, and with it replace a
@@ -770,17 +879,26 @@ runtime image is `make -C docker runtime`.
    Security Standard and installs the chart;
 3. stores the bundle in the repository with `redis-cli -x HSET` in the
    repository container; checks that a pod of the namespace without the
-   password gets `NOAUTH` for `PING`, `HGET` and `HSET` (and stored nothing),
-   and that a `helm upgrade` keeps the password and the controller pod;
+   password gets `NOAUTH` for `PING`, `HGET` and `HSET` (and stored nothing);
+   that the REST API answers a pod of the namespace (bash on `/dev/tcp`: the
+   runtime image has no HTTP client) with 401 and a `Bearer` challenge
+   without the token, whatever the path (the state, an unknown path, a width
+   change, a PE's subscriptions), with a wrong token (`invalid_token`) and
+   with `Basic`, and with 200 given the token of the secret; and that a `helm
+   upgrade` keeps the password, the token and the controller pod;
 4. applies `tests/e2e/manifests/job.yaml` (`fusion.manual: 2`), and waits
    for the job to be `Submitted` and its two PE pods to run;
 5. waits for the sink to print 20 tuples (`kubectl logs`), and reads
    `pe_input_n_tuples_processed` from the PEs' metrics through the API
    server's pod proxy: it must be positive, i.e. tuples crossed from one PE
-   pod to the other. The PE pods must get `REDISCLI_AUTH` from the
-   repository's secret, and the password, in clear or in base64, must be in
-   no resource of the namespace but its secret (deployments, pods, jobs,
-   PEs, config maps, events...) and in no container's log;
+   pod to the other. Every PE must report full connectivity
+   (`spec.connectivity`), which it does through the REST API, and the
+   controller must have refused no request of a PE (it logs each refusal at
+   debug level). The PE pods must get `REDISCLI_AUTH` from the repository's
+   secret and `STREAMS_API_TOKEN` from the API's, and neither the password
+   nor the token, in clear or in base64, may be in a resource of the
+   namespace but its secret (deployments, pods, jobs, PEs, config maps,
+   events...) or in a container's log;
 6. deletes the job and checks that the controller removes its PEs and pods,
    and that the controller's log has no `Jedis connection exception`; then
    uninstalls the chart and deletes the cluster.
@@ -809,7 +927,12 @@ job must be `Submitted` as its next generation, `status.width` and `kubectl
 get --subresource=scale` must give the width, the selector must select
 exactly the running pods of the channels, the number of PE pods must be
 width + 2, and every channel must deliver tuples of the new width to the sink
-(`MIN_PER_CHANNEL`, default 20). `kubectl scale --replicas=0` must fail. The
+(`MIN_PER_CHANNEL`, default 20). `kubectl scale --replicas=0` must fail.
+Last, the width goes to 3 through the REST API, as a user changes it
+(`kubectl port-forward` and curl, the header on curl's standard input):
+`PUT /api/state/job/parallel/pr/Tagged/width` must be refused (401) without
+the token and with a wrong one, and leave `spec.width` alone, then be
+applied with the token of the secret (204), and `GET` must answer 3. The
 results of the steps are in `parallel-summary.txt`, the PEs' metrics at each
 width in `parallel-metrics.txt`. It reuses `kind.sh`, with `APP_DIR`,
 `MAIN_COMPOSITE` and `APP_OUT` for the application to compile.
@@ -830,8 +953,9 @@ and `after` make it exit instead). The test then deletes the controller pod:
 2. while the job runs: the PE pods (their UIDs) and launch counts must not
    change, and the PEs must keep processing tuples (the sum of
    `pe_input_n_tuples_processed` grows);
-3. during a width change from 2 to 3, before the first pod of the new
-   generation: the job must be `Submitted` as generation 1 with
+3. during a width change from 2 to 3, asked through the REST API (with the
+   token) of the controller that just started, before the first pod of the
+   new generation: the job must be `Submitted` as generation 1 with
    `status.width` 3 and 5 PE pods; a PE whose AADL (content ID) did not
    change keeps its pod and launch count, one whose AADL changed was launched
    once more, the new channel once, and every channel delivers tuples of
@@ -844,7 +968,8 @@ and `after` make it exit instead). The test then deletes the controller pod:
 The logs of all the controllers (saved before each deletion as
 `controller-<n>.log`) must not mention `NullPointerException`, nor `Jedis
 connection exception`: each new controller waits for the bundle repository
-of its pod. The results of the steps are in `restart-summary.txt`.
+of its pod; nor a refused request: each controller reads the token from the
+same secret as the PEs. The results of the steps are in `restart-summary.txt`.
 `oci.sh`, `parallel.sh` and `placement.sh` check the controller's log for
 `Jedis connection exception` too.
 
@@ -859,6 +984,20 @@ name both tag labels; with `tags.streams.ibm.com/ib` alone it must stay so
 `streams.ibm.com/hostpool=blue` the pod must run there and the sink must
 print the Beacon's tuples. (The job is `Submitted` as soon as its pods
 exist, scheduled or not.)
+
+`tests/e2e/importexport.sh` connects two jobs, each in one PE, by an
+exported and an imported stream (`tests/e2e/importexport`, two main
+composites, two bundles): `ie-exporter` exports a Beacon's stream with the
+property `topic = "unset"`, which its PE changes to `"e2e.numbers"` when it
+starts (`setOutputPortExportProperties`, a request to the REST API);
+`ie-importer` imports the streams with `topic == "e2e.numbers"` and prints
+them. The controller matches them and signals the PEs, which read their
+subscriptions from the REST API; the exporting PE looks up the importing
+PE's job there and connects to it. The importer must print the exporter's
+tuples, the Export resource must have the property, every PE must report
+full connectivity, and the controller must have refused no request of a PE:
+every one of these requests carries the token. Consistent regions have no
+end-to-end test.
 
 `tests/e2e/oci.sh` (needs `oras` too) runs the same application with its
 bundle in OCI registries. It starts two registries (distribution 3.1.4,
@@ -886,7 +1025,8 @@ request (except documentation-only changes) and on demand: chart validation,
 then a Release build, the runtime image and, in shards (see
 [BUILDING.md](BUILDING.md#continuous-integration)), the end-to-end test on
 kind node images 1.37.0 and 1.29.14, the OCI registries, the parallel region
-widths, the controller restarts and the placement in tagged host pools on
-1.37.0 (kind, kubectl, helm, kubeconform and oras pinned and checked by
-sha256); each shard uploads its logs and diagnostics as the `e2e-kind-<shard>`
-artifact, and the workflow fails unless every scenario ran once and passed.
+widths, the controller restarts, the placement in tagged host pools and the
+import and export of streams on 1.37.0 (kind, kubectl, helm, kubeconform and
+oras pinned and checked by sha256); each shard uploads its logs and
+diagnostics as the `e2e-kind-<shard>` artifact, and the workflow fails unless
+every scenario ran once and passed.

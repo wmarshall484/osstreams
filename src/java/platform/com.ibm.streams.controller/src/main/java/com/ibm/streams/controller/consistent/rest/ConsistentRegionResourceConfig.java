@@ -20,6 +20,8 @@ import com.ibm.streams.controller.consistent.rest.services.ConsistentRegionServi
 import com.ibm.streams.controller.consistent.rest.services.ConsistentRegionTestService;
 import com.ibm.streams.controller.crds.crs.ConsistentRegionStore;
 import com.ibm.streams.controller.crds.crs.consistent.ConsistentRegionController;
+import com.ibm.streams.controller.instance.rest.ApiToken;
+import com.ibm.streams.controller.instance.rest.ApiTokenFilter;
 import com.ibm.streams.controller.instance.rest.NotFoundExceptionProvider;
 import org.glassfish.jersey.jackson.JacksonFeature;
 import org.glassfish.jersey.server.ResourceConfig;
@@ -31,7 +33,12 @@ public class ConsistentRegionResourceConfig extends ResourceConfig {
       ConsistentRegionNotificationBoard crNotificationBoard,
       String jobName,
       ConsistentRegionStore crStore,
-      Integer numRegions) {
+      Integer numRegions,
+      ApiToken token) {
+    /*
+     * The processing elements send the token of the controller's REST API here too.
+     */
+    register(new ApiTokenFilter(token));
     register(JacksonFeature.class);
     register(ConsistentRegionService.class);
     register(ConsistentRegionTestService.class);
