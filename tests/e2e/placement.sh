@@ -144,6 +144,7 @@ main() {
   install_chart
   upload_bundle
   run_placement_job
+  check_controller_log
   if [ "$KEEP" != 1 ]; then
     log "Uninstalling the chart"
     "$HELM" --kube-context "kind-$CLUSTER" uninstall "$RELEASE" --namespace "$NAMESPACE" --wait
