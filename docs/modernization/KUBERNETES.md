@@ -113,7 +113,7 @@ define the fields; `crds/*.yaml` in the chart):
 | Kind | Plural (short) | Created by | Purpose |
 |---|---|---|---|
 | Job | streamsjobs (stj) | user | an application instance: bundle, fusion, PE defaults |
-| ProcessingElement | streamspes | controller | one per PE; owns its pod |
+| ProcessingElement | streamspes | controller | one per PE; owns its pod; its launches, and its relaunch backoff (see [PEs that fail](#pes-that-fail)) |
 | HostPool | streamshostpools | controller | host pools of the application |
 | ParallelRegion | streamsprs (stpr) | controller | width of a parallel region: editable, scale subresource (see [Parallel regions](#parallel-regions-width-and-autoscaling)) |
 | Import, Export | streamsimports, streamsexports | controller | dynamic connections between jobs |
@@ -133,7 +133,8 @@ define the fields; `crds/*.yaml` in the chart):
    ProcessingElement, HostPool, ParallelRegion, service and config map
    resources, owned by the Job.
 3. For every PE it creates a pod (restart policy `Never`; the controller
-   restarts PEs itself to count launches), with the PE's AADL in a config map
+   restarts PEs itself to count launches, with a backoff when they keep
+   failing: see [PEs that fail](#pes-that-fail)), with the PE's AADL in a config map
    at `/etc/config/pe`, the job's configuration at `/etc/config/job`,
    `STREAMS_*` environment variables, `REDISCLI_AUTH`, the bundle
    repository's password, and `STREAMS_API_TOKEN`, the REST API's token, as
@@ -172,8 +173,11 @@ as a new job, even if it has an ID.
   again if its restart policy says so, as when the controller sees a pod end;
   a launch is launched again once, whether the new controller sees its pod
   end or finds it ended, and a pod of an earlier launch that ends or goes
-  launches nothing. Widths asked for while no controller ran are applied
-  then.
+  launches nothing. The relaunch backoff goes on (see
+  [PEs that fail](#pes-that-fail)): a PE that waited to be launched again is
+  launched at the time the previous controller set, and a pod that failed
+  while no controller ran counts one more failure in a row. Widths asked for
+  while no controller ran are applied then.
 - **A job being submitted** (`Submitting`: its first submission or a width
   change) is submitted again with the same generation. The controller builds
   the model of the generation again: from the job's spec for generation 0;
@@ -217,6 +221,74 @@ once both containers are ready: a new controller waits for it before it
 loads the first bundle (see [Bundle repository](#bundle-repository)).
 `tests/e2e/restart.sh` deletes the controller pod in each phase (see
 [End-to-end test](#end-to-end-test)).
+
+### PEs that fail
+
+PE pods have the restart policy `Never`: when the pod of a PE's current
+launch ends, the controller launches the PE again, in a new pod, if the PE's
+policy says so (`spec.processingElement` of the job: `restartFailedPod`,
+whose default is the PE's `restartable` in SPL, for a pod that fails;
+`restartCompletedPod`, default false, for one that completes;
+`restartDeletedPod`, default false, for one that is deleted). Each launch
+adds one to the PE's `spec.launchCount`.
+
+A PE whose launches keep failing (its bundle is gone from the repository, it
+cannot read its checkpoint, it crashes at start) is launched again with a
+backoff, as the kubelet restarts a container in `CrashLoopBackOff`:
+
+- after the first failure, at once (a PE that ran well and fails, or whose
+  node goes, is back as fast as before);
+- after the second failure in a row, in 10 seconds; the delay doubles with
+  each failure in a row after it (20 s, 40 s, 80 s, 160 s), up to 5 minutes;
+- a launch that ran for 10 minutes ends the series: its failure counts as the
+  first again, and the controller forgets the failures of a launch once it
+  has run that long.
+
+These are the kubelet's delays (a launch, which creates a pod and fetches
+and unpacks the bundle, costs more than the restart of a container), and
+they are not configurable. They bound the load of a PE that cannot start on
+the API server, the events and the logs (it was launched some 150 times in 5
+minutes without them: now about 7 times in the first 10 minutes, then once
+every 5 minutes), and the reset attempts it costs its consistent regions (see
+[Consistent regions](#consistent-regions)).
+
+What ends a launch otherwise is no failure, and is not delayed: a deleted pod
+(with `restartDeletedPod`, or a pod that ends as it is deleted, an eviction by
+`kubectl drain` say), a width change or another generation of the job that
+changes the PE (launched at once, and its failures count from 0 again), a
+deleted PE (restored and launched at once). A PE whose job, or which, is
+being deleted is not launched again. To launch a waiting PE at once, delete
+its failed pod.
+
+The state of the backoff is in the PE's spec, so a new controller goes on
+where the previous one stopped (see [Controller restarts](#controller-restarts)):
+`consecutiveFailures`, the launches in a row that failed, and
+`relaunchTime`, when a waiting PE is launched again (UTC, RFC 3339; absent
+when it does not wait). A waiting PE keeps its failed pod until then: its log
+can be read, and its consistent regions see it unhealthy. The controller
+reports each delayed launch with a `BackOff` warning event on the PE and a
+line in its log (`launching the PE again in 20 s, at ...`), and checks every
+second for the PEs whose time has come.
+
+From the end-to-end test (`tests/e2e/consistent.sh`, a PE whose bundle is
+gone):
+
+```bash
+$ kubectl -n streams get streamspes
+NAME   CONNECTIVITY   LAUNCH   FAILURES   RELAUNCH
+cr-0   Full           2        0
+cr-3   None           6        4          2026-12-13T14:03:48Z
+$ kubectl -n streams get events --field-selector involvedObject.name=cr-3,reason=BackOff
+LAST SEEN   TYPE      REASON    OBJECT                   MESSAGE
+55s         Warning   BackOff   processingelement/cr-3   2 launches in a row failed, the last one (launch 4, pod cr-3-lcc0u, Failed) after 0 s: launching the PE again in 10 s, at 2026-12-13T14:02:42Z
+42s         Warning   BackOff   processingelement/cr-3   3 launches in a row failed, the last one (launch 5, pod cr-3-0lmqj, Failed) after 0 s: launching the PE again in 20 s, at 2026-12-13T14:03:05Z
+19s         Warning   BackOff   processingelement/cr-3   4 launches in a row failed, the last one (launch 6, pod cr-3-ktodm, Failed) after 0 s: launching the PE again in 40 s, at 2026-12-13T14:03:48Z
+```
+
+Its launches came 2, 4, 18 and 40 seconds after its pod was deleted (the
+first two at once: the deletion, then the first failure), the next one 83
+seconds after; once the bundle was back in the repository, that launch ran.
+`FAILURES` stays at 4 until the PE has run for 10 minutes.
 
 ### Bundle repository
 
@@ -833,10 +905,14 @@ resets the region: every operator of the region goes back to the last
 checkpoint, the sources replay from there, and the region checkpoints again.
 The PEs of the region that did not fail keep running. A restart of the
 controller changes nothing for the regions; a restart of the operator resets
-them. A PE that cannot start (its bundle gone from the repository, a
-checkpoint it cannot read) is launched again at once, without a backoff, and
-each launch costs its region a reset attempt: the region soon gives up
-(`MAXIMUM_RESET_ATTEMPTS_REACHED`).
+them. A PE that cannot start is launched again with a backoff (see
+[PEs that fail](#pes-that-fail)): at once, then after 10 s, 20 s, 40 s... up
+to 5 minutes. Until then its failed pod keeps its region unhealthy. A launch
+that fails before it is healthy (its bundle gone from the repository) costs
+its region no reset attempt; one that fails in the reset (a checkpoint it
+cannot read) costs one, so a region with `maxConsecutiveResetAttempts` 5
+gives up (`MAXIMUM_RESET_ATTEMPTS_REACHED`) after some 3 minutes instead of
+seconds.
 
 **What the platform supports**, checked by the end-to-end test or the unit
 tests of the state machine (`ConsistentRegionStateMachineTest`):
@@ -956,6 +1032,9 @@ and `restricted` forbid.
     are a SIGTERM), and only the PEs reach the store. Delete them with the
     claim, or by hand (`<domain>/<instance>/<job ID>` under the claim's
     root). A later job that gets the same job ID overwrites them.
+    For the same reason `ProcessingElement::isJobCancelling()` is always
+    false on Kubernetes: operators that clean up on job cancellation do
+    not.
   - The checkpoints of a claim are shared by the PEs of its jobs: PEs on
     several nodes need a `ReadWriteMany` claim. `hostPath` stores keep
     the checkpoints on one node.
@@ -1147,7 +1226,18 @@ region with a Beacon that makes it consistent every 100 tuples
 5. kills the operator through its API, with the token (`PUT
    /api/consistentregion/internal/kill`): its container restarts and resets
    both regions, which checkpoint again;
-6. deletes the job: its PEs, pods, consistent regions, operator,
+6. makes a PE that cannot start: it removes the bundle from the repository
+   and deletes the pod of the operator-driven region's Beacon. The PE is
+   launched again at once (a deletion), then its launches fail, and the
+   controller launches it again with the backoff of
+   [PEs that fail](#pes-that-fail): in `BACKOFF_WINDOW` seconds (default 60)
+   it must be launched 3 to 5 times (some 15 times without a backoff), at
+   least 10 seconds after its second failure and each wait longer than the
+   one before, with `BackOff` events, `spec.relaunchTime` and
+   `spec.consecutiveFailures`, and its region must not give up. Once the
+   bundle is back, the PE's next launch must run, and the region reset,
+   replay and checkpoint, with the checks of step 3;
+7. deletes the job: its PEs, pods, consistent regions, operator,
    deployment, service and config maps must go.
 
 After each step, the sinks' output must have every sequence number from 0
@@ -1163,7 +1253,8 @@ operator must not mention `NullPointerException` or
 PE. The results of the steps are in `consistent-summary.txt`, the sinks'
 output in `sink-*.txt`, the logs in `controller-*.log` and `cro.log`, and
 those of every PE pod, the pods of failed PEs included (the controller
-deletes them), in `pe-logs/`. It takes about 4 minutes; `MIN_TUPLES`
+deletes them), in `pe-logs/`, and the PE of step 6 with its events in
+`backoff-pe.txt`. It takes about 5 minutes; `MIN_TUPLES`
 (default 100) is how far each sink must go past where it was after each
 step.
 
@@ -1194,7 +1285,8 @@ then a Release build, the runtime image and, in shards (see
 [BUILDING.md](BUILDING.md#continuous-integration)), the end-to-end test on
 kind node images 1.37.0 and 1.29.14, the OCI registries, the parallel region
 widths, the controller restarts, the placement in tagged host pools, the
-import and export of streams and the consistent regions on 1.37.0 (kind,
-kubectl, helm, kubeconform and oras pinned and checked by sha256); each shard
-uploads its logs and diagnostics as the `e2e-kind-<shard>` artifact, and the
-workflow fails unless every scenario ran once and passed.
+import and export of streams and the consistent regions (with the relaunch
+backoff) on 1.37.0 (kind, kubectl, helm, kubeconform and oras pinned and
+checked by sha256); each shard uploads its logs and diagnostics as the
+`e2e-kind-<shard>` artifact, and the workflow fails unless every scenario ran
+once and passed.

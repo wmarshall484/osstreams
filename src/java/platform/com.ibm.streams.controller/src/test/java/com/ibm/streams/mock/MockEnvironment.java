@@ -20,6 +20,7 @@ import com.ibm.streams.controller.bundle.Bundle;
 import com.ibm.streams.controller.bundle.IBundleLoader;
 import com.ibm.streams.controller.bundle.MockBundleLoader;
 import com.ibm.streams.controller.instance.sam.ADLUtils;
+import com.ibm.streams.controller.k8s.pods.pes.RelaunchBackoff;
 import com.ibm.streams.controller.utils.CommonEnvironment;
 import java.util.Optional;
 
@@ -34,6 +35,8 @@ public class MockEnvironment extends CommonEnvironment {
   private String dataPath;
   /* The host path for the checkpoints of the jobs that name no checkpoint store: none. */
   private volatile String checkpointPath;
+  /* When PEs whose launches fail are launched again: the controller's default unless set. */
+  private volatile RelaunchBackoff relaunchBackoff = RelaunchBackoff.DEFAULT;
 
   public MockEnvironment(String dataPath) {
     this.dataPath = dataPath;
@@ -41,6 +44,15 @@ public class MockEnvironment extends CommonEnvironment {
 
   public void setCheckpointPath(String checkpointPath) {
     this.checkpointPath = checkpointPath;
+  }
+
+  public void setRelaunchBackoff(RelaunchBackoff relaunchBackoff) {
+    this.relaunchBackoff = relaunchBackoff;
+  }
+
+  @Override
+  public RelaunchBackoff getRelaunchBackoff() {
+    return relaunchBackoff;
   }
 
   @Override

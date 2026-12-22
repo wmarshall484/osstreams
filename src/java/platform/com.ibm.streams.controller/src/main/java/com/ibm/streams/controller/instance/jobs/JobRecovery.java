@@ -30,6 +30,7 @@ import com.ibm.streams.controller.crds.prs.ParallelRegionStore;
 import com.ibm.streams.controller.events.GenericEventQueueConsumer;
 import com.ibm.streams.controller.k8s.pods.EPodPhase;
 import com.ibm.streams.controller.k8s.pods.PodStore;
+import com.ibm.streams.controller.k8s.pods.pes.ProcessingElementRelauncher;
 import com.ibm.streams.controller.k8s.pods.pes.fsm.PodStateMachine;
 import com.ibm.streams.controller.k8s.utils.EventUtils;
 import io.fabric8.kubernetes.client.KubernetesClient;
@@ -60,7 +61,8 @@ import org.slf4j.LoggerFactory;
  *  - the pod state machine learns the job and creates the pods its PEs miss; running pods are left
  *    alone;
  *  - a PE whose pod ended while no controller ran is launched again, as the pod controller would
- *    have done;
+ *    have done (at once, or after its backoff: ProcessingElementRelauncher); a PE that waited to be
+ *    launched again is launched at the time the previous controller set;
  *  - widths asked for while no controller ran are applied once the job is submitted.
  */
 public class JobRecovery {
@@ -91,6 +93,7 @@ public class JobRecovery {
   private final ProcessingElementStore peStore;
   private final IProcessingElementCoordinator peCoordinator;
   private final PodStore podStore;
+  private final ProcessingElementRelauncher relauncher;
   private final CountDownLatch ready;
   private final ScheduledExecutorService executor;
 
@@ -105,7 +108,8 @@ public class JobRecovery {
       ParallelRegionStore prStore,
       ProcessingElementStore peStore,
       IProcessingElementCoordinator peCoordinator,
-      PodStore podStore) {
+      PodStore podStore,
+      ProcessingElementRelauncher relauncher) {
     this.client = client;
     this.ns = ns;
     this.jobStore = jobStore;
@@ -117,6 +121,7 @@ public class JobRecovery {
     this.peStore = peStore;
     this.peCoordinator = peCoordinator;
     this.podStore = podStore;
+    this.relauncher = relauncher;
     this.ready = new CountDownLatch(1);
     this.executor =
         Executors.newSingleThreadScheduledExecutor(
@@ -144,6 +149,10 @@ public class JobRecovery {
             }
             LOGGER.info("The controllers have their first list of the resources");
             ready.countDown();
+            /*
+             * The PEs that wait to be launched again are launched from the stores, now complete.
+             */
+            relauncher.start();
           } catch (InterruptedException e) {
             Thread.currentThread().interrupt();
           }
@@ -305,13 +314,18 @@ public class JobRecovery {
         var restartFailed =
             phase == EPodPhase.Failed && Boolean.TRUE.equals(pe.getSpec().getRestartFailedPod());
         var restartCompleted = phase == EPodPhase.Succeeded && pe.getSpec().isRestartCompletedPod();
-        if (restartFailed || restartCompleted) {
+        if ((restartFailed || restartCompleted) && ProcessingElementRelauncher.isWaiting(pe)) {
           LOGGER.info(
-              "Pod {} of PE {} ended ({}) while no controller ran: launching the PE again",
+              "PE {} waits to be launched again at {}",
+              pe.getMetadata().getName(),
+              pe.getSpec().getRelaunchTime());
+        } else if (restartFailed || restartCompleted) {
+          LOGGER.info(
+              "Pod {} of PE {} ended ({}) while no controller ran",
               pod.getMetadata().getName(),
               pe.getMetadata().getName(),
               phase);
-          peCoordinator.relaunchPe(pe, pe.getSpec().getLaunchCount());
+          relauncher.podEnded(pe, pod);
         }
       }
     }

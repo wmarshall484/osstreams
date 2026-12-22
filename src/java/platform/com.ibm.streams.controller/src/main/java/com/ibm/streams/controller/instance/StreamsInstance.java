@@ -62,6 +62,7 @@ import com.ibm.streams.controller.k8s.deployments.DeploymentFactory;
 import com.ibm.streams.controller.k8s.pods.PodFactory;
 import com.ibm.streams.controller.k8s.pods.PodStore;
 import com.ibm.streams.controller.k8s.pods.pes.PodController;
+import com.ibm.streams.controller.k8s.pods.pes.ProcessingElementRelauncher;
 import com.ibm.streams.controller.k8s.pods.pes.fsm.PodStateMachine;
 import com.ibm.streams.controller.k8s.services.IServiceCoordinator;
 import com.ibm.streams.controller.k8s.services.ServiceController;
@@ -73,6 +74,7 @@ import com.ibm.streams.controller.state.subscription.SubscriptionBoard;
 import com.ibm.streams.controller.utils.CommonEnvironment;
 import io.fabric8.kubernetes.client.KubernetesClient;
 import java.io.IOException;
+import java.time.Clock;
 import java.time.Instant;
 import java.util.List;
 import java.util.concurrent.TimeUnit;
@@ -126,6 +128,7 @@ public class StreamsInstance implements IStreamsInstance {
   @Getter private final JobRecovery jobRecovery;
 
   @Getter private final PodStateMachine podStateMachine;
+  @Getter private final ProcessingElementRelauncher processingElementRelauncher;
   @Getter private final Thread podStateMachineThread;
 
   @Getter private final ConfigMapController configMapController;
@@ -257,6 +260,16 @@ public class StreamsInstance implements IStreamsInstance {
             executor,
             env);
     this.podStateMachineThread = new Thread(podStateMachine, "pod-state-machine");
+    this.processingElementRelauncher =
+        new ProcessingElementRelauncher(
+            client,
+            ns,
+            jobStore,
+            processingElementStore,
+            podStore,
+            processingElementCoordinator,
+            env.getRelaunchBackoff(),
+            Clock.systemUTC());
     /*
      * Create the controllers.
      */
@@ -302,7 +315,8 @@ public class StreamsInstance implements IStreamsInstance {
             parallelRegionStore,
             processingElementStore,
             processingElementCoordinator,
-            podStore);
+            podStore,
+            processingElementRelauncher);
     this.jobController =
         new JobController(
             creationTime,
@@ -331,7 +345,7 @@ public class StreamsInstance implements IStreamsInstance {
             podStore,
             jobStore,
             processingElementStore,
-            processingElementCoordinator,
+            processingElementRelauncher,
             ns);
     this.parallelRegionController =
         new ParallelRegionController(
@@ -424,6 +438,7 @@ public class StreamsInstance implements IStreamsInstance {
     importController.close();
     jobController.close();
     jobRecovery.close();
+    processingElementRelauncher.close();
     processingElementController.close();
     podController.close();
     parallelRegionController.close();

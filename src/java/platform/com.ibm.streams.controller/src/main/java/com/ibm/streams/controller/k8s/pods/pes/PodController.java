@@ -21,7 +21,6 @@ import static com.ibm.streams.controller.crds.ICustomResourceCommons.STREAMS_APP
 import static com.ibm.streams.controller.crds.ICustomResourceCommons.STREAMS_CONTENT_ID_ANNOTATION_KEY;
 import static com.ibm.streams.controller.crds.ICustomResourceCommons.STREAMS_GENERATION_LABEL_KEY;
 import static com.ibm.streams.controller.crds.ICustomResourceCommons.STREAMS_JOB_LABEL_KEY;
-import static com.ibm.streams.controller.crds.ICustomResourceCommons.STREAMS_LAUNCH_COUNT_LABEL_KEY;
 import static com.ibm.streams.controller.crds.ICustomResourceCommons.STREAMS_PE_LABEL_KEY;
 import static com.ibm.streams.controller.crds.ICustomResourceCommons.STREAMS_SVC_LABEL_KEY;
 import static com.ibm.streams.controller.crds.ICustomResourceCommons.STREAMS_SVC_PE_LABEL_VALUE;
@@ -31,7 +30,6 @@ import static com.ibm.streams.controller.k8s.pods.EPodPhase.Succeeded;
 import com.ibm.streams.controller.crds.jobs.JobStore;
 import com.ibm.streams.controller.crds.pes.ProcessingElement;
 import com.ibm.streams.controller.crds.pes.ProcessingElementStore;
-import com.ibm.streams.controller.crds.pes.instance.IProcessingElementCoordinator;
 import com.ibm.streams.controller.events.GenericEventQueueConsumer;
 import com.ibm.streams.controller.instance.jobs.JobUtils;
 import com.ibm.streams.controller.k8s.pods.EPodPhase;
@@ -54,7 +52,7 @@ public class PodController extends GenericEventQueueConsumer<Pod> {
   private final PodFactory factory;
   private final JobStore jobStore;
   private final ProcessingElementStore peStore;
-  private final IProcessingElementCoordinator peCoordinator;
+  private final ProcessingElementRelauncher relauncher;
   private final Controller<Pod> controller;
 
   /*
@@ -79,7 +77,7 @@ public class PodController extends GenericEventQueueConsumer<Pod> {
       PodStore podStore,
       JobStore jobStore,
       ProcessingElementStore peStore,
-      IProcessingElementCoordinator peCoordinator,
+      ProcessingElementRelauncher relauncher,
       String ns) {
     /*
      * Super constructor.
@@ -92,7 +90,7 @@ public class PodController extends GenericEventQueueConsumer<Pod> {
     this.factory = factory;
     this.jobStore = jobStore;
     this.peStore = peStore;
-    this.peCoordinator = peCoordinator;
+    this.relauncher = relauncher;
     /*
      * Create the controller.
      */
@@ -226,9 +224,13 @@ public class PodController extends GenericEventQueueConsumer<Pod> {
                    */
                 case Failed:
                   {
+                    /*
+                     * At once, or after a backoff if its launches keep failing (a pod that ends
+                     * as it is deleted is launched again at once).
+                     */
                     if (pe.getSpec().getRestartFailedPod()) {
                       LOGGER.debug("Restart failed Pod {}", cur.getMetadata().getName());
-                      relaunch(pe, cur);
+                      relauncher.podEnded(pe, cur);
                     }
                     break;
                   }
@@ -249,7 +251,7 @@ public class PodController extends GenericEventQueueConsumer<Pod> {
                      */
                     if (pe.getSpec().isRestartCompletedPod()) {
                       LOGGER.debug("Restart deleted Pod {}", cur.getMetadata().getName());
-                      relaunch(pe, cur);
+                      relauncher.podEnded(pe, cur);
                     }
                     break;
                   }
@@ -326,6 +328,14 @@ public class PodController extends GenericEventQueueConsumer<Pod> {
                 return;
               }
               /*
+               * A PE that waits to be launched again after its pod failed is launched at once when
+               * its failed pod is deleted, whatever restartDeletedPod says.
+               */
+              if (ProcessingElementRelauncher.isWaiting(pe)) {
+                relauncher.podDeleted(pe, pod, "the PE waited to be launched again");
+                return;
+              }
+              /*
                * Check if the pod has failed and if it was restarted.
                * The field getRestartFailedPod is always assigned a value by the Job launcher.
                */
@@ -345,23 +355,9 @@ public class PodController extends GenericEventQueueConsumer<Pod> {
                */
               if (pe.getSpec().isRestartDeletedPod()) {
                 LOGGER.debug("Increment PE {} launch count", pod.getMetadata().getName());
-                relaunch(pe, pod);
+                relauncher.podDeleted(pe, pod, "restartDeletedPod");
               }
             });
-  }
-
-  /*
-   * Launch the PE again, if the pod is the one of its current launch: the pod of an earlier launch
-   * that ends or goes (the PE was launched again meanwhile, or the recovery of its job after a
-   * restart launched it again) is not.
-   */
-  private void relaunch(ProcessingElement pe, Pod pod) {
-    var launchCount = pod.getMetadata().getLabels().get(STREAMS_LAUNCH_COUNT_LABEL_KEY);
-    if (launchCount == null) {
-      peCoordinator.incrementPeLaunchCount(pe);
-    } else {
-      peCoordinator.relaunchPe(pe, Integer.parseInt(launchCount));
-    }
   }
 
   public void start() throws IOException {
