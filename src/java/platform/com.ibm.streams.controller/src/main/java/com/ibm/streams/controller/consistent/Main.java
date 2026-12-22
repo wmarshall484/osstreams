@@ -161,12 +161,14 @@ public class Main {
       }
 
       /*
-       * Create the consistent region store and factory
+       * Create the consistent region store and factory (the operator's: they do not look the CRDs
+       * up, which its service account may not).
        */
       var crStore = new ConsistentRegionStore();
-      var crFactory = new ConsistentRegionFactory(client);
+      var crFactory = ConsistentRegionFactory.forOperator(client);
 
-      ConsistentRegionOperatorFactory croFactory = new ConsistentRegionOperatorFactory(client);
+      ConsistentRegionOperatorFactory croFactory =
+          ConsistentRegionOperatorFactory.forOperator(client);
       String croName = jobName + "-consistent-region-operator";
       ConsistentRegionOperator consistentRegionOperator =
           client
