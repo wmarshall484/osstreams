@@ -294,9 +294,15 @@ public class RelaunchBackoffTest {
         failures);
   }
 
+  /*
+   * No error logged, but the one fabric8 logs when a watch of a controller that a test stopped
+   * reconnects after its client's executor shut down (LogCapture.watchReconnectRejected): these
+   * tests restart controllers, as BundlePinningTest and ControllerRestartTest do, where it failed
+   * BundlePinningTest once (build 49534422771).
+   */
   private void assertNoErrorLogged() {
     logs.assertNoNullPointerException();
-    logs.assertNoError(e -> false);
+    logs.assertNoError(LogCapture.watchReconnectRejected());
   }
 
   /*
