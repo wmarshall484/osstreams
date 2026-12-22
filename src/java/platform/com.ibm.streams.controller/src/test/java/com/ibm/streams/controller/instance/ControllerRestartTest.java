@@ -29,6 +29,7 @@ import com.ibm.streams.controller.crds.prs.ParallelRegion;
 import com.ibm.streams.controller.executor.DefaultExecutor;
 import com.ibm.streams.controller.executor.EExecutionCommand;
 import com.ibm.streams.controller.instance.utils.JobUtils;
+import com.ibm.streams.instance.sam.SAMXmlHelper;
 import com.ibm.streams.mock.instance.MockResource;
 import com.ibm.streams.mock.instance.PausingExecutor;
 import com.ibm.streams.utils.LogCapture;
@@ -41,6 +42,7 @@ import java.math.BigInteger;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.TreeMap;
 import java.util.concurrent.TimeUnit;
 import java.util.stream.Collectors;
@@ -294,6 +296,51 @@ public class ControllerRestartTest {
         .forEach((pe, count) -> assertEquals("launch count of " + pe, 1, (int) count));
     assertStatusWidth(jobName, R1, 2);
     assertNoErrorLogged();
+  }
+
+  /*
+   * An AADL is the same text in every controller, since its SHA-256 is the content ID of its PE:
+   * fixed namespace prefixes, declared in a fixed order. The JAXB runtime numbers the prefixes, and
+   * declares them, in an order that can change from one JVM to the next.
+   */
+  @Test
+  public void aadlsDeclareFixedNamespacesInAFixedOrder() {
+    var shuffled =
+        "<?xml version=\"1.0\"?>\n<ns2:augmentedPE xmlns=\"urn:a\" xmlns:ns4=\"urn:d\""
+            + " xmlns:ns2=\"urn:b\" xmlns:ns10=\"urn:e\" xmlns:ns3=\"urn:c\" id=\"0\""
+            + " name='x>y'><ns2:a xmlns:ns9=\"urn:f\" xmlns:ns8=\"urn:g\"/></ns2:augmentedPE>";
+    var sorted =
+        "<?xml version=\"1.0\"?>\n<ns2:augmentedPE xmlns=\"urn:a\" xmlns:ns2=\"urn:b\""
+            + " xmlns:ns3=\"urn:c\" xmlns:ns4=\"urn:d\" xmlns:ns10=\"urn:e\" id=\"0\""
+            + " name='x>y'><ns2:a xmlns:ns9=\"urn:f\" xmlns:ns8=\"urn:g\"/></ns2:augmentedPE>";
+    assertEquals(sorted, SAMXmlHelper.sortRootNamespaceDeclarations(shuffled));
+    assertEquals(sorted, SAMXmlHelper.sortRootNamespaceDeclarations(sorted));
+
+    submitLegacy("prefixes", 1, 1, 1);
+    var streams = "http://www.ibm.com/xmlns/prod/streams/";
+    var root =
+        "<ns4:augmentedPE xmlns=\""
+            + streams
+            + "application\" xmlns:ns2=\""
+            + streams
+            + "spl/tupleType\" xmlns:ns3=\""
+            + streams
+            + "application/physical\" xmlns:ns4=\""
+            + streams
+            + "application/augmented\" xmlns:ns5=\""
+            + streams
+            + "runtime/utils\" xmlns:ns6=\""
+            + streams
+            + "runtime/sam\" xmlns:ns7=\""
+            + streams
+            + "runtime/utils/mr\" id=";
+    var aadls =
+        ofJob("prefixes", mock.getConfigMapClient().list().getItems()).stream()
+            .map(cm -> cm.getData() == null ? null : cm.getData().get("aadl.xml"))
+            .filter(Objects::nonNull)
+            .collect(Collectors.toList());
+    assertEquals(pes(1, 1, 1), aadls.size());
+    aadls.forEach(aadl -> assertTrue(aadl, aadl.contains(root)));
   }
 
   @Test
