@@ -842,10 +842,11 @@ tuples_printed() {
 # Every PE pod runs on the heap allocator PE_ALLOCATOR: its bootstrap (set -x)
 # shows the library it preloads (streams-allocator).
 check_pe_allocator() {
-  local pod n=0
+  local pod out n=0
   for pod in $(kn get pods -l "$PE_SELECTOR" -o name); do
-    if kn logs "$pod" -c pe --tail=-1 2> /dev/null \
-      | grep -qE '^\+ export LD_PRELOAD=[^ ]*libmimalloc\.so\.2'; then
+    # The whole log first: grep -q would stop reading it, and pipefail fail.
+    out=$(kn logs "$pod" -c pe --tail=-1 2> /dev/null) || fail "cannot read the log of $pod"
+    if grep -qE '^\+ export LD_PRELOAD=[^ ]*libmimalloc\.so\.2' <<< "$out"; then
       [ "$PE_ALLOCATOR" = mimalloc ] || fail "$pod preloads mimalloc, expected $PE_ALLOCATOR"
     else
       [ "$PE_ALLOCATOR" = glibc ] || fail "$pod does not preload mimalloc"
