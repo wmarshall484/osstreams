@@ -36,7 +36,6 @@
 #include <unistd.h>
 
 #include <UTILS/DistilleryException.h>
-#include <UTILS/Security.h>
 #include <UTILS/UTILSTypes.h>
 #include <string>
 
@@ -104,36 +103,65 @@ class InetSocket : public Socket
     virtual void attach(int fd);
     virtual void print(std::ostream& strm) const;
 
+    /**
+     * Whether data that read() returns is already buffered by the socket (TLS: a decrypted record
+     * or more), where epoll and select do not see it. Never for a plain socket.
+     */
+    virtual bool hasPendingData() const { return false; }
+
+    /**
+     * The job whose certificate the server must present (TLS); call before connect(). Nothing
+     * for a plain socket.
+     */
+    virtual void expectPeerJob(uint64_t jobId) {}
+
+    /**
+     * The job the peer's verified certificate names (TLS), once connected or attached.
+     * @return false for a plain socket
+     */
+    virtual bool getPeerJob(uint64_t& jobId) const { return false; }
+
   private:
     void updateTCPTimeout();
 };
 
+/**
+ * A TLS connection of the data plane (see TlsContext): mutual TLS 1.3, both ends verified.
+ *
+ * A client (the sender of a connection) connects as a plain InetSocket would, then makes the TLS
+ * handshake: connect() throws SecureHandshakeWantRead until the handshake is done (call it again
+ * once the socket is ready, as for ConnectionInProgress), and CertificateValidationFailed if the
+ * server's certificate does not name the job expectPeerJob() gave. A server (the receiver) makes
+ * the handshake in attach(), within the given time.
+ *
+ * The writes are those of a non-blocking socket: they return what was sent, -1 with EWOULDBLOCK
+ * when nothing was, and must then be called again with the same bytes. A write of several
+ * buffers sends at most one TLS record (16 KiB) at a time, copied into a buffer of the socket,
+ * except a single buffer of a record or more, sent as it is: no allocation per write.
+ */
 class SecureInetSocket : public InetSocket
 {
   private:
-    static const int IOV_BUFFER_LEN = 16384;
-    /**
-     * A retry count of 60 means a final wait time of 30 seconds as each
-     * try waits for 500ms.
-     */
-    static const int HANDSHAKE_RETRY_COUNT = 60;
+    /** The most a TLS record carries: a write of several buffers is copied up to that. */
+    static const size_t RECORD_LEN = 16384;
 
-    SSL_CTX* _ctx;
     SSL* _ssl;
+    const bool _server;
     bool _isInetConnected;
-    char* _staticIovBuffer;
-    char* _currentIovBuffer;
-    bool _iovRetry;
-    int _handshakeRetry;
+    bool _handshakeDone;
+    /** When the client's handshake must be done (CLOCK_MONOTONIC, ns), once started. */
+    int64_t _handshakeDeadline;
+    bool _hasExpectedJob;
+    uint64_t _expectedJob;
+    bool _hasPeerJob;
+    uint64_t _peerJob;
+    char* _record;
 
-    void createContext(const Security::Type sec, const bool server);
-    void createHandle(const bool server);
-    void setContextFiles(const std::string& cert);
-    void setContextFiles(const std::string& cert, const std::string& key);
+    void checkPeer();
 
   public:
-    SecureInetSocket(const Security::Type sec, const std::string& cert);
-    SecureInetSocket(const Security::Type sec, const std::string& cert, const std::string& key);
+    /** @param server whether the socket is the server end of a connection (attach()) */
+    explicit SecureInetSocket(bool server);
 
     virtual ~SecureInetSocket();
 
@@ -150,7 +178,15 @@ class SecureInetSocket : public InetSocket
 
     virtual void block(const long sec, const long usec, timeval& time);
 
+    /** Attach an accepted connection and make the TLS handshake (server). */
     virtual void attach(int fd);
+
+    virtual bool hasPendingData() const;
+    virtual void expectPeerJob(uint64_t jobId);
+    virtual bool getPeerJob(uint64_t& jobId) const;
+
+    /** How long a TLS handshake may take (microseconds). */
+    static long getHandshakeTimeoutUsec();
 };
 
 class UnixSocket : public Socket

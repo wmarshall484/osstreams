@@ -637,6 +637,10 @@ void TCPConnection::doConnect()
     try {
         // Switch socket to be non-blocking
         socket_->setflag(O_NONBLOCK);
+        // With TLS, the server must present the certificate of the job of the port it serves
+        if (!ns_label_.isErrorJobId()) {
+            socket_->expectPeerJob(ns_label_.getJobId());
+        }
         socket_->connect(addr_, port_);
 
         if (TCPConnection::blockingWrites) {    // PERFORMANCE

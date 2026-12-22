@@ -56,19 +56,10 @@ class TransportUtils
     static bool configureBlockingWrites();
 
     /**
-     * Return the path of the directory dedicated to transport security.
+     * The directory of the files of the data plane's TLS (tls.crt, tls.key, ca.crt):
+     * STREAMS_DATA_TLS_DIR, by default /etc/streams/data-tls/.
      */
     static std::string getTransportSecurityDirectory(void);
-
-    /**
-     * Return the path of the transport certrificate.
-     */
-    static std::string getTransportCertificatePath(void);
-
-    /**
-     * Return the path of the transport key.
-     */
-    static std::string getTransportKeyPath(void);
 
     static const uint32_t MIN_WAIT_TIME_US = 10000;
     static const uint32_t MAX_WAIT_TIME_US = 10000000;

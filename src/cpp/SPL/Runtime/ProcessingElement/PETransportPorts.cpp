@@ -372,6 +372,10 @@ void PETransportIPortCollection::open()
             pd.ns_label = StrDup(endpoint.c_str());
             pd.operator_ns_label = StrDup(operator_endpoint.c_str());
             pd.callback = pe_;
+            /*
+             * With TLS, PEs of other jobs may connect to the ports that import streams only.
+             */
+            pd.otherJobs = pe_->isImportedPort(static_cast<uint32_t>(i));
             pd.user_data.u64 = i++;
             /*
              * Prepare the recipient list.

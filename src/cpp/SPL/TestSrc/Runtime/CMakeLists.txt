@@ -39,6 +39,14 @@ foreach(SOURCE ${SOURCES})
 endforeach()
 
 #
+# The data plane's TLS: the test makes its certificates with OpenSSL, at run
+# time, and runs a sender and a receiver per case (each case waits a few
+# seconds for what must not arrive).
+#
+target_link_libraries(transport-tls-test ${OPENSSL_LIBRARIES})
+set_property(TEST transport-tls-test-test PROPERTY TIMEOUT 300)
+
+#
 # The checkpoint store adapters: the redis adapter with a redis-server of its
 # own when there is one, and the whole test once more with mimalloc preloaded
 # (system/impl/bin/streams-allocator) where it is installed, except in

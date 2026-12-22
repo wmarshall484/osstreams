@@ -64,9 +64,12 @@ class TCPReceiver : public DataReceiver
         bool reqConnFlag;                 // Flag indicating if this is a required connection
         DataSender::Id senderId;          // Id of sender connected to this port
         bool epollRegistered; // true if port registered with the epoll instance, otherwise false
+        bool otherJobs;       // whether PEs of other jobs may connect (imports)
     } internal_port_data_t;
 
     bool _wait_called;
+    // Whether the connections use TLS (TCPInstance::isSecure() at construction)
+    const bool _secure;
     int _epoll_fd;
     int _shutdown_fd;
     int _shutdown_other_fd;
@@ -101,6 +104,20 @@ class TCPReceiver : public DataReceiver
                                const std::string& ns_label,
                                bool& required,
                                DataSender::Id& senderId);
+
+    /// With TLS: refuse a sender whose certificate is not of the job it claims in its
+    /// handshake, or of another job than the port's if the port imports no stream.
+    /// @param socket the connection, closed and deleted if refused
+    /// @param accept_port the listener port
+    /// @param senderId the sender Id read from the handshake
+    void checkPeerJob(InetSocket* socket,
+                      const internal_port_data_t* accept_port,
+                      const DataSender::Id& senderId);
+
+    /// The receive loop: the same for plain connections and TLS, but TLS also reads the data
+    /// that a TLS socket buffered (records decrypted but not read yet), which epoll cannot see.
+    template<bool Secure>
+    void runLoop();
 
     /// Read a message from a port
     /// @param pd TCPReceiver port with data to be read
