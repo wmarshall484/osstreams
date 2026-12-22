@@ -6,9 +6,10 @@ describes how it works, how to deploy it with the Helm chart in
 `deploy/helm/osstreams`, the runtime image it needs, and the end-to-end test
 that proves an SPL job runs on a current Kubernetes.
 
-What the end-to-end test covers: an SPL job runs on kind with Kubernetes
+What the end-to-end tests cover: an SPL job runs on kind with Kubernetes
 1.29.14 and 1.37.0 (`tests/e2e/kind.sh`, CI workflow `e2e-kind`), with its
-bundle uploaded to the bundle repository.
+bundle uploaded to the bundle repository or pulled from an OCI registry
+(`tests/e2e/oci.sh`).
 
 ## Quick start
 
@@ -36,6 +37,24 @@ spec:
     name: my.Main.sab
 EOF
 kubectl -n streams get streamsjobs,streamspes,pods
+```
+
+Or push the bundle to an OCI registry and name it in the job (see
+[Bundle sources](#bundle-sources)):
+
+```bash
+cd output
+oras push registry.example.com/team/my-app:1.0 \
+  my.Main.sab:application/vnd.osstreams.sab.v1+zip
+kubectl -n streams apply -f - <<'YAML'
+apiVersion: streams.ibm.com/v1
+kind: Job
+metadata:
+  name: my-app
+spec:
+  bundle:
+    url: oci://registry.example.com/team/my-app:1.0
+YAML
 ```
 
 Delete the `Job` to cancel the application; the controller removes its
@@ -89,14 +108,12 @@ define the fields; `crds/*.yaml` in the chart):
 
 ### Submitting a job
 
-1. A `Job` appears. The controller loads its bundle (`KubernetesBundleLoader`):
-   - `spec.bundle.url` empty: from the repository, Redis hash `apps`, field
-     `spec.bundle.name`.
-   - `spec.bundle.url` set: an HTTP GET (`Accept:
-     application/vnd.github.v3.raw`; with `spec.bundle.secret`, the secret's
-     `token` key is sent as `Authorization: token ...`), then stored in the
-     repository under `spec.bundle.name`. With `pullPolicy: IfNotPresent`
-     (the default) a bundle already in the repository is not downloaded again.
+1. A `Job` appears. The controller loads its bundle (`KubernetesBundleLoader`)
+   from the bundle repository, an OCI registry or GitHub, and stores what it
+   pulls in the repository (Redis hash `apps`) under the bundle's name; see
+   [Bundle sources](#bundle-sources). A bundle that cannot be loaded fails
+   the submission with a `SubmissionFailed` event on the job that says
+   why (`kubectl describe stj <job>`).
 2. It reads the ADL from the bundle, fuses the operators into PEs
    (`spec.fusion`: `automatic` sizes by the number of nodes, `manual: N` asks
    for N PEs, `legacy` uses the compiler's partitions) and creates the
@@ -107,13 +124,161 @@ define the fields; `crds/*.yaml` in the chart):
    at `/etc/config/pe`, the job's configuration at `/etc/config/job`, and
    `STREAMS_*` environment variables. The pod runs as uid 2098, gid 2015.
 4. `streams-k8s-bootstrap` fetches the bundle from the repository with
-   `redis-cli`, unpacks it with `unzip` and `tar` into `/tmp/assets`, and execs
+   `redis-cli` (hash `apps`, field `STREAMS_SAB_NAME`: the bundle's name),
+   unpacks it with `unzip` (or `jar`) and `tar` into `/tmp/assets`, and execs
    `streams-k8s-pe`. The liveness probe checks `/tmp/live`, which the PE
    touches. PEs connect to each other through the services the controller
    creates (port 10000 + input port index), and serve Prometheus metrics on
    port 9696.
 5. When all PEs are connected the job's `spec.status` becomes `Submitted`
    (`kubectl get stj` shows it).
+
+### Bundle sources
+
+A job names its application bundle (`.sab`) in `spec.bundle`:
+
+| Field | |
+|---|---|
+| `name` | name of the bundle in the bundle repository; optional with an `oci://` URL |
+| `url` | where the controller pulls it from: `oci://...` (an OCI registry) or a GitHub API contents URL; empty: the bundle is already in the repository |
+| `secret` | secret in the job's namespace with the credentials: of type `kubernetes.io/dockerconfigjson` for a registry, with a `token` key for GitHub |
+| `pullPolicy` | `IfNotPresent` (default) or `Always` |
+
+Whatever the source, the processing elements fetch the bundle from the
+in-cluster **bundle repository**, the Redis server of the controller pod
+(`streams-api.<namespace>:6379`, hash `apps`, field = the bundle's name, which
+is `STREAMS_SAB_NAME` in the PE pod). The controller reads the bundle too, for
+the application's ADL, when the job is submitted and whenever a parallel
+width changes. The CRD rejects a `spec.bundle` with neither `name` nor `url`.
+
+**1. The repository (no `url`).** Upload the bundle, then name it:
+
+```bash
+kubectl -n streams exec -i deployment/osstreams -c repository -- \
+  redis-cli -x HSET apps my.Main.sab < output/my.Main.sab
+```
+
+```yaml
+spec:
+  bundle:
+    name: my.Main.sab
+```
+
+It lives in the Redis server's memory unless `repository.persistence.enabled`.
+
+**2. GitHub (`url: https://...`).** An HTTP GET with `Accept:
+application/vnd.github.v3.raw` (a GitHub API contents URL); with `secret`,
+the secret's `token` key is sent as `Authorization: token ...`. The bundle
+is stored in the repository under `name` (required). `IfNotPresent`: a
+bundle of that name already in the repository is not downloaded again,
+wherever it came from; `Always`: downloaded every time the controller loads
+it.
+
+**3. An OCI registry (`url: oci://...`).** The bundle is an artifact in a
+registry that implements the OCI distribution specification (distribution,
+Harbor, Zot, GHCR, Docker Hub, Quay, the cloud providers' registries...):
+
+- **Reference**: `oci://<registry>/<repository>:<tag>`,
+  `oci://<registry>/<repository>@sha256:<digest>`, or both
+  (`:<tag>@sha256:<digest>`; the digest wins). The registry is a host name
+  or address with an optional port; there is no default registry (Docker
+  Hub is `oci://docker.io/<user>/<repository>:<tag>`). A tag or a digest is
+  required.
+- **Artifact**: an OCI image manifest (or a Docker v2 manifest, or the
+  artifact manifest of the OCI 1.1 release candidates) with a layer that is
+  the `.sab` file. The media type of that layer is
+  **`application/vnd.osstreams.sab.v1+zip`**. The controller takes the one
+  layer of that type, or else the only layer whatever its type, and refuses
+  anything else (several candidates, no layer, an image index). The
+  artifact type and the config are not looked at. Push it with
+  [oras](https://oras.land), from the directory of the bundle (oras takes
+  relative file names):
+
+  ```bash
+  cd output
+  oras push registry.example.com/team/my-app:1.0 \
+    my.Main.sab:application/vnd.osstreams.sab.v1+zip
+  ```
+
+- **Pull**: the controller asks the registry's API for the manifest (`GET
+  /v2/<repository>/manifests/<tag or digest>`), then for the layer's blob,
+  with the JDK HTTP client. It checks the manifest against the reference's
+  digest, and the blob against the size and digest (sha256 or sha512) of its
+  descriptor: a digest reference pins the bundle's exact content. Redirects
+  (blobs are often served from object storage) are followed, without the
+  credentials once they leave the registry, and never from HTTPS to HTTP.
+  Bundles are limited to 512 MiB (a Redis string); requests time out after
+  60 s, the blob's after 10 minutes.
+- **Authentication**: anonymous at first. When the registry answers 401 the
+  controller parses its `WWW-Authenticate` challenge. `Basic` is answered
+  with the credentials; `Bearer` (the token authentication of Docker Hub,
+  GHCR, distribution, Harbor...) with a token from the challenge's realm,
+  for its service and scope, requested with the credentials if there are any
+  (public repositories give anonymous tokens). The credentials come from the
+  secret `spec.bundle.secret`, of type `kubernetes.io/dockerconfigjson`
+  (`kubectl create secret docker-registry`): its `auths` entry for the
+  registry gives `username` and `password`, or `auth`. Keys match by host and
+  port; `https://` and the `/v1/` of `https://index.docker.io/v1/` are
+  ignored, and Docker Hub's names are interchangeable. A key with a path
+  (`registry.example.com/team`) applies to the repositories under it; the
+  longest match wins. A secret without an entry for the registry means
+  anonymous. Identity tokens (`identitytoken`) and credential helpers are
+  not supported.
+- **HTTPS** by default, verified with the JVM's trust store (for a private
+  CA, point `controller.javaOptions` at a trust store with
+  `-Djavax.net.ssl.trustStore=...` and mount it). Plain HTTP only for the
+  registries in the chart's `controller.insecureRegistries`
+  (`STREAMS_INSECURE_REGISTRIES`), written `host[:port]` as in the URL. They
+  are meant for test registries such as kind's local registry: bundles and
+  credentials then cross the network unprotected. The error of an HTTPS
+  request to a plain-HTTP registry says so.
+- **Name in the repository**: `spec.bundle.name`, or, without one, a name
+  derived from the reference: the repository's last component and the tag,
+  plus 8 hex digits of the sha256 of `<registry>/<repository>` so that tags
+  of different repositories never share a name, e.g.
+  `my-app-1.0-3f1c9a0b.sab`; for a digest,
+  `my-app-sha256-<first 16 hex digits>.sab`.
+- **Pull policy**, as for container images. The controller records where
+  each bundle came from in the repository's hash `apps:sources` (JSON with
+  the reference, the manifest digest and the blob digest).
+  - `IfNotPresent` (default): the bundle in the repository is used without
+    asking the registry if it was pulled from the same reference (for a
+    digest reference: the same manifest) and has not changed since (its
+    digest is the recorded one). Otherwise it is pulled as with `Always`.
+    A tag that moves in the registry is therefore not followed: use
+    `Always`, a new tag or a digest.
+  - `Always`: the manifest is fetched every time the controller loads the
+    bundle (submission, parallel width change); the blob only when the
+    repository does not hold that content already.
+
+  PEs that restart later read whatever the repository holds under the name
+  at that time, as with the other sources.
+
+Example: a private registry, a pinned bundle.
+
+```bash
+kubectl -n streams create secret docker-registry registry-pull \
+  --docker-server=registry.example.com \
+  --docker-username=robot --docker-password="$TOKEN"
+digest=$(oras resolve registry.example.com/team/my-app:1.0)
+kubectl -n streams apply -f - <<YAML
+apiVersion: streams.ibm.com/v1
+kind: Job
+metadata:
+  name: my-app
+spec:
+  bundle:
+    url: oci://registry.example.com/team/my-app@$digest
+    secret: registry-pull
+YAML
+kubectl -n streams get stj my-app                   # Submitted
+kubectl -n streams exec deployment/osstreams -c repository -- \
+  redis-cli HGETALL apps:sources                    # where it came from
+```
+
+`deploy/examples/streams-job-oci.yaml` is such a job. On kind,
+`tests/e2e/oci.sh` sets up local registries on the kind network as kind's
+local registry guide does (see [End-to-end test](#end-to-end-test)).
 
 ### Configuration of the controller
 
@@ -129,6 +294,7 @@ Environment variables (the chart sets them):
 | `STREAMS_BUILD_TYPE` | `release` | build type in the default image name (the multi-architecture tag `streams-runtime:7.<build type>`), used only without `STREAMS_RUNTIME_IMAGE`; PEs with `runWithValgrind` then force `debug` |
 | `DOCKER_REGISTRY`, `DOCKER_NAMESPACE` | `docker.io`, `openstreams` | the default image name |
 | `STREAMS_CHECKPOINT_PATH`, `STREAMS_DATA_PATH` | unset | host paths mounted into every PE at `/checkpoint` and `/data` |
+| `STREAMS_INSECURE_REGISTRIES` | unset | OCI registries (`host[:port]`, comma-separated) that bundles are pulled from over plain HTTP; see [Bundle sources](#bundle-sources) |
 
 ### Permissions
 
@@ -136,7 +302,8 @@ What the controller calls (fabric8 kubernetes-client 7.9, JDK HTTP client):
 
 - In its namespace: get, list, watch, create, update, patch and delete the
   eight Streams resources, pods, services, config maps and deployments
-  (apps/v1); create and update events; get secrets (bundle download tokens).
+  (apps/v1); create and update events; get secrets (the one a job names in
+  `spec.bundle.secret`: a GitHub token or registry credentials).
   Owner references set `blockOwnerDeletion`, which needs `update` on
   `<owner>/finalizers` where the `OwnerReferencesPermissionEnforcement`
   admission plugin is on (OpenShift).
@@ -187,6 +354,7 @@ Main values (all in `values.yaml`, checked by `values.schema.json`):
 | `controller.resources`, `repository.resources` | requests 250m/384Mi and 50m/64Mi | |
 | `controller.javaOptions` | `-XX:MaxRAMPercentage=75` | `JDK_JAVA_OPTIONS` |
 | `controller.checkpointHostPath`, `controller.dataHostPath` | empty | see `STREAMS_CHECKPOINT_PATH` |
+| `controller.insecureRegistries` | `[]` | registries that bundles are pulled from over plain HTTP (`STREAMS_INSECURE_REGISTRIES`), e.g. `["kind-registry:5000"]` |
 | `serviceAccount.create`, `serviceAccount.name`, `rbac.create` | `true`, generated, `true` | |
 | `repository.persistence.*` | disabled | keep bundles across controller restarts |
 | `networkPolicy.enabled` | `false` | |
@@ -224,7 +392,10 @@ and `restricted` forbid.
   the PEs. Turn on `networkPolicy.enabled` where the network plugin enforces
   it.
 - Bundles uploaded straight to the repository live in its memory unless
-  `repository.persistence.enabled`.
+  `repository.persistence.enabled`. Bundles from a registry are pulled
+  again when they are missing, but only when the controller loads them
+  (submission, width change): a PE that restarts after the repository lost
+  its bundle fails until then.
 - One controller per namespace, one replica.
 
 ## Runtime image
@@ -271,7 +442,24 @@ Variables: `RUNTIME_IMAGE`, `SAB` (skip the compilation), `CLUSTER` (an
 existing cluster is reused and kept), `KIND_NODE_IMAGE`, `NAMESPACE`,
 `POD_SECURITY`, `ARTIFACTS`, `TIMEOUT`, `MIN_TUPLES`, `KEEP`. Another
 application is tested by setting `SAB` and `JOB`, `JOB_MANIFEST`,
-`SAB_NAME` and `SINK_PATTERN` (its job, bundle name and sink output).
+`SAB_NAME` and `SINK_PATTERN` (its job, bundle name and sink output). `CHART_SET` adds chart values.
+
+`tests/e2e/oci.sh` (needs `oras` too) runs the same application with its
+bundle in OCI registries. It starts two registries (distribution 3.1.4,
+pinned by digest; the second wants the user name and password of
+`tests/e2e/registry/htpasswd`), pushes the bundle to both with `oras push
+... e2e.Main.sab:application/vnd.osstreams.sab.v1+zip`, connects them to the
+kind network as `kind-registry:5000` and `kind-registry-auth:5000`, installs
+the chart with both in `controller.insecureRegistries` and checks that the
+bundle repository is empty. Then it runs two jobs:
+`tests/e2e/manifests/oci-job.yaml` (a tag, anonymous, no bundle name) and
+one with the digest of the second registry's manifest, a
+`kubernetes.io/dockerconfigjson` secret and `pullPolicy: Always`. Each must
+run its two PEs and pass tuples, as in `kind.sh`, and the repository must
+then hold the bundle under the expected name (the script recomputes the
+derived one) with a record of the expected manifest digest. In between, a
+job whose tag does not exist must fail with a `SubmissionFailed` event that
+says so. `KEEP=1` keeps the registries too.
 
 On failure it saves `kubectl get/describe`, events, the logs of every
 container and `kind export logs` in `build/e2e/diagnostics` and prints their
@@ -279,10 +467,9 @@ tails. `KEEP=1` keeps the cluster.
 
 The CI workflow `.github/workflows/e2e-kind.yml` runs on every push and pull
 request (except documentation-only changes) and on demand: chart validation,
-then a
-Release build, the runtime image and, in shards (see
+then a Release build, the runtime image and, in shards (see
 [BUILDING.md](BUILDING.md#continuous-integration)), the end-to-end test on
-kind node images 1.37.0 and 1.29.14
-(kind, kubectl, helm and kubeconform pinned and checked by sha256);
-each shard uploads its logs and diagnostics as the `e2e-kind-<shard>`
-artifact, and the workflow fails unless every scenario ran once and passed.
+kind node images 1.37.0 and 1.29.14, and the OCI registries on 1.37.0 (kind,
+kubectl, helm, kubeconform and oras pinned and checked by sha256); each shard
+uploads its logs and diagnostics as the `e2e-kind-<shard>` artifact, and the
+workflow fails unless every scenario ran once and passed.

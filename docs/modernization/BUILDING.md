@@ -315,7 +315,7 @@ is the `scenarios` job's matrix:
 
 | Shard | Scenarios |
 |---|---|
-| 4 | `current`, `oldest` |
+| 4 | `current`, `oldest`, `oci` |
 
 Each scenario step runs in the shard whose `scenarios` name it, and is
 skipped in the others; a scenario whose bundle another one compiled

@@ -35,8 +35,8 @@ helm install osstreams deploy/helm/osstreams -n streams --create-namespace ...
 ```
 
 [KUBERNETES.md](docs/modernization/KUBERNETES.md) has the whole procedure:
-submitting jobs with bundles from the bundle repository, and the kind
-end-to-end test CI runs.
+submitting jobs with bundles from the bundle repository or an OCI registry,
+and the kind end-to-end tests CI runs.
 
 ## Building Streams
 
