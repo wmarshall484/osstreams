@@ -17,6 +17,7 @@ import com.ibm.streams.controller.k8s.pods.EPodPhase;
 import com.ibm.streams.controller.k8s.pods.PodStore;
 import com.ibm.streams.controller.k8s.utils.EventUtils;
 import com.ibm.streams.controller.k8s.utils.TimeUtils;
+import io.fabric8.kubernetes.api.model.ContainerStatus;
 import io.fabric8.kubernetes.api.model.Pod;
 import io.fabric8.kubernetes.client.KubernetesClient;
 import java.time.Clock;
@@ -185,54 +186,75 @@ public class ProcessingElementRelauncher {
   }
 
   /*
-   * How long the launch of a pod ran: from the start to the end of its PE container, as the
-   * kubelet reports them, or else from the start of the pod until now.
+   * How long the launch of a pod ran: from the start to the end of its PE container (or to now, if
+   * it still runs), as the kubelet reports them. A pod with init containers (the pull of a pinned
+   * bundle) whose PE container never started did not run: its init time, up to the pull's timeout,
+   * is not run time. Else (no container status) from the start of the pod until now.
    */
   static Duration runTime(Pod pod, Instant now) {
     var status = pod.getStatus();
     if (status == null) {
       return Duration.ZERO;
     }
-    if (status.getContainerStatuses() != null) {
-      for (var cs : status.getContainerStatuses()) {
-        if (!PE_CONTAINER.equals(cs.getName())
-            || cs.getState() == null
-            || cs.getState().getTerminated() == null) {
-          continue;
-        }
-        var terminated = cs.getState().getTerminated();
-        var start = parseTime(terminated.getStartedAt());
-        var end = parseTime(terminated.getFinishedAt());
+    var container = peContainerStatus(pod);
+    if (container.isPresent() && container.get().getState() != null) {
+      var state = container.get().getState();
+      if (state.getTerminated() != null) {
+        var start = parseTime(state.getTerminated().getStartedAt());
+        var end = parseTime(state.getTerminated().getFinishedAt());
         if (start != null && end != null) {
           return nonNegative(Duration.between(start, end));
         }
       }
+      if (state.getRunning() != null) {
+        var start = parseTime(state.getRunning().getStartedAt());
+        if (start != null) {
+          return nonNegative(Duration.between(start, now));
+        }
+      }
+    }
+    if (hasInitContainers(pod)) {
+      return Duration.ZERO;
     }
     var start = parseTime(status.getStartTime());
     return start == null ? Duration.ZERO : nonNegative(Duration.between(start, now));
   }
 
+  private static Optional<ContainerStatus> peContainerStatus(Pod pod) {
+    var statuses = pod.getStatus() == null ? null : pod.getStatus().getContainerStatuses();
+    return statuses == null
+        ? Optional.empty()
+        : statuses.stream().filter(cs -> PE_CONTAINER.equals(cs.getName())).findFirst();
+  }
+
+  private static boolean hasInitContainers(Pod pod) {
+    var spec = pod.getSpec();
+    var status = pod.getStatus();
+    return (spec != null && spec.getInitContainers() != null && !spec.getInitContainers().isEmpty())
+        || (status != null
+            && status.getInitContainerStatuses() != null
+            && !status.getInitContainerStatuses().isEmpty());
+  }
+
   /*
-   * When the PE container of a running pod started, or else the pod.
+   * When the PE container of a running pod started, or else the pod, unless the pod has init
+   * containers: its PE container has not started yet.
    */
   static Instant startTime(Pod pod) {
     var status = pod.getStatus();
     if (status == null) {
       return null;
     }
-    if (status.getContainerStatuses() != null) {
-      for (var cs : status.getContainerStatuses()) {
-        if (PE_CONTAINER.equals(cs.getName())
-            && cs.getState() != null
-            && cs.getState().getRunning() != null) {
-          var start = parseTime(cs.getState().getRunning().getStartedAt());
-          if (start != null) {
-            return start;
-          }
-        }
+    var container = peContainerStatus(pod);
+    if (container.isPresent()
+        && container.get().getState() != null
+        && container.get().getState().getRunning() != null) {
+      var start = parseTime(container.get().getState().getRunning().getStartedAt());
+      if (start != null) {
+        return start;
       }
     }
-    return parseTime(status.getStartTime());
+    return hasInitContainers(pod) ? null : parseTime(status.getStartTime());
   }
 
   /*
