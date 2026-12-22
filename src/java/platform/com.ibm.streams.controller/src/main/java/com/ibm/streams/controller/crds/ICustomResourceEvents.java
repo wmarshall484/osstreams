@@ -26,6 +26,14 @@ public interface ICustomResourceEvents {
    */
   String PE_RELAUNCH_BACKOFF = "BackOff";
 
+  /*
+   * The checkpoints of a deleted job: their cleanup starts (or is not needed), they are deleted, or
+   * their cleanup failed.
+   */
+  String CHECKPOINT_CLEANUP = "CheckpointCleanup";
+  String CHECKPOINTS_DELETED = "CheckpointsDeleted";
+  String CHECKPOINT_CLEANUP_FAILURE = "CheckpointCleanupFailed";
+
   String PARALLEL_REGION_WIDTH_CHANGE_SUCCESS = "ParallelRegionWidthChangeSuccess";
   String PARALLEL_REGION_WIDTH_CHANGE_FAILURE = "ParallelRegionWidthChangeFailure";
 
