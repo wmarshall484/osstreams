@@ -63,8 +63,8 @@ you, so files in `build/` stay owned by your user.
 | `clean` | Removes `build/`. |
 | `builder` | Builds the builder image locally (`make -C docker builder-modern`). |
 | `builder-legacy` | Builds the legacy builder image and its package images, and **pushes** them to `DOCKER_REGISTRY/DOCKER_NAMESPACE`. |
-| `runtime-modern-image-build`, `runtime-modern-image-push` | Build (locally) and push the runtime image `streams-runtime-modern:7.<arch>.<build type>` from the install tree of the last `make runtime`; see below. |
-| `runtime-image-build`, `runtime-image-push`, `runtime-manifest-*` | Build and publish the legacy runtime image (`streams-runtime:6`), for a legacy build. |
+| `runtime-image-build`, `runtime-image-push` | Build (locally) and push the Kubernetes runtime image `streams-runtime:7.<arch>.<build type>` (controller and processing elements, no compiler, non-root) from the install tree of the last `make runtime`; see [KUBERNETES.md](KUBERNETES.md). `runtime-manifest-*` make the multi-architecture `streams-runtime:7.<build type>`. |
+| `runtime-modern-image-build`, `runtime-modern-image-push` | Build (locally) and push the runtime image with the SPL compiler, `streams-runtime-modern:7.<arch>.<build type>`, from the install tree of the last `make runtime`; see below. |
 
 ## Variables
 
@@ -282,22 +282,49 @@ docker run --rm -v /path/to/app:/app -w /app \
 
 The image runs as root; `/app/output` is then owned by root on the host.
 
-Unlike the legacy runtime image, it does not include `kubectl`.
+The same Dockerfile (target `runtime`) makes the leaner `streams-runtime`
+image that Kubernetes runs (`make runtime-image-build`); see
+[KUBERNETES.md](KUBERNETES.md). Unlike the legacy runtime image, neither
+includes `kubectl`, which nothing in the runtime uses. The legacy runtime
+image is `make -C docker runtime`.
 
 ## Continuous integration
 
-Two workflows run on a push (`.github/workflows`).
+Three workflows run on a push (`.github/workflows`).
 
 | Workflow | Runs on | Jobs (side by side unless marked) |
 |---|---|---|
-| `build` | every push and pull request, except documentation-only changes | `Platform tests`: platform build and `make platform-test`. `Build and test`: platform and Release runtime build, the formatting check (C++ and Java), `make runtime-test` (ctest), the [hash check](#hash-check), hardening, build options, message sets, threading models, tuple types, Java operators. |
+| `build` | every push and pull request, except documentation-only changes | `Platform tests`: platform build and `make platform-test`. `Build and test`: platform and Release runtime build, the formatting check (C++ and Java), `make runtime-test` (ctest), the [hash check](#hash-check), hardening, build options, the hello sample, message sets, threading models, tuple types, Java operators. |
 | `sanitizers` | every push and pull request, except documentation-only changes; weekly; on demand | The runtime built with ASan+UBSan and with TSan, and ctest under each (see [SANITIZERS.md](SANITIZERS.md)). |
+| `e2e-kind` | every push and pull request, except documentation-only changes; on demand (`gh workflow run e2e-kind.yml --ref <branch>`) | `chart` (Helm lint, schema validation); `build`, then the scenario shards (after `build`), then `summary` (after the shards). |
 
 Each job uploads its logs and test reports as an artifact
 (`platform-test-reports`, `build-reports`). The jobs read Maven Central
 through a mirror (`.github/maven-settings.xml`), because Central rate-limits
 shared runners. On a fork, enable GitHub Actions in the repository's Actions
 tab first.
+
+`e2e-kind`'s `build` job builds the platform, the Release runtime and the
+runtime image once, and hands the install tree (with `build/pkgconfig`) and
+the runtime image to the shards as the artifact `e2e-build` (zstd tar
+files, about 80 and 230 MB, kept 3 days). Each shard
+runs its scenarios one after the other on kind clusters of their own; a
+scenario that fails fails its shard, and the shard's other scenarios still
+run. The shards are balanced by the scenarios' measured times; the mapping
+is the `scenarios` job's matrix:
+
+| Shard | Scenarios |
+|---|---|
+| 4 | `current`, `oldest` |
+
+Each scenario step runs in the shard whose `scenarios` name it, and is
+skipped in the others; a scenario whose bundle another one compiled
+(`SAB`) compiles it itself when that one ran in another shard.
+Each shard uploads `e2e-kind-<shard>` (`build/ci-logs`, `build/e2e`: logs,
+diagnostics, summaries) and `e2e-results-<shard>` (the outcome of every
+scenario step). `summary` fails unless every scenario ran in exactly one
+shard and passed, and lists them in the job summary. To move a scenario,
+change its shard's `scenarios`.
 
 ### Caches
 
@@ -309,7 +336,7 @@ new branch fills them; pull requests read their own and the base branch's.
 |---|---|---|---|
 | Builder image | `builder-modern-v<N>-<hash>`: N is `KEY_VERSION` in `.github/actions/builder-image/action.yml`, the hash is of `docker/images/builder-modern/Dockerfile`, its `scripts/`, `docker/images/builder/doas` and `docker/packages/decnumber/` | The image's `docker save` tar, loaded in about a minute | By a job that missed it, after building the image with buildx; jobs that miss it at once all build it, the first to finish saves it |
 | Builder layers | buildx's `type=gha,scope=builder-modern` | The image's layers, every stage's (`mode=max`) | Only when the builder image is built |
-| ccache | `ccache-<kind>-<builder key>-<commit>`, kind `release` (`build`), `asan`, `tsan`; restored from the newest entry of its kind and builder key | The objects of one runtime build | After a runtime build that succeeded, unless its entry came from this commit; first the entries this build did not use are dropped |
+| ccache | `ccache-<kind>-<builder key>-<commit>`, kind `release` (`build` and `e2e-kind`), `asan`, `tsan`; restored from the newest entry of its kind and builder key | The objects of one runtime build | After a runtime build that succeeded, unless its entry came from this commit; first the entries this build did not use are dropped |
 | Maven | `m2-Linux-<hash of the pom.xml files>` | `~/.m2/repository` | By `actions/cache` at the end of a job that missed it |
 
 ccache decides itself what is a hit, with no sloppiness: the compiler (its
