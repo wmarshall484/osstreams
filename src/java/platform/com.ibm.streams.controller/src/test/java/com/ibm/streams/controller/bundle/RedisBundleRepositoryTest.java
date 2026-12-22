@@ -369,4 +369,22 @@ public class RedisBundleRepositoryTest {
     repository.reloadTls();
     assertEquals(List.of("/etc/streams/tls/tls.crt"), redis.configSets);
   }
+
+  /*
+   * A CA's rotation: the clients trust the new CA only while the repository still serves the
+   * certificate of the old one. The controller still reads that certificate, and has the
+   * repository read its files again, over the loopback interface of the pod, whatever CA it trusts
+   * (else the repository would serve a certificate that no client trusts until a restart).
+   */
+  @Test
+  public void reloadOverLoopbackWhateverTheCa() throws Exception {
+    redis = new FakeRedis(PASSWORD, tlsServer("localhost"));
+    redis.tlsCertFile = "/etc/streams/tls/tls.crt";
+    var repository = tlsRepository("localhost", caFile(TestCertificates.ca("new CA")));
+    assertEquals(served.certificate, repository.served());
+    repository.reloadTls();
+    assertEquals(List.of("/etc/streams/tls/tls.crt"), redis.configSets);
+    /* The operations, through the service's name, trust the clients' CA only. */
+    assertThrows(BundleLoadException.class, () -> repository.get("e2e.Main.sab"));
+  }
 }

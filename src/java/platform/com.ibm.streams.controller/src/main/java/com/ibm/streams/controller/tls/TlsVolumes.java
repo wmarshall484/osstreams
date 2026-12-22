@@ -12,19 +12,22 @@ import io.fabric8.kubernetes.api.model.VolumeMountBuilder;
 import java.util.List;
 
 /**
- * The volumes of the TLS secret ({@link ClusterTls#SECRET_ENV}) in the pods that the controller
- * creates, each with the keys it needs and no other:
+ * The TLS volumes of the pods that the controller creates, each with what the pod needs and no
+ * more:
  *
  * <ul>
- *   <li>the processing elements, clients of the REST APIs and of the bundle repository: the CA's
- *       certificate ({@code ca.crt}) only, never a private key;
- *   <li>the consistent region operators, servers of their API: the server certificate and its key
- *       ({@code tls.crt}, {@code tls.key}), readable by their group only.
+ *   <li>the processing elements, clients of the REST APIs and of the bundle repository: the CA
+ *       bundle that the controller publishes in a config map ({@link CaBundle#CONFIG_MAP}), never a
+ *       secret, so that the nodes that run PEs cannot read a TLS secret (and its key) for their
+ *       pods;
+ *   <li>the consistent region operators, servers of their API: the certificate and key of their
+ *       secret ({@code tls.crt}, {@code tls.key}), readable by their group only.
  * </ul>
  *
- * <p>No key of the CA is in the secret: the chart keeps it in another one that no pod mounts. The
+ * <p>No key of a CA is in these secrets: the chart keeps it in another one that no pod mounts. The
  * volumes are directories, not single files ({@code subPath}), so that the kubelet updates them
- * when the secret changes, and the processes read the new files (see {@link ClusterTls}).
+ * when the config map or the secret changes, and the processes read the new files (see {@link
+ * ClusterTls}).
  */
 public final class TlsVolumes {
 
@@ -42,17 +45,17 @@ public final class TlsVolumes {
 
   private TlsVolumes() {}
 
-  /** The volume of the CA's certificate, from the secret. */
-  public static Volume caVolume(String secret) {
+  /** The volume of the CA bundle, from the controller's config map. */
+  public static Volume caVolume() {
     return new VolumeBuilder()
         .withName(CA_VOLUME)
-        .withNewSecret()
-        .withSecretName(secret)
+        .withNewConfigMap()
+        .withName(CaBundle.CONFIG_MAP)
         .addNewItem()
-        .withKey(ClusterTls.CA_KEY)
+        .withKey(CaBundle.KEY)
         .withPath(ClusterTls.CA_KEY)
         .endItem()
-        .endSecret()
+        .endConfigMap()
         .build();
   }
 
