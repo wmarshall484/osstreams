@@ -36,7 +36,9 @@ controller:
   javaOptions: "-XX:MaxRAMPercentage=75"
   # Host paths mounted into every processing element at /checkpoint and /data
   # unless the job names its own volumes. Empty: none. hostPath volumes are
-  # not allowed by the baseline and restricted Pod Security Standards.
+  # not allowed by the baseline and restricted Pod Security Standards. The
+  # checkpoints of deleted jobs are deleted from a job's claim
+  # (checkpointDataStore.fileSystem.volumeClaim), not from a host path.
   checkpointHostPath: ""
   dataHostPath: ""
   # OCI registries that the controller pulls job bundles (spec.bundle.url

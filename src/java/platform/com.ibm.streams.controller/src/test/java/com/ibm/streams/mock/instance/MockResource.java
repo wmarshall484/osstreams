@@ -55,6 +55,7 @@ import com.ibm.streams.controller.events.GenericEventQueueConsumer;
 import com.ibm.streams.controller.executor.DefaultExecutor;
 import com.ibm.streams.controller.executor.IExecutor;
 import com.ibm.streams.controller.instance.StreamsInstance;
+import com.ibm.streams.controller.instance.jobs.CheckpointCleanup;
 import com.ibm.streams.controller.instance.jobs.JobLauncher;
 import com.ibm.streams.controller.instance.jobs.JobRecovery;
 import com.ibm.streams.controller.k8s.configmaps.ConfigMapController;
@@ -75,6 +76,8 @@ import com.ibm.streams.mock.server.KubernetesServer;
 import com.ibm.streams.utils.Probe;
 import io.fabric8.kubernetes.api.model.ConfigMap;
 import io.fabric8.kubernetes.api.model.ConfigMapList;
+import io.fabric8.kubernetes.api.model.PersistentVolumeClaim;
+import io.fabric8.kubernetes.api.model.PersistentVolumeClaimList;
 import io.fabric8.kubernetes.api.model.Pod;
 import io.fabric8.kubernetes.api.model.PodList;
 import io.fabric8.kubernetes.api.model.Service;
@@ -84,6 +87,7 @@ import io.fabric8.kubernetes.client.KubernetesClient;
 import io.fabric8.kubernetes.client.dsl.NonNamespaceOperation;
 import io.fabric8.kubernetes.client.dsl.PodResource;
 import io.fabric8.kubernetes.client.dsl.Resource;
+import io.fabric8.kubernetes.client.dsl.ScalableResource;
 import io.fabric8.kubernetes.client.dsl.ServiceResource;
 import io.fabric8.kubernetes.client.dsl.internal.VersionUsageUtils;
 import io.fabric8.kubernetes.client.dsl.internal.WatchHTTPManager;
@@ -115,6 +119,7 @@ public class MockResource extends MockResourceBase {
     /*
      * Set the logging preferences.
      */
+    LogManager.getLogger(CheckpointCleanup.class).setLevel(Level.DEBUG);
     LogManager.getLogger(ConfigMapController.class).setLevel(Level.DEBUG);
     LogManager.getLogger(ConfigMapFactory.class).setLevel(Level.DEBUG);
     LogManager.getLogger(Controller.class).setLevel(Level.OFF);
@@ -372,6 +377,22 @@ public class MockResource extends MockResourceBase {
   public NonNamespaceOperation<Pod, PodList, PodResource> getPodClient() {
     assertNotNull(client);
     return client.pods().inNamespace(KUBE_NAMESPACE);
+  }
+
+  public NonNamespaceOperation<
+          io.fabric8.kubernetes.api.model.batch.v1.Job,
+          io.fabric8.kubernetes.api.model.batch.v1.JobList,
+          ScalableResource<io.fabric8.kubernetes.api.model.batch.v1.Job>>
+      getBatchJobClient() {
+    assertNotNull(client);
+    return client.batch().v1().jobs().inNamespace(KUBE_NAMESPACE);
+  }
+
+  public NonNamespaceOperation<
+          PersistentVolumeClaim, PersistentVolumeClaimList, Resource<PersistentVolumeClaim>>
+      getClaimClient() {
+    assertNotNull(client);
+    return client.persistentVolumeClaims().inNamespace(KUBE_NAMESPACE);
   }
 
   public NonNamespaceOperation<ConfigMap, ConfigMapList, Resource<ConfigMap>> getConfigMapClient() {
